@@ -15,7 +15,7 @@ async function readCatalog(db) {
     has_table_privilege('service_role', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE') as service_write,
     has_column_privilege('service_role', c.oid, 'released_at', 'SELECT') as service_read,
     not has_column_privilege('service_role', c.oid, 'artifact_digest', 'SELECT') as artifact_private,
-    (select array_agg(a.attname order by a.attnum) from pg_attribute a
+    (select array_agg(a.attname::text order by a.attnum) from pg_attribute a
       where a.attrelid=c.oid and a.attnum>0 and not a.attisdropped) as columns,
     exists(select 1 from pg_constraint where conrelid=c.oid and contype='p') as primary_key
     from pg_class c where c.oid=to_regclass('public.fcos_release_labels')`);
