@@ -112,6 +112,7 @@ export function stagedBrowserRequestAllowed(request, { origin, credentials, norm
           && exactKeys(body, ['limit', 'state', 'source']) && Number.isSafeInteger(body.limit) && body.limit >= 10 && body.limit <= 100
           && body.state === 'active' && body.source === 'all';
       }
+      if (url.pathname === '/api/release-label') return method === 'GET' && !url.search && ['fetch', 'xhr'].includes(type) && !request.postData();
       if (url.pathname.startsWith('/api/')) return method === 'GET' && url.pathname === '/api/release-identity' && !url.search;
       if (url.pathname === '/app-version.json' && ['fetch', 'xhr'].includes(type)
         && /^\?t=\d{13}$/.test(url.search)) return method === 'GET';
@@ -612,6 +613,11 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       const receipt = await checkModule(module, 'desktop', () => verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }));
       if (receipt) desktopChecks.push(receipt);
     }
+    if (manifest.paths?.includes('api/release-label.js')) {
+      phase = 'BASELINE_RELEASE_LABEL';
+      await page.getByRole('button', { name: 'Protected staging', exact: true }).first()
+        .waitFor({ state: 'visible', timeout: 20000 });
+    }
     if (!normal) {
       phase = 'RESTRICTED_ACCESS';
       for (const route of ['/settings', '/email-router']) {
@@ -622,7 +628,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
     }
     gate.assertHealthy();
     return { role: credentials.role, requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
-      ...gate.summary(), candidateSha: manifest.candidate.sha, ...(companyFxHistory ? { companyFxHistory } : {}),
+      ...gate.summary(), candidateSha: manifest.candidate.sha, ...(manifest.paths?.includes('api/release-label.js') ? { releaseLabelStagingVerified: true } : {}), ...(companyFxHistory ? { companyFxHistory } : {}),
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
       ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}) };
