@@ -78,7 +78,7 @@ test('application sidebar is a translucent icon dock and session actions belong 
   assert.doesNotMatch(layout, />\s*Sign out\s*</);
   assert.match(layout, /fcos:version-audit-open/);
   assert.match(layout, /fcos:sign-out-requested/);
-  assert.match(workspace, /Version \{APP_VERSION\}/);
+  assert.match(workspace, /<ReleaseLabel onOpen=\{openVersionAudit\} \/>/);
   assert.match(workspace, />Sign out</);
   assert.match(workspace, /lg:mt-auto/);
 });
