@@ -130,7 +130,55 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
   return { state: deferred ? 'awaiting_authorized_bootstrap' : 'ready_for_decision', deferredChecks: deferred ? manifest.prerequisites.plan.deferredModules : [], manifestHash: digest(manifest), staged: ready,
     conditionalPrerequisites: manifest.selection.salesforce || manifest.selection.database };
 }
-export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe }) {
+// The publisher must be idempotent for this identity and resolve uncertain writes by readback.
+async function publishCompletedLabel({ manifest, journal, staged, publishReleaseLabel }) {
+  const chain = events(await journal.read());
+  const completion = chain.find(event => event.event === 'release.complete' && event.data.deploymentId === staged.id);
+  const live = chain.find(event => event.event === 'live.passed' && event.data.passed === true
+    && event.data.deploymentId === staged.id && event.data.buildId === manifest.build.buildId && event.data.observationMs >= 300000);
+  const stamps = chain.filter(event => event.event === 'production.activated');
+  requireCondition(completion && live && chain.indexOf(live) < chain.indexOf(completion) && stamps.length === 1, 'LABEL_COMPLETION_EVIDENCE_INVALID');
+  const stamp = stamps[0].data;
+  requireCondition(stamp.manifestHash === digest(manifest) && stamp.deploymentId === staged.id
+    && stamp.buildId === manifest.build.buildId && Number.isFinite(Date.parse(stamp.activatedAt))
+    && new Date(stamp.activatedAt).toISOString() === stamp.activatedAt
+    && chain.indexOf(stamps[0]) < chain.indexOf(live), 'LABEL_ACTIVATION_EVIDENCE_INVALID');
+  if (chain.some(event => event.event === 'label.published' && digest(event.data) === digest(stamp))) return { status: 'published' };
+  try {
+    const requests = chain.filter(event => event.event === 'label.publish_requested');
+    requireCondition(requests.length <= 1 && requests.every(event => digest(event.data) === digest(stamp)
+      && chain.indexOf(event) > chain.indexOf(completion)), 'LABEL_PUBLICATION_REQUEST_CHANGED');
+    if (!requests.length) await journal.append('label.publish_requested', stamp);
+    await publishReleaseLabel({ manifest, ...stamp });
+    await journal.append('label.published', stamp);
+    const verified = events(await journal.read()).some(event => event.event === 'label.published' && digest(event.data) === digest(stamp));
+    requireCondition(verified, 'LABEL_PUBLICATION_JOURNAL_UNVERIFIED');
+    return { status: 'published' };
+  } catch { return { status: 'pending', code: 'RELEASE_LABEL_PUBLICATION_PENDING' }; }
+}
+async function recordProductionActivation({ manifest, journal, provider, staged }) {
+  const chain = events(await journal.read());
+  const stamps = chain.filter(event => event.event === 'production.activated');
+  requireCondition(stamps.length <= 1, 'LABEL_ACTIVATION_EVIDENCE_INVALID');
+  if (stamps.length) {
+    const stamp = stamps[0].data;
+    requireCondition(stamp.manifestHash === digest(manifest) && stamp.deploymentId === staged.id
+      && stamp.buildId === manifest.build.buildId && Number.isFinite(Date.parse(stamp.activatedAt))
+      && new Date(stamp.activatedAt).toISOString() === stamp.activatedAt, 'LABEL_ACTIVATION_EVIDENCE_INVALID');
+    return;
+  }
+  const live = await provider.currentProduction();
+  requireCondition(live.id === staged.id && live.state === 'READY' && live.buildId === manifest.build.buildId
+    && live.sha === manifest.candidate.sha && live.target === 'production' && live.artifactDigest === staged.artifactDigest,
+  'LABEL_PRODUCTION_READBACK_INVALID');
+  const stamp = { manifestHash: digest(manifest), deploymentId: staged.id, buildId: manifest.build.buildId, activatedAt: new Date().toISOString() };
+  try { await journal.append('production.activated', stamp); }
+  catch (error) {
+    const saved = events(await journal.read()).filter(event => event.event === 'production.activated');
+    if (saved.length !== 1 || digest(saved[0].data) !== digest(stamp)) throw error;
+  }
+}
+export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe, publishReleaseLabel }) {
   validateManifest(manifest);
   const records = await journal.read(), all = events(records), stagedReference = phaseResult(records, 'stage')?.result;
   const preBootstrap = all.find(event => event.event === 'stage.pre_bootstrap_passed' && event.data.deploymentId === stagedReference?.id)?.data;
@@ -142,6 +190,10 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   if (requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest)) assertSmokeProof(fullStage?.data, manifest, stagedReference);
   assertBuildReceipt(build, manifest);
+  if (all.some(event => event.event === 'release.complete') && publishReleaseLabel) {
+    const label = await publishCompletedLabel({ manifest, journal, staged: stagedReference, publishReleaseLabel });
+    return { state: 'complete', deploymentId: stagedReference.id, reused: true, label };
+  }
   const staged = await provider.ready(stagedReference.id);
   requireCondition(staged.id === stagedReference.id && staged.state === 'READY' && staged.buildId === manifest.build.buildId
     && staged.sha === manifest.candidate.sha && staged.target === 'production' && staged.artifactDigest === build.artifactDigest,
@@ -213,12 +265,12 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     submit: context => provider.promote({ manifest, staged, approval, ...context }) });
   if (promoted.waiting) return promoted;
   requireCondition(promoted.id === staged.id, 'PROMOTED_DEPLOYMENT_MISMATCH');
+  if (publishReleaseLabel) await recordProductionActivation({ manifest, journal, provider, staged });
   try {
     const live = await observe({ manifest, staged, durationMs: 300000, ...(signingRateDigest ? { signingRateDigest } : {}) });
     requireCondition(live?.passed === true && live.deploymentId === staged.id && live.buildId === manifest.build.buildId
       && live.observationMs >= 300000, 'LIVE_VERIFICATION_FAILED');
     await journal.append('live.passed', live); await journal.append('release.complete', { deploymentId: staged.id });
-    return { state: 'complete', deploymentId: staged.id };
   } catch {
     const stillCurrent = await provider.currentProduction();
     if (stillCurrent.id !== staged.id) return { state: 'intervention_required', code: 'NEWER_PRODUCTION_PRESERVED' };
@@ -232,6 +284,11 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     await provider.verifyRollback({ manifest, previous: manifest.previous });
     return { state: 'rolled_back', deploymentId: manifest.previous.deploymentId };
   }
+  if (publishReleaseLabel) {
+    const label = await publishCompletedLabel({ manifest, journal, staged, publishReleaseLabel });
+    return { state: 'complete', deploymentId: staged.id, label };
+  }
+  return { state: 'complete', deploymentId: staged.id };
 }
 
 async function recordDeveeDesktopApproval({ journal, approval }) {
