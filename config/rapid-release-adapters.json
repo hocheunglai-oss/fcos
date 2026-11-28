@@ -83,7 +83,7 @@
     {
       "id": "release-labels",
       "status": "qualified",
-      "sourceDigest": "9d95f5d57cadd82ae293b78a378770ea897c88d4de39165523e19c105a3d3dd3",
+      "sourceDigest": "623df66a5b6ba3064b53c7d48baed9d0ebd896b878b1aa01c20b283ada1cc338",
       "path": "scripts/lib/rapid-release/release-label-migration-adapter.mjs",
       "salesforce": false,
       "database": true,
