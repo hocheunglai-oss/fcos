@@ -1,3 +1,4 @@
+import ReleaseLabel from '@/components/ReleaseLabel';
 import { readPageState, writePageState } from '@/lib/pageStateCache';
 import { clientSessionState } from '@/lib/clientSessionState';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -853,6 +854,7 @@ export default function Layout() {
       <div className="app-workspace-sidebar-spacer w-[72px] shrink-0" aria-hidden="true" />
 
       <main id="fcos-main-content" tabIndex={-1} className="app-workspace-main flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="hidden shrink-0 border-b border-border px-4 py-1 lg:block"><ReleaseLabel onOpen={() => setVersionOpen(true)} /></div>
         {versionUpdate && (
           <div className="pointer-events-auto z-40 shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-950 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3">

@@ -53,7 +53,7 @@ export function isReadOnlyCiProfile(profile) {
 // sufficient: some legacy read routes also perform reconciliation or AI calls.
 export const READ_ONLY_CI_HANDLERS = Object.freeze([
   'authContext', 'portalApplicationsList', 'navigationPreferencesGet', 'workspacePreferencesGet',
-  'workNotificationsList',
+  'workNotificationsList', 'releaseLabel',
   'dashboardFilterOptions', 'dashboardSummary', 'dashboardStemList', 'dashboardAnalytics',
   'dashboardCounterpartySearch', 'dashboardAccountCreditDirectory', 'dashboardAccountExposureBatch',
   'dashboardAccountInsight', 'dashboardAccountCreditStatement', 'dashboardAiSettingsGet',

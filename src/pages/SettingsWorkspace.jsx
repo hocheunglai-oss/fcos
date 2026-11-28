@@ -1,3 +1,4 @@
+import ReleaseLabel from '@/components/ReleaseLabel';
 import { lazy, Suspense, useEffect, useMemo } from 'react';
 import {
   Activity,
@@ -19,7 +20,6 @@ import PageMethodology from '@/components/common/PageMethodology';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SETTINGS_METHODOLOGIES } from '@/lib/pageMethodologyIndex';
-import { APP_VERSION } from '@/lib/appVersionMeta';
 
 const UniversalAuditTrail = lazy(() => import('@/pages/UniversalAuditTrail'));
 const AdminControl = lazy(() => import('@/pages/AdminControl'));
@@ -193,8 +193,9 @@ export default function SettingsWorkspace() {
         <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-3 lg:mt-auto lg:block lg:space-y-1">
           <Button type="button" variant="ghost" className="h-9 w-full justify-start gap-2 px-3 text-xs font-medium" onClick={openVersionAudit} title="Open Version Audit Trail">
             <History className="h-4 w-4 shrink-0" />
-            <span className="truncate">Version {APP_VERSION}</span>
+            <span className="truncate">Version audit trail</span>
           </Button>
+          <div className="hidden px-3 py-1 lg:block"><ReleaseLabel onOpen={openVersionAudit} /></div>
           <Button type="button" variant="ghost" className="h-9 w-full justify-start gap-2 px-3 text-xs font-medium text-red-700 hover:bg-red-50 hover:text-red-800 dark:text-red-300 dark:hover:bg-red-950/50 dark:hover:text-red-200" onClick={requestSignOut}>
             <LogOut className="h-4 w-4 shrink-0" />
             <span>Sign out</span>
