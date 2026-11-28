@@ -180,7 +180,13 @@ async function rapidReleaseCommand(argv, env, runtime) {
     requireCondition(staged, 'STAGED_DEPLOYMENT_REQUIRED');
     const approval = await nativeApproval({ github, manifest, staged, env });
     const editorPreflight = await readEditorPreflightAttestation({ manifest, github, approvalAt: approval.approvedAt });
-    result = await promoteRelease({ manifest, journal, provider, approval, smoke,
+    const { releaseLabelPublisher } = await import('./lib/rapid-release/release-label-publication.mjs');
+    const labelEnabled = manifest.prerequisites?.adapter === 'release-labels'
+      || env.FCOS_RAPID_RELEASE_LABELS_ENABLED === 'true';
+    const publishReleaseLabel = labelEnabled
+      ? releaseLabelPublisher({ manifest, approval, staged, journal, provider, controllerDirectory: controller, env })
+      : undefined;
+    result = await promoteRelease({ manifest, journal, provider, approval, smoke, publishReleaseLabel,
       observe: async values => {
         if (hasTradingFxSigningLocator(manifest.prerequisites?.plan)) {
           await verifyTradingFxReleaseSigningConfig({ manifest, github, ownerId: execution.run.actor.id, provider });

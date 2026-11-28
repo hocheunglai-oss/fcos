@@ -504,3 +504,35 @@ test('existing-draft resume refreshes deficient post-migration evidence without 
   assert.equal((await promoteRelease(f)).state, 'complete');
   assert.equal(refreshes, 1);
 });
+
+test('label uses a durable production timestamp and resumes completed publication without promotion or observation', async () => {
+  const f = fixture(); let observations = 0, publications = 0, first;
+  const observe = f.observe; f.observe = async x => { observations++; return observe(x); };
+  f.publishReleaseLabel = async input => { publications++; first ??= input; assert.deepEqual(input, first); if (publications === 1) throw Error('private provider failure'); };
+  await stageRelease(f);
+  const result = await promoteRelease(f);
+  assert.deepEqual(result.label, { status: 'pending', code: 'RELEASE_LABEL_PUBLICATION_PENDING' });
+  assert.equal(f.calls.includes('rollback'), false);
+  const resumed = await promoteRelease(f);
+  assert.equal(resumed.label.status, 'published');
+  assert.equal((await promoteRelease(f)).label.status, 'published');
+  assert.equal(publications, 2); assert.equal(observations, 1);
+  assert.equal(f.calls.filter(x => x === 'promote').length, 1);
+  const events = (await f.journal.read()).map(x => x.payload.event);
+  assert.equal(events.filter(x => x === 'production.activated').length, 1);
+  assert.ok(events.indexOf('production.activated') < events.indexOf('live.passed'));
+  assert.ok(events.indexOf('release.complete') < events.indexOf('label.published'));
+});
+
+test('label never publishes on failed observation and timestamp readback must match exact build', async () => {
+  const f = fixture(); let publications = 0;
+  f.publishReleaseLabel = async () => { publications++; };
+  f.observe = async () => ({ passed: false });
+  await stageRelease(f); assert.equal((await promoteRelease(f)).state, 'rolled_back');
+  assert.equal(publications, 0);
+  const g = fixture(); g.publishReleaseLabel = async () => { publications++; };
+  await stageRelease(g); const original = g.provider.currentProduction;
+  g.provider.currentProduction = async () => { const value = await original(); return value.id === g.staged.id ? { ...value, buildId: 'wrong' } : value; };
+  await assert.rejects(promoteRelease(g), /LABEL_PRODUCTION_READBACK_INVALID/);
+  assert.equal(publications, 0); assert.equal(g.calls.includes('rollback'), false);
+});
