@@ -624,7 +624,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
         await audit.getByText('29 Nov 2026 · 10:05 HKT', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
         await audit.getByText('30 Nov 2026 · 00:16 HKT', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
         await audit.getByText('Version 2.0.288', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
-        requireFact(await audit.getByText(/^Version \d+\.\d+\.\d+$/).count() === 342, 'SMOKE_AUDIT_ARCHIVE_COUNT_MISMATCH');
+        requireFact(await audit.getByText(/^Version \d+(?:\.\d+){2,3}$/).count() === 342, 'SMOKE_AUDIT_ARCHIVE_COUNT_MISMATCH');
         requireFact(await audit.getByText('Automatic release history', { exact: true }).count() === 0,
           'SMOKE_AUDIT_UNPUBLISHED_NOTE_VISIBLE');
         await page.keyboard.press('Escape');
