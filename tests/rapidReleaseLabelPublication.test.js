@@ -31,3 +31,35 @@ test('existing projection with different artifact evidence fails without a write
   await assert.rejects(publishReleaseLabelRecord({ db, expected, assertWrite: async () => assert.fail('unexpected write') }),
     /RELEASE_LABEL_RECORD_CONFLICT/);
 });
+
+test('publication preserves a same-build note and reads back the exact insert', async () => {
+  const prior = { title: 'First release', changes: ['A reviewed change.'] };
+  let observed;
+  let writes = 0;
+  const db = { async query(sql, params) {
+    if (sql.startsWith('select notes')) return { rows: [{ notes: prior }] };
+    if (sql.startsWith('select')) return { rows: observed ? [observed] : [] };
+    assert.match(sql, /\$6::jsonb/);
+    assert.deepEqual(JSON.parse(params[5]), prior);
+    writes++;
+    observed = { ...row, notes: prior };
+    return { rows: [] };
+  } };
+  const options = { db, expected, notes: { title: 'FCOS update', changes: ['Another default.'] }, assertWrite: async () => {} };
+  await publishReleaseLabelRecord(options);
+  await publishReleaseLabelRecord(options);
+  assert.equal(writes, 1);
+});
+
+test('audit notes bind to the live build and provide bounded automatic summaries', async () => {
+  const { releaseAuditNotes } = await import('../scripts/lib/rapid-release/release-label-publication.mjs');
+  const receipt = { commit: 'a', buildId: 'b', sourceDigest: 'c' };
+  const manifest = { candidate: { sha: 'a', sourceDigest: 'c' }, build: { buildId: 'b' },
+    paths: ['src/app.jsx', 'api/something.js'], selection: { database: false, salesforce: false } };
+  assert.deepEqual(releaseAuditNotes(receipt, manifest), { title: 'FCOS update',
+    changes: ['Updated the FCOS workspace.', 'Updated FCOS server functionality.'] });
+  const copy = { title: 'Edited notes', changes: ['A reviewed detail.'] };
+  assert.deepEqual(releaseAuditNotes({ ...receipt, releaseNotes: copy }, manifest), copy);
+  assert.throws(() => releaseAuditNotes({ ...receipt, buildId: 'stale' }, manifest), /SOURCE_MISMATCH/);
+  assert.throws(() => releaseAuditNotes({ ...receipt, releaseNotes: { ...copy, title: 'a\u0000b' } }, manifest), /NOTES_INVALID/);
+});

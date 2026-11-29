@@ -88,6 +88,15 @@
       "salesforce": false,
       "database": true,
       "databaseWrite": true
+    },
+    {
+      "id": "release-audit-notes",
+      "status": "qualified",
+      "sourceDigest": "66c6528c83a1e3a4b54a8ae649aa1717200aeb6f4d5a9639f3341a57c84b9b40",
+      "path": "scripts/lib/rapid-release/release-audit-notes-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
     }
   ]
 }
