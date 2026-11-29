@@ -1,4 +1,4 @@
-import ReleaseLabel from '@/components/ReleaseLabel';
+import ReleaseLabel, { CurrentReleaseDescription, ReleaseLabelProvider } from '@/components/ReleaseLabel';
 import { readPageState, writePageState } from '@/lib/pageStateCache';
 import { clientSessionState } from '@/lib/clientSessionState';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -560,6 +560,7 @@ export default function Layout() {
   };
 
   return (
+    <ReleaseLabelProvider>
     <WorkspaceChromeProvider>
     <div className="app-workspace-shell relative flex h-screen overflow-hidden">
       <a
@@ -899,7 +900,7 @@ export default function Layout() {
               Version Audit Trail
             </DialogTitle>
             <DialogDescription>
-              Current release {APP_VERSION}. This audit trail records released app changes.
+              <CurrentReleaseDescription />
             </DialogDescription>
           </DialogHeader>
           <Suspense fallback={<div className="py-8 text-center text-sm text-muted-foreground">Loading version history…</div>}>
@@ -919,5 +920,6 @@ export default function Layout() {
       </Suspense>
     </div>
     </WorkspaceChromeProvider>
+    </ReleaseLabelProvider>
   );
 }

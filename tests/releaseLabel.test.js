@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveReleaseLabel } from '../api/release-label.js';
-import { formatReleaseLabel, matchesEmbeddedBuild } from '../src/lib/releaseLabel.js';
+import { datedAuditEntries, describeRelease, formatReleaseLabel, matchesEmbeddedBuild } from '../src/lib/releaseLabel.js';
+
+import { VERIFIED_DATED_NOTES } from '../src/lib/datedReleaseNotes.js';
 
 const identity = { buildId: 'build-1', commit: 'a'.repeat(40), sourceDigest: 'b'.repeat(64) };
 const row = { deployment_id: 'dpl_123', build_id: identity.buildId, commit_sha: identity.commit, released_at: '2026-11-30T01:15:00Z' };
@@ -24,4 +26,29 @@ test('missing, mismatched and unavailable metadata fall back without claiming a 
   assert.equal((await resolveReleaseLabel({ ...options, client: client(row, new Error('unavailable')) })).pending, undefined);
   assert.equal((await resolveReleaseLabel({ ...options, safety: { canonical: false, readOnly: true } })).environment, 'staging');
   assert.equal((await resolveReleaseLabel({ ...options, vercel: false })).environment, 'local');
+});
+
+
+test('the audit uses the verified HKT date and keeps dated archive entries', () => {
+  const release = { environment: 'production', releasedAt: row.released_at, build: identity };
+  const releaseNotes = { title: 'Audit trail', changes: ['Show dates alongside the original release notes.'] };
+  const receipt = { ...identity, releaseNotes };
+  assert.equal(describeRelease(release), '30 Nov 2026 · 09:15 HKT');
+  const dated = datedAuditEntries(release, receipt, VERIFIED_DATED_NOTES);
+  assert.deepEqual(dated[0], { ...releaseNotes, releasedAt: row.released_at, commit: identity.commit });
+  assert.deepEqual(dated.slice(1), VERIFIED_DATED_NOTES);
+  assert.equal(formatReleaseLabel(dated[1].releasedAt), '29 Nov 2026 · 10:05 HKT');
+});
+
+test('the audit does not publish candidate notes for pending, staged or mismatched builds', () => {
+  const receipt = { ...identity, releaseNotes: { title: 'Audit trail', changes: ['Show dates.'] } };
+  const pending = { environment: 'production', pending: true, build: identity };
+  const staging = { ...pending, environment: 'staging', releasedAt: row.released_at };
+  const stale = { ...pending, releasedAt: row.released_at, build: { ...identity, buildId: 'stale' } };
+  assert.equal(describeRelease(pending), 'Release verification pending');
+  assert.equal(describeRelease(staging), 'Protected staging');
+  assert.equal(describeRelease(null), null);
+  for (const release of [pending, staging, stale]) {
+    assert.equal(datedAuditEntries(release, receipt, VERIFIED_DATED_NOTES), VERIFIED_DATED_NOTES);
+  }
 });

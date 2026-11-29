@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient';
 import { APP_VERSION } from '@/lib/appVersionMeta';
-import { formatReleaseLabel, matchesEmbeddedBuild } from '@/lib/releaseLabel';
+import { describeRelease, matchesEmbeddedBuild } from '@/lib/releaseLabel';
 import receipt from '../../api/_runtime-build-receipt.json';
 
-export default function ReleaseLabel({ onOpen }) {
+const ReleaseContext = createContext(null);
+
+export function useVerifiedRelease() {
+  return useContext(ReleaseContext);
+}
+
+export function ReleaseLabelProvider({ children }) {
   const [release, setRelease] = useState(null);
-  const [copied, setCopied] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
@@ -30,8 +35,19 @@ export default function ReleaseLabel({ onOpen }) {
     load().catch(() => {});
     return () => { active = false; clearTimeout(timer); controller.abort(); };
   }, []);
-  const date = release?.environment === 'production' && formatReleaseLabel(release.releasedAt);
-  const label = release?.environment === 'staging' ? 'Protected staging' : release?.environment === 'local' || import.meta.env.DEV ? 'Local build' : date || (release?.pending ? 'Release verification pending' : `Version ${APP_VERSION}`);
+  return <ReleaseContext.Provider value={release}>{children}</ReleaseContext.Provider>;
+}
+
+export function CurrentReleaseDescription() {
+  const release = useVerifiedRelease();
+  const label = describeRelease(release, { development: import.meta.env.DEV });
+  return label ? label : 'Release date unavailable';
+}
+
+export default function ReleaseLabel({ onOpen }) {
+  const release = useVerifiedRelease();
+  const [copied, setCopied] = useState(false);
+  const label = describeRelease(release, { development: import.meta.env.DEV }) || `Version ${APP_VERSION}`;
   async function copy() {
     if (!release?.build || !navigator.clipboard?.writeText) return;
     await navigator.clipboard.writeText(JSON.stringify({ environment: release.environment, releasedAt: release.releasedAt || null, ...release.build }, null, 2));
