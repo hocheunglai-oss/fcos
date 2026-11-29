@@ -112,7 +112,7 @@ export function stagedBrowserRequestAllowed(request, { origin, credentials, norm
           && exactKeys(body, ['limit', 'state', 'source']) && Number.isSafeInteger(body.limit) && body.limit >= 10 && body.limit <= 100
           && body.state === 'active' && body.source === 'all';
       }
-      if (url.pathname === '/api/release-label') return method === 'GET' && !url.search && ['fetch', 'xhr'].includes(type) && !request.postData();
+      if (['/api/release-label', '/api/app-version-history'].includes(url.pathname)) return method === 'GET' && !url.search && ['fetch', 'xhr'].includes(type) && !request.postData();
       if (url.pathname.startsWith('/api/')) return method === 'GET' && url.pathname === '/api/release-identity' && !url.search;
       if (url.pathname === '/app-version.json' && ['fetch', 'xhr'].includes(type)
         && /^\?t=\d{13}$/.test(url.search)) return method === 'GET';
@@ -615,8 +615,20 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
     }
     if (manifest.paths?.includes('api/release-label.js')) {
       phase = 'BASELINE_RELEASE_LABEL';
-      await page.getByRole('button', { name: 'Protected staging', exact: true }).first()
-        .waitFor({ state: 'visible', timeout: 20000 });
+      const releaseButton = page.getByRole('button', { name: 'Protected staging', exact: true }).first();
+      await releaseButton.waitFor({ state: 'visible', timeout: 20000 });
+      if (manifest.prerequisites?.adapter === 'release-audit-notes') {
+        await releaseButton.click();
+        const audit = page.getByRole('dialog', { name: 'Version Audit Trail' });
+        await audit.getByText('Protected staging', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+        await audit.getByText('29 Nov 2026 · 10:05 HKT', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+        await audit.getByText('30 Nov 2026 · 00:16 HKT', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+        await audit.getByText('Version 2.0.288', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+        requireFact(await audit.getByText(/^Version \d+(?:\.\d+){2,3}$/).count() === 342, 'SMOKE_AUDIT_ARCHIVE_COUNT_MISMATCH');
+        requireFact(await audit.getByText('Automatic release history', { exact: true }).count() === 0,
+          'SMOKE_AUDIT_UNPUBLISHED_NOTE_VISIBLE');
+        await page.keyboard.press('Escape');
+      }
     }
     if (!normal) {
       phase = 'RESTRICTED_ACCESS';
