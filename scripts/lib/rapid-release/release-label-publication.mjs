@@ -18,7 +18,7 @@ const notesColumnSql = `select exists(select 1 from pg_attribute
 
 function validText(value, limit) {
   return typeof value === 'string' && value.trim() === value && value.length > 0
-    && value.length <= limit && !/[\p{Cc}\p{Cf}]/u.test(value);
+    && value.length <= limit && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value);
 }
 
 export function releaseAuditNotes(receipt, manifest) {
@@ -26,9 +26,12 @@ export function releaseAuditNotes(receipt, manifest) {
     && receipt.sourceDigest === manifest.candidate.sourceDigest, 'RELEASE_AUDIT_SOURCE_MISMATCH');
   if (receipt.releaseNotes !== undefined) {
     const { title, changes } = receipt.releaseNotes ?? {};
+    const notes = { title, changes };
     requireCondition(validText(title, 120) && Array.isArray(changes) && changes.length >= 1
-      && changes.length <= 12 && changes.every(change => validText(change, 350)), 'RELEASE_AUDIT_NOTES_INVALID');
-    return { title, changes };
+      && changes.length <= 12 && changes.every(change => validText(change, 350))
+      // Allow space for PostgreSQL JSONB's separator whitespace.
+      && Buffer.byteLength(JSON.stringify(notes), 'utf8') <= 8160, 'RELEASE_AUDIT_NOTES_INVALID');
+    return notes;
   }
   // Only reviewed change categories are displayed when a release has no authored notes.
   const changes = [];

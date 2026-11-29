@@ -60,6 +60,9 @@ test('audit notes bind to the live build and provide bounded automatic summaries
     changes: ['Updated the FCOS workspace.', 'Updated FCOS server functionality.'] });
   const copy = { title: 'Edited notes', changes: ['A reviewed detail.'] };
   assert.deepEqual(releaseAuditNotes({ ...receipt, releaseNotes: copy }, manifest), copy);
+  const hktCopy = { title: '版本記錄', changes: ['保留版本記錄。'] };
+  assert.deepEqual(releaseAuditNotes({ ...receipt, releaseNotes: hktCopy }, manifest), hktCopy);
+  assert.throws(() => releaseAuditNotes({ ...receipt, releaseNotes: { ...copy, changes: Array(12).fill('版'.repeat(350)) } }, manifest), /NOTES_INVALID/);
   assert.throws(() => releaseAuditNotes({ ...receipt, buildId: 'stale' }, manifest), /SOURCE_MISMATCH/);
   assert.throws(() => releaseAuditNotes({ ...receipt, releaseNotes: { ...copy, title: 'a\u0000b' } }, manifest), /NOTES_INVALID/);
 });
