@@ -2,15 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useVerifiedRelease } from '@/components/ReleaseLabel';
-import { formatReleaseLabel, datedAuditEntries } from '@/lib/releaseLabel';
+import { formatReleaseLabel, mergePublishedAuditEntries } from '@/lib/releaseLabel';
 import { VERIFIED_DATED_NOTES } from '@/lib/datedReleaseNotes';
+import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient';
 import receipt from '../../api/_runtime-build-receipt.json';
 
 const VERSION_HISTORY_ENDPOINT = '/api/app-version-history';
 
 export default function VersionAuditHistory() {
   const release = useVerifiedRelease();
-  const dated = datedAuditEntries(release, receipt, VERIFIED_DATED_NOTES);
+  const [published, setPublished] = useState(null);
+  const [publishedUnavailable, setPublishedUnavailable] = useState(false);
+  const dated = mergePublishedAuditEntries(release, receipt, VERIFIED_DATED_NOTES, published);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -36,11 +39,34 @@ export default function VersionAuditHistory() {
 
   useEffect(() => { load(); return () => requestRef.current?.abort(); }, [load]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadPublished() {
+      try {
+        if (!isSupabaseConfigured) throw new Error('Unavailable');
+        const { data } = await supabase.auth.getSession();
+        if (!data?.session?.access_token) throw new Error('Unavailable');
+        const headers = { authorization: `Bearer ${data.session.access_token}`, 'x-fcos-release-history': '1' };
+        if (data.session.provider_token) headers['x-fcos-fcuno-provider-token'] = data.session.provider_token;
+        const response = await fetch('/api/release-label', { headers, cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('Unavailable');
+        const payload = await response.json();
+        if (!Array.isArray(payload.history)) throw new Error('Unavailable');
+        if (!controller.signal.aborted) setPublished(payload.history);
+      } catch {
+        if (!controller.signal.aborted) setPublishedUnavailable(true);
+      }
+    }
+    loadPublished();
+    return () => controller.abort();
+  }, []);
+
   return (
     <div className="max-h-[62vh] space-y-4 overflow-auto pr-1">
       {dated.map((entry) => (
-        <ReleaseNote key={entry.commit} title={entry.title} date={formatReleaseLabel(entry.releasedAt)} changes={entry.changes} />
+        <ReleaseNote key={entry.commit + ":" + entry.buildId} title={entry.title} date={formatReleaseLabel(entry.releasedAt)} changes={entry.changes} />
       ))}
+      {publishedUnavailable && <p className="text-xs text-muted-foreground">Some recent release notes are temporarily unavailable.</p>}
       <h3 className="text-sm font-medium text-muted-foreground">Earlier version history</h3>
       {loading ? (
         <div className="flex min-h-24 items-center justify-center text-sm text-muted-foreground">

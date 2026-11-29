@@ -19,9 +19,23 @@ export function describeRelease(release, { development = false } = {}) {
 export function datedAuditEntries(release, receipt, archived) {
   if (release?.environment !== 'production' || !matchesEmbeddedBuild(release.build, receipt)
     || !formatReleaseLabel(release.releasedAt) || !receipt.releaseNotes) return archived;
-  if (archived.some(entry => entry.commit === receipt.commit)) return archived;
+  if (archived.some(entry => entry.commit === receipt.commit && entry.buildId === receipt.buildId)) return archived;
   return [
-    { ...receipt.releaseNotes, commit: receipt.commit, releasedAt: release.releasedAt },
+    { ...receipt.releaseNotes, commit: receipt.commit, buildId: receipt.buildId, releasedAt: release.releasedAt },
     ...archived,
   ];
+}
+
+export function mergePublishedAuditEntries(release, receipt, archived, history) {
+  const candidates = [...(Array.isArray(history) ? history : []), ...datedAuditEntries(release, receipt, archived)];
+  const builds = new Set();
+  return candidates.filter(entry => entry && formatReleaseLabel(entry.releasedAt)
+    && typeof entry.commit === 'string' && typeof entry.title === 'string'
+    && Array.isArray(entry.changes) && entry.changes.length).sort((a, b) =>
+    Date.parse(b.releasedAt) - Date.parse(a.releasedAt) || a.commit.localeCompare(b.commit)).filter(entry => {
+    const key = entry.commit + ':' + entry.buildId;
+    if (builds.has(key)) return false;
+    builds.add(key);
+    return true;
+  });
 }
