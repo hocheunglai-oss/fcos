@@ -4,6 +4,7 @@ import { join, resolve, relative, isAbsolute } from 'node:path';
 import { canonical, changedPaths, digest, git, publicBuildEnvironment, PUBLIC_BUILD_KEYS, requireCondition, sourceSnapshot, targets, validateManifest } from './contract.mjs';
 
 import { readCandidateModuleInventory } from './modules.mjs';
+import { releaseAuditNotes } from './release-label-publication.mjs';
 import { fcunoContractDirectory } from './fcuno-contract-input.mjs';
 
 const MODULE_TESTS = Object.freeze({ dashboard: /^(?:dashboard|missingNomB)/i, markets: /^(?:market|hedgeMarket)/i,
@@ -49,6 +50,7 @@ export function assertBuildArtifact(directory, receipt, manifest) {
   const version = JSON.parse(readFileSync(join(root, 'static/app-version.json'), 'utf8'));
   requireCondition(version.buildId === manifest.build.buildId && version.commit === manifest.candidate.sha
     && version.sourceDigest === manifest.candidate.sourceDigest, 'BUILT_IDENTITY_MISMATCH');
+  if (version.releaseNotes !== undefined) releaseAuditNotes(version, manifest);
   return { inventory, version };
 }
 export function credentialFreeBuildEnvironment(manifest, env = process.env) {
