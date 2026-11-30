@@ -1,4 +1,4 @@
-import ReleaseLabel, { CurrentReleaseDescription, ReleaseLabelProvider } from '@/components/ReleaseLabel';
+import ReleaseLabel, { CurrentReleaseDescription, fetchReleaseLabel, ReleaseLabelProvider } from '@/components/ReleaseLabel';
 import { readPageState, writePageState } from '@/lib/pageStateCache';
 import { clientSessionState } from '@/lib/clientSessionState';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -36,7 +36,8 @@ import {
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/AuthContext';
 import { appClient } from '@/api/appClient';
-import { APP_VERSION } from '@/lib/appVersionMeta';
+import { updateReleaseLabel } from '@/lib/releaseLabel';
+import receipt from '../../api/_runtime-build-receipt.json';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -188,7 +189,7 @@ export default function Layout() {
   const [navigationSaving, setNavigationSaving] = useState(false);
   const [navigationError, setNavigationError] = useState('');
   const [dragAndDrop, setDragAndDrop] = useState(null);
-  const currentBuildIdRef = useRef(null);
+  const currentBuildIdRef = useRef(receipt.buildId || receipt.commit || null);
   const workspaceScrollRef = useRef(null);
 
   const DragDropContext = dragAndDrop?.DragDropContext || StaticDragDropContext;
@@ -491,22 +492,39 @@ export default function Layout() {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    let checking = false;
+    let verifiedBuildId;
 
     const checkVersion = async () => {
+      if (checking) return;
+      checking = true;
+      const { signal } = controller;
       try {
-        const response = await fetch(`/app-version.json?t=${Date.now()}`, { cache: 'no-store' });
+        const response = await fetch(`/app-version.json?t=${Date.now()}`, { cache: 'no-store', signal });
         if (!response.ok) return;
         const latest = await response.json();
         const latestBuildId = latest?.buildId || latest?.commit || latest?.version;
-        if (!latestBuildId || cancelled) return;
-        if (!currentBuildIdRef.current) {
-          currentBuildIdRef.current = latestBuildId;
+        if (!latestBuildId || signal.aborted) return;
+        if (!currentBuildIdRef.current) currentBuildIdRef.current = latestBuildId;
+        if (latestBuildId === currentBuildIdRef.current) {
+          verifiedBuildId = undefined;
+          setVersionUpdate(null);
           return;
         }
-        if (latestBuildId !== currentBuildIdRef.current) setVersionUpdate(latest);
+        if (latestBuildId === verifiedBuildId) return;
+        verifiedBuildId = undefined;
+        setVersionUpdate({ label: null });
+        const release = await fetchReleaseLabel(signal);
+        const label = updateReleaseLabel(latest, release);
+        if (label && !signal.aborted) {
+          verifiedBuildId = latestBuildId;
+          setVersionUpdate({ label });
+        }
       } catch {
         // Background version checks must not interrupt work.
+      } finally {
+        checking = false;
       }
     };
 
@@ -518,7 +536,7 @@ export default function Layout() {
     const interval = window.setInterval(checkVersion, VERSION_CHECK_INTERVAL_MS);
     document.addEventListener('visibilitychange', checkWhenVisible);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', checkWhenVisible);
     };
@@ -860,8 +878,8 @@ export default function Layout() {
           <div className="pointer-events-auto z-40 shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-950 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-sm">
-                <span className="font-semibold">New version available</span>
-                <span className="ml-2 text-amber-800">Version {versionUpdate.version || APP_VERSION} is ready.</span>
+                <span className="font-semibold">FCOS update available</span>
+                {versionUpdate.label && <span className="ml-2 text-amber-800">{versionUpdate.label}</span>}
               </div>
               <Button size="sm" onClick={updateToLatestVersion} className="gap-2 bg-amber-600 text-white hover:bg-amber-700">
                 <RefreshCw className="h-3.5 w-3.5" />

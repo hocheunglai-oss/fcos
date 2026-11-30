@@ -10,6 +10,16 @@ export function useVerifiedRelease() {
   return useContext(ReleaseContext);
 }
 
+export async function fetchReleaseLabel(signal) {
+  if (!isSupabaseConfigured || signal.aborted) return null;
+  const { data } = await supabase.auth.getSession();
+  if (signal.aborted || !data?.session?.access_token) return null;
+  const headers = { authorization: `Bearer ${data.session.access_token}` };
+  if (data.session.provider_token) headers['x-fcos-fcuno-provider-token'] = data.session.provider_token;
+  const response = await fetch('/api/release-label', { headers, cache: 'no-store', signal });
+  return response.ok ? response.json() : null;
+}
+
 export function ReleaseLabelProvider({ children }) {
   const [release, setRelease] = useState(null);
   useEffect(() => {
@@ -18,15 +28,8 @@ export function ReleaseLabelProvider({ children }) {
     let timer;
     let attempts = 0;
     async function load() {
-      if (!isSupabaseConfigured) return;
-      const { data } = await supabase.auth.getSession();
-      if (!active || !data?.session?.access_token) return;
-      const headers = { authorization: `Bearer ${data.session.access_token}` };
-      if (data.session.provider_token) headers['x-fcos-fcuno-provider-token'] = data.session.provider_token;
-      const response = await fetch('/api/release-label', { headers, cache: 'no-store', signal: controller.signal });
-      if (!response.ok) return;
-      const result = await response.json();
-      if (!active || !matchesEmbeddedBuild(result.build, receipt)) return;
+      const result = await fetchReleaseLabel(controller.signal);
+      if (!active || !matchesEmbeddedBuild(result?.build, receipt)) return;
       setRelease(result);
       if (result.environment === 'production' && !result.releasedAt && ++attempts < 15) {
         timer = setTimeout(() => load().catch(() => {}), 30_000);

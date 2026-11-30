@@ -9,6 +9,12 @@ export function matchesEmbeddedBuild(build, receipt) {
   return Boolean(build?.buildId && build?.commit && build?.sourceDigest && build.buildId === receipt?.buildId && build.commit === receipt?.commit && build.sourceDigest === receipt?.sourceDigest);
 }
 
+export function updateReleaseLabel(latest, release) {
+  return release?.environment === 'production' && matchesEmbeddedBuild(release.build, latest)
+    ? formatReleaseLabel(release.releasedAt)
+    : null;
+}
+
 export function describeRelease(release, { development = false } = {}) {
   if (release?.environment === 'staging') return 'Protected staging';
   if (release?.environment === 'local' || development) return 'Local build';

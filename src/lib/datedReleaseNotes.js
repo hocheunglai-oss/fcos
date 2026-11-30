@@ -24,8 +24,8 @@ export const VERIFIED_DATED_NOTES = [
 
 // Update this copy in the release candidate commit that introduces the changes.
 export const CANDIDATE_NOTES = {
-  title: 'Lighter Dashboard loading',
+  title: 'Dated update notifications',
   changes: [
-    'Load STEM details and early-payment analysis only when they are needed.',
+    'Show the verified Hong Kong release date and time in the update banner.',
   ],
 };

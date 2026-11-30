@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readReleaseHistory, resolveReleaseLabel } from '../api/release-label.js';
-import { datedAuditEntries, describeRelease, formatReleaseLabel, matchesEmbeddedBuild, mergePublishedAuditEntries } from '../src/lib/releaseLabel.js';
+import { datedAuditEntries, describeRelease, formatReleaseLabel, matchesEmbeddedBuild, mergePublishedAuditEntries, updateReleaseLabel } from '../src/lib/releaseLabel.js';
 import { APP_VERSION_HISTORY } from '../src/lib/appVersion.js';
 
 import { VERIFIED_DATED_NOTES } from '../src/lib/datedReleaseNotes.js';
@@ -77,4 +77,15 @@ test('published history deduplicates build and commit and preserves archive and 
   assert.deepEqual(mergePublishedAuditEntries(null, identity, VERIFIED_DATED_NOTES, null), [...VERIFIED_DATED_NOTES].reverse());
   const candidate = { ...identity, releaseNotes: { title: 'Unpublished', changes: ['Not released'] } };
   assert.ok(!mergePublishedAuditEntries({ environment: 'staging', build: identity, releasedAt: row.released_at }, candidate, VERIFIED_DATED_NOTES, []).some(entry => entry.title === 'Unpublished'));
+});
+
+
+test('update banners use only a matching verified Production release timestamp', () => {
+  const live = { environment: 'production', build: identity, releasedAt: row.released_at };
+  assert.equal(updateReleaseLabel(identity, live), '30 Nov 2026 · 09:15 HKT');
+  assert.equal(updateReleaseLabel(identity, { ...live, environment: 'staging' }), null);
+  assert.equal(updateReleaseLabel(identity, { ...live, releasedAt: null, pending: true }), null);
+  assert.equal(updateReleaseLabel({ ...identity, sourceDigest: 'other' }, live), null);
+  assert.equal(updateReleaseLabel({ ...identity, buildId: 'old' }, live), null);
+  assert.equal(updateReleaseLabel({ version: '2.0.288' }, live), null);
 });
