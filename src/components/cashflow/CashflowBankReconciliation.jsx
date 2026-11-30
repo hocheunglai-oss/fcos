@@ -18,6 +18,7 @@ import { appClient } from '@/api/appClient';
 import TableShell from '@/components/common/TableShell';
 import StateBlock from '@/components/common/StateBlock';
 import PaymentDataReliabilityBadge from '@/components/common/PaymentDataReliabilityBadge';
+import TradeCashValuationReport from '@/components/cashflow/TradeCashValuationReport';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -285,6 +286,7 @@ export default function CashflowBankReconciliation({ dateFrom, dateTo }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PaymentDataReliabilityBadge excludedCount={data?.paymentDataReliability?.excludedLegacyRecordCount} />
+          {data?.tradeCashValuationAvailable === true && <TradeCashValuationReport dateFrom={dateFrom} dateTo={dateTo} />}
           <Button variant="outline" onClick={() => load()} disabled={loading || Boolean(busy)}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
         </div>
       </div>

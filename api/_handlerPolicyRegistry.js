@@ -338,6 +338,7 @@ const HANDLER_BEHAVIOR = Object.freeze({
   cashflowSettingsSave: mutationPolicy({"cache":"none","externalAction":false,"capability":null}),
   cashflowHolidayCalendar: readPolicy({"cache":"none","externalAction":false,"capability":null}),
   cashflowBankOverview: readPolicy({"cache":"none","externalAction":true,"capability":"cashflow_bank_reconcile"}),
+  tradeCashValuationReport: readPolicy({ externalAction: true, capability: 'cashflow_bank_reconcile' }),
   cashflowBankAccountSave: mutationPolicy({"cache":"none","externalAction":false,"capability":"cashflow_bank_reconcile"}),
   cashflowBankBalanceSave: mutationPolicy({"cache":"none","externalAction":false,"capability":"cashflow_bank_reconcile"}),
   cashflowBankStatementPreview: readPolicy({"cache":"none","externalAction":false,"capability":"cashflow_bank_reconcile"}),

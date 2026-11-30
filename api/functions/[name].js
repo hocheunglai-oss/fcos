@@ -1,6 +1,9 @@
 import { koreaDeskDescribeCacheVersion, koreaDeskCondition, requireKoreaDeskField } from '../_koreaDeskScope.js';
 import { listCompanyFxHistory, saveHistoricalCompanyFxRate } from '../_companyFxHistoryAdmin.js';
 import {
+  loadTradeCashValuationReport, tradeCashValuationReportEnabled, TRADE_CASH_VALUATION_REPORT_HANDLER,
+} from '../_tradeCashValuationReportService.js';
+import {
   COMPANY_FX_RANGE_ROUTES, companyFxRangeRouteEnabled, createCompanyFxRateRange,
   loadCompanyFxRangeSuggestions, loadCompanyFxRateRangeForDate, prepareCompanyFxRateRangeApproval,
   saveCompanyFxWarningThreshold,
@@ -1478,6 +1481,7 @@ const HANDLER_MODULE_ACCESS = {
   cashflowSettingsSave: ['cashflow_forecast'],
   cashflowHolidayCalendar: ['cashflow_forecast'],
   cashflowBankOverview: ['cashflow_forecast'],
+  tradeCashValuationReport: ['cashflow_forecast'],
   cashflowBankAccountSave: ['cashflow_forecast'],
   cashflowBankBalanceSave: ['cashflow_forecast'],
   cashflowBankStatementPreview: ['cashflow_forecast'],
@@ -11286,7 +11290,15 @@ async function cashflowBankOverview(body, req, accessContext = null) {
     paymentDataReliability: forecast.paymentDataReliability,
     forecastWarnings: forecast.warnings,
     ...bankData,
+    tradeCashValuationAvailable: tradeCashValuationReportEnabled()
+      && !isInterofficeAccess(context) && !isDeploymentReadOnly(),
   };
+}
+
+async function tradeCashValuationReport(body, _req, context) {
+  return loadTradeCashValuationReport(body, {
+    profile: context.profile, interoffice: isInterofficeAccess(context),
+  });
 }
 
 async function cashflowBankAccountSave(body, req, accessContext = null) {
@@ -19418,6 +19430,7 @@ const handlers = {
   cashflowSettingsSave,
   cashflowHolidayCalendar,
   cashflowBankOverview,
+  tradeCashValuationReport,
   cashflowBankAccountSave,
   cashflowBankBalanceSave,
   cashflowBankStatementPreview,
@@ -19520,6 +19533,15 @@ async function handler(req, res) {
       const metricStartedAt = Date.now();
       try {
         const handlerPolicy = handlerPolicyFor(HANDLER_POLICY_REGISTRY, name);
+        if (name === TRADE_CASH_VALUATION_REPORT_HANDLER) {
+          if (!tradeCashValuationReportEnabled()) {
+            return sendJson(res, { error: 'The trade cash valuation report is unavailable.', code: 'TRADE_CASH_REPORT_UNAVAILABLE' }, 404);
+          }
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST');
+            return sendJson(res, { error: 'Method not allowed.' }, 405);
+          }
+        }
         if (!companyFxRangeRouteEnabled(name)) {
           return sendJson(res, { error: 'Company FX rate ranges are unavailable.', code: 'COMPANY_FX_RANGES_DISABLED' }, 404);
         }
