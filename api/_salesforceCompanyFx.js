@@ -1,6 +1,7 @@
 import { createHmac, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
+import { loadCompanyFxRateRangeForDate } from './_companyFxRangeAdmin.js';
 import { loadCompanyFxRateForDate, loadCurrentCompanyFxRate } from './_companyFxRates.js';
 import { currentDeploymentRequestSafety, deploymentRequestSafety } from './_deploymentReadOnly.js';
 import { deploymentSafeSupabaseFetch } from './_deploymentReadOnlyFetch.js';
@@ -11,6 +12,8 @@ const MAX_REQUEST_AGE_MS = 5 * 60 * 1000;
 const PURPOSES = new Set(['preview', 'confirmation', 'payment']);
 const EVENT_ID = /^[A-Za-z0-9._:-]{1,160}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const RATE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const VALUATION_FIELDS = ['version', 'purpose', 'pair', 'valuationDate'];
 const SIGNATURE_HEADERS = new Set(['x-salesforce-org-id', 'x-salesforce-event-id', 'x-salesforce-timestamp', 'x-salesforce-signature']);
 
 function companyFxRequestError(message, status = 400, code = 'SALESFORCE_COMPANY_FX_REJECTED', expose = status < 500) {
@@ -144,15 +147,45 @@ export async function readSalesforceCompanyFxRawBody(req) {
   return Buffer.concat(chunks, bytes);
 }
 
-export function parseSalesforceCompanyFxPayload(rawBody) {
+function validValuationDate(value) {
+  if (typeof value !== 'string' || !ISO_DATE.test(value) || value.startsWith('0000-')) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function parseValuationPayload(body, keys, text) {
+  // JSON.parse retains only the final occurrence of a repeated key. Exact signed valuation
+  // requests accept four scalar fields and reject duplicate keys even when their values agree.
+  const tokens = text.match(/"(?:[^"\\]|\\[\s\S])*"|:/g) || [];
+  const keyCount = tokens.filter((token, index) => token.startsWith('"') && tokens[index + 1] === ':').length;
+  if (keys.length !== VALUATION_FIELDS.length || keyCount !== VALUATION_FIELDS.length
+      || keys.some(key => !VALUATION_FIELDS.includes(key))
+      || body.purpose !== 'valuation' || !['EUR/USD', 'USD/HKD'].includes(body.pair)
+      || !validValuationDate(body.valuationDate)) {
+    throw companyFxRequestError('Provide an exact version 2 valuation pair and Hong Kong calendar date.', 400, 'SALESFORCE_COMPANY_FX_VALUATION_INVALID');
+  }
+  return { version: 2, purpose: body.purpose, pair: body.pair, valuationDate: body.valuationDate };
+}
+
+export function parseSalesforceCompanyFxPayload(rawBody, { allowValuation = false } = {}) {
   let body;
-  try { body = JSON.parse(Buffer.isBuffer(rawBody) ? new TextDecoder('utf-8', { fatal: true }).decode(rawBody) : rawBody); } catch {
+  let text;
+  try {
+    text = Buffer.isBuffer(rawBody) ? new TextDecoder('utf-8', { fatal: true }).decode(rawBody) : rawBody;
+    body = JSON.parse(text);
+  } catch {
     throw companyFxRequestError('Salesforce company FX request must contain valid JSON.', 400, 'SALESFORCE_COMPANY_FX_INVALID_JSON');
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw companyFxRequestError('Salesforce company FX request must be a JSON object.', 400, 'SALESFORCE_COMPANY_FX_INVALID_PAYLOAD');
   }
   const keys = Object.keys(body);
+  if (body.version === 2) {
+    if (!allowValuation) {
+      throw companyFxRequestError('Company FX valuation is unavailable.', 404, 'SALESFORCE_COMPANY_FX_VALUATION_UNAVAILABLE');
+    }
+    return parseValuationPayload(body, keys, text);
+  }
   if (keys.some((key) => !['purpose', 'paymentDate', 'reviewedRateId'].includes(key))) {
     throw companyFxRequestError('Salesforce company FX request contains an unexpected field.', 400, 'SALESFORCE_COMPANY_FX_UNEXPECTED_FIELD');
   }
@@ -176,6 +209,22 @@ export function parseSalesforceCompanyFxPayload(rawBody) {
     }
   }
   return { purpose, paymentDate: paymentDate || null, reviewedRateId: reviewedRateId || null };
+}
+
+function serializeValuationRate(row, { pair, valuationDate }) {
+  if (row === null) return null;
+  const rate = typeof row?.rate === 'string' ? /^(0|[1-9]\d{0,2})(?:\.(\d{1,6}))?$/.exec(row.rate) : null;
+  if (!row || row.pair !== pair || typeof row.id !== 'string' || !RATE_ID.test(row.id) || !rate
+      || Number(row.rate) <= 0 || Number(row.rate) > 100
+      || !validValuationDate(row.effectiveFrom) || !validValuationDate(row.effectiveTo)
+      || row.effectiveFrom > valuationDate || row.effectiveTo < valuationDate) {
+    throw companyFxRequestError('The approved company FX range could not be verified.', 503, 'SALESFORCE_COMPANY_FX_VALUATION_RATE_INVALID', false);
+  }
+  const fraction = (rate[2] || '').replace(/0+$/, '');
+  return {
+    rateId: row.id.toLowerCase(), rate: fraction ? `${rate[1]}.${fraction}` : rate[1],
+    effectiveFrom: row.effectiveFrom, effectiveTo: row.effectiveTo,
+  };
 }
 
 function serviceClient(env) {
@@ -215,6 +264,7 @@ export async function handleSalesforceCompanyFx(req, res, {
   now = Date.now,
   loadCurrentRate = loadCurrentCompanyFxRate,
   loadRateForDate = loadCompanyFxRateForDate,
+  loadApprovedRateForDate = loadCompanyFxRateRangeForDate,
 } = {}) {
   let requestId = null;
   try {
@@ -236,8 +286,17 @@ export async function handleSalesforceCompanyFx(req, res, {
     }
     const rawBody = await readSalesforceCompanyFxRawBody(req);
     const verified = verifySalesforceCompanyFxRequest({ headers: req.headers, rawBody, env, now });
-    const payload = parseSalesforceCompanyFxPayload(rawBody);
+    const payload = parseSalesforceCompanyFxPayload(rawBody, { allowValuation: env.FCOS_ENABLE_TRADE_FX_RANGES === 'true' });
     const storage = client || serviceClient(env);
+    if (payload.version === 2) {
+      const { pair, valuationDate } = payload;
+      const approved = await loadApprovedRateForDate(storage, { pair, date: valuationDate });
+      return sendJson(res, {
+        ok: true, version: 2, purpose: 'valuation', environment: verified.environment.key,
+        orgId: verified.orgId, requestId: verified.requestId, pair, valuationDate,
+        rate: serializeValuationRate(approved, payload),
+      });
+    }
     const rate = payload.purpose === 'payment'
       ? await loadRateForDate(storage, payload.paymentDate)
       : await loadCurrentRate(storage);

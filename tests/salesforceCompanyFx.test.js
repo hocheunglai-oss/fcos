@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { runWithDeploymentRequestSafety } from '../api/_deploymentReadOnly.js';
 import {
   handleSalesforceCompanyFx,
@@ -16,6 +17,9 @@ const env = {
   SALESFORCE_COMPANY_FX_ENVIRONMENT: 'production',
 };
 const now = Date.parse('2026-09-10T12:00:30.000Z');
+const valuationEnv = { ...env, FCOS_ENABLE_TRADE_FX_RANGES: 'true' };
+const valuation = { version: 2, purpose: 'valuation', pair: 'EUR/USD', valuationDate: '2026-09-10' };
+const valuationRateId = '4f22fd84-b522-4c80-9d45-33a948c60bde';
 
 function signedHeaders({ body = '{"purpose":"preview"}', eventId = 'event-1', timestamp = '2026-09-10T12:00:00.000Z', orgId = '00D2x000000Ei4oEAC', secret = env.SALESFORCE_COMPANY_FX_SIGNING_SECRET } = {}) {
   return {
@@ -33,7 +37,7 @@ function response() {
     statusCode: null,
     payload: null,
     setHeader(name, value) { headers.set(name.toLowerCase(), value); },
-    end(value) { this.payload = JSON.parse(value); },
+    end(value) { this.raw = value; this.payload = JSON.parse(value); },
   };
 }
 
@@ -190,4 +194,146 @@ test('certificate mode verifies exact signed bytes and refuses legacy authentica
   assert.throws(() => verifySalesforceCompanyFxRequest({ ...request, env: {
     ...runtime, SALESFORCE_COMPANY_FX_SIGNING_PUBLIC_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }),
   } }), { code: 'SALESFORCE_COMPANY_FX_PUBLIC_KEY_INVALID' });
+});
+
+test('the valuation flag leaves all three legacy signed responses byte-for-byte unchanged', async () => {
+  for (const input of [
+    { purpose: 'preview' }, { purpose: 'payment', paymentDate: '2026-09-10' },
+    { purpose: 'confirmation', reviewedRateId: currentRate.rateId },
+  ]) {
+    const body = Buffer.from(` ${JSON.stringify(input)}\n`);
+    const expected = JSON.stringify({
+      ok: true, purpose: input.purpose, environment: 'production', rate: currentRate, requestId: 'event-1',
+    });
+    for (const runtime of [env, valuationEnv]) {
+      const res = response();
+      await handleSalesforceCompanyFx(request(body), res, {
+        env: runtime, now, client: {}, loadCurrentRate: async () => currentRate,
+        loadRateForDate: async () => currentRate, loadApprovedRateForDate: assert.fail,
+      });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.raw, expected);
+    }
+  }
+});
+
+test('version 2 returns only the verified sender, requested pair/date, and safe approved range evidence', async () => {
+  for (const environment of ['devee', 'qat', 'production']) {
+    const pair = environment === 'qat' ? 'USD/HKD' : 'EUR/USD';
+    const input = { ...valuation, pair };
+    const body = JSON.stringify(input);
+    const { orgId } = fcosSalesforceEnvironment(environment);
+    const client = {};
+    const res = response();
+    await handleSalesforceCompanyFx(request(body, signedHeaders({ body, orgId })), res, {
+      env: { ...valuationEnv, SALESFORCE_COMPANY_FX_ENVIRONMENT: environment }, now, client,
+      loadCurrentRate: assert.fail, loadRateForDate: assert.fail,
+      loadApprovedRateForDate: async (storage, lookup) => {
+        assert.equal(storage, client);
+        assert.deepEqual(lookup, { pair, date: input.valuationDate });
+        return {
+          id: valuationRateId, pair, rate: '1.025000', effectiveFrom: '2026-09-01', effectiveTo: '2026-09-10',
+          actorUserId: 'internal', reason: 'internal', reference: { source: 'internal' },
+        };
+      },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(res.payload, {
+      ok: true, version: 2, purpose: 'valuation', environment, orgId, requestId: 'event-1',
+      pair, valuationDate: input.valuationDate,
+      rate: { rateId: valuationRateId, rate: '1.025', effectiveFrom: '2026-09-01', effectiveTo: '2026-09-10' },
+    });
+  }
+});
+
+test('version 2 uses exact pairs, purpose, fields and calendar dates before storage', async () => {
+  const invalid = [
+    { ...valuation, pair: 'USD/EUR' }, { ...valuation, pair: 'EUR/HKD' },
+    { ...valuation, pair: ' USD/HKD ' }, { ...valuation, valuationDate: '2026-02-29' },
+    { ...valuation, valuationDate: '2026-09-10T00:00:00Z' }, { ...valuation, valuationDate: ' 2026-09-10' },
+    { ...valuation, purpose: 'payment' }, { ...valuation, reviewedRateId: 'legacy' },
+    { ...valuation, date: valuation.valuationDate, valuationDate: undefined },
+    { ...valuation, version: '2' },
+  ].map(value => JSON.stringify(value));
+  invalid.push('{"version":2,"purpose":"valuation","pair":"EUR/USD","pair":"EUR/USD","valuationDate":"2026-09-10"}');
+  for (const body of invalid) {
+    const res = response();
+    await handleSalesforceCompanyFx(request(body), res, { env: valuationEnv, now });
+    assert.equal(res.statusCode, 400, body);
+  }
+});
+
+test('version 2 feature gate and staged scope prevent database access before valuation dispatch', async () => {
+  const body = JSON.stringify(valuation);
+  const off = response();
+  await handleSalesforceCompanyFx(request(body), off, { env, now });
+  assert.equal(off.statusCode, 404);
+  assert.equal(off.payload.code, 'SALESFORCE_COMPANY_FX_VALUATION_UNAVAILABLE');
+
+  const staged = response();
+  const req = {
+    ...request(body),
+    [Symbol.asyncIterator]() { assert.fail('A staged callback must not consume the body stream.'); },
+  };
+  delete req.body;
+  await runWithDeploymentRequestSafety(req, () => handleSalesforceCompanyFx(req, staged, {
+    env: valuationEnv, now, loadApprovedRateForDate: assert.fail,
+  }), { VERCEL_ENV: 'preview' });
+  assert.equal(staged.statusCode, 404);
+  assert.equal(staged.payload.code, 'SALESFORCE_COMPANY_FX_UNAVAILABLE');
+});
+
+test('authenticated empty storage reads return null while unavailable or malformed results fail closed', async () => {
+  const body = JSON.stringify(valuation);
+  const missing = response();
+  const clientWith = result => {
+    const query = { select: () => query, eq: () => query, lte: () => query, gte: () => query, limit: () => result };
+    return { from: () => query };
+  };
+  await handleSalesforceCompanyFx(request(body), missing, {
+    env: valuationEnv, now, client: clientWith({ data: [], error: null }),
+  });
+  assert.deepEqual(missing.payload, {
+    ok: true, version: 2, purpose: 'valuation', environment: 'production',
+    orgId: fcosSalesforceEnvironment('production').orgId, requestId: 'event-1',
+    pair: valuation.pair, valuationDate: valuation.valuationDate, rate: null,
+  });
+
+  for (const result of [{ data: null, error: { message: 'private failure' } }, { data: [{}, {}] }]) {
+    const res = response();
+    await handleSalesforceCompanyFx(request(body), res, {
+      env: valuationEnv, now, client: clientWith(result),
+    });
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.payload.code, 'COMPANY_FX_RANGE_READ_FAILED');
+    assert.equal(Object.hasOwn(res.payload, 'rate'), false);
+  }
+
+  const valid = {
+    id: valuationRateId, pair: valuation.pair, rate: '1.005', effectiveFrom: valuation.valuationDate, effectiveTo: valuation.valuationDate,
+  };
+  for (const row of [
+    undefined, { ...valid, pair: 'USD/HKD' }, { ...valid, effectiveTo: '2026-09-09' },
+    { ...valid, rate: '1.0000001' }, { ...valid, rate: '0' }, { ...valid, rate: '100.000001' },
+  ]) {
+    const res = response();
+    await handleSalesforceCompanyFx(request(body), res, {
+      env: valuationEnv, now, client: {}, loadApprovedRateForDate: async () => row,
+    });
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.payload.code, 'SALESFORCE_COMPANY_FX_VALUATION_RATE_INVALID');
+    assert.equal(Object.hasOwn(res.payload, 'rate'), false);
+  }
+});
+
+test('a signed valuation still requires exact trusted org and signature before storage', async () => {
+  const body = JSON.stringify(valuation);
+  const wrongOrg = response();
+  await handleSalesforceCompanyFx(request(body, signedHeaders({ body, orgId: fcosSalesforceEnvironment('devee').orgId })),
+    wrongOrg, { env: valuationEnv, now });
+  assert.equal(wrongOrg.statusCode, 403);
+  const edited = response();
+  await handleSalesforceCompanyFx(request(body + ' ', signedHeaders({ body })), edited, { env: valuationEnv, now });
+  assert.equal(edited.statusCode, 401);
 });

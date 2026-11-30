@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/components/ui/use-toast';
 import { appClient } from '@/api/appClient';
+import TradeFxRangeSettings from '@/components/settings/TradeFxRangeSettings';
 
 export function validateAnnualFinancingRate(value) {
   const text = String(value ?? '').trim();
@@ -217,6 +218,7 @@ export default function FinanceSettings({ methodologyAction }) {
           </div>
         )}
       </section>
+      <TradeFxRangeSettings />
     </div>
   );
 }
