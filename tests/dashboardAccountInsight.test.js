@@ -138,6 +138,138 @@ test('keeps current buyer invoice and credit-note document evidence separate fro
   ]);
 });
 
+const V2_APPROVAL_ID = '4f22fd84-b522-4c80-9d45-33a948c60bde';
+const V2_INVOICE_DATE = '2026-07-20';
+
+function nativeInvoice({ side = 'buyer', currency = 'EUR', credit = false, ...overrides } = {}) {
+  const buyer = side === 'buyer';
+  const foreign = currency === 'EUR' ? { amount: '100', usd: '110', rate: '1.1' } : { amount: '780', usd: '100', rate: '7.8' };
+  const signed = (value) => credit ? `-${value}` : value;
+  return {
+    Id: buyer ? 'a09000000000012AAA' : 'a03000000000012AAA', STEM__c: STEM_A,
+    Name: buyer ? 'BUYER-V2' : 'SUPPLIER-V2', Proforma__c: false, CurrencyIsoCode: 'USD', Invoice_Date__c: V2_INVOICE_DATE,
+    ...(buyer ? { Amount__c: signed(foreign.usd), Deprecated__c: false, Original_Invoice__c: credit ? 'a09000000000013AAA' : null, Reissue_Of_Invoice__c: null }
+      : { Invoice_Amount__c: signed(foreign.usd), Supplier__c: SUPPLIER_A, Payable_Balance__c: 75, Original_Supplier_Invoice__c: credit ? 'a03000000000013AAA' : null, Reissue_Of_Supplier_Invoice__c: null }),
+    FX_Valuation_Basis__c: 'invoice-date-v2', FX_Native_Currency__c: currency,
+    Document_Native_Amount__c: signed(foreign.amount), FX_Valuation_Date__c: V2_INVOICE_DATE,
+    Document_FX_Rate__c: foreign.rate, Document_FX_Revision__c: V2_APPROVAL_ID, ...overrides,
+  };
+}
+
+function invoiceFieldMap(row) {
+  return new Map(Object.keys(row).map(name => [name, { name }]));
+}
+
+function scopedInvoiceQuery(calls, invoices, payments = []) {
+  return async (requests) => {
+    calls.push(...requests.map(request => request.soql));
+    return requests.map(({ soql }) => {
+      const [select, object] = /^SELECT (.+) FROM (\w+) WHERE/.exec(soql).slice(1);
+      const fields = select.split(',');
+      const records = (object === 'Payment__c' ? payments : invoices).map((row) =>
+        Object.fromEntries(fields.filter(field => Object.hasOwn(row, field)).map(field => [field, row[field]])));
+      return { records, totalSize: records.length };
+    });
+  };
+}
+
+test('buyer v2 evidence uses the existing single scoped query and requires complete observed snapshots', async () => {
+  const raw = nativeInvoice();
+  const fields = invoiceFieldMap(raw);
+  const disabledCalls = [];
+  const enabledCalls = [];
+  const disabled = await dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], fields, false, scopedInvoiceQuery(disabledCalls, [raw]));
+  const enabled = await dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], fields, true, scopedInvoiceQuery(enabledCalls, [raw]));
+  assert.equal(disabledCalls.length, 1);
+  assert.equal(enabledCalls.length, 1);
+  assert.doesNotMatch(disabledCalls[0], /FX_Valuation_Basis__c/);
+  assert.match(enabledCalls[0], new RegExp(`FROM Invoice__c WHERE STEM__c IN \\('${STEM_A}'\\)`));
+  assert.equal(disabled[0].tradeInvoiceValuation, undefined);
+  assert.deepEqual(enabled[0].tradeInvoiceValuation.evidence,
+    { basis: 'invoice-date-v2', nativeCurrency: 'EUR', nativeAmount: '100.00', lockedUsdAmount: '110.00', valuationDate: V2_INVOICE_DATE });
+
+  const partial = new Map(fields);
+  partial.delete('Document_FX_Revision__c');
+  await assert.rejects(dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], partial, true, scopedInvoiceQuery([], [raw])),
+    { code: 'ACCOUNT_INSIGHT_INVOICE_VALUATION_SCHEMA' });
+  await assert.rejects(dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], fields, true, scopedInvoiceQuery([], [{ ...raw, Amount__c: '111' }])),
+    { code: 'ACCOUNT_INSIGHT_INVOICE_VALUATION_INVALID' });
+  await assert.rejects(dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], fields, true, scopedInvoiceQuery([], [{ ...raw, STEM__c: STEM_B }])),
+    { code: 'ACCOUNT_INSIGHT_INVOICE_VALUATION_SCHEMA' });
+  partial.delete('FX_Valuation_Basis__c');
+  await assert.rejects(dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], partial, true, assert.fail),
+    { code: 'ACCOUNT_INSIGHT_INVOICE_VALUATION_SCHEMA' });
+});
+
+test('buyer credit notes use true v2 lineage while posted USD evidence remains separate from accounting metrics', async () => {
+  const raw = nativeInvoice({ credit: true, Name: 'SIGNED-WITHOUT-CN-NAME' });
+  const invoices = await dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], invoiceFieldMap(raw), true, scopedInvoiceQuery([], [raw]));
+  const result = buildDashboardAccountInsight(dataset({ buyerInvoices: invoices }), { today: '2026-08-05' });
+  const row = result.stems.rows[0];
+  assert.equal(row.buyerInvoiceIssued, false);
+  assert.equal(row.buyerPaymentEvidence, null);
+  assert.equal(row.receivableBalance, null);
+  assert.equal(result.payments.buyer, null);
+  assert.match(result.warnings.join(' '), /Legacy settlement totals are unavailable/);
+  assert.deepEqual(row.buyerDocumentEvidence, [{
+    documentNumber: 'SIGNED-WITHOUT-CN-NAME', documentType: 'credit_note', documentDate: V2_INVOICE_DATE,
+    currency: 'USD', amount: -110, current: true,
+    valuation: { basis: 'invoice-date-v2', nativeCurrency: 'EUR', nativeAmount: '-100.00', lockedUsdAmount: '-110.00', valuationDate: V2_INVOICE_DATE },
+  }]);
+  assert.throws(() => buildDashboardAccountInsight(dataset({
+    buyerInvoices: invoices, stems: [stem(STEM_A, { CurrencyIsoCode: 'EUR' })],
+  })), { status: 503, code: 'ACCOUNT_INSIGHT_INVOICE_ACCOUNTING_CURRENCY' });
+});
+
+test('supplier v2 uses existing batch scope, does not consume legacy payment bridges, and keeps evidence visible', async () => {
+  const raw = nativeInvoice({ side: 'supplier', currency: 'HKD' });
+  const legacy = {
+    ...raw, Id: 'a03000000000011AAA', Name: 'SUPPLIER-LEGACY', Invoice_Amount__c: 210,
+    FX_Valuation_Basis__c: null, FX_Native_Currency__c: null, Document_Native_Amount__c: null, FX_Valuation_Date__c: null,
+    Document_FX_Rate__c: null, Document_FX_Revision__c: null,
+  };
+  const outsider = { ...raw, Id: 'a03000000000014AAA', Supplier__c: SUPPLIER_B, Document_FX_Revision__c: 'invalid' };
+  const payment = { Id: 'a04000000000012AAA', Name: 'LEGACY-PAYMENT', Amount__c: 15, Supplier_Invoice__c: legacy.Id, Date__c: '2026-07-25' };
+  const schema = { extraCostSupplierField: 'Supplier__c', supplierSettlement: {
+    invoiceAmountField: 'Invoice_Amount__c', invoicePayableField: 'Payable_Balance__c', invoiceDueDateFields: [],
+    invoiceDateFields: ['Invoice_Date__c'], invoiceStatusFields: [], supplierAccountFields: ['Supplier__c'],
+    paymentSupplierInvoiceFields: ['Supplier_Invoice__c'], paymentAmountField: 'Amount__c', paymentDateField: 'Date__c', paymentStatusFields: [], valid: true,
+  } };
+  const options = { stemIds: [STEM_A], accountId: SUPPLIER_A, lineItems: [], extraCosts: [], schema,
+    invoiceDescribe: { fields: [...invoiceFieldMap(raw).values()] }, paymentDescribe: { fields: [...invoiceFieldMap(payment).values()] } };
+  const disabledCalls = [];
+  const enabledCalls = [];
+  const disabled = await dashboardAccountInsightServiceInternals.querySupplierInvoices({
+    ...options, query: scopedInvoiceQuery(disabledCalls, [legacy], [payment]),
+  });
+  const enabled = await dashboardAccountInsightServiceInternals.querySupplierInvoices({
+    ...options, invoiceValuation: true, query: scopedInvoiceQuery(enabledCalls, [legacy, raw, outsider], [payment]),
+  });
+  assert.equal(disabledCalls.length, 2);
+  assert.equal(enabledCalls.length, 2);
+  assert.equal(enabledCalls[1], disabledCalls[1], 'v2 invoices must not add a Payment query or join to the legacy payment bridge');
+  assert.match(enabledCalls[0], new RegExp(`FROM Supplier_Invoice__c WHERE STEM__c IN \\('${STEM_A}'\\)`));
+  assert.deepEqual(enabled.rows[0], disabled.rows[0]);
+  assert.deepEqual(enabled.rows.map(row => row.invoiceId), [legacy.Id, raw.Id]);
+  await assert.rejects(dashboardAccountInsightServiceInternals.querySupplierInvoices({
+    ...options, invoiceValuation: true, lineItems: [{ Original_Supplier__c: SUPPLIER_A, Supplier_Invoice__c: raw.Id }],
+    query: scopedInvoiceQuery([], [{ ...raw, Supplier__c: null }]),
+  }), { code: 'ACCOUNT_INSIGHT_INVOICE_SUPPLIER_ACCESS' });
+  const result = buildDashboardAccountInsight(dataset({
+    role: 'supplier', identity: { accountId: SUPPLIER_A, clKey: 'SUP-A' },
+    scopeAccounts: [{ accountId: SUPPLIER_A, name: 'Supplier A', inactive: false, root: true }],
+    supplierInvoices: enabled.rows,
+  }), { today: '2026-08-05' });
+  assert.equal(result.payments.supplier, null);
+  assert.equal(result.stems.rows[0].supplierPayable, null);
+  assert.equal(result.stems.rows[0].supplierPaymentEvidence, null);
+  assert.deepEqual(result.stems.rows[0].supplierDocumentEvidence, [
+    { documentNumber: legacy.Name, documentType: 'invoice', documentDate: V2_INVOICE_DATE, amount: 210, currency: 'USD', current: true },
+    { documentNumber: raw.Name, documentType: 'invoice', documentDate: V2_INVOICE_DATE, amount: 100, currency: 'USD', current: true,
+      valuation: { basis: 'invoice-date-v2', nativeCurrency: 'HKD', nativeAmount: '780.00', lockedUsdAmount: '100.00', valuationDate: V2_INVOICE_DATE } },
+  ]);
+});
+
 test('buyer-broker enrichment uses described fields and never assumes Commission_Lumpsum__c exists', () => {
   const fields = new Map([
     ['Id', { name: 'Id', type: 'id' }],

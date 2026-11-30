@@ -8,6 +8,7 @@ import { listUnofficialCompensation } from './_unofficialCompensationService.js'
 import { listSpecialTerms } from './_specialTerms.js';
 import { resolveBuyerReminderRule } from './_buyerInvoiceReminderRules.js';
 import { buildDashboardAccountInsight } from './_dashboardAccountInsight.js';
+import { projectTradeInvoiceValuation, TRADE_INVOICE_VALUATION_BASIS } from './_tradeInvoiceValuation.js';
 import { classifyExceptionReviewStem } from '../src/lib/exceptionReviewClassifier.js';
 import { normalizeExceptionSchedule } from '../src/lib/exceptionReviewSchedule.js';
 import { isBuyerPaymentAllocation } from './_paymentClassification.js';
@@ -75,6 +76,56 @@ function selected(fields, names) {
 function firstAvailable(fields, names) {
   const available = fields instanceof Map ? fields : fieldMap(fields);
   return names.find((name) => available.has(name)) || null;
+}
+
+const VALUATION_BASIS_FIELD = 'FX_Valuation_Basis__c';
+const VALUATION_SOURCE_FIELDS = ['FX_Native_Currency__c', 'Document_Native_Amount__c', 'FX_Valuation_Date__c'];
+
+function invoiceValuationFields(side) {
+  return [
+    VALUATION_BASIS_FIELD, ...VALUATION_SOURCE_FIELDS, 'Invoice_Date__c', 'Proforma__c',
+    'Document_FX_Rate__c', 'Document_FX_Revision__c',
+    ...(side === 'buyer'
+      ? ['Amount__c', 'Deprecated__c', 'Original_Invoice__c', 'Reissue_Of_Invoice__c']
+      : ['Invoice_Amount__c', 'Original_Supplier_Invoice__c', 'Reissue_Of_Supplier_Invoice__c']),
+  ];
+}
+
+function invoiceValuationSchemaError() {
+  return serviceError('Invoice valuation evidence is incomplete in the Salesforce schema. Account Insight cannot verify these documents.', 503, 'ACCOUNT_INSIGHT_INVOICE_VALUATION_SCHEMA');
+}
+
+function selectInvoiceValuationFields(fields, side, enabled) {
+  if (!enabled) return [];
+  if (!fields.has(VALUATION_BASIS_FIELD)) throw invoiceValuationSchemaError();
+  return selected(fields, invoiceValuationFields(side));
+}
+
+function accountInsightInvoiceValuation(row, side) {
+  if (!Object.hasOwn(row, VALUATION_BASIS_FIELD)) throw invoiceValuationSchemaError();
+  const basis = row[VALUATION_BASIS_FIELD];
+  if (basis == null || basis === '') {
+    if (VALUATION_SOURCE_FIELDS.some(field => row[field] != null && row[field] !== '')) throw invoiceValuationSchemaError();
+    return null;
+  }
+  if (basis !== TRADE_INVOICE_VALUATION_BASIS
+      || !invoiceValuationFields(side).every(field => Object.hasOwn(row, field))
+      || typeof row.Proforma__c !== 'boolean'
+      || (side === 'buyer' && typeof row.Deprecated__c !== 'boolean')) throw invoiceValuationSchemaError();
+  if (row.Proforma__c || (side === 'buyer' && row.Deprecated__c)) return { current: false };
+  let result;
+  try {
+    result = projectTradeInvoiceValuation(row, { side });
+  } catch {
+    throw serviceError('A posted invoice does not reconcile to its stored valuation snapshot.', 503, 'ACCOUNT_INSIGHT_INVOICE_VALUATION_INVALID');
+  }
+  return {
+    current: true, documentKind: result.documentKind,
+    evidence: {
+      basis: result.basis, nativeCurrency: result.nativeCurrency, nativeAmount: result.nativeAmount,
+      lockedUsdAmount: result.usdAmount, valuationDate: result.valuationDate,
+    },
+  };
 }
 
 async function describeObject(objectName, force = false) {
@@ -487,9 +538,9 @@ function buyerBrokerQueryConfiguration(brokerFields, accountFields) {
   };
 }
 
-async function queryChildren(stemIds, fields, objectName, limit = 50_000) {
+async function queryChildren(stemIds, fields, objectName, limit = 50_000, query = sfCompositeQueries) {
   if (!stemIds.length) return [];
-  const results = await sfCompositeQueries(chunkIds(stemIds).map((chunk) => ({
+  const results = await query(chunkIds(stemIds).map((chunk) => ({
     soql: `SELECT ${fields.join(',')} FROM ${objectName} WHERE STEM__c IN (${chunk.map((id) => `'${soql(id)}'`).join(',')}) LIMIT ${limit}`,
     clean: true,
     limit,
@@ -499,6 +550,20 @@ async function queryChildren(stemIds, fields, objectName, limit = 50_000) {
     throw serviceError(`${objectName} exceeded the Account Insight retrieval limit. Refine the selected period.`, 413, 'ACCOUNT_INSIGHT_CHILD_LIMIT');
   }
   return results.flatMap((result) => result.records);
+}
+
+async function queryBuyerInvoices(stemIds, fields, invoiceValuation, query = sfCompositeQueries) {
+  if (!stemIds.length) return [];
+  const baseFields = selected(fields, ['Id', 'Name', 'STEM__c', 'Amount__c', 'CurrencyIsoCode', 'Invoice_Date__c', 'Proforma__c', 'Deprecated__c', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c', 'LastModifiedDate']);
+  const selectFields = [...new Set([...baseFields, ...selectInvoiceValuationFields(fields, 'buyer', invoiceValuation)])];
+  const rows = await queryChildren(stemIds, selectFields, 'Invoice__c', 50_000, query);
+  if (!invoiceValuation) return rows;
+  const stemKeys = new Set(stemIds.map(idKey));
+  return rows.map((row) => {
+    if (!stemKeys.has(idKey(row.STEM__c))) throw invoiceValuationSchemaError();
+    const valuation = accountInsightInvoiceValuation(row, 'buyer');
+    return valuation ? { ...row, tradeInvoiceValuation: valuation } : row;
+  });
 }
 
 function paymentFieldConfiguration(paymentFields) {
@@ -538,7 +603,10 @@ async function queryBuyerPayments(stems, paymentFields) {
   return { byStem, warning: null };
 }
 
-async function querySupplierInvoices({ stemIds, accountId, lineItems, extraCosts, invoiceDescribe, paymentDescribe, schema }) {
+async function querySupplierInvoices({
+  stemIds, accountId, lineItems, extraCosts, invoiceDescribe, paymentDescribe, schema,
+  invoiceValuation = false, query = sfCompositeQueries,
+}) {
   const supplierKeys = new Set((Array.isArray(accountId) ? accountId : [accountId]).map(idKey));
   const invoiceFields = fieldMap(invoiceDescribe);
   if (!stemIds.length) return { rows: [], warning: null };
@@ -557,8 +625,8 @@ async function querySupplierInvoices({ stemIds, accountId, lineItems, extraCosts
   }
   const invoiceAccountFields = schema.supplierSettlement.supplierAccountFields || [];
   const invoiceAccountRelationships = invoiceAccountFields.map((field) => invoiceFields.get(field)?.relationshipName).filter(Boolean);
-  const selectFields = ['Id', 'Name', 'STEM__c', ...selected(invoiceFields, ['CurrencyIsoCode', 'Supplier_Name__c']), schema.supplierSettlement.invoiceAmountField, schema.supplierSettlement.invoicePayableField, ...schema.supplierSettlement.invoiceDueDateFields, ...schema.supplierSettlement.invoiceDateFields, ...schema.supplierSettlement.invoiceStatusFields, ...invoiceAccountFields, ...invoiceAccountRelationships.map((relationship) => `${relationship}.Name`)].filter(Boolean);
-  const invoiceResults = await sfCompositeQueries(chunkIds(stemIds).map((chunk) => ({
+  const selectFields = ['Id', 'Name', 'STEM__c', ...selected(invoiceFields, ['CurrencyIsoCode', 'Supplier_Name__c']), schema.supplierSettlement.invoiceAmountField, schema.supplierSettlement.invoicePayableField, ...schema.supplierSettlement.invoiceDueDateFields, ...schema.supplierSettlement.invoiceDateFields, ...schema.supplierSettlement.invoiceStatusFields, ...invoiceAccountFields, ...invoiceAccountRelationships.map((relationship) => `${relationship}.Name`), ...selectInvoiceValuationFields(invoiceFields, 'supplier', invoiceValuation)].filter(Boolean);
+  const invoiceResults = await query(chunkIds(stemIds).map((chunk) => ({
     soql: `SELECT ${[...new Set(selectFields)].join(',')} FROM Supplier_Invoice__c WHERE STEM__c IN (${chunk.map((id) => `'${soql(id)}'`).join(',')}) LIMIT 5000`,
     clean: true,
     limit: 5000,
@@ -566,19 +634,31 @@ async function querySupplierInvoices({ stemIds, accountId, lineItems, extraCosts
   })));
   if (invoiceResults.some((result) => result.totalSize > result.records.length || result.error)) throw serviceError('Supplier invoice evidence is incomplete. Totals are unavailable.', 503, 'ACCOUNT_INSIGHT_SUPPLIER_INCOMPLETE');
   const conflicts = invoiceResults.flatMap((result) => result.records).filter((invoice) => sourceInvoiceIds.has(invoice.Id) && invoice.Supplier__c && !supplierKeys.has(idKey(invoice.Supplier__c)));
-  const invoices = invoiceResults.flatMap((result) => result.records).filter((invoice) => {
+  const scopedInvoices = invoiceResults.flatMap((result) => result.records).filter((invoice) => {
     if (invoice.Supplier__c) return supplierKeys.has(idKey(invoice.Supplier__c));
     const declaredSupplierIds = invoiceAccountFields.map((field) => invoice[field]).filter(Boolean);
     if (declaredSupplierIds.some((id) => !supplierKeys.has(idKey(id)))) return false;
     if (sourceInvoiceIds.has(invoice.Id)) return true;
     return declaredSupplierIds.some((id) => supplierKeys.has(idKey(id)));
   });
+  const stemKeys = invoiceValuation ? new Set(stemIds.map(idKey)) : null;
+  const invoices = invoiceValuation ? scopedInvoices.map((invoice) => {
+    if (!stemKeys.has(idKey(invoice.STEM__c))) throw invoiceValuationSchemaError();
+    const valuation = accountInsightInvoiceValuation(invoice, 'supplier');
+    if (valuation?.current && !supplierKeys.has(idKey(invoice.Supplier__c))) {
+      throw serviceError('The posted v2 invoice does not have a verified supplier in this Account scope.', 503, 'ACCOUNT_INSIGHT_INVOICE_SUPPLIER_ACCESS');
+    }
+    return valuation ? { ...invoice, tradeInvoiceValuation: valuation } : invoice;
+  }).filter((invoice) => invoice.tradeInvoiceValuation?.current !== false) : scopedInvoices;
   const paymentFields = fieldMap(paymentDescribe);
   const paymentSelectFields = ['Id', ...selected(paymentFields, ['Name', 'CreatedDate', 'CurrencyIsoCode']), schema.supplierSettlement.paymentAmountField, schema.supplierSettlement.paymentDateField, ...schema.supplierSettlement.paymentStatusFields, ...schema.supplierSettlement.paymentSupplierInvoiceFields].filter(Boolean);
   const paymentsByInvoice = new Map();
-  if (invoices.length && schema.supplierSettlement.paymentAmountField && schema.supplierSettlement.paymentSupplierInvoiceFields.length) {
+  // The legacy payment bridge lacks the v2 cash basis. Keep the signed documents but
+  // avoid reading those invoice IDs for legacy payment aggregates.
+  const legacyInvoiceIds = invoices.filter(invoice => !invoice.tradeInvoiceValuation).map(invoice => invoice.Id);
+  if (legacyInvoiceIds.length && schema.supplierSettlement.paymentAmountField && schema.supplierSettlement.paymentSupplierInvoiceFields.length) {
     for (const lookupField of schema.supplierSettlement.paymentSupplierInvoiceFields) {
-      const results = await sfCompositeQueries(chunkIds(invoices.map((invoice) => invoice.Id)).map((chunk) => ({
+      const results = await query(chunkIds(legacyInvoiceIds).map((chunk) => ({
         soql: `SELECT ${[...new Set(paymentSelectFields)].join(',')} FROM Payment__c WHERE ${lookupField} IN (${chunk.map((id) => `'${soql(id)}'`).join(',')}) LIMIT 5000`,
         clean: true,
         limit: 5000,
@@ -611,17 +691,19 @@ async function querySupplierInvoices({ stemIds, accountId, lineItems, extraCosts
         invoiceAmount,
         payableBalance,
         dueDate: schema.supplierSettlement.invoiceDueDateFields.map((field) => invoice[field]).find(Boolean) || null,
-        invoiceDate: schema.supplierSettlement.invoiceDateFields.map((field) => invoice[field]).find(Boolean) || null,
+        invoiceDate: invoice.tradeInvoiceValuation?.evidence?.valuationDate
+          ?? (schema.supplierSettlement.invoiceDateFields.map((field) => invoice[field]).find(Boolean) || null),
         status: schema.supplierSettlement.invoiceStatusFields.map((field) => invoice[field]).find(Boolean) || null,
         paymentTerm: (paymentTermsByInvoice.get(invoice.Id) || []).join(' · ') || null,
         payments: paymentsByInvoice.get(invoice.Id) || [],
+        ...(invoice.tradeInvoiceValuation ? { tradeInvoiceValuation: invoice.tradeInvoiceValuation } : {}),
       };
     }),
     warning: [conflicts.length ? `${conflicts.length} linked supplier invoice identity conflict(s) were excluded from aggregates.` : null, schema.supplierSettlement.valid ? null : schema.supplierSettlement.issues.join(' ')].filter(Boolean).join(' ') || null,
   };
 }
 
-async function loadSalesforceDataset({ accountId, role, entityType, includedAccountIds, period, interoffice, force, paymentEvidence = true }) {
+async function loadSalesforceDataset({ accountId, role, entityType, includedAccountIds, period, interoffice, force, paymentEvidence = true, invoiceValuation = false }) {
   const [accountDescribe, stemDescribe, lineDescribe, productDescribe, extraDescribe, buyerBrokerDescribe, buyerInvoiceDescribe, invoiceDescribe, paymentDescribe] = await Promise.all([
     describeObject('Account', force),
     describeObject('STEM__c', force),
@@ -677,16 +759,13 @@ async function loadSalesforceDataset({ accountId, role, entityType, includedAcco
   const buyerBrokerConfig = buyerBrokerQueryConfiguration(buyerBrokerFields, accountFields);
   // Select only described credit-note flags and retain the Name-based classifier
   // so historical documents remain explicit across schema variants.
-  const buyerInvoiceSelect = selected(buyerInvoiceFields, ['Id', 'Name', 'STEM__c', 'Amount__c', 'CurrencyIsoCode', 'Invoice_Date__c', 'Proforma__c', 'Deprecated__c', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c', 'LastModifiedDate']);
   const [lineItems, extraCosts, buyerBrokerRows, buyerInvoices] = await Promise.all([
     queryChildren(allStemIds, [...new Set(lineFieldsToQuery)], 'STEM_Line_Item__c'),
     queryChildren(allStemIds, extraFieldsToQuery, 'STEM_Extra_Cost__c'),
     buyerBrokerConfig.fields.length
       ? queryChildren(allStemIds, buyerBrokerConfig.fields, 'STEM_Buyer_Broker__c')
       : Promise.resolve([]),
-    buyerInvoiceSelect.includes('STEM__c')
-      ? queryChildren(allStemIds, buyerInvoiceSelect, 'Invoice__c')
-      : Promise.resolve([]),
+    queryBuyerInvoices(allStemIds, buyerInvoiceFields, invoiceValuation && role !== 'supplier'),
   ]);
   const buyerBrokers = buyerBrokerRows.map((row) => ({
     ...row,
@@ -697,7 +776,10 @@ async function loadSalesforceDataset({ accountId, role, entityType, includedAcco
   const currentIds = new Set(current.records.map((stem) => stem.Id));
   const previousIds = new Set(previous.records.map((stem) => stem.Id));
   const reliableStems = current.records.filter(isPaymentDataReliableStem);
-  const buyerPayments = role === 'supplier' || !paymentEvidence ? { byStem: {}, warning: null } : await queryBuyerPayments(reliableStems, paymentFields);
+  const v2BuyerStemKeys = new Set(buyerInvoices.filter(row => row.tradeInvoiceValuation?.current).map(row => idKey(row.STEM__c)));
+  const buyerPayments = role === 'supplier' || !paymentEvidence
+    ? { byStem: {}, warning: null }
+    : await queryBuyerPayments(reliableStems.filter((stem) => !v2BuyerStemKeys.has(idKey(stem.Id))), paymentFields);
   const supplierSettlement = resolveSupplierSettlementSchema({ supplierInvoiceFields: invoiceDescribe.fields || [], paymentFields: paymentDescribe.fields || [] });
   const schema = {
     originalSupplierRelationship: originalSupplierLookup.relationshipName || 'Original_Supplier__r',
@@ -709,7 +791,7 @@ async function loadSalesforceDataset({ accountId, role, entityType, includedAcco
     supplierSettlement,
   };
   const supplierInvoices = role === 'supplier' && paymentEvidence
-    ? await querySupplierInvoices({ stemIds: reliableStems.map((stem) => stem.Id), accountId: scopeIds, lineItems: lineItems.filter((row) => currentIds.has(row.STEM__c)), extraCosts: extraCosts.filter((row) => currentIds.has(row.STEM__c)), invoiceDescribe, paymentDescribe, schema })
+    ? await querySupplierInvoices({ stemIds: reliableStems.map((stem) => stem.Id), accountId: scopeIds, lineItems: lineItems.filter((row) => currentIds.has(row.STEM__c)), extraCosts: extraCosts.filter((row) => currentIds.has(row.STEM__c)), invoiceDescribe, paymentDescribe, schema, invoiceValuation })
     : { rows: [], warning: null };
   const buyerCount = await sfQuery(`SELECT COUNT(Id) total FROM STEM__c WHERE ${combineConditions([`Account__c IN (${fullScope.accounts.map((account) => `'${soql(account.accountId)}'`).join(',')})`, accessCondition])}`, { clean: true, limit: 1, softFail: true });
   const fullSupplierScope = selectedKeys ? await supplierStemIds(fullScope.accounts.map((account) => account.accountId), originalSupplierLookup, extraCostSupplierLookup) : supplierScope;
@@ -988,7 +1070,8 @@ export async function loadDashboardAccountInsight({ body = {}, accessContext, fo
   const interoffice = accessContext?.profile?.user_type === 'interoffice';
   const paymentEvidence = includeExportRows || !['overview', 'trading', 'children'].includes(body.section);
   const relatedDetails = includeExportRows || !['overview', 'trading', 'children', 'stems', 'payments'].includes(body.section);
-  const cachePayload = { accountId: idKey(accountId), role, entityType, includedAccountIds, period, paymentEvidence };
+  const invoiceValuation = process.env.FCOS_ENABLE_TRADE_FX_RANGES === 'true';
+  const cachePayload = { accountId: idKey(accountId), role, entityType, includedAccountIds, period, paymentEvidence, ...(invoiceValuation ? { invoiceValuation } : {}) };
   const cached = await getOrLoadRuntimeCache({
     namespace: 'salesforce-dashboard-account-insight',
     version: '7-korea-desk-membership',
@@ -998,7 +1081,7 @@ export async function loadDashboardAccountInsight({ body = {}, accessContext, fo
     ttlSeconds: 60,
     tags: ['salesforce:dashboard', 'salesforce:account', 'salesforce:group', 'salesforce:stem', 'salesforce:payment', 'salesforce:invoice', 'salesforce:line-item', 'salesforce:extra-cost', `salesforce:account:${idKey(accountId)}`],
     force,
-    loader: () => loadSalesforceDataset({ accountId, role, entityType, includedAccountIds, period, interoffice, force, paymentEvidence }),
+    loader: () => loadSalesforceDataset({ accountId, role, entityType, includedAccountIds, period, interoffice, force, paymentEvidence, invoiceValuation }),
   });
   const requestedDeskMode = normalizedDashboardScope(body.dashboardScope).koreaDeskMode;
   if (requestedDeskMode !== 'all' && body.dashboardScope?.mode !== 'account_wide') {
@@ -1042,4 +1125,6 @@ export const dashboardAccountInsightServiceInternals = {
   buyerBrokerQueryConfiguration,
   extraCostSelectFields,
   paymentFieldConfiguration,
+  queryBuyerInvoices,
+  querySupplierInvoices,
 };

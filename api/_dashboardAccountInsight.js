@@ -964,8 +964,17 @@ export function buildDashboardAccountInsight(dataset, {
   const buyerBrokersByStem = mapRows(dataset.buyerBrokers);
   const buyerInvoicesByStem = mapRows(dataset.buyerInvoices || []);
   const buyerInvoiceStateKnown = Array.isArray(dataset.buyerInvoices);
+  const v2BuyerStemIds = new Set((dataset.buyerInvoices || [])
+    .filter((invoice) => invoice.tradeInvoiceValuation?.current).map((invoice) => invoice.STEM__c));
+  if ([...dataset.stems, ...(dataset.previousStems || [])].some((stem) => v2BuyerStemIds.has(stem.Id) && currencyOf(stem) !== 'USD')) {
+    throw Object.assign(new Error('Account Insight cannot use a v2 USD invoice in a non-USD STEM accounting rollup.'), {
+      status: 503, code: 'ACCOUNT_INSIGHT_INVOICE_ACCOUNTING_CURRENCY', expose: true,
+    });
+  }
   const finalBuyerInvoiceStemIds = new Set((dataset.buyerInvoices || [])
-    .filter(isFinalBuyerInvoice)
+    .filter((invoice) => invoice.tradeInvoiceValuation
+      ? invoice.tradeInvoiceValuation.current && invoice.tradeInvoiceValuation.documentKind !== 'credit'
+      : isFinalBuyerInvoice(invoice))
     .map((invoice) => invoice.STEM__c)
     .filter(Boolean));
   const context = {
@@ -1016,9 +1025,14 @@ export function buildDashboardAccountInsight(dataset, {
   const reliablePaymentRows = activeRows.filter((row) => row.paymentDataReliable);
   const reliablePaymentStemIds = new Set(reliablePaymentRows.map((row) => row.stemId));
   const excludedLegacyRecordCount = activeRows.length - reliablePaymentRows.length;
-  const buyerPayments = role === 'supplier' || dataset.paymentEvidenceDeferred ? null : buyerPaymentMetrics(reliablePaymentRows, dataset.buyerPaymentsByStem, today);
-  const supplierPayments = role === 'supplier' && !dataset.paymentEvidenceDeferred ? supplierPaymentMetrics((dataset.supplierInvoices || []).filter((invoice) => reliablePaymentStemIds.has(invoice.stemId)), today) : null;
-  const collection = role === 'supplier' ? null : summarizeCollection(dataset.collectionByStem, reliablePaymentRows, today);
+  const legacyBuyerTotalsUnavailable = reliablePaymentRows.some((row) => v2BuyerStemIds.has(row.stemId));
+  const reliableSupplierInvoices = (dataset.supplierInvoices || []).filter((invoice) => reliablePaymentStemIds.has(invoice.stemId));
+  const legacySupplierTotalsUnavailable = reliableSupplierInvoices.some((invoice) => invoice.tradeInvoiceValuation?.current);
+  const buyerPayments = role === 'supplier' || dataset.paymentEvidenceDeferred || legacyBuyerTotalsUnavailable
+    ? null : buyerPaymentMetrics(reliablePaymentRows, dataset.buyerPaymentsByStem, today);
+  const supplierPayments = role === 'supplier' && !dataset.paymentEvidenceDeferred && !legacySupplierTotalsUnavailable
+    ? supplierPaymentMetrics(reliableSupplierInvoices, today) : null;
+  const collection = role === 'supplier' || legacyBuyerTotalsUnavailable ? null : summarizeCollection(dataset.collectionByStem, reliablePaymentRows, today);
   const dispute = summarizeDisputes(dataset.workflows, rows, dataset.identity.accountId, role, today);
   const compensationAccountIds = role === 'group' ? visibleScopeAccounts.map((account) => account.accountId) : [dataset.identity.accountId];
   const compensation = summarizeCompensation(dataset.compensation, compensationAccountIds, today);
@@ -1029,36 +1043,49 @@ export function buildDashboardAccountInsight(dataset, {
     const collectionState = reliable ? dataset.collectionByStem?.[row.stemId]?.item || null : null;
     const stemBuyerPayments = reliable ? dataset.buyerPaymentsByStem?.[row.stemId] || [] : [];
     const stemSupplierInvoices = reliable ? (dataset.supplierInvoices || []).filter((invoice) => invoice.stemId === row.stemId) : [];
+    const buyerSettlementReliable = reliable && !v2BuyerStemIds.has(row.stemId);
+    const supplierSettlementReliable = reliable && !stemSupplierInvoices.some((invoice) => invoice.tradeInvoiceValuation?.current);
     const buyerDocumentEvidence = role === 'supplier' ? [] : (buyerInvoicesByStem.get(row.stemId) || [])
       .filter((invoice) => invoice.Proforma__c !== true && invoice.Deprecated__c !== true)
-      .map((invoice) => ({
-        documentNumber: text(invoice.Name) || 'Document number unavailable',
-        documentType: isBuyerCreditNote(invoice) ? 'credit_note' : 'invoice',
-        documentDate: dateOnly(invoice.Invoice_Date__c),
-        currency: text(invoice.CurrencyIsoCode) || row.currency,
-        amount: number(invoice.Amount__c),
-        current: true,
-      }));
+      .map((invoice) => {
+        const valuation = invoice.tradeInvoiceValuation;
+        const credit = valuation ? valuation.documentKind === 'credit' : isBuyerCreditNote(invoice);
+        return {
+          documentNumber: text(invoice.Name) || 'Document number unavailable',
+          documentType: credit ? 'credit_note' : 'invoice',
+          documentDate: dateOnly(invoice.Invoice_Date__c),
+          currency: text(invoice.CurrencyIsoCode) || row.currency,
+          amount: number(invoice.Amount__c),
+          current: true,
+          ...(valuation?.evidence ? { valuation: valuation.evidence } : {}),
+        };
+      });
     const supplierInvoiceAmount = stemSupplierInvoices.some((invoice) => number(invoice.invoiceAmount) != null) ? stemSupplierInvoices.reduce((sum, invoice) => sum + valueOrZero(invoice.invoiceAmount), 0) : null;
     const supplierPayable = stemSupplierInvoices.some((invoice) => number(invoice.payableBalance) != null) ? stemSupplierInvoices.reduce((sum, invoice) => sum + valueOrZero(invoice.payableBalance), 0) : null;
     const supplierPaymentDates = stemSupplierInvoices.flatMap((invoice) => invoice.payments || []).map((payment) => payment.date).filter(Boolean).sort();
     return {
       ...row,
-      collectionStatus: collectionState?.status || null,
-      reconciliationState: collectionState?.reconciliationState || null,
-      receivableBalance: reliable ? row.receivableBalance : null,
-      buyerPaymentCount: reliable ? stemBuyerPayments.length : null,
-      buyerPaymentsReceived: reliable ? stemBuyerPayments.reduce((sum, payment) => sum + valueOrZero(payment.amount), 0) : null,
-      latestBuyerPaymentDate: reliable ? stemBuyerPayments.map((payment) => payment.paymentDate).filter(Boolean).sort().at(-1) || null : null,
-      buyerPaymentEvidence: reliable ? stemBuyerPayments : null,
+      collectionStatus: buyerSettlementReliable ? collectionState?.status || null : null,
+      reconciliationState: buyerSettlementReliable ? collectionState?.reconciliationState || null : null,
+      receivableBalance: buyerSettlementReliable ? row.receivableBalance : null,
+      buyerPaymentCount: buyerSettlementReliable ? stemBuyerPayments.length : null,
+      buyerPaymentsReceived: buyerSettlementReliable ? stemBuyerPayments.reduce((sum, payment) => sum + valueOrZero(payment.amount), 0) : null,
+      latestBuyerPaymentDate: buyerSettlementReliable ? stemBuyerPayments.map((payment) => payment.paymentDate).filter(Boolean).sort().at(-1) || null : null,
+      buyerPaymentEvidence: buyerSettlementReliable ? stemBuyerPayments : null,
       buyerDocumentEvidence,
-      supplierInvoiceCount: reliable ? stemSupplierInvoices.length : null,
-      supplierInvoiceAmount: reliable ? supplierInvoiceAmount : null,
-      supplierPaidAmount: reliable ? stemSupplierInvoices.flatMap((invoice) => invoice.payments || []).reduce((sum, payment) => sum + valueOrZero(payment.amount), 0) : null,
-      supplierPayable: reliable ? supplierPayable : null,
-      latestSupplierPaymentDate: reliable ? supplierPaymentDates.at(-1) || null : null,
-      supplierPaymentEvidence: reliable ? stemSupplierInvoices.flatMap((invoice) => (invoice.payments || []).map((payment) => ({ paymentName: payment.name, amount: payment.amount, paymentDate: payment.date, currency: invoice.currency, invoiceName: invoice.invoiceName }))) : null,
-      supplierDocumentEvidence: reliable ? stemSupplierInvoices.map((invoice) => ({ documentNumber: text(invoice.invoiceName) || 'Document number unavailable', documentType: 'invoice', documentDate: dateOnly(invoice.invoiceDate), currency: text(invoice.currency) || row.currency, amount: number(invoice.invoiceAmount), current: true })) : [],
+      supplierInvoiceCount: supplierSettlementReliable ? stemSupplierInvoices.length : null,
+      supplierInvoiceAmount: supplierSettlementReliable ? supplierInvoiceAmount : null,
+      supplierPaidAmount: supplierSettlementReliable ? stemSupplierInvoices.flatMap((invoice) => invoice.payments || []).reduce((sum, payment) => sum + valueOrZero(payment.amount), 0) : null,
+      supplierPayable: supplierSettlementReliable ? supplierPayable : null,
+      latestSupplierPaymentDate: supplierSettlementReliable ? supplierPaymentDates.at(-1) || null : null,
+      supplierPaymentEvidence: supplierSettlementReliable ? stemSupplierInvoices.flatMap((invoice) => (invoice.payments || []).map((payment) => ({ paymentName: payment.name, amount: payment.amount, paymentDate: payment.date, currency: invoice.currency, invoiceName: invoice.invoiceName }))) : null,
+      supplierDocumentEvidence: reliable ? stemSupplierInvoices.map((invoice) => ({
+        documentNumber: text(invoice.invoiceName) || 'Document number unavailable',
+        documentType: invoice.tradeInvoiceValuation?.documentKind === 'credit' ? 'credit_note' : 'invoice',
+        documentDate: dateOnly(invoice.invoiceDate), currency: text(invoice.currency) || row.currency,
+        amount: number(invoice.invoiceAmount), current: true,
+        ...(invoice.tradeInvoiceValuation?.evidence ? { valuation: invoice.tradeInvoiceValuation.evidence } : {}),
+      })) : [],
     };
   });
   const offset = Math.max(0, Number(cursor) || 0);
@@ -1081,7 +1108,9 @@ export function buildDashboardAccountInsight(dataset, {
       turnoverContributionPct: childSummary.moneyByCurrency.length === 1 && summary.moneyByCurrency.length === 1 && childSummary.moneyByCurrency[0].currency === summary.moneyByCurrency[0].currency
         ? percentage(childSummary.turnover, summary.turnover)
         : null,
-      receivable: childRows.some((row) => row.paymentDataReliable && number(row.receivableBalance) != null) ? childRows.filter((row) => row.paymentDataReliable).reduce((sum, row) => sum + valueOrZero(row.receivableBalance), 0) : null,
+      receivable: !childRows.some((row) => row.paymentDataReliable && v2BuyerStemIds.has(row.stemId))
+        && childRows.some((row) => row.paymentDataReliable && number(row.receivableBalance) != null)
+        ? childRows.filter((row) => row.paymentDataReliable).reduce((sum, row) => sum + valueOrZero(row.receivableBalance), 0) : null,
       lastActivityDate: childSummary.lastStemDate,
     };
   }).sort((left, right) => right.volumeMt - left.volumeMt || right.stemCount - left.stemCount || left.name.localeCompare(right.name)) : [];
@@ -1117,6 +1146,7 @@ export function buildDashboardAccountInsight(dataset, {
     ...(dataset.warnings || []),
     ...(!dataset.identity.clKey ? ['CL Key is not set for this Salesforce Account.'] : []),
     ...(summary.multipleCurrencies ? ['Financial totals and profitability comparisons are separated by currency. FCOS does not net currencies without an authoritative exchange rate.'] : []),
+    ...(legacyBuyerTotalsUnavailable || legacySupplierTotalsUnavailable ? ['Legacy settlement totals are unavailable for a scope with v2 invoice valuations. The stored invoice amounts remain available in document evidence.'] : []),
     ...(role !== 'supplier' && reliablePaymentRows.some((row) => row.receivableBalance == null) ? ['One or more Salesforce receivable balances are unavailable and are not treated as zero.'] : []),
     ...(activeRows.length > 0 && !reliablePaymentRows.length ? ['No reliable payment data in this period. Earlier obligations are confirmed settled, but payment details are incomplete.'] : []),
     ...(rows.some((row) => row.invoiceValueSource === 'unavailable') ? ['One or more STEM values are unavailable because neither an invoiced nor estimated amount could be derived.'] : []),
