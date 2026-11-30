@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
+import { COMPANY_FX_RANGE_ROUTES } from '../api/_companyFxRangeAdmin.js';
+import { TRADE_FX_FUNCTION_MODULES } from '../api/_tradeFxFunctionRoutes.js';
+import dispatcher from '../api/functions/[name].js';
 import { registeredHandlerBehavior } from '../api/_handlerPolicyRegistry.js';
 import {
   loadTradeCashValuationReport, TRADE_CASH_REPORT_MAX_EVENTS, TRADE_CASH_VALUATION_REPORT_HANDLER,
@@ -85,9 +88,10 @@ test('reads a fixed describe and bounded actual-payment-date query across valida
 test('the endpoint matches the existing Cashflow Bank permission and blocks scoped or staged provider access', async () => {
   const matches = registeredHandlerBehavior(TRADE_CASH_VALUATION_REPORT_HANDLER);
   assert.deepEqual(matches, registeredHandlerBehavior('cashflowBankOverview'));
-  const source = await readFile(new URL('../api/functions/[name].js', import.meta.url), 'utf8');
-  assert.match(source, /tradeCashValuationReport: \['cashflow_forecast'\]/);
-  assert.match(source, /loadTradeCashValuationReport\(body, \{\s*profile: context.profile, interoffice: isInterofficeAccess\(context\)/);
+  assert.deepEqual(TRADE_FX_FUNCTION_MODULES.tradeCashValuationReport, ['cashflow_forecast']);
+  for (const name of COMPANY_FX_RANGE_ROUTES) {
+    assert.deepEqual(TRADE_FX_FUNCTION_MODULES[name], ['dashboard', 'buyer_invoices', 'incoming_payments']);
+  }
   await assert.rejects(loadTradeCashValuationReport(INPUT, { ...SCOPE, interoffice: true, request: assert.fail }),
     { status: 403, code: 'TRADE_CASH_REPORT_SCOPE_DENIED' });
   await assert.rejects(loadTradeCashValuationReport(INPUT, { ...SCOPE, profile: null, request: assert.fail }),
@@ -95,6 +99,59 @@ test('the endpoint matches the existing Cashflow Bank permission and blocks scop
   for (const env of [{}, { ...ENV, VERCEL_ENV: 'preview' }]) {
     await assert.rejects(loadTradeCashValuationReport(INPUT, { ...SCOPE, env, request: assert.fail }),
       { status: 404, code: 'TRADE_CASH_REPORT_UNAVAILABLE' });
+  }
+});
+
+test('the dispatcher applies the FX rollout and method gates before authentication or the request body', async t => {
+  const network = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected provider request'));
+  const keys = ['FCOS_ENABLE_TRADE_FX_RANGES', 'FCOS_ENABLE_READ_ONLY_CI', 'VERCEL', 'VERCEL_ENV'];
+  const actualEnvironment = keys.map(key => [key, process.env[key]]);
+  const canonicalHost = new URL(FCOS_CONNECTION_POLICY.attestation.endpoint).hostname;
+  const routes = [...COMPANY_FX_RANGE_ROUTES, TRADE_CASH_VALUATION_REPORT_HANDLER];
+
+  async function invoke(name, method, enabled, host = canonicalHost) {
+    process.env.VERCEL = '1';
+    process.env.VERCEL_ENV = 'production';
+    delete process.env.FCOS_ENABLE_READ_ONLY_CI;
+    process.env.FCOS_ENABLE_TRADE_FX_RANGES = enabled ? 'true' : 'false';
+    const headers = new Map();
+    let bodyReads = 0;
+    const res = {
+      setHeader(key, value) { headers.set(key.toLowerCase(), value); },
+      end(data) { this.body = JSON.parse(data); },
+    };
+    await dispatcher({
+      method, url: '/api/functions/' + name, headers: { host },
+      get body() { bodyReads += 1; return {}; },
+    }, res);
+    assert.equal(bodyReads, 0);
+    return { status: res.statusCode, body: res.body, allow: headers.get('allow') };
+  }
+
+  try {
+    for (const name of routes) {
+      const cash = name === TRADE_CASH_VALUATION_REPORT_HANDLER;
+      const allow = name === 'companyFxRangeSuggestions' ? 'GET, POST' : 'POST';
+      assert.deepEqual(await invoke(name, 'DELETE', false), {
+        status: 404, allow: undefined, body: cash
+          ? { error: 'The trade cash valuation report is unavailable.', code: 'TRADE_CASH_REPORT_UNAVAILABLE' }
+          : { error: 'Company FX rate ranges are unavailable.', code: 'COMPANY_FX_RANGES_DISABLED' },
+      });
+      assert.deepEqual(await invoke(name, 'DELETE', true), { status: 405, allow, body: { error: 'Method not allowed.' } });
+      assert.equal((await invoke(name, 'POST', true)).status, 401);
+    }
+    assert.equal((await invoke('companyFxRangeSuggestions', 'GET', true)).status, 401);
+    for (const name of ['companyFxRangeSuggestions', 'companyFxRangePreview', 'companyFxRangeApprove', 'companyFxRangeThresholdSave']) {
+      const denied = await invoke(name, 'POST', true, 'fcos-fx-stage.vercel.app');
+      assert.equal(denied.status, 403);
+      assert.equal(denied.body.code, 'FCOS_DEPLOYMENT_READ_ONLY');
+    }
+    assert.equal(network.mock.callCount(), 0);
+  } finally {
+    for (const [key, value] of actualEnvironment) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 

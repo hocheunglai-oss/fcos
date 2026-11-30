@@ -1,13 +1,7 @@
 import { koreaDeskDescribeCacheVersion, koreaDeskCondition, requireKoreaDeskField } from '../_koreaDeskScope.js';
 import { listCompanyFxHistory, saveHistoricalCompanyFxRate } from '../_companyFxHistoryAdmin.js';
-import {
-  loadTradeCashValuationReport, tradeCashValuationReportEnabled, TRADE_CASH_VALUATION_REPORT_HANDLER,
-} from '../_tradeCashValuationReportService.js';
-import {
-  COMPANY_FX_RANGE_ROUTES, companyFxRangeRouteEnabled, createCompanyFxRateRange,
-  loadCompanyFxRangeSuggestions, loadCompanyFxRateRangeForDate, prepareCompanyFxRateRangeApproval,
-  saveCompanyFxWarningThreshold,
-} from '../_companyFxRangeAdmin.js';
+import { tradeCashValuationReportEnabled } from '../_tradeCashValuationReportService.js';
+import { createTradeFxFunctionHandlers, TRADE_FX_FUNCTION_MODULES, tradeFxFunctionPreflight } from '../_tradeFxFunctionRoutes.js';
 import { setManagedUserActivation } from '../_fcunoManagedActivation.js';
 import { deploymentSafeSupabaseFetch } from '../_deploymentReadOnlyFetch.js';
 import { withDeploymentRequestSafety } from '../_deploymentReadOnly.js';
@@ -1164,8 +1158,6 @@ async function listAccessModel(client) {
 
 const AUTH_EXEMPT_HANDLERS = new Set(['outstandingBuyerInvoicesEmailCron', 'paymentCollectionsReconcileCron', 'portalEntitlementSyncCron', 'collaborationDailyCron', 'growthCoachingDailyCron', 'hedgeDeskMaintenanceCron', 'marketReportDriveSyncCron', 'masterContractReconcileCron', 'emailRouterMaintenanceCron', 'missingNomBReminderCron']);
 
-const COMPANY_FX_RANGE_MODULES = ['dashboard', 'buyer_invoices', 'incoming_payments'];
-
 const HANDLER_MODULE_ACCESS = {
   missingNomBList: ['dashboard'],
   missingNomBUpload: ['dashboard'],
@@ -1441,11 +1433,7 @@ const HANDLER_MODULE_ACCESS = {
   variableChargesList: ['buyer_invoices', 'incoming_payments'],
   variableChargesDetail: ['buyer_invoices', 'incoming_payments'],
   variableChargesAnchorageSave: ['buyer_invoices', 'incoming_payments'], variableChargesVesselNrtSave: ['buyer_invoices', 'incoming_payments'], variableChargesLightDuesSave: ['buyer_invoices', 'incoming_payments'], variableChargesSettingsGet: ['buyer_invoices', 'incoming_payments'], variableChargesSettingsSave: ['buyer_invoices', 'incoming_payments'], companyFxHistoryGet: ['buyer_invoices', 'incoming_payments'], companyFxHistorySave: ['buyer_invoices', 'incoming_payments'],
-  companyFxRangeSuggestions: COMPANY_FX_RANGE_MODULES,
-  companyFxRangePreview: COMPANY_FX_RANGE_MODULES,
-  companyFxRangeApprove: COMPANY_FX_RANGE_MODULES,
-  companyFxRangeForDate: COMPANY_FX_RANGE_MODULES,
-  companyFxRangeThresholdSave: COMPANY_FX_RANGE_MODULES,
+  ...TRADE_FX_FUNCTION_MODULES,
   variableChargesOptions: ['buyer_invoices', 'incoming_payments'],
   variableChargesSupplierVerify: ['buyer_invoices', 'incoming_payments'],
   variableChargesBuyerConfirm: ['buyer_invoices', 'incoming_payments'],
@@ -1481,7 +1469,6 @@ const HANDLER_MODULE_ACCESS = {
   cashflowSettingsSave: ['cashflow_forecast'],
   cashflowHolidayCalendar: ['cashflow_forecast'],
   cashflowBankOverview: ['cashflow_forecast'],
-  tradeCashValuationReport: ['cashflow_forecast'],
   cashflowBankAccountSave: ['cashflow_forecast'],
   cashflowBankBalanceSave: ['cashflow_forecast'],
   cashflowBankStatementPreview: ['cashflow_forecast'],
@@ -4807,27 +4794,6 @@ async function variableChargesSettingsGet(body, req, accessContext = null) { ret
 
 async function companyFxHistoryGet(body, req, accessContext = null) { return listCompanyFxHistory(body, accessContext || await requireActiveUser(req)); }
 async function companyFxHistorySave(body, req, accessContext = null) { return saveHistoricalCompanyFxRate(body, accessContext || await requireActiveUser(req)); }
-
-async function companyFxRangeSuggestions(body, _req, context) {
-  if (Object.keys(body).length) throw appError('The FX suggestions request accepts no parameters.', 400);
-  return loadCompanyFxRangeSuggestions(context, { authorize: requireCapability });
-}
-
-async function companyFxRangePreview(body, _req, context) {
-  return prepareCompanyFxRateRangeApproval(context, body, { authorize: requireCapability });
-}
-
-async function companyFxRangeApprove(body, _req, context) {
-  return createCompanyFxRateRange(context, body, { authorize: requireCapability });
-}
-
-async function companyFxRangeForDate(body, _req, context) {
-  return { rateRange: await loadCompanyFxRateRangeForDate(context.client, body) };
-}
-
-async function companyFxRangeThresholdSave(body, _req, context) {
-  return saveCompanyFxWarningThreshold(context, body, { authorize: requireCapability });
-}
 
 async function variableChargesSettingsSave(body, req, accessContext = null) { return saveVariableChargeSettings(body, await shipAgentChargesContext(req, accessContext)); }
 
@@ -11293,12 +11259,6 @@ async function cashflowBankOverview(body, req, accessContext = null) {
     tradeCashValuationAvailable: tradeCashValuationReportEnabled()
       && !isInterofficeAccess(context) && !isDeploymentReadOnly(),
   };
-}
-
-async function tradeCashValuationReport(body, _req, context) {
-  return loadTradeCashValuationReport(body, {
-    profile: context.profile, interoffice: isInterofficeAccess(context),
-  });
 }
 
 async function cashflowBankAccountSave(body, req, accessContext = null) {
@@ -19389,11 +19349,7 @@ const handlers = {
   variableChargesList,
   variableChargesDetail,
   variableChargesAnchorageSave, variableChargesVesselNrtSave, variableChargesLightDuesSave, variableChargesSettingsGet, variableChargesSettingsSave, companyFxHistoryGet, companyFxHistorySave,
-  companyFxRangeSuggestions,
-  companyFxRangePreview,
-  companyFxRangeApprove,
-  companyFxRangeForDate,
-  companyFxRangeThresholdSave,
+  ...createTradeFxFunctionHandlers({ requireCapability, isInterofficeAccess, appError }),
   variableChargesOptions,
   variableChargesSupplierVerify,
   variableChargesBuyerConfirm,
@@ -19430,7 +19386,6 @@ const handlers = {
   cashflowSettingsSave,
   cashflowHolidayCalendar,
   cashflowBankOverview,
-  tradeCashValuationReport,
   cashflowBankAccountSave,
   cashflowBankBalanceSave,
   cashflowBankStatementPreview,
@@ -19533,22 +19488,10 @@ async function handler(req, res) {
       const metricStartedAt = Date.now();
       try {
         const handlerPolicy = handlerPolicyFor(HANDLER_POLICY_REGISTRY, name);
-        if (name === TRADE_CASH_VALUATION_REPORT_HANDLER) {
-          if (!tradeCashValuationReportEnabled()) {
-            return sendJson(res, { error: 'The trade cash valuation report is unavailable.', code: 'TRADE_CASH_REPORT_UNAVAILABLE' }, 404);
-          }
-          if (req.method !== 'POST') {
-            res.setHeader('allow', 'POST');
-            return sendJson(res, { error: 'Method not allowed.' }, 405);
-          }
-        }
-        if (!companyFxRangeRouteEnabled(name)) {
-          return sendJson(res, { error: 'Company FX rate ranges are unavailable.', code: 'COMPANY_FX_RANGES_DISABLED' }, 404);
-        }
-        if (COMPANY_FX_RANGE_ROUTES.includes(name)
-            && req.method !== 'POST' && !(name === 'companyFxRangeSuggestions' && req.method === 'GET')) {
-          res.setHeader('allow', name === 'companyFxRangeSuggestions' ? 'GET, POST' : 'POST');
-          return sendJson(res, { error: 'Method not allowed.' }, 405);
+        const tradeFxPreflight = tradeFxFunctionPreflight(name, req.method);
+        if (tradeFxPreflight) {
+          if (tradeFxPreflight.allow) res.setHeader('allow', tradeFxPreflight.allow);
+          return sendJson(res, tradeFxPreflight.body, tradeFxPreflight.status);
         }
         if (handlerPolicy && typeof res?.setHeader === 'function') {
           res.setHeader('X-FCOS-Handler-Mutation', handlerPolicy.mutation ? '1' : '0');
