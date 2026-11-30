@@ -1,7 +1,10 @@
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { isDeploymentReadOnly } from './_deploymentReadOnly.js';
 import { getAccessToken, getApiVersion, getInstanceUrl, sfRequest } from './_salesforce.js';
-import { projectTradeCashValuationReport, tradeCashReportCalendarDay } from './_tradeCashValuationReport.js';
+import {
+  CASH_COMPLETION_FIELDS, CASH_COMPLETION_OBJECT, CASH_COMPLETION_RELATIONSHIP, CASH_DATE_BASIS,
+  projectTradeCashValuationReport, tradeCashReportCalendarDay,
+} from './_tradeCashValuationReport.js';
 
 export const TRADE_CASH_VALUATION_REPORT_HANDLER = 'tradeCashValuationReport';
 export const TRADE_CASH_REPORT_MAX_DAYS = 365;
@@ -70,16 +73,56 @@ function verifySchema(schema) {
   }
 }
 
+function completionScopeUnavailable() {
+  return reportError(503, 'TRADE_CASH_REPORT_COMPLETION_SCOPE_UNAVAILABLE',
+    'The deployed cash valuation completion schema and read scope could not be verified.');
+}
+
+function verifyCompletionRelationship(eventSchema) {
+  const matching = Array.isArray(eventSchema.childRelationships)
+    && eventSchema.childRelationships.filter(item => item.relationshipName === CASH_COMPLETION_RELATIONSHIP);
+  if (!matching || matching.length !== 1 || matching[0].childSObject !== CASH_COMPLETION_OBJECT
+      || matching[0].field !== 'Cash_Event__c' || matching[0].deprecatedAndHidden === true) {
+    throw completionScopeUnavailable();
+  }
+}
+
+async function verifyCompletionSchema(request, options) {
+  let schema;
+  try {
+    schema = await request(`/sobjects/${CASH_COMPLETION_OBJECT}/describe/`, options);
+  } catch (failure) {
+    if (failure?.code === 'TRADE_CASH_REPORT_SALESFORCE_SCOPE') throw failure;
+    throw completionScopeUnavailable();
+  }
+  const fields = new Map((Array.isArray(schema?.fields) ? schema.fields : []).map(field => [field.name, field]));
+  const cashEvent = fields.get('Cash_Event__c');
+  const amount = fields.get('Cash_USD_Amount__c');
+  const rate = fields.get('Rate__c');
+  if (schema?.name !== CASH_COMPLETION_OBJECT || schema.queryable !== true
+      || CASH_COMPLETION_FIELDS.some(field => !fields.has(field))
+      || cashEvent?.type !== 'reference' || cashEvent.referenceTo?.length !== 1 || cashEvent.referenceTo[0] !== OBJECT
+      || fields.get('Event_Key__c')?.unique !== true || fields.get('Event_Key__c')?.length !== 18
+      || fields.get('Effective_From__c')?.type !== 'date' || fields.get('Effective_To__c')?.type !== 'date'
+      || amount?.type !== 'double' || amount.scale !== 2 || rate?.type !== 'double' || rate.scale !== 6) {
+    throw completionScopeUnavailable();
+  }
+}
+
 function isCompleteEventRow(row, { fromDate, toDate, direction }) {
   return row != null && FIELDS.every(field => Object.hasOwn(row, field))
     && row.Payment_Date__c >= fromDate && row.Payment_Date__c <= toDate
     && (direction === null || row.Direction__c === direction);
 }
 
-async function readCashEvents(scope, request, options, apiVersion) {
+async function readCashEvents(scope, request, options, apiVersion, includeCompletions) {
   const { fromDate, toDate, direction } = scope;
+  const select = [...FIELDS];
+  if (includeCompletions) {
+    select.push(`(SELECT ${CASH_COMPLETION_FIELDS.join(', ')} FROM ${CASH_COMPLETION_RELATIONSHIP} LIMIT 2)`);
+  }
   const soql = [
-    `SELECT ${FIELDS.join(', ')} FROM ${OBJECT}`,
+    `SELECT ${select.join(', ')} FROM ${OBJECT}`,
     `WHERE Payment_Date__c >= ${fromDate} AND Payment_Date__c <= ${toDate}`,
     direction === null ? '' : `AND Direction__c = '${direction}'`,
     `ORDER BY Payment_Date__c ASC, Id ASC LIMIT ${TRADE_CASH_REPORT_MAX_EVENTS + 1}`,
@@ -123,11 +166,21 @@ export async function loadTradeCashValuationReport(input, {
   const scope = reportScope(input);
   try {
     const options = { readOnly: true, signal: AbortSignal.timeout(20_000) };
-    verifySchema(await request(`/sobjects/${OBJECT}/describe/`, options));
-    const records = await readCashEvents(scope, request, options, apiVersion);
-    return projectTradeCashValuationReport(records, scope);
+    const schema = await request(`/sobjects/${OBJECT}/describe/`, options);
+    verifySchema(schema);
+    // The private child requires complete row access for the pinned report principal.
+    // Enable only after that provider scope is qualified. Describe can verify schema, not sharing.
+    const includeCompletions = env.FCOS_ENABLE_TRADE_CASH_COMPLETION_READ === 'true';
+    if (includeCompletions) {
+      verifyCompletionRelationship(schema);
+      await verifyCompletionSchema(request, options);
+    }
+    const records = await readCashEvents(scope, request, options, apiVersion, includeCompletions);
+    if (!includeCompletions && records.some(row => row.FX_Valuation_Basis__c === CASH_DATE_BASIS
+        && row.Cash_USD_Amount__c === null)) throw completionScopeUnavailable();
+    return projectTradeCashValuationReport(records, scope, { includeCompletions });
   } catch (failure) {
-    if (['TRADE_CASH_REPORT_SCHEMA_UNAVAILABLE', 'TRADE_CASH_REPORT_SALESFORCE_SCOPE', 'TRADE_CASH_REPORT_INCOMPLETE', 'TRADE_CASH_REPORT_LIMIT'].includes(failure?.code)) {
+    if (['TRADE_CASH_REPORT_SCHEMA_UNAVAILABLE', 'TRADE_CASH_REPORT_COMPLETION_SCOPE_UNAVAILABLE', 'TRADE_CASH_REPORT_SALESFORCE_SCOPE', 'TRADE_CASH_REPORT_INCOMPLETE', 'TRADE_CASH_REPORT_LIMIT'].includes(failure?.code)) {
       throw failure;
     }
     throw incomplete();

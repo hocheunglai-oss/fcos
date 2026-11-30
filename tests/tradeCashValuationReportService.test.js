@@ -7,10 +7,13 @@ import {
 } from '../api/_tradeCashValuationReportService.js';
 
 const ENV = { FCOS_ENABLE_TRADE_FX_RANGES: 'true' };
+const COMPLETE_SCOPE = { ...ENV, FCOS_ENABLE_TRADE_CASH_COMPLETION_READ: 'true' };
 const INPUT = { fromDate: '2026-11-01', toDate: '2026-11-30' };
 const SCOPE = { profile: { active: true }, interoffice: false, env: ENV, apiVersion: 'v67.0' };
 const CURSOR = '/services/data/v67.0/query/0r8a00000000000AAA-2000';
 const DESCRIBE = '/sobjects/Trade_Cash_Event__c/describe/';
+const CHILD_DESCRIBE = '/sobjects/Trade_Cash_Valuation__c/describe/';
+const relation = { relationshipName: 'CashValuations__r', childSObject: 'Trade_Cash_Valuation__c', field: 'Cash_Event__c' };
 
 const row = (number, changes = {}) => ({
   Id: `a00${String(number).padStart(12, '0')}`,
@@ -24,9 +27,28 @@ const row = (number, changes = {}) => ({
 const schema = () => ({
   name: 'Trade_Cash_Event__c',
   queryable: true,
+  childRelationships: [relation],
   fields: Object.keys(row(1)).map(name => ({
     name, type: name === 'Payment_Date__c' ? 'date' : 'string', filterable: true, sortable: true,
   })),
+});
+
+const childSchema = () => ({
+  name: 'Trade_Cash_Valuation__c',
+  queryable: true,
+  fields: [
+    { name: 'Cash_Event__c', type: 'reference', referenceTo: ['Trade_Cash_Event__c'] },
+    { name: 'Event_Key__c', type: 'string', length: 18, unique: true },
+    { name: 'Cash_USD_Amount__c', type: 'double', scale: 2 },
+    { name: 'Rate__c', type: 'double', scale: 6 },
+    { name: 'Effective_From__c', type: 'date' },
+    { name: 'Effective_To__c', type: 'date' },
+    ...['Id', 'Original_Fingerprint__c', 'Completion_Fingerprint__c', 'Rate_Id__c'].map(name => ({ name })),
+  ],
+});
+const pending = (number, changes = {}) => row(number, {
+  Currency__c: 'EUR', FX_Valuation_Basis__c: 'cash-date-v2', FX_Native_Currency__c: 'EUR',
+  Cash_Native_Amount__c: '1.50', Cash_USD_Amount__c: null, ...changes,
 });
 
 test('reads a fixed describe and bounded actual-payment-date query across validated pages', async () => {
@@ -36,24 +58,23 @@ test('reads a fixed describe and bounded actual-payment-date query across valida
     assert.equal(options.readOnly, true);
     assert.ok(options.signal instanceof AbortSignal);
     if (path === DESCRIBE) return schema();
+    if (path === CHILD_DESCRIBE) return childSchema();
     if (path.startsWith('/query/?q=')) {
       const soql = decodeURIComponent(path.slice('/query/?q='.length));
       assert.match(soql, /FROM Trade_Cash_Event__c WHERE Payment_Date__c >= 2026-11-01 AND Payment_Date__c <= 2026-11-30/);
       assert.match(soql, /AND Direction__c = 'Sell' ORDER BY Payment_Date__c ASC, Id ASC LIMIT 5001$/);
       assert.doesNotMatch(soql, /CreatedDate|FROM Trade_Cash_Allocation__c/);
-      return { totalSize: 2, done: false, nextRecordsUrl: CURSOR, records: [row(1)] };
+      assert.match(soql, /FROM CashValuations__r LIMIT 2\) FROM Trade_Cash_Event__c/);
+      return { totalSize: 2, done: false, nextRecordsUrl: CURSOR, records: [row(1, { CashValuations__r: null })] };
     }
     assert.equal(path, CURSOR.replace('/services/data/v67.0', ''));
     return {
       totalSize: 2, done: true,
-      records: [row(2, {
-        FX_Valuation_Basis__c: 'cash-date-v2', FX_Native_Currency__c: 'EUR',
-        Cash_Native_Amount__c: '1.50', Cash_USD_Amount__c: null,
-      })],
+      records: [pending(2, { CashValuations__r: null })],
     };
   };
-  const report = await loadTradeCashValuationReport({ ...INPUT, direction: 'Sell' }, { ...SCOPE, request });
-  assert.equal(calls.length, 3);
+  const report = await loadTradeCashValuationReport({ ...INPUT, direction: 'Sell' }, { ...SCOPE, env: COMPLETE_SCOPE, request });
+  assert.equal(calls.length, 4);
   assert.equal(report.totalsByDirection[0].usdCashFlow, null);
   assert.equal(report.totalsByDirection[0].valuedUsdCashFlow, '1.00');
   assert.deepEqual(report.totalsByDirection[0].pendingOriginalByCurrency, {
@@ -131,4 +152,64 @@ test('reports the actual row cap and never loads cursor pages from an over-limit
     },
   }), { status: 422, code: 'TRADE_CASH_REPORT_LIMIT' });
   assert.equal(paths.length, 2);
+});
+
+test('unverified completion scope keeps legacy reads unchanged and refuses pending originals', async () => {
+  const calls = [];
+  const request = async path => {
+    calls.push(path);
+    if (path === DESCRIBE) return schema();
+    assert.doesNotMatch(decodeURIComponent(path), /CashValuations__r/);
+    return { totalSize: 1, done: true, records: [pending(1)] };
+  };
+  await assert.rejects(loadTradeCashValuationReport(INPUT, { ...SCOPE, request }),
+    { status: 503, code: 'TRADE_CASH_REPORT_COMPLETION_SCOPE_UNAVAILABLE' });
+  assert.equal(calls.length, 2);
+});
+
+test('rejects missing relationship, queryability, and completion shape before returning totals', async () => {
+  const errors = [
+    path => path === DESCRIBE ? { ...schema(), childRelationships: [] } : assert.fail('no child request expected'),
+    path => path === DESCRIBE ? schema() : { ...childSchema(), queryable: false },
+    path => path === DESCRIBE ? schema() : Promise.reject(new Error('insufficient object access')),
+  ];
+  for (const request of errors) {
+    await assert.rejects(loadTradeCashValuationReport(INPUT, { ...SCOPE, env: COMPLETE_SCOPE, request }),
+      { status: 503, code: 'TRADE_CASH_REPORT_COMPLETION_SCOPE_UNAVAILABLE' });
+  }
+  await assert.rejects(loadTradeCashValuationReport(INPUT, {
+    ...SCOPE, env: COMPLETE_SCOPE, request: async path => {
+      if (path === DESCRIBE) return schema();
+      if (path === CHILD_DESCRIBE) return childSchema();
+      return { totalSize: 1, done: true, records: [pending(1)] };
+    },
+  }), { status: 503, code: 'TRADE_CASH_REPORT_INCOMPLETE' });
+});
+
+test('reuses one bounded query for legacy, pending and completed originals without another provider call', async () => {
+  const calls = [];
+  const original = pending(2);
+  const completion = {
+    Id: 'a01' + '0'.repeat(11) + '1AAA', Cash_Event__c: original.Id + 'AAA', Event_Key__c: original.Id + 'AAA',
+    Original_Fingerprint__c: 'a'.repeat(64), Completion_Fingerprint__c: 'b'.repeat(64),
+    Effective_From__c: '2026-11-30', Effective_To__c: '2026-11-30',
+    Rate_Id__c: '12345678-abcd-4321-9876-123456789abc', Rate__c: 1.25, Cash_USD_Amount__c: 1.88,
+  };
+  const request = async path => {
+    calls.push(path);
+    if (path === DESCRIBE) return schema();
+    if (path === CHILD_DESCRIBE) return childSchema();
+    return { totalSize: 3, done: true, records: [
+      row(1, { CashValuations__r: null }),
+      { ...original, CashValuations__r: { done: true, totalSize: 1, records: [completion] } },
+      pending(3, { CashValuations__r: null }),
+    ] };
+  };
+  const report = await loadTradeCashValuationReport(INPUT, { ...SCOPE, env: COMPLETE_SCOPE, request });
+  assert.equal(calls.length, 3);
+  assert.equal(report.events[1].usdAmount, '1.88');
+  assert.equal(report.events[1].nativeAmount, '1.50');
+  assert.equal(report.events[2].usdAmount, null);
+  assert.equal(report.totalsByDirection[0].valuedUsdCashFlow, '2.88');
+  assert.equal(report.totalsByDirection[0].usdCashFlow, null);
 });

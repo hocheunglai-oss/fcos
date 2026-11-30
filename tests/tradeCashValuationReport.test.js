@@ -104,3 +104,72 @@ test('rejects duplicate Salesforce identities, allocation rows and malformed dat
     { code: 'TRADE_CASH_REPORT_INVALID' });
   assert.throws(() => projectTradeCashValuationReport([v2(1, { FX_Valuation_Basis__c: 'unknown' })]), /unknown valuation basis/);
 });
+
+const joined = { includeCompletions: true };
+
+function completionFor(original, changes = {}) {
+  return {
+    Id: 'a01' + '0'.repeat(11) + '1AAA', Cash_Event__c: original.Id + 'AAA', Event_Key__c: original.Id + 'AAA',
+    Original_Fingerprint__c: 'a'.repeat(64), Completion_Fingerprint__c: 'b'.repeat(64),
+    Effective_From__c: '2026-11-29', Effective_To__c: '2026-11-30',
+    Rate_Id__c: '12345678-abcd-4321-9876-123456789abc', Rate__c: '1.25', Cash_USD_Amount__c: '1.88',
+    ...changes,
+  };
+}
+
+function relationship(...records) {
+  return { done: true, totalSize: records.length, records };
+}
+
+test('exact completion promotes the same original and repeated reads stay identical', () => {
+  const original = v2(1, { Currency__c: 'EUR', Cash_Native_Amount__c: '1.50', CashValuations__r: null });
+  const before = projectTradeCashValuationReport([original], {}, joined);
+  assert.equal(before.events[0].usdAmount, null);
+  const fairValue = completionFor(original);
+  const source = { ...original, CashValuations__r: relationship(fairValue) };
+  const completed = projectTradeCashValuationReport([source], {}, joined);
+  assert.deepEqual(completed, projectTradeCashValuationReport([source], {}, joined));
+  assert.equal(completed.events.length, 1);
+  assert.equal(completed.events[0].id, before.events[0].id);
+  assert.equal(completed.events[0].paymentDate, before.events[0].paymentDate);
+  assert.equal(completed.events[0].nativeAmount, before.events[0].nativeAmount);
+  assert.equal(completed.events[0].usdAmount, '1.88');
+  assert.equal(completed.events[0].fxRevision, fairValue.Rate_Id__c);
+  assert.equal(completed.totalsByDirection[0].usdComplete, true);
+  assert.deepEqual(completed.totalsByDirection[0].originalByCurrency, before.totalsByDirection[0].originalByCurrency);
+  assert.equal(source.Cash_USD_Amount__c, null);
+});
+
+test('HKD completion divides by the approved HKD per USD rate and can round to a known zero', () => {
+  const original = v2(1, { Currency__c: 'HKD', FX_Native_Currency__c: 'HKD', Cash_Native_Amount__c: '0.01' });
+  const completion = completionFor(original, { Rate__c: 7.8, Cash_USD_Amount__c: 0 });
+  const completed = projectTradeCashValuationReport([{ ...original, CashValuations__r: relationship(completion) }], {}, joined);
+  assert.equal(completed.events[0].usdAmount, '0.00');
+  assert.equal(completed.totalsByDirection[0].usdComplete, true);
+});
+
+test('rejects contradictory, duplicate and unverified completion evidence', () => {
+  const original = v2(1, { Currency__c: 'EUR', Cash_Native_Amount__c: '1.50' });
+  const child = completionFor(original);
+  assert.throws(() => projectTradeCashValuationReport([original], {}, joined), /completion scope is missing/);
+  for (const value of [
+    relationship(child, child),
+    { done: false, totalSize: 1, records: [child] },
+    relationship({ ...child, Cash_Event__c: id(2) + 'AAA' }),
+    relationship({ ...child, Event_Key__c: id(2) + 'AAA' }),
+    relationship({ ...child, Effective_From__c: '2026-12-01' }),
+    relationship({ ...child, Cash_USD_Amount__c: '1.87' }),
+    relationship({ ...child, Rate__c: '1.2500001' }),
+    relationship({ ...child, Rate__c: '101' }),
+    relationship({ ...child, Original_Fingerprint__c: null }),
+  ]) {
+    assert.throws(() => projectTradeCashValuationReport([{ ...original, CashValuations__r: value }], {}, joined),
+      { code: 'TRADE_CASH_REPORT_INVALID' });
+  }
+  assert.throws(() => projectTradeCashValuationReport([
+    { ...original, Cash_USD_Amount__c: '1.88', CashValuations__r: relationship(child) },
+  ], {}, joined), /contradictory/);
+  assert.throws(() => projectTradeCashValuationReport([
+    payment(1, { CashValuations__r: relationship(child) }),
+  ], {}, joined), /contradictory/);
+});
