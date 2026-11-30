@@ -97,6 +97,15 @@
       "salesforce": false,
       "database": true,
       "databaseWrite": true
+    },
+    {
+      "id": "company-fx-rate-ranges",
+      "status": "qualified",
+      "sourceDigest": "e2ff6d08f7353f1a75598d45871bb464d11258c5a945fa9df20c6cbc6109a48c",
+      "path": "scripts/lib/rapid-release/fx-rate-ranges-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
     }
   ]
 }
