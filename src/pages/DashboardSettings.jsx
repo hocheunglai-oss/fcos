@@ -4,11 +4,9 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { appClient } from '@/api/appClient';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import BuyerPaymentAnalysis from '@/components/dashboard/BuyerPaymentAnalysis';
 import DashboardFilterBar from '@/components/dashboard/DashboardFilterBar';
 import DashboardKpis from '@/components/dashboard/DashboardKpis';
 import DashboardStemTable from '@/components/dashboard/DashboardStemTable';
-import StemDetailModal from '@/components/dashboard/StemDetailModal';
 import DataStatus from '@/components/common/DataStatus';
 import PageHeader from '@/components/common/PageHeader';
 import PageMethodology from '@/components/common/PageMethodology';
@@ -20,6 +18,8 @@ import { useDashboardResource } from '@/hooks/useDashboardResource';
 const DashboardAnalytics = lazy(() => import('@/components/dashboard/DashboardAnalytics'));
 const AccountCreditDirectory = lazy(() => import('@/components/dashboard/AccountCreditDirectory'));
 const AccountInsightModal = lazy(() => import('@/components/dashboard/AccountInsightModal'));
+const BuyerPaymentAnalysis = lazy(() => import('@/components/dashboard/BuyerPaymentAnalysis'));
+const StemDetailModal = lazy(() => import('@/components/dashboard/StemDetailModal'));
 const STEM_PAGE_SIZE = 50;
 const DEFAULT_STEM_SORT = Object.freeze({ field: 'createdDate', direction: 'desc' });
 const FIRST_STEM_PAGE = { cursor: null, history: [], sort: DEFAULT_STEM_SORT };
@@ -314,7 +314,9 @@ export default function DashboardSettings() {
       </TabsContent>
       <TabsContent value="stems" className="space-y-4">
         {stemError ? <ErrorBlock message={stemError} onRetry={() => aiSearchActive ? runAiSearch(aiPrompt, { force: true }) : loadStems({ force: true })} /> : null}
-        {paymentAnalysis ? <BuyerPaymentAnalysis result={paymentAnalysis} periodLabel={aiSearch.dateScope?.label} onAccountClick={(account) => openAccount(account, 'payments')} /> : <DashboardStemTable
+        {paymentAnalysis ? <Suspense fallback={<p role="status">Loading buyer payment analysis…</p>}>
+          <BuyerPaymentAnalysis result={paymentAnalysis} periodLabel={aiSearch.dateScope?.label} onAccountClick={(account) => openAccount(account, 'payments')} />
+        </Suspense> : <DashboardStemTable
           result={aiReady ? { stems: stems.recentStems || stems.stems, matchingCount: aiSearch.matchedCount, pageSize: (stems.recentStems || stems.stems || []).length, aiSearch } : stems}
           loading={stemLoading} error={stemError} meta={aiSearchActive ? aiSnapshot?.meta : stemSnapshot?.meta}
           page={navigation.history.length + 1} hasPrevious={navigation.history.length > 0}
@@ -332,6 +334,8 @@ export default function DashboardSettings() {
       </TabsContent>
       <TabsContent value="accounts" className="space-y-5"><Suspense fallback={<div className="h-48 animate-pulse rounded-xl border border-border bg-card" />}><AccountCreditDirectory counterparty={filterPayload.counterparty} dateWindows={filterPayload.dateWindows} disputeOnly={filterPayload.disputeOnly} filters={filterPayload.filters} onOpen={openAccount} /></Suspense></TabsContent>
     </Tabs>
-    {displayedStemId ? <StemDetailModal stemId={displayedStemId} open onClose={() => setSelectedStemId(null)} /> : null}
+    {displayedStemId ? <Suspense fallback={<p role="status">Loading STEM details…</p>}>
+      <StemDetailModal stemId={displayedStemId} open onClose={() => setSelectedStemId(null)} />
+    </Suspense> : null}
     {insightQuery.account ? <Suspense fallback={null}><AccountInsightModal account={insightQuery.account} open onClose={closeAccountInsight} selectedYears={insightQuery.years.length ? insightQuery.years : filters.selectedYears} selectedMonths={insightQuery.months.length ? insightQuery.months : filters.selectedMonths} dashboardScope={insightDashboardScope} initialPeriodMode={insightQuery.period} onViewChange={updateAccountInsightView} /></Suspense> : null}</main>;
 }

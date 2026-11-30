@@ -24,9 +24,8 @@ export const VERIFIED_DATED_NOTES = [
 
 // Update this copy in the release candidate commit that introduces the changes.
 export const CANDIDATE_NOTES = {
-  title: 'Automatic release history',
+  title: 'Lighter Dashboard loading',
   changes: [
-    'Add verified release notes and Hong Kong go-live times to the audit trail automatically.',
-    'Keep previous release notes and the original version archive available.',
+    'Load STEM details and early-payment analysis only when they are needed.',
   ],
 };
