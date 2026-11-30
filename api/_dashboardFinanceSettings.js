@@ -1,3 +1,6 @@
+import { companyFxRangeRouteEnabled } from './_companyFxRangeAdmin.js';
+import { isDeploymentReadOnly } from './_deploymentReadOnly.js';
+
 export function financeError(message, status = 400, code = 'FINANCE_SETTINGS_INVALID') {
   return Object.assign(new Error(message), { status, code, expose: true });
 }
@@ -52,7 +55,13 @@ export function createFinanceSettingsHandlers({ requireActiveUser, userHasAnyMod
   }
   async function financeSettingsGet(body = {}, req = null, accessContext = null) {
     const context = await contextFor(req, accessContext);
-    return { settings: await loadFinanceSettings(context.client), permissions: { canManageSettings: context.canManageSettings } };
+    return {
+      settings: await loadFinanceSettings(context.client),
+      permissions: { canManageSettings: context.canManageSettings },
+      tradeFxRangesAvailable: context.canManageSettings === true
+        && !isDeploymentReadOnly()
+        && companyFxRangeRouteEnabled('companyFxRangeSuggestions'),
+    };
   }
   async function financeSettingsSave(body = {}, req = null, accessContext = null) {
     const context = await contextFor(req, accessContext);

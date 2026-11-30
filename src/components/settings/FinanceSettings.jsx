@@ -57,6 +57,7 @@ export default function FinanceSettings({ methodologyAction }) {
   const { toast } = useToast();
   const [settings, setSettings] = useState(null);
   const [permissions, setPermissions] = useState({ canManageSettings: false });
+  const [tradeFxRangesAvailable, setTradeFxRangesAvailable] = useState(false);
   const [draft, setDraft] = useState({ annualInterestRatePct: '', UBS: '', DBS: '' });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -88,6 +89,7 @@ export default function FinanceSettings({ methodologyAction }) {
       }
       setSettings(next);
       setPermissions(response.data?.permissions || { canManageSettings: false });
+      setTradeFxRangesAvailable(response.data?.tradeFxRangesAvailable === true);
       setDraft({ annualInterestRatePct: displayRate(nextRate), UBS: displayCharge(ubsCharge), DBS: displayCharge(dbsCharge) });
     } catch (loadError) {
       if (!signal?.aborted) setError(loadError?.message || 'Finance settings could not be loaded.');
@@ -218,7 +220,7 @@ export default function FinanceSettings({ methodologyAction }) {
           </div>
         )}
       </section>
-      <TradeFxRangeSettings />
+      {tradeFxRangesAvailable && <TradeFxRangeSettings />}
     </div>
   );
 }

@@ -56,6 +56,9 @@ test('Finance settings load the server rate, validate edits, and revision-protec
   assert.match(source, /invalidateTags: \['finance-settings', 'dashboard'\]/);
   assert.match(source, /fcos:finance-settings-updated/);
   assert.match(source, /permissions\.canManageSettings === true/);
+  assert.match(source, /\[tradeFxRangesAvailable, setTradeFxRangesAvailable\] = useState\(false\)/);
+  assert.match(source, /setTradeFxRangesAvailable\(response\.data\?\.tradeFxRangesAvailable === true\)/);
+  assert.match(source, /\{tradeFxRangesAvailable && <TradeFxRangeSettings \/>\}/);
   assert.doesNotMatch(source, /annualInterestRatePct\s*\?\?\s*5/);
   assert.doesNotMatch(source, /useState\(['"]5(?:\.00)?['"]\)/);
 });

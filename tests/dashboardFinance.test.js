@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { runWithDeploymentRequestSafety } from '../api/_deploymentReadOnly.js';
+import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import assert from 'node:assert/strict';
 import { calculateStemFinance, createDashboardFinanceLoader, financeDate, financeToday, summarizeDashboardFinance, validateFinanceSnapshot } from '../api/_dashboardFinance.js';
 import { createFinanceSettingsHandlers, validateAnnualInterestRate, validateBankChargesUsd } from '../api/_dashboardFinanceSettings.js';
@@ -404,6 +406,49 @@ test('finance settings enforces permissions before reads/writes, actor ownership
   assert.equal(saved.settings.annualInterestRatePct, 7);
   assert.equal(calls.find((call) => call.args?.p_expected_revision === 1).args.p_actor_user_id, 'actor');
   assert.ok(calls.some((call) => call.tags?.includes('salesforce:dashboard')));
+});
+
+test('Finance settings exposes FX ranges only to managers outside read-only deployments with the rollout enabled', async (t) => {
+  const previousFlag = process.env.FCOS_ENABLE_TRADE_FX_RANGES;
+  t.after(() => {
+    if (previousFlag === undefined) delete process.env.FCOS_ENABLE_TRADE_FX_RANGES;
+    else process.env.FCOS_ENABLE_TRADE_FX_RANGES = previousFlag;
+  });
+  const liveHost = new URL(FCOS_CONNECTION_POLICY.attestation.endpoint).hostname;
+  const row = { annual_interest_rate_pct: 5, bank_charges_usd: settings.bankChargesUsd, revision: 1 };
+  let reads = 0;
+  const client = {
+    from(table) {
+      assert.equal(table, 'company_finance_settings');
+      reads += 1;
+      return { select() { return this; }, eq() { return this; }, async maybeSingle() { return { data: row }; } };
+    },
+  };
+  let canManage = true;
+  const { financeSettingsGet } = createFinanceSettingsHandlers({
+    requireActiveUser: async () => ({ client, profile: { id: 'actor' } }),
+    userHasCapability: async (_client, _profile, capability) => {
+      assert.equal(capability, 'financial_report_settings_manage');
+      return canManage;
+    },
+    userHasAnyModuleAccess: async () => true,
+  });
+  const read = (host = liveHost, env = {}) => runWithDeploymentRequestSafety(
+    { headers: { host } }, () => financeSettingsGet(), { VERCEL_ENV: 'production', ...env },
+  );
+
+  delete process.env.FCOS_ENABLE_TRADE_FX_RANGES;
+  assert.equal((await read()).tradeFxRangesAvailable, false);
+  process.env.FCOS_ENABLE_TRADE_FX_RANGES = 'true';
+  assert.equal((await read()).tradeFxRangesAvailable, true);
+  assert.equal((await read('staged.vercel.app')).tradeFxRangesAvailable, false);
+  assert.equal((await read(liveHost, { FCOS_ENABLE_READ_ONLY_CI: 'true' })).tradeFxRangesAvailable, false);
+  canManage = false;
+  const dashboardViewer = await read();
+  assert.equal(dashboardViewer.tradeFxRangesAvailable, false);
+  assert.equal(dashboardViewer.permissions.canManageSettings, false);
+  assert.equal(dashboardViewer.settings.annualInterestRatePct, 5);
+  assert.equal(reads, 5);
 });
 
 test('bank fee settings reject missing banks, nonnumeric values, excess precision and invalid amounts', () => {
