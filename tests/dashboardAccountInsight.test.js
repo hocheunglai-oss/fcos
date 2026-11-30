@@ -201,6 +201,15 @@ test('buyer v2 evidence uses the existing single scoped query and requires compl
     { code: 'ACCOUNT_INSIGHT_INVOICE_VALUATION_SCHEMA' });
 });
 
+test('buyer invoice describe without STEM skips legacy queries and rejects v2 before requesting invoice data', async () => {
+  const fields = invoiceFieldMap(nativeInvoice());
+  fields.delete('STEM__c');
+  const query = () => assert.fail('No buyer invoice query may run without the scoped STEM lookup.');
+  assert.deepEqual(await dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], fields, false, query), []);
+  await assert.rejects(dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], fields, true, query),
+    { code: 'ACCOUNT_INSIGHT_INVOICE_VALUATION_SCHEMA' });
+});
+
 test('buyer credit notes use true v2 lineage while posted USD evidence remains separate from accounting metrics', async () => {
   const raw = nativeInvoice({ credit: true, Name: 'SIGNED-WITHOUT-CN-NAME' });
   const invoices = await dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], invoiceFieldMap(raw), true, scopedInvoiceQuery([], [raw]));

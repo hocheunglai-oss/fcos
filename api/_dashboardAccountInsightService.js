@@ -554,6 +554,10 @@ async function queryChildren(stemIds, fields, objectName, limit = 50_000, query 
 
 async function queryBuyerInvoices(stemIds, fields, invoiceValuation, query = sfCompositeQueries) {
   if (!stemIds.length) return [];
+  if (!fields.has('STEM__c')) {
+    if (invoiceValuation) throw invoiceValuationSchemaError();
+    return [];
+  }
   const baseFields = selected(fields, ['Id', 'Name', 'STEM__c', 'Amount__c', 'CurrencyIsoCode', 'Invoice_Date__c', 'Proforma__c', 'Deprecated__c', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c', 'LastModifiedDate']);
   const selectFields = [...new Set([...baseFields, ...selectInvoiceValuationFields(fields, 'buyer', invoiceValuation)])];
   const rows = await queryChildren(stemIds, selectFields, 'Invoice__c', 50_000, query);
