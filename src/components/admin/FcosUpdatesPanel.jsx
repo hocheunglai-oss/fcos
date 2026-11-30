@@ -21,7 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import { appClient } from '@/api/appClient';
-import { APP_VERSION } from '@/lib/appVersionMeta';
+import { CurrentReleaseDescription } from '@/components/ReleaseLabel';
+import { formatReleaseLabel } from '@/lib/releaseLabel';
 import { cn } from '@/lib/utils';
 import StateBlock from '@/components/common/StateBlock';
 import { Badge } from '@/components/ui/badge';
@@ -611,6 +612,7 @@ export default function FcosUpdatesPanel() {
     setBatchOpen(false);
   };
 
+  const queueLastChecked = formatReleaseLabel(model.settings?.lastSyncedAt);
   const counts = {
     pending: model.counters?.pending || 0,
     batches: model.batches?.length || 0,
@@ -628,13 +630,12 @@ export default function FcosUpdatesPanel() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
           <div>
             <p className={UPDATE_HINT_CLASS}>
-              Release history from {formatDate(model.settings?.backfillStart)} onward
+              Historical release email queue from {formatDate(model.settings?.backfillStart)} onward
             </p>
             {model.settings && (
               <p className="mt-1 hidden text-xs text-muted-foreground lg:block">
-                Running FCOS v{APP_VERSION} · Queue last checked {model.settings.lastSyncedVersion ? `v${model.settings.lastSyncedVersion}` : '—'}
-                {model.settings.lastSyncedAt && ` · ${formatDate(model.settings.lastSyncedAt, true)}`}
-                {model.settings.lastSyncedVersion !== APP_VERSION && ' · Check releases to refresh the queue.'}
+                Running FCOS · <CurrentReleaseDescription />
+                {queueLastChecked ? ` · Queue last checked ${queueLastChecked}` : ' · No queue check recorded'}
               </p>
             )}
           </div>

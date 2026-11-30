@@ -24,8 +24,8 @@ export const VERIFIED_DATED_NOTES = [
 
 // Update this copy in the release candidate commit that introduces the changes.
 export const CANDIDATE_NOTES = {
-  title: 'Dated update notifications',
+  title: 'Clearer FCOS Updates timestamps',
   changes: [
-    'Show the verified Hong Kong release date and time in the update banner.',
+    'Show the running release time and the historical email queue’s last check in Hong Kong time.',
   ],
 };

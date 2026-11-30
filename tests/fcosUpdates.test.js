@@ -211,3 +211,14 @@ test('FCOS update workflow protects saved revisions and interrupted delivery', a
   assert.match(simplifiedMigration, /revoke all on function public\.start_fcos_update_delivery[\s\S]*from service_role/);
   assert.doesNotMatch(simplifiedMigration, /security definer/i);
 });
+
+
+test('FCOS Updates shows the verified release and the historical queue check separately', async () => {
+  const panel = await readFile(new URL('../src/components/admin/FcosUpdatesPanel.jsx', import.meta.url), 'utf8');
+  assert.match(panel, /Running FCOS · <CurrentReleaseDescription \/>/);
+  assert.match(panel, /formatReleaseLabel\(model\.settings\?\.lastSyncedAt\)/);
+  assert.match(panel, /Historical release email queue from/);
+  assert.match(panel, /No queue check recorded/);
+  assert.doesNotMatch(panel, /APP_VERSION|lastSyncedVersion/);
+  assert.match(panel, /Select version \$\{item\.sourceVersion\} update/);
+});
