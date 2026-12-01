@@ -31,7 +31,9 @@ test('uses the actual inclusive payment date and retains each partial cash event
   assert.equal(result.totalsByDirection[0].usdCashFlow, '160.00');
   assert.equal(result.events[0].fxRevision, 'stored-legacy-revision');
   assert.equal(result.events[0].fxRate, '7.800000');
-  assert.deepEqual(projectTradeCashValuationReport(rows, { direction: 'Buy' }).events.map(event => event.id), [id(5)]);
+  const supplierOnly = projectTradeCashValuationReport(rows, { direction: 'Buy' });
+  assert.deepEqual(supplierOnly.events.map(event => event.id), [id(5)]);
+  assert.equal(supplierOnly.totals.usdCashFlow, '-100.00');
 });
 
 test('retains currency-specific originals and signs refunds opposite to their trade direction', () => {
@@ -43,6 +45,8 @@ test('retains currency-specific originals and signs refunds opposite to their tr
     payment(5, { Currency__c: 'USD', Cash_HKD_Amount__c: null, Cash_USD_Amount__c: '1.00' }),
   ]);
   const [buy, sell] = result.totalsByDirection;
+  assert.equal(result.totals.usdCashFlow, '65.55');
+  assert.equal(result.totals.eventCount, 5);
   assert.equal(buy.usdCashFlow, '-95.00');
   assert.deepEqual(buy.originalByCurrency, { HKD: { eventCount: 2, grossOriginalAmount: '819.01', cashFlow: '-741.01' } });
   assert.equal(sell.usdCashFlow, '160.55');
@@ -64,6 +68,10 @@ test('pending valuations never become known zeroes or complete USD totals', () =
     v2(4, { Direction__c: 'Buy', FX_Native_Currency__c: 'HKD', Cash_Native_Amount__c: '2.00' }),
   ]);
   const [buy, sell] = result.totalsByDirection;
+  assert.equal(result.totals.usdComplete, false);
+  assert.equal(result.totals.usdCashFlow, null);
+  assert.equal(result.totals.valuedUsdCashFlow, '0.00');
+  assert.equal(result.totals.pendingCount, 3);
   assert.equal(buy.usdComplete, false);
   assert.equal(buy.usdCashFlow, null);
   assert.equal(buy.valuedUsdCashFlow, null);
@@ -125,6 +133,7 @@ test('exact completion promotes the same original and repeated reads stay identi
   const original = v2(1, { Currency__c: 'EUR', Cash_Native_Amount__c: '1.50', CashValuations__r: null });
   const before = projectTradeCashValuationReport([original], {}, joined);
   assert.equal(before.events[0].usdAmount, null);
+  assert.equal(before.totals.usdCashFlow, null);
   const fairValue = completionFor(original);
   const source = { ...original, CashValuations__r: relationship(fairValue) };
   const completed = projectTradeCashValuationReport([source], {}, joined);
@@ -136,8 +145,18 @@ test('exact completion promotes the same original and repeated reads stay identi
   assert.equal(completed.events[0].usdAmount, '1.88');
   assert.equal(completed.events[0].fxRevision, fairValue.Rate_Id__c);
   assert.equal(completed.totalsByDirection[0].usdComplete, true);
+  assert.equal(completed.totals.usdCashFlow, '1.88');
+  assert.equal(completed.totals.pendingCount, 0);
   assert.deepEqual(completed.totalsByDirection[0].originalByCurrency, before.totalsByDirection[0].originalByCurrency);
   assert.equal(source.Cash_USD_Amount__c, null);
+
+  const supplier = payment(2, { Direction__c: 'Buy', Cash_USD_Amount__c: '1.00', CashValuations__r: null });
+  const mixedBefore = projectTradeCashValuationReport([original, supplier], {}, joined);
+  const mixedAfter = projectTradeCashValuationReport([source, supplier], {}, joined);
+  assert.equal(mixedBefore.totals.usdCashFlow, null);
+  assert.equal(mixedBefore.totals.valuedUsdCashFlow, '-1.00');
+  assert.equal(mixedAfter.totals.usdCashFlow, '0.88');
+  assert.deepEqual(mixedAfter.totals.originalByCurrency, mixedBefore.totals.originalByCurrency);
 });
 
 test('HKD completion divides by the approved HKD per USD rate and can round to a known zero', () => {

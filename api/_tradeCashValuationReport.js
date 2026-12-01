@@ -239,6 +239,7 @@ export function projectTradeCashValuationReport(events, {
     || a.direction.localeCompare(b.direction) || a.id.localeCompare(b.id));
   const daily = new Map();
   const sides = new Map();
+  const totals = emptySummary({});
   for (const source of results) {
     const { paymentDate, direction: side } = source.event;
     const dayKey = `${paymentDate}|${side}`;
@@ -246,11 +247,13 @@ export function projectTradeCashValuationReport(events, {
     if (!sides.has(side)) sides.set(side, emptySummary({ direction: side }));
     addEvent(daily.get(dayKey), source);
     addEvent(sides.get(side), source);
+    addEvent(totals, source);
   }
   return {
     filters: { fromDate, toDate, direction },
     events: results.map(({ event }) => event),
     daily: [...daily.values()].map(outputSummary),
+    totals: outputSummary(totals),
     totalsByDirection: DIRECTIONS.filter(side => sides.has(side)).map(side => outputSummary(sides.get(side))),
   };
 }

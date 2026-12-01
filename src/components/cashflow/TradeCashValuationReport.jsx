@@ -168,6 +168,14 @@ function ReportBody({ dateFrom, dateTo }) {
     </form>
     {loading && <p role="status" className="text-sm text-muted-foreground">Loading actual cash valuations…</p>}
     {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
+    {report?.totals?.eventCount > 0 && report.filters.direction == null &&
+      <section aria-label="Combined cash flow" className="rounded-md border border-border px-3 py-2 text-sm">
+        {report.totals.usdComplete
+          ? <>Combined USD net cash flow <strong className="tabular-nums">{money(report.totals.usdCashFlow, 'USD')}</strong></>
+          : <span className="font-medium text-amber-700 dark:text-amber-400">Combined USD total incomplete · {report.totals.pendingCount} pending</span>}
+        {!report.totals.usdComplete && report.totals.valuedUsdCashFlow != null &&
+          <p className="mt-1 text-muted-foreground">Valued USD cash flow only <strong className="tabular-nums">{money(report.totals.valuedUsdCashFlow, 'USD')}</strong></p>}
+      </section>}
     {report && (report.filters.direction ? [report.filters.direction] : ['Sell', 'Buy'])
       .map(direction => <CashSide key={direction} direction={direction} report={report} />)}
   </div>;
