@@ -39,7 +39,7 @@ async function loadForm(overrides = {}) {
   let source = await readFile(formUrl, 'utf8');
   source = source.replace(/^import .*;\r?$/gmu, '').replace(/@wire\([^)]*\)/gu, '').replaceAll('@api', '').replaceAll('@track', '')
     .replace('export default class FcbInvoiceForm', 'class FcbInvoiceForm').concat('\nreturn new FcbInvoiceForm();');
-  const calls = { paymentTerms: [], invoices: [], pdfs: [], savedForms: [], tables: [] };
+  const calls = { paymentTerms: [], invoices: [], pdfs: [], savedForms: [], tables: [], valuationChecks: [] };
   const bank = { Beneficiary_Bank__c: 'BANK', Beneficiary__c: 'FCB', Account_No__c: '123' };
   class Pdf {
     internal = { pageSize: { width: 595 }, getFontSize: () => 8 };
@@ -57,6 +57,7 @@ async function loadForm(overrides = {}) {
     LightningElement: class {}, buildInvoicePaymentTerm, PARTIAL_CIA_BALANCE_TERM_ERROR, PARTIAL_CIA_FORM_TERM_ERROR,
     buildInvoiceVesselText, normalizeInvoiceVesselText,
     getStemInfo: async () => stem(),
+    buyerUsesInvoiceDateRates: async (request) => { calls.valuationChecks.push(request); return false; },
     getTradeDocument: async () => ({ currencyCode: 'USD' }),
     getPaymentTerm: async (request) => { calls.paymentTerms.push(request); return balanceTerm; },
     getDBSInfo: async () => bank, getUBSInfo: async () => bank,
@@ -113,6 +114,7 @@ test('fresh buyer invoice and proforma render and save the approved partial CIA 
   for (const proforma of [false, true]) {
     const { component, calls } = await loadForm();
     await component.openModal('stem-id', products, proforma, true, null);
+    assert.deepEqual(calls.valuationChecks, proforma ? [] : [{ stemId: 'stem-id', lineIds: [products[0].id] }]);
     const paymentInput = component.inputs.find(input => input.label === 'PAYMENT TERM');
     assert.equal(paymentInput.value, expected);
     assert.equal(paymentInput.isPaymentTermLocked, true);
