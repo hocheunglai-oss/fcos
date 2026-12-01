@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "releaseMode": "reviewed-manifest-incremental-v1",
   "baselineMode": "read-only-owned-tree-inventory",
-  "sourceTreeHash": "e878b99c519690526757c8d35681f2a42538eb178444f6cdfb857e84ad4a3097",
+  "sourceTreeHash": "7f3d096a454cd0164cf66953b094171a0990f78abf17e5a372cefc67145e533a",
   "manifestSha256": "23441079888978401830621a5861096b59c610288ae0009905e99f39b635990b",
   "baselineCommit": "43edd4dedbfbbc09758b1153c036636d9747173b",
   "baselineSourceTreeHash": "e7dc96823c94f68d82c406d559288da17c2de2f34c10c670747395474f3e8d7d",
@@ -2103,7 +2103,7 @@
   "dependencyReview": {
     "complete": true,
     "reviewer": "FCOS release preparation",
-    "evidence": "DEVEE check-only 0AfHF000007Lqu40AC passed all 130 reviewed components and 232 Apex tests. Native grouped Offer-to-STEM tests preserved exact same-source currency-side and line lineage, refused duplicate conversions, verified linked Product Charge rollup and ordinary unissued BDN update without repricing. The 63-component schema package remains exact from job 0AfHF000007Lrq50AC. Scope remains dormant pending protected rollout."
+    "evidence": "DEVEE check-only 0AfHF000007LpjT0AS passed all 130 reviewed components and 232 Apex tests. The exact 63-component schema bootstrap passed DEVEE check-only 0AfHF000007LsUQ0A0. The native draft object projection was rehearsed against the exact frozen controller using a captured sibling descriptor. The verifier rejected sharing and reporting drift. Rollout remains dormant pending protected qualification."
   },
   "testPlan": {
     "level": "RunLocalTests",
@@ -50766,10 +50766,31 @@
     ],
     "objects/Trade_Cash_Valuation__c/fields/Cash_Event__c.field-meta.xml": [
       "trackTrending"
+    ],
+    "objects/Fcos_Trade_Invoice_Draft__c/fields/Payload__c.field-meta.xml": [
+      "trackTrending"
+    ],
+    "objects/Fcos_Trade_Invoice_Draft__c/fields/Revision__c.field-meta.xml": [
+      "externalId",
+      "trackHistory",
+      "trackTrending",
+      "unique"
+    ],
+    "objects/Fcos_Trade_Invoice_Draft__c/fields/Scope_Key__c.field-meta.xml": [
+      "trackHistory",
+      "trackTrending"
     ]
   },
   "nativeCustomObjectDefaults": {
     "objects/Trade_Cash_Valuation__c/Trade_Cash_Valuation__c.object-meta.xml": [
+      "actionOverrides",
+      "allowInChatterGroups",
+      "compactLayoutAssignment",
+      "enableLicensing",
+      "nameField.trackHistory",
+      "searchLayouts"
+    ],
+    "objects/Fcos_Trade_Invoice_Draft__c/Fcos_Trade_Invoice_Draft__c.object-meta.xml": [
       "actionOverrides",
       "allowInChatterGroups",
       "compactLayoutAssignment",
