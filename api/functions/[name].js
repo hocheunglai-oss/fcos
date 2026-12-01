@@ -3,7 +3,7 @@ import { listCompanyFxHistory, saveHistoricalCompanyFxRate } from '../_companyFx
 import { setManagedUserActivation } from '../_fcunoManagedActivation.js';
 import { deploymentSafeSupabaseFetch } from '../_deploymentReadOnlyFetch.js';
 import { withDeploymentRequestSafety } from '../_deploymentReadOnly.js';
-import { deploymentHeader, marketCronDeploymentId, relayLiveMarketCron } from '../_marketCronIngress.js';
+import { deploymentHeader, marketCronDeploymentId, relayLiveMarketCron, relayLiveNomBCron } from '../_marketCronIngress.js';
 import { activeStemLineItems } from '../../src/lib/stemLineVisibility.js';
 import { loadEffectiveGroupAccess, permissionCanView, reportArchiveAccessLevel, REPORT_ARCHIVE_MODULE_ID, readAllAccessRows, serializeGroupUser, accessOperationError } from '../_accessGroups.js';
 import { AUTO_AI_MODEL, AI_MODEL_SELECTIONS, AI_ROUTING_VERSION, isAllowedAiSelection, automaticRoutingFor, resolveAiModel } from '../_aiModelRouting.js';
@@ -19066,6 +19066,10 @@ async function missingNomBUpload(body = {}, req = null, accessContext = null) {
 
 async function missingNomBReminderCron(_body = {}, req = null) {
   requireCronAuthorization(req);
+  const relayedDeployment = req.headers?.[deploymentHeader];
+  if (relayedDeployment && relayedDeployment !== marketCronDeploymentId()) {
+    throw appError('The live deployment changed before the Nom B reminder ran.', 409, 'FCOS_CRON_DEPLOYMENT_CHANGED');
+  }
   const client = safeSupabaseAdminClient();
   if (!client) throw appError('FCOS database access is unavailable for Nom B reminders.', 503);
   return runMissingNomBReminders({ client, env: process.env });
@@ -19485,8 +19489,9 @@ async function handler(req, res) {
           res.setHeader('X-FCOS-Handler-Mutation', handlerPolicy.mutation ? '1' : '0');
           res.setHeader('X-FCOS-External-Action', handlerPolicy.externalAction ? '1' : '0');
         }
-        if (name === 'marketReportDriveSyncCron' && isDeploymentReadOnly()) {
-          const relayed = await relayLiveMarketCron(req);
+        if (isDeploymentReadOnly() && (name === 'marketReportDriveSyncCron' || name === 'missingNomBReminderCron')) {
+          const relayCron = name === 'missingNomBReminderCron' ? relayLiveNomBCron : relayLiveMarketCron;
+          const relayed = await relayCron(req);
           if (relayed) {
             res.setHeader('cache-control', 'no-store');
             return sendJson(res, await relayed.json(), relayed.status);

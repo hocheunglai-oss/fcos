@@ -243,8 +243,10 @@ test('concurrent Salesforce filing after POST is held instead of reporting succe
  const h=uploadHarness({facts:({posts})=>[{...fact(),documents:posts ? [{ContentDocumentId:docId},{ContentDocumentId:'069000000000002AAA'}] : []}]});
  await assert.rejects(missingNomBUpload(upload(),context(h.client),{gateway:h.gateway}),{code:'MISSING_NOM_B_UPLOAD_UNCERTAIN'});assert.equal(h.status,'Uncertain');
 });
-function reminderHarness({send,checkpointFail=false,freshFact,initialInvoice=invoice}={}) {
- const ledger=new Map();let scan={activated_at:activation,cursor_at:activation,cursor_id:'',scan_until:'2026-09-30T02:00:00.000Z'};let current=initialInvoice;let sent=0;let reads=0;let discoveryVisible=true;let begun=0;
+function reminderHarness({send,checkpointFail=false,freshFact,initialInvoice=invoice,savedCursor=activation,existingStatus}={}) {
+ const ledger=new Map();let scan={activated_at:activation,cursor_at:savedCursor,cursor_id:'',scan_until:'2026-09-30T02:00:00.000Z'};let current=initialInvoice;let sent=0;let reads=0;let discoveryVisible=true;let begun=0;
+ const queries=[];
+ if (existingStatus) ledger.set(initialInvoice.STEM__c, { id:randomUUID(), stem_id:initialInvoice.STEM__c, invoice_id:initialInvoice.Id, status:existingStatus });
  const client=clientStub({rpc:async(key,args)=>{
   if(key==='missing_nom_b_claim_scan')return {...scan};
   if(key==='missing_nom_b_checkpoint') {if(checkpointFail)throw new Error('db outage');for(const d of args.p_discoveries)if(!ledger.has(d.stemId))ledger.set(d.stemId,{id:randomUUID(),stem_id:d.stemId,invoice_id:d.invoiceId,status:'Pending',attempts:0});scan={...scan,cursor_at:args.p_cursor_at,cursor_id:args.p_cursor_id};return scan;}
@@ -254,15 +256,28 @@ function reminderHarness({send,checkpointFail=false,freshFact,initialInvoice=inv
   if(key==='missing_nom_b_finish_reminder'){row.status=args.p_status;row.last_error_code=args.p_code;return true;}
   throw new Error(key);
  }});
- const gateway={verify:async()=>org,invoiceSelect:async()=>invoiceDescription.fields.map(f=>f.name).join(','),query:async()=>current && discoveryVisible ? [current] : [],verifyInvoicePdfs:async(rows)=>rows,invoicesForStems:async()=>current ? [current] : [],facts:async()=>{reads++;return freshFact ? freshFact(reads) : [fact()];}};
+ const gateway={verify:async()=>org,invoiceSelect:async()=>invoiceDescription.fields.map(f=>f.name).join(','),query:async(sql)=>{queries.push(sql);return current && discoveryVisible ? [current] : [];},verifyInvoicePdfs:async(rows)=>rows,invoicesForStems:async()=>current ? [current] : [],facts:async()=>{reads++;return freshFact ? freshFact(reads) : [fact()];}};
  const run=()=>runMissingNomBReminders({client,env:{VERCEL_ENV:'production',FCOS_ENABLE_MISSING_NOM_B_REMINDERS:'true'},gateway,resolveSender:async()=>({mailboxId:randomUUID(),emailAddress:'sender@cosulich.com.hk'}),sendMail:async(...args)=>{sent++;if(send)return send(...args);}});
- return {run,ledger,setInvoice:(v)=>{current=v;},hideFromScan:()=>{discoveryVisible=false;},restoreCheckpoint:()=>{checkpointFail=false;},get sent(){return sent;},get begun(){return begun;},get cursor(){return scan.cursor_at;}};
+ return {run,ledger,queries,setInvoice:(v)=>{current=v;},hideFromScan:()=>{discoveryVisible=false;},restoreCheckpoint:()=>{checkpointFail=false;},get sent(){return sent;},get begun(){return begun;},get cursor(){return scan.cursor_at;}};
 }
 test('delayed saved PDF is picked up by modstamp and multiple invoices send only once per STEM',async()=>{
  const h=reminderHarness({initialInvoice:{...invoice,File__c:null}});assert.equal((await h.run()).sent,0);
  h.setInvoice({...invoice,SystemModstamp:'2026-09-30T02:10:00.000Z'});assert.equal((await h.run()).sent,1);
  h.setInvoice({...invoice,Id:'a02000000000002AAA'});assert.equal((await h.run()).sent,0);assert.equal(h.sent,1);
 });
+test('catch-up starts at the saved scan position and holds both sent and uncertain STEMs', async () => {
+ const savedCursor='2026-09-30T01:45:00.731456Z';
+ for (const existingStatus of ['Sent','Uncertain']) {
+  const h=reminderHarness({savedCursor,existingStatus});
+  h.setInvoice({...invoice,Id:'a02000000000002AAA'});
+  assert.equal((await h.run()).sent,0);
+  assert.match(h.queries[0],/SystemModstamp >= 2026-09-30T01:45:00\.732Z/);
+  assert.equal(h.cursor,'2026-09-30T02:00:00.000Z');
+  assert.equal(h.ledger.get(invoice.STEM__c).status,existingStatus);
+  assert.equal(h.begun,0);
+ }
+});
+
 test('discovery outage never advances cursor or starts delivery',async()=>{
  const h=reminderHarness({checkpointFail:true});await assert.rejects(h.run(),/db outage/);assert.equal(h.cursor,activation);assert.equal(h.sent,0);
 });

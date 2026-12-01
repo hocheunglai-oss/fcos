@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deploymentRequestSafety } from '../api/_deploymentReadOnly.js';
-import { deploymentHeader, relayLiveMarketCron } from '../api/_marketCronIngress.js';
+import { deploymentHeader, relayLiveMarketCron, relayLiveNomBCron } from '../api/_marketCronIngress.js';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 
 const origin = new URL(FCOS_CONNECTION_POLICY.attestation.endpoint).origin;
@@ -58,4 +58,38 @@ test('unpromoted, stale and unavailable deployment identity cannot trigger the c
     }),null);
     assert.equal(calls,1);
   }
+});
+
+test('Nom B uses the same live-deployment proof and forwards only its fixed route', async () => {
+  const nomBPath = '/api/functions/missingNomBReminderCron';
+  const request = { ...req, url: nomBPath + '?name=missingNomBReminderCron' };
+  const requests = [];
+  const fetchImpl = async (url, options) => {
+    requests.push({ url: String(url), options });
+    return requests.length === 1
+      ? new Response('{}', { headers: { [deploymentHeader]: 'dpl_active' } })
+      : new Response('{"sent":0}');
+  };
+  const relay = (candidate, environment = env, fetcher = fetchImpl) => relayLiveNomBCron(candidate, {
+    env: environment, safety: deploymentRequestSafety(candidate, environment), fetchImpl: fetcher, report: () => {},
+  });
+  assert.deepEqual(await (await relay(request)).json(), { sent: 0 });
+  assert.deepEqual(requests.map(call => call.url), [origin + '/api/release-identity', origin + nomBPath]);
+  assert.equal(requests[0].options.headers, undefined);
+  assert.deepEqual(requests[1].options.headers, { authorization: headers.authorization, [deploymentHeader]: 'dpl_active' });
+
+  const unexpected = async () => assert.fail('request must not reach the network');
+  assert.equal(await relay(req, env, unexpected), null);
+  assert.equal(await relay(request, { ...env, VERCEL_ENV: 'preview' }, unexpected), null);
+  assert.equal(await relay({ ...request, headers: { ...headers, authorization: 'Bearer wrong' } }, env, unexpected), null);
+  assert.equal(await relay({ ...request, headers: { ...headers, [deploymentHeader]: 'dpl_active' } }, env, unexpected), null);
+  assert.equal(await tryRelay(request, env, unexpected), null);
+  let probes = 0;
+  assert.equal(await relay(request, env, async (url, options) => {
+    probes += 1;
+    assert.equal(String(url), origin + '/api/release-identity');
+    assert.equal(options.headers, undefined);
+    return new Response('{}', { headers: { [deploymentHeader]: 'dpl_previous' } });
+  }), null);
+  assert.equal(probes, 1);
 });

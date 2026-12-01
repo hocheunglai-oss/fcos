@@ -46,6 +46,8 @@ For a timeout or uncertain response, preserve the original operation ID and rese
 
 ## Monitor and recover
 
+The Vercel scheduler can call the deployment's generated hostname. For Nom B, the authenticated request is forwarded to the canonical Production domain only after that domain confirms it serves the same deployment. Preview and unpromoted staging deployments cannot run the job. A stopped scan resumes from its saved checkpoint. Leave the activation timestamp and reminder ledger in place so the scan can catch up without resending previously sent reminders.
+
 System Health → **Missing Nom B** reports enablement, activation, last scan, scan lag, blocked/failed/uncertain counts, upload holds, stale deliveries and recent outcome codes. Enabled scan lag above 15 minutes is a warning. These summaries omit trader identities and file contents; use approved service access for record-level investigation.
 
 | State | Recovery |
