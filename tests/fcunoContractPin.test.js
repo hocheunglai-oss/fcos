@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { load } from 'js-yaml';
 import { FCOS_CONNECTION_POLICY, validateFcosConnectionPolicy } from '../config/fcosConnections.js';
 
 test('FCOS pins the exact public FCUNO provider contract and keeps projects separate', () => {
@@ -38,6 +39,7 @@ test('CI authenticates immutable provider reads and cleans up only attempted dat
   const codeJob = workflow.split('  code-and-database:')[1].split('  authenticated-browser:')[0];
   assert.match(codeJob, /permissions:\s+contents: read/);
   assert.match(codeJob, /run: npm run verify:fcuno-contract\s+env:[\s\S]*?GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
-  assert.match(codeJob, /id: start-supabase\s+run: supabase start/);
+  const databaseStart = load(workflow).jobs['code-and-database'].steps.find((step) => step.id === 'start-supabase');
+  assert.match(databaseStart?.run, /^supabase start(?: |$)/m);
   assert.match(codeJob, /always\(\) && steps\.start-supabase\.outcome != 'skipped' && steps\.start-supabase\.outcome != ''/);
 });

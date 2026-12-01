@@ -50,7 +50,12 @@ jobs:
         with:
           version: 2.113.0
       - id: start-supabase
-        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
+        run: |
+          fixture=supabase/migrations/20261129172300_local_release_audit_preimage.sql
+          test -z "$(find supabase/migrations -name '20261129172300_*.sql' -print -quit)"
+          trap 'rm -f "$fixture"' EXIT
+          cp supabase/tests/release_audit_notes_preimage.sql "$fixture"
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
         env:
           # setup-cli forces GHCR; a blank override restores the pinned CLI's
           # built-in registry fallback when that registry throttles downloads.
@@ -196,3 +201,44 @@ jobs:
           fail-on-severity: high
           # FCOS is a Vite SPA and does not enable React Router Server Components/actions.
           allow-ghsas: GHSA-qwww-vcr4-c8h2
+
+  nom-b-weekly-fixture:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      weekly-db:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-fixture-only
+          POSTGRES_DB: missing_nom_b_weekly_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d missing_nom_b_weekly_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Verify weekly migration and recipient send claims on disposable Postgres
+        env:
+          WEEKLY_FIXTURE_CONTAINER: ${{ job.services['weekly-db'].id }}
+        run: |
+          set -eo pipefail
+          test -n "$WEEKLY_FIXTURE_CONTAINER"
+          {
+            awk '/^\\ir / { while ((getline line < migration) > 0) print line; next } { print }' \
+              migration=supabase/migrations/20261201090000_missing_nom_b_weekly.sql \
+              supabase/tests/missing_nom_b_weekly_fixture.sql
+          } | docker exec -i "$WEEKLY_FIXTURE_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d missing_nom_b_weekly_test
+      - name: Verify matched weekly email, immutable report and retry safety with captured mail
+        run: node --test tests/missingNomBWeekly.test.js tests/functionContracts.test.js tests/externalActionGates.test.js
+      - name: Verify the weekly desktop snapshot with a loopback browser fixture
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test --config playwright.missing-nom-b-weekly.config.js

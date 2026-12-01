@@ -16,7 +16,11 @@ test('local, CI, and Vercel builds use the same Node major and deterministic ins
     readSource('../.github/workflows/authenticated-release.yml'),
   ]);
   assert.equal(packageJson.engines.node, '24.x');
-  assert.deepEqual([...(workflow + authenticatedWorkflow).matchAll(/node-version:\s*(\d+)/g)].map((match) => match[1]), ['24', '24']);
+  for (const source of [workflow, authenticatedWorkflow]) {
+    const versions = [...source.matchAll(/^ +node-version:[ \t]*['"]?([^'"\s#]+)['"]?[ \t]*(?:#.*)?$/gm)].map((match) => match[1]);
+    assert.ok(versions.length > 0, 'Each workflow pins Node');
+    assert.ok(versions.every((version) => version === '24'), 'Every Node setup uses Node 24');
+  }
   assert.equal(vercelConfig.installCommand, 'npm ci');
   assert.equal(vercelConfig.git.deploymentEnabled, false, 'All Git-triggered deployments are fenced; the qualified release controller stages the artifact');
   assert.deepEqual(vercelConfig.regions, ['sin1']);
