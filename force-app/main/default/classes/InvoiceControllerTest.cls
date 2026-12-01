@@ -22,9 +22,8 @@ public class InvoiceControllerTest {
         InvoiceController.buyerChargeReminderFixtureTraderIds = new Set<Id>{trader.Id};
         Id stemId = preparePendingBuyerChargeReminder('Otto Lai', 'Otto Lai', null);
         String requestId = 'fcos-accounts-cli-233';
-        Boolean hasCancellationReads;
         System.runAs(accounts) {
-            hasCancellationReads = STEM_Extra_Cost__c.Cancelled__c.getDescribe().isAccessible()
+            Boolean hasCancellationReads = STEM_Extra_Cost__c.Cancelled__c.getDescribe().isAccessible()
                 && STEM_Line_Item__c.Cancelled__c.getDescribe().isAccessible();
             if (!hasCancellationReads) {
                 VariableChargeInvoiceReadinessService.Readiness blocked =
@@ -34,26 +33,28 @@ public class InvoiceControllerTest {
                 System.assertEquals(null, InvoiceController.capturedBuyerChargeReminder);
             }
         }
-        if (!hasCancellationReads) {
-            // Model the two existing Production reads for this synthetic user only.
-            // The QAT profile and all deployed permission sets remain unchanged.
-            System.runAs(new User(Id = UserInfo.getUserId())) {
-                PermissionSet reads = new PermissionSet(
-                    Name = 'InvoiceReminderTestCancellationReads',
-                    Label = 'Invoice Reminder Test Cancellation Reads');
-                insert reads;
-                List<ObjectPermissions> objects = new List<ObjectPermissions>();
-                List<FieldPermissions> fields = new List<FieldPermissions>();
-                for (String objectName : new List<String>{'STEM_Extra_Cost__c', 'STEM_Line_Item__c'}) {
-                    objects.add(new ObjectPermissions(ParentId = reads.Id,
-                        SobjectType = objectName, PermissionsRead = true));
-                    fields.add(new FieldPermissions(ParentId = reads.Id, SobjectType = objectName,
-                        Field = objectName + '.Cancelled__c', PermissionsRead = true, PermissionsEdit = false));
-                }
-                insert objects;
-                insert fields;
-                insert new PermissionSetAssignment(AssigneeId = accounts.Id, PermissionSetId = reads.Id);
+        // Use the same test-only permission fixture in every sandbox. Salesforce
+        // enforces read access to the master-detail parents before the child reads.
+        System.runAs(new User(Id = UserInfo.getUserId())) {
+            PermissionSet reads = new PermissionSet(
+                Name = 'InvoiceReminderTestCancellationReads',
+                Label = 'Invoice Reminder Test Cancellation Reads');
+            insert reads;
+            insert new ObjectPermissions(ParentId = reads.Id,
+                SobjectType = 'Account', PermissionsRead = true);
+            insert new ObjectPermissions(ParentId = reads.Id,
+                SobjectType = 'STEM__c', PermissionsRead = true);
+            List<ObjectPermissions> objects = new List<ObjectPermissions>();
+            List<FieldPermissions> fields = new List<FieldPermissions>();
+            for (String objectName : new List<String>{'STEM_Extra_Cost__c', 'STEM_Line_Item__c'}) {
+                objects.add(new ObjectPermissions(ParentId = reads.Id,
+                    SobjectType = objectName, PermissionsRead = true));
+                fields.add(new FieldPermissions(ParentId = reads.Id, SobjectType = objectName,
+                    Field = objectName + '.Cancelled__c', PermissionsRead = true, PermissionsEdit = false));
             }
+            insert objects;
+            insert fields;
+            insert new PermissionSetAssignment(AssigneeId = accounts.Id, PermissionSetId = reads.Id);
         }
         Test.startTest();
         System.runAs(accounts) {
