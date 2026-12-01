@@ -9,7 +9,7 @@ export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
 const foundationSha = 'bd667b5bedad905101f31a7e2152ee15d1dd26a8';
 const candidateShas = Object.freeze({
   [TRADE_FX_RUNTIME_PROFILE]:'8fc6311930ecab74dd700fe11055a808901cdf7c',
-  [TRADE_FX_SIGNED_RUNTIME_PROFILE]:'342690340cf170a3271e49b18665a82c6ec42697',
+  [TRADE_FX_SIGNED_RUNTIME_PROFILE]:'8a57f877936046ed7d0d8ff43857b7802597ebd8',
 });
 const adapter = 'salesforce-reviewed-manifest';
 const runtimeEnvironment = Object.freeze({
