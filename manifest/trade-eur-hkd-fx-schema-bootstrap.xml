@@ -58,10 +58,14 @@
         <members>Trade_Document_Line__c.FX_Native_Currency__c</members>
         <members>Trade_Document_Line__c.FX_Valuation_Basis__c</members>
         <members>Trade_Document_Line__c.FX_Valuation_Date__c</members>
+        <members>Fcos_Trade_Invoice_Draft__c.Payload__c</members>
+        <members>Fcos_Trade_Invoice_Draft__c.Revision__c</members>
+        <members>Fcos_Trade_Invoice_Draft__c.Scope_Key__c</members>
         <name>CustomField</name>
     </types>
     <types>
         <members>Trade_Cash_Valuation__c</members>
+        <members>Fcos_Trade_Invoice_Draft__c</members>
         <name>CustomObject</name>
     </types>
     <types>

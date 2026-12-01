@@ -67,6 +67,37 @@ private class FcosSupplierInvoiceValuationV2Test {
         System.assertNotEquals(null, FcosTradeCurrencyService.confirmV2(proposed, reviewed.fingerprint));
     }
 
+    @IsTest static void savesAndReopensNeutralDraftsWithoutIssuingAnInvoice() {
+        User actor = [SELECT Id FROM User WHERE LastName=:ACTOR_NAME LIMIT 1];
+        STEM_Line_Item__c source = [SELECT Id, STEM__c, Original_Supplier__c FROM STEM_Line_Item__c
+            WHERE Cancelled__c=false AND Master_Contract_Source__c=false WITH SYSTEM_MODE ORDER BY Id LIMIT 1];
+        System.runAs(actor) {
+            confirmSupplier(source);
+            List<Id> lines = new List<Id>{source.Id};
+            Id stemId = source.STEM__c, supplierId = source.Original_Supplier__c;
+            String form = '{"invoiceDate":"2026-12-01","deliveryDate":null,"reference":"Draft reference",'
+                + '"bankDetails":null,"fcbsReference":null}';
+            Integer beforeInvoices = [SELECT count() FROM Supplier_Invoice__c WHERE STEM__c=:stemId WITH SYSTEM_MODE];
+            System.assertEquals(null, FcosTradeInvoiceDraftController.loadDraft(stemId,'Buy',supplierId,lines));
+            FcosTradeInvoiceDraftController.Draft initial =
+                FcosTradeInvoiceDraftController.saveDraft(stemId,'Buy',supplierId,lines,form,null);
+            System.assertEquals(1, initial.revision);
+            FcosTradeInvoiceDraftController.Draft reopened =
+                FcosTradeInvoiceDraftController.loadDraft(stemId,'Buy',supplierId,lines);
+            System.assertEquals(1, reopened.revision);
+            System.assertEquals('Draft reference', ((Map<String,Object>)JSON.deserializeUntyped(reopened.payload)).get('reference'));
+            System.assertEquals(2, FcosTradeInvoiceDraftController.saveDraft(stemId,'Buy',supplierId,lines,form,1).revision);
+            try {
+                FcosTradeInvoiceDraftController.saveDraft(stemId,'Buy',supplierId,lines,form,1);
+                System.assert(false, 'A stale revision cannot overwrite the saved draft.');
+            } catch(FcosTradeInvoiceDraftController.DraftException expected) {
+                System.assert(expected.getMessage().contains('changed'));
+            }
+            System.assertEquals(beforeInvoices, [SELECT count() FROM Supplier_Invoice__c WHERE STEM__c=:stemId WITH SYSTEM_MODE]);
+            System.assertEquals(0, Limits.getCallouts());
+        }
+    }
+
     @IsTest static void recordsExactReviewedHeaderAndLinesAndRecoversTheOriginalOperation() {
         User actor = [SELECT Id FROM User WHERE LastName=:ACTOR_NAME LIMIT 1];
         STEM_Line_Item__c source = [SELECT Id, STEM__c, Original_Supplier__c FROM STEM_Line_Item__c

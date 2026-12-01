@@ -328,6 +328,20 @@ public with sharing class FcosTradeDocumentService {
         FcosSupplierInvoiceValuationV2.attachFile(invoiceId, fileId);
     }
 
+    @AuraEnabled
+    public static FcosTradeInvoiceDraftController.Draft loadInvoiceDraft(
+        Id stemId, String direction, Id supplierId, List<Id> lineIds
+    ) {
+        return FcosTradeInvoiceDraftController.loadDraft(stemId, direction, supplierId, lineIds);
+    }
+
+    @AuraEnabled
+    public static FcosTradeInvoiceDraftController.Draft saveInvoiceDraft(
+        Id stemId, String direction, Id supplierId, List<Id> lineIds, String payload, Integer expectedRevision
+    ) {
+        return FcosTradeInvoiceDraftController.saveDraft(stemId, direction, supplierId, lineIds, payload, expectedRevision);
+    }
+
     private static FcosSupplierInvoiceValuationV2.Request supplierV2Request(Id stemId, Id supplierId,
             List<Id> lineIds, Date invoiceDate, Date deliveryDate, String reference, String bankDetails, String fcbsReference) {
         FcosSupplierInvoiceValuationV2.Request request = new FcosSupplierInvoiceValuationV2.Request();

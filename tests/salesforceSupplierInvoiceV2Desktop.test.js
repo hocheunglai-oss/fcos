@@ -8,9 +8,11 @@ const source = readFileSync(new URL('fcbSupplierInvoices.js', bundle), 'utf8');
 const methods = source.slice(source.indexOf('  get isHkdInvoice()'), source.indexOf('  @track productColumns'));
 const event = { type: 'click' };
 
-function form({ versioned = true, review, record, attach } = {}) {
+function form({ versioned = true, review, record, attach, load, save } = {}) {
   const calls = { legacy: [], review: [], record: [], attachments: 0, files: [] };
   const Constructor = runInNewContext(`(class FcbSupplierInvoices { ${methods} })`, {
+    loadDraft: async scope => load ? load(scope) : null,
+    saveDraft: async request => save ? save(request) : { revision: 1 },
     supplierUsesInvoiceDateRates: async () => versioned,
     previewTradeDocument: async request => {
       calls.legacy.push(request);
@@ -37,7 +39,7 @@ function form({ versioned = true, review, record, attach } = {}) {
   const instance = Object.assign(new Constructor(), {
     recordId: 'stem', supplierValue: 'supplier', selectedProducts: ['line'],
     invoiceDateValue: '2026-12-01', deliveryDateValue: '2026-11-30', invoiceNumber: 'synthetic',
-    bankDetailsValue: 'fixture bank', isSaved: true, currencyReviewRequest: 0,
+    bankDetailsValue: 'fixture bank', isSaved: true, currencyReviewRequest: 0, draftRequest: 0,
   });
   if (!attach) {
     instance.finishNativeInvoice = async () => { calls.attachments++; };
@@ -127,4 +129,52 @@ test('V2 keeps the recorded invoice across missing files and ambiguous attachmen
     assert.equal(fileId, 'document-id');
   }
   assert.equal(instance.createdNativeInvoiceId, null);
+});
+
+
+test('V2 draft restores exact scope and saves without a rate review', async () => {
+  let saved;
+  const f = form({ load: async scope => {
+    assert.equal(scope.direction, 'Buy');
+    return { revision: 4, payload: JSON.stringify({ invoiceDate: '2026-11-01', deliveryDate: '2026-11-02', reference: 'saved', bankDetails: 'bank', fcbsReference: '' }) };
+  }, save: async request => { saved = request; return { revision: 5 }; } });
+  await f.instance.refreshCurrencyReview();
+  assert.equal(f.instance.invoiceNumber, 'saved');
+  assert.equal(f.instance.currencyReview, null);
+  assert.equal(f.instance.draftSaveDisabled, false);
+  await f.instance.handleSaveDraft();
+  assert.equal(saved.expectedRevision, 4);
+  assert.equal(JSON.parse(saved.payload).reference, 'saved');
+  assert.equal(f.instance.draftRevision, 5);
+  assert.match(f.instance.draftMessage, /saved/i);
+  assert.equal(f.calls.review.length, 0);
+});
+
+test('late draft load cannot overwrite a changed scope and load errors cannot overwrite a draft', async () => {
+  let resolve;
+  const f = form({ load: () => new Promise(r => { resolve = r; }) });
+  const pending = f.instance.refreshCurrencyReview();
+  while (!resolve) await Promise.resolve();
+  f.instance.resetDraftScope();
+  f.instance.selectedProducts = ['other'];
+  resolve({ revision: 1, payload: JSON.stringify({ reference: 'stale' }) });
+  await pending;
+  assert.equal(f.instance.invoiceNumber, 'synthetic');
+  const failure = form({ load: async () => { throw new Error('load failed'); } });
+  await failure.instance.refreshCurrencyReview();
+  assert.equal(failure.instance.draftSaveDisabled, true);
+  assert.match(failure.instance.draftError, /load failed/);
+});
+
+test('a supplier review with no Finance rate never records an invoice', async () => {
+  const { instance, calls } = form({ review: async request => ({
+    currencyCode: 'HKD', nativeTotal: 780, usdTotal: null, invoiceDate: request.invoiceDate,
+    fxFingerprint: 'f'.repeat(64), intentFingerprint: 'a'.repeat(64),
+  }) });
+  instance._numberWithCommas = amount => String(amount);
+  await instance.refreshCurrencyReview(event);
+  assert.match(instance.currencyReviewSummary, /Pending Finance rate approval/);
+  await assert.rejects(instance.recordReviewedV2Invoice(), /Finance must approve an exchange rate/);
+  assert.equal(instance.pendingV2Invoice, undefined);
+  assert.equal(calls.record.length, 0);
 });

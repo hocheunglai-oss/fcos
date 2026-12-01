@@ -7,8 +7,8 @@ const url = new URL('../force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm
 const source = readFileSync(url, 'utf8');
 const methods = source.slice(source.indexOf('    openBuyerV2('), source.indexOf('    loadVariableChargeReadiness('));
 
-function fixture({ storage = new Map(), record, attach, review } = {}) {
-    const calls = { records: [], attachments: [], refreshes: 0 };
+function fixture({ storage = new Map(), record, attach, review, loadDraft, saveDraft } = {}) {
+    const calls = { records: [], attachments: [], refreshes: 0, savedDrafts: [] };
     const Form = runInNewContext(`(class BuyerInvoice { ${methods} })`, {
         sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
             removeItem: key => storage.delete(key) },
@@ -16,6 +16,11 @@ function fixture({ storage = new Map(), record, attach, review } = {}) {
         crypto: { randomUUID: () => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
         reviewBuyerInvoiceV2: review || (async () => ({ fxFingerprint: 'a'.repeat(64), intentFingerprint: 'b'.repeat(64),
             currencyCode: 'EUR', nativeAmount: 80, accountingUsd: 100 })),
+        loadInvoiceDraft: loadDraft || (async () => null),
+        saveInvoiceDraft: async request => {
+            calls.savedDrafts.push(request);
+            return saveDraft ? saveDraft(request) : { payload: request.payload, revision: 1 };
+        },
         recordBuyerInvoiceV2: async request => {
             calls.records.push(JSON.stringify(request));
             return record ? record() : { state: 'recorded', invoiceId: 'issued' };
@@ -91,4 +96,37 @@ test('only a confirmed server refusal clears recovery state and asks for fresh r
     assert.equal(form.generationError, 'Details changed');
     assert.equal(calls.attachments.length, 0);
     assert.equal(storage.size, 0);
+});
+
+test('a missing-rate buyer draft survives a new modal session and still needs a fresh review', async () => {
+    const missing = fixture({ review: async () => ({ accountingUsd: null }) });
+    await missing.form.loadBuyerV2Draft(1);
+    setDate(missing.form, '2026-12-01');
+    await missing.form.handleReviewBuyerV2();
+    assert.equal(missing.form.buyerV2RateMissing, true);
+    await missing.form.handleSaveBuyerV2Draft();
+    assert.equal(missing.calls.savedDrafts.length, 1);
+    assert.equal(missing.calls.records.length, 0);
+    assert.equal(missing.calls.savedDrafts[0].expectedRevision, null);
+    const restored = fixture({ loadDraft: async () => ({ payload: missing.calls.savedDrafts[0].payload, revision: 1 }) });
+    await restored.form.loadBuyerV2Draft(1);
+    assert.equal(restored.form.buyerV2Dates.invoiceDate, '2026-12-01');
+    assert.equal(restored.form.buyerV2ActionDisabled, true);
+    await restored.form.handleSaveBuyerV2Draft();
+    assert.equal(restored.calls.savedDrafts[0].expectedRevision, 1);
+    await restored.form.handleReviewBuyerV2();
+    assert.equal(restored.form.buyerV2ActionDisabled, false);
+});
+
+test('late buyer draft reads do not overwrite the reopened form', async () => {
+    let finish;
+    const stale = fixture({ loadDraft: () => new Promise(resolve => { finish = resolve; }) });
+    const pending = stale.form.loadBuyerV2Draft(1);
+    stale.form.closeModal();
+    stale.form.openBuyerV2('another-stem', ['new-line']);
+    finish({ payload: JSON.stringify({ invoiceDate: '2026-12-01' }), revision: 1 });
+    await pending;
+    assert.equal(stale.form.buyerV2Dates.stemId, 'another-stem');
+    assert.equal(stale.form.buyerV2Dates.invoiceDate, null);
+    assert.equal(stale.form.buyerV2DraftRevision, null);
 });

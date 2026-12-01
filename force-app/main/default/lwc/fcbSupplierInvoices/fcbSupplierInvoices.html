@@ -82,6 +82,12 @@
         <div class="slds-grid">
           <c-fcb-file-upload-binder uploader-label="Invoice" uploader-value={invoiceNumber}></c-fcb-file-upload-binder>
         </div>
+        <template if:true={usesInvoiceDateRates}>
+          <lightning-button class="slds-m-top_small" label="Save Draft" onclick={handleSaveDraft} disabled={draftSaveDisabled}></lightning-button>
+          <template if:true={draftBusy}><p role="status">Saving or loading draft…</p></template>
+          <template if:true={draftMessage}><p role="status">{draftMessage}</p></template>
+          <template if:true={draftError}><p class="slds-text-color_error" role="alert">{draftError}</p></template>
+        </template>
         <div class="slds-grid">
           <lightning-button class="slds-var-m-top_small slds-column" variant="brand" onclick={handleSubmit} name="createSEC"
             label={createButtonLabel} disabled={supplierInvoiceCreateDisabled}>

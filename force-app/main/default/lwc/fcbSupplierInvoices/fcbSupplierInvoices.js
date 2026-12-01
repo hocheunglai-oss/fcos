@@ -1,6 +1,8 @@
 import { api, LightningElement, track, wire } from "lwc";
 import {ShowToastEvent} from "lightning/platformShowToastEvent";
 import { CurrentPageReference } from 'lightning/navigation';
+import loadDraft from "@salesforce/apex/FcosTradeDocumentService.loadInvoiceDraft";
+import saveDraft from "@salesforce/apex/FcosTradeDocumentService.saveInvoiceDraft";
 import getSupplierInvoiceTemplates from "@salesforce/apex/StemProcessingController.getSupplierInvoiceTemplates";
 import getSupplierInvoicesOptions from "@salesforce/apex/StemProcessingController.getSupplierInvoicesOptions";
 import getSupplierRefcodeIndex from "@salesforce/apex/MyobDataExportController.getSupplierRefcodeIndex";
@@ -69,12 +71,19 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   usesInvoiceDateRates = false;
   reviewedV2Request = null;
   pendingV2Invoice = null;
+  draftBusy = false;
+  draftError = '';
+  draftMessage = '';
+  draftRevision = null;
+  draftScopeKey = null;
+  draftRequest = 0;
+  draftLoadFailed = false;
 
 
   get isHkdInvoice() { return this.currencyReview?.currencyCode === 'HKD'; }
   get isManagedInvoice() { return this.usesInvoiceDateRates || this.isHkdInvoice || Boolean(this.currencyReview?.reissueOfId); }
   get nativeInvoiceRecorded() { return Boolean(this.createdNativeInvoiceId); }
-  get invoiceDetailsLocked() { return !this.isSaved || this.nativeInvoiceRecorded || Boolean(this.pendingV2Invoice); }
+  get invoiceDetailsLocked() { return this.draftBusy || !this.isSaved || this.nativeInvoiceRecorded || Boolean(this.pendingV2Invoice); }
   get invoiceAmountDisabled() { return this.isManagedInvoice || this.invoiceDetailsLocked; }
   get invoiceAmountLabel() {
     const currencyCode = this.currencyReview?.currencyCode;
@@ -88,7 +97,9 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   get currencyReviewSummary() {
     if (!this.currencyReview) return '';
     if (this.usesInvoiceDateRates) {
-      return `${this.currencyReview.currencyCode} ${this._numberWithCommas(Number(this.currencyReview.nativeTotal))} · USD reporting ${this._numberWithCommas(Number(this.currencyReview.usdTotal))} · Invoice date ${this.currencyReview.invoiceDate}`;
+      const accounting = this.currencyReview.usdTotal == null ? 'Pending Finance rate approval'
+        : `USD reporting ${this._numberWithCommas(Number(this.currencyReview.usdTotal))}`;
+      return `${this.currencyReview.currencyCode} ${this._numberWithCommas(Number(this.currencyReview.nativeTotal))} · ${accounting} · Invoice date ${this.currencyReview.invoiceDate}`;
     }
     return this.isHkdInvoice
       ? `HKD ${this._numberWithCommas(Number(this.currencyReview.nativeTotal))} · USD ${this._numberWithCommas(Number(this.currencyReview.usdTotal))} · Company rate ${this.currencyReview.rate} HKD per USD`
@@ -96,6 +107,82 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   }
   get showLegacyHkdReview() { return !this.usesInvoiceDateRates && this.isHkdInvoice; }
   get currencyConfirmedAt() { return this.currencyReview?.confirmedAt || ''; }
+
+  get draftSaveDisabled() {
+    return this.invoiceDetailsLocked || this.currencyReviewLoading || this.draftLoadFailed || !this.usesInvoiceDateRates
+      || !this.invoiceDateValue || !this.supplierValue || !this.selectedProducts?.length || !this.draftScopeKey
+      || Boolean(this.productInfo?.some(product => this.selectedProducts.includes(product.id) && product.issued));
+  }
+
+  currentDraftScope() {
+    return { stemId: this.recordId, direction: 'Buy', supplierId: this.supplierValue, lineIds: [...this.selectedProducts].sort() };
+  }
+
+  resetDraftScope() {
+    this.draftRequest += 1;
+    this.draftScopeKey = null;
+    this.draftRevision = null;
+    this.draftError = '';
+    this.draftMessage = '';
+    this.draftLoadFailed = false;
+    this.draftBusy = false;
+  }
+
+  async loadSelectedDraft() {
+    const scope = this.currentDraftScope();
+    const key = JSON.stringify(scope);
+    if (this.draftScopeKey === key) return;
+    const request = ++this.draftRequest;
+    this.draftBusy = true;
+    this.draftError = '';
+    this.draftMessage = '';
+    this.draftLoadFailed = false;
+    this.draftScopeKey = null;
+    this.draftRevision = null;
+    try {
+      const result = await loadDraft(scope);
+      if (request !== this.draftRequest || key !== JSON.stringify(this.currentDraftScope())) return;
+      if (result) {
+        const payload = JSON.parse(result.payload);
+        this.invoiceDateValue = payload.invoiceDate;
+        this.deliveryDateValue = payload.deliveryDate;
+        this.invoiceNumber = payload.reference;
+        this.bankDetailsValue = payload.bankDetails;
+        this.fcbsReference = payload.fcbsReference;
+        this.draftRevision = result.revision;
+        this.draftMessage = 'Saved draft restored. Review the currency rate before creating the invoice.';
+        this.currencyReview = null;
+        this.reviewedV2Request = null;
+        this.invoiceAmountValue = null;
+      }
+      this.draftScopeKey = key;
+    } catch (error) {
+      if (request !== this.draftRequest) return;
+      this.draftLoadFailed = true;
+      this.draftError = error.body?.message || error.message || 'Unable to load the saved draft.';
+    } finally { if (request === this.draftRequest) this.draftBusy = false; }
+  }
+
+  async handleSaveDraft() {
+    if (this.draftSaveDisabled) return;
+    const scope = this.currentDraftScope();
+    const request = ++this.draftRequest;
+    const payload = { invoiceDate: this.invoiceDateValue || null, deliveryDate: this.deliveryDateValue || null,
+      reference: this.invoiceNumber || '', bankDetails: this.bankDetailsValue || '',
+      fcbsReference: this.fcbsReferenceVisible ? this.fcbsReference || '' : '' };
+    this.draftBusy = true;
+    this.draftError = '';
+    this.draftMessage = '';
+    try {
+      const result = await saveDraft({ ...scope, payload: JSON.stringify(payload), expectedRevision: this.draftRevision });
+      if (request !== this.draftRequest) return;
+      this.draftRevision = result.revision;
+      this.draftMessage = 'Supplier invoice draft saved.';
+    } catch (error) {
+      if (request !== this.draftRequest) return;
+      this.draftError = error.body?.message || error.message || 'Unable to save the draft.';
+    } finally { if (request === this.draftRequest) this.draftBusy = false; }
+  }
 
   selectedInvoiceDetails() {
     return { stemId: this.recordId, supplierId: this.supplierValue, lineIds: [...this.selectedProducts],
@@ -132,6 +219,8 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
       this.usesInvoiceDateRates = versioned;
       const details = this.selectedInvoiceDetails();
       if (versioned) {
+        await this.loadSelectedDraft();
+        if (request !== this.currencyReviewRequest) return;
         this.invoiceAmountValue = null;
         if (!event) return;
         if (this.partialCIA) throw new Error('Invoice-date valuation requires supported supplier payment terms.');
@@ -155,6 +244,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   async recordReviewedV2Invoice() {
     if (!this.pendingV2Invoice) {
       const review = this.currencyReview;
+      if (review && review.usdTotal == null) throw new Error('Finance must approve an exchange rate for this date before issuance.');
       if (!this.reviewedV2Request || !review?.fxFingerprint || !review?.intentFingerprint
         || JSON.stringify(this.selectedInvoiceDetails()) !== JSON.stringify(this.reviewedV2Request)) {
         throw new Error('Review the exact supplier invoice details before recording it.');
@@ -209,7 +299,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
 
   get supplierInvoiceCreateDisabled() {
     if (this.createdNativeInvoiceId || this.pendingV2Invoice) return !this.isSaved;
-    return !this.isSaved || this.currencyReviewLoading || (this.selectedProducts?.length > 0 && !this.currencyReview) || (this.supplierVariableChargeReadiness && this.supplierVariableChargeReadiness.ready !== true);
+    return !this.isSaved || this.draftBusy || this.currencyReviewLoading || (this.selectedProducts?.length > 0 && (!this.currencyReview || (this.usesInvoiceDateRates && this.currencyReview.usdTotal == null))) || (this.supplierVariableChargeReadiness && this.supplierVariableChargeReadiness.ready !== true);
   }
 
   async loadSupplierVariableChargeReadiness() {
@@ -510,6 +600,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
     if (this.invoiceDetailsLocked) return;
     try {
       const [supplierId, paymentTerm] = event.detail.value.split('_');
+      this.resetDraftScope();
       this.optionValue = event.detail.value;
       this.supplierValue = supplierId;
       this.paymentTermValue = paymentTerm
@@ -580,6 +671,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   async handleProductChange(event) {
     if (this.invoiceDetailsLocked) return;
     try { 
+      this.resetDraftScope();
       this.selectedProducts = event.detail.selectedRows.map(row => row.id);
       this.recaclulateInoviceAmountValue();
       await this.refreshCurrencyReview();
@@ -612,6 +704,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
 
   handleReset() {
     if (this.pendingV2Invoice || this.createdNativeInvoiceId) return;
+    this.resetDraftScope();
     this.usesInvoiceDateRates = false;
     this.reviewedV2Request = null;
     this.currencyReviewRequest += 1;

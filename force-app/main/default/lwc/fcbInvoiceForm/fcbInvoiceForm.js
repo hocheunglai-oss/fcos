@@ -23,6 +23,8 @@ import buyerUsesInvoiceDateRates from "@salesforce/apex/InvoiceController.buyerU
 import reviewBuyerInvoiceV2 from "@salesforce/apex/InvoiceController.reviewBuyerInvoiceV2";
 import recordBuyerInvoiceV2 from "@salesforce/apex/InvoiceController.recordBuyerInvoiceV2";
 import attachBuyerInvoicePdfV2 from "@salesforce/apex/InvoiceController.attachBuyerInvoicePdfV2";
+import loadInvoiceDraft from "@salesforce/apex/FcosTradeDocumentService.loadInvoiceDraft";
+import saveInvoiceDraft from "@salesforce/apex/FcosTradeDocumentService.saveInvoiceDraft";
 import pdfLib from '@salesforce/resourceUrl/pdfLib';
 import { fireEvent } from 'c/pubsub';
 import { buildInvoiceVesselText, normalizeInvoiceVesselText } from './invoiceVesselText';
@@ -137,6 +139,7 @@ export default class FcbInvoiceForm extends LightningElement {
                 if (loadSequence !== this.invoiceFormLoadSequence) return;
                 if (versioned) {
                     this.openBuyerV2(stemId, lineIds);
+                    await this.loadBuyerV2Draft(loadSequence);
                     return;
                 }
             }
@@ -177,6 +180,9 @@ export default class FcbInvoiceForm extends LightningElement {
 
     openBuyerV2(stemId, lineIds) {
         this.buyerV2 = true;
+        this.buyerV2DraftLoaded = false;
+        this.buyerV2DraftRevision = null;
+        this.buyerV2DraftStatus = '';
         this.buyerV2StorageKey = `fcos:buyer-invoice-v2:${userId}:${stemId}:${lineIds.join(',')}`;
         const stored = sessionStorage.getItem(this.buyerV2StorageKey);
         if (stored) {
@@ -195,6 +201,60 @@ export default class FcbInvoiceForm extends LightningElement {
             deliveryDate: pending?.deliveryDate ?? this.stem.Delivery_Date__c ?? null,
             invoiceDueDate: pending?.invoiceDueDate ?? this.stem.Invoice_Due_Date__c ?? null,
         };
+    }
+
+    get buyerV2DraftScope() {
+        const { stemId, lineIds } = this.buyerV2Dates;
+        return { stemId, lineIds, direction: 'Sell', supplierId: null };
+    }
+
+    async loadBuyerV2Draft(sequence) {
+        if (this.buyerV2Pending) return;
+        try {
+            const draft = await loadInvoiceDraft(this.buyerV2DraftScope);
+            if (sequence !== this.invoiceFormLoadSequence) return;
+            if (draft) {
+                const { invoiceDate, deliveryDate, invoiceDueDate } = JSON.parse(draft.payload);
+                this.buyerV2Dates = { ...this.buyerV2Dates,
+                    invoiceDate: this.buyerV2DeliveryDated ? this.buyerV2Dates.invoiceDate : invoiceDate,
+                    deliveryDate, invoiceDueDate };
+                this.buyerV2DraftRevision = draft.revision;
+                this.buyerV2DraftStatus = 'Saved draft restored. Review the current rate before issuing.';
+            }
+            this.buyerV2DraftLoaded = true;
+        } catch {
+            if (sequence === this.invoiceFormLoadSequence) {
+                this.buyerV2DraftStatus = 'Could not load saved drafts. Reopen this form to retry.';
+            }
+        }
+    }
+
+    get buyerV2SaveDraftDisabled() {
+        return !this.buyerV2DraftLoaded || this.buyerV2ReviewDisabled;
+    }
+
+    async handleSaveBuyerV2Draft() {
+        if (this.buyerV2SaveDraftDisabled) return;
+        const sequence = this.invoiceFormLoadSequence;
+        const { invoiceDate, deliveryDate, invoiceDueDate } = this.buyerV2Dates;
+        const payload = JSON.stringify({ invoiceDate, deliveryDate, invoiceDueDate });
+        this.actionExecuted = false;
+        this.generationError = null;
+        this.buyerV2DraftStatus = '';
+        try {
+            const draft = await saveInvoiceDraft({ ...this.buyerV2DraftScope,
+                payload, expectedRevision: this.buyerV2DraftRevision });
+            if (sequence === this.invoiceFormLoadSequence) {
+                this.buyerV2DraftRevision = draft.revision;
+                this.buyerV2DraftStatus = 'Invoice draft saved.';
+            }
+        } catch (error) {
+            if (sequence === this.invoiceFormLoadSequence) {
+                this.generationError = error?.body?.message || error.message || 'The draft could not be saved.';
+            }
+        } finally {
+            if (sequence === this.invoiceFormLoadSequence) this.actionExecuted = true;
+        }
     }
 
     get buyerV2DeliveryDated() {
@@ -234,6 +294,7 @@ export default class FcbInvoiceForm extends LightningElement {
         if (this.buyerV2DatesLocked) return;
         const field = event.target.dataset.field;
         this.buyerV2Dates = { ...this.buyerV2Dates, [field]: event.detail.value || null };
+        this.buyerV2DraftStatus = '';
         this.buyerV2Review = null;
         this.generationError = null;
     }

@@ -45,6 +45,9 @@
                                     data-field="invoiceDueDate" value={buyerV2Dates.invoiceDueDate} label="Due date"
                                     onchange={handleBuyerV2Date} disabled={buyerV2DatesLocked} required></lightning-input>
                             </div>
+                            <template lwc:if={buyerV2DraftStatus}>
+                                <p class="slds-m-top_small" role="status">{buyerV2DraftStatus}</p>
+                            </template>
                             <template lwc:if={buyerV2Review}>
                                 <dl class="slds-list_horizontal slds-wrap slds-m-top_medium">
                                     <dt class="slds-item_label slds-truncate">Invoice number</dt>
@@ -162,7 +165,8 @@
 
                 <footer class="slds-modal__footer">
                     <template lwc:if={buyerV2}>
-                        <lightning-button label="Review invoice" onclick={handleReviewBuyerV2} disabled={buyerV2ReviewDisabled}></lightning-button>
+                        <lightning-button label="Save draft" onclick={handleSaveBuyerV2Draft} disabled={buyerV2SaveDraftDisabled}></lightning-button>
+                        <lightning-button class="slds-m-left_x-small" label="Review invoice" onclick={handleReviewBuyerV2} disabled={buyerV2ReviewDisabled}></lightning-button>
                         <lightning-button class="slds-m-left_x-small" label={buyerV2ActionLabel} variant="brand"
                             onclick={handleIssueBuyerV2} disabled={buyerV2ActionDisabled}></lightning-button>
                     </template>
