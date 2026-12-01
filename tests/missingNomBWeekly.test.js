@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildNomBWeeklySnapshot, nomBWeeklyDeadline, renderNomBWeeklyMail, runNomBWeeklyReport, getNomBWeeklySnapshot } from '../api/_missingNomBWeekly.js';
+import { buildNomBWeeklySnapshot, weeklyNomBReportAssignment, nomBWeeklyDeadline, renderNomBWeeklyMail, runNomBWeeklyReport, getNomBWeeklySnapshot } from '../api/_missingNomBWeekly.js';
 import { relayLiveNomBWeeklyCron, deploymentHeader } from '../api/_marketCronIngress.js';
 import { deploymentRequestSafety, runWithDeploymentRequestSafety } from '../api/_deploymentReadOnly.js';
 
@@ -34,6 +34,25 @@ const snapshot = () => buildNomBWeeklySnapshot({ week,asOf,roster,prior:[],scanT
 test('HK deadline excludes weekends and the gazetted Christmas and New Year holidays', () => {
   assert.equal(nomBWeeklyDeadline('2026-12-24T03:00:00.000Z'),'2026-12-30T15:59:59.999Z');
   assert.equal(nomBWeeklyDeadline('2026-12-31T03:00:00.000Z'),'2027-01-06T15:59:59.999Z');
+});
+
+test('weekly reporting attributes confirmed trader names without extending filing authorization', () => {
+  const traders = [
+    ['Kelvin Zeng','KZ','kelvin','Kelvin Zeng'],
+    ['Mayshen Yu','MY','mayshen','Mayshen Yu'],
+    ['Vu Huu Long','LV','long','Long Vu'],
+    ['Nguyen Hai Nam','NN','nam','Hainam Nguyen'],
+  ];
+  for (const [label, id, login, name] of traders) {
+    const profile = { id, full_name:id, active:true, email:login+'@cosulich.com.hk' };
+    const nomination = { Buyer_Supplier_Trader__c:label, Deprecated__c:false, RecordType:{DeveloperName:'Buyer'} };
+    const assignment = { status:'UNRESOLVED_TRADER' };
+    assert.deepEqual(weeklyNomBReportAssignment({ nomination,assignment },[profile]), {status:'resolved',profile:{...profile,full_name:name}});
+    assert.equal(weeklyNomBReportAssignment({ nomination,assignment },[{...profile,active:false}]),assignment);
+    assert.equal(weeklyNomBReportAssignment({ nomination,assignment },[profile,{...profile,id:'duplicate'}]),assignment);
+    assert.equal(weeklyNomBReportAssignment({ nomination:{...nomination,Deprecated__c:true},assignment },[profile]),assignment);
+    assert.deepEqual(weeklyNomBReportAssignment({ nomination,assignment:{status:'resolved',profile} },[profile]).profile, {...profile,full_name:name});
+  }
 });
 
 test('November cohort, red subset, reassignment and accepted sends reconcile to the email', () => {

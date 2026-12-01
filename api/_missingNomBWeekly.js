@@ -18,6 +18,34 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const lowerEmail = v => String(v || '').trim().toLowerCase();
+
+const normalizeTrader = value => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+const reportTraders = [
+  { name: 'Kelvin Zeng', login: 'kelvin@cosulich.com.hk', aliases: ['kz','kelvin zeng'] },
+  { name: 'Mayshen Yu', login: 'mayshen@cosulich.com.hk', aliases: ['my','mayshen yu'] },
+  { name: 'Long Vu', login: 'long@cosulich.com.hk', aliases: ['lv','vu huu long','long vu'] },
+  { name: 'Hainam Nguyen', login: 'nam@cosulich.com.hk', aliases: ['nn','nguyen hai nam','hainam nguyen'] },
+];
+
+function reportDisplayProfile(profile) {
+  const display = reportTraders.find(trader => trader.login === lowerEmail(profile?.email));
+  return display ? { ...profile, full_name: display.name } : profile;
+}
+
+// A confirmed display identity can attribute a Buyer Confirmation in the
+// report. Filing permissions and email recipients use their existing resolver.
+export function weeklyNomBReportAssignment(fact, directory) {
+  const original = fact.assignment;
+  if (original?.profile) return { ...original, profile: reportDisplayProfile(original.profile) };
+  if (!activeNomBConfirmation(fact.nomination)) return original;
+  const label = normalizeTrader(fact.nomination.Buyer_Supplier_Trader__c);
+  const display = reportTraders.find(trader => trader.aliases.includes(label));
+  if (!display) return original;
+  const matches = directory.filter(profile => profile.active === true && lowerEmail(profile.email) === display.login);
+  if (matches.length !== 1) return original;
+  return { status: 'resolved', profile: reportDisplayProfile(matches[0]) };
+}
+
 const epoch = v => typeof v === 'string' ? Date.parse(v) : NaN;
 const day = (s, offset = 0) => new Date(epoch(s + 'T00:00:00Z') + offset * DAY).toISOString().slice(0, 10);
 const monday = v => DATE.test(v || '') && nomBDate(v) && v >= FIRST_MONDAY && new Date(v + 'T00:00:00Z').getUTCDay() === 1;
@@ -173,15 +201,14 @@ async function loadRoster(gateway, directory) {
   // A Buyer record type establishes role even for an active trader with
   // no cases in the November report cohort. Never use customer contacts.
   const names = await gateway.query("SELECT Buyer_Supplier_Trader__c FROM Nomination__c WHERE RecordType.DeveloperName = 'Buyer' AND Deprecated__c = false AND Buyer_Supplier_Trader__c != null GROUP BY Buyer_Supplier_Trader__c");
-  const normalize = v => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
   const activeUsers = await gateway.query("SELECT Id, Name, Email, IsActive FROM User WHERE UserType = 'Standard'");
-  const knownNames = indexed(activeUsers, user => normalize(user.Name));
+  const knownNames = indexed(activeUsers, user => normalizeTrader(user.Name));
   const roster = new Map();
   let unresolved = 0;
   for (const row of names) {
-    const matches = knownNames.get(normalize(row.Buyer_Supplier_Trader__c)) || [];
+    const matches = knownNames.get(normalizeTrader(row.Buyer_Supplier_Trader__c)) || [];
     const match = resolveMissingNomBOwner(row, directory, matches);
-    const owner = match.profile;
+    const owner = reportDisplayProfile(match.profile);
     if (owner && EMAIL.test(lowerEmail(owner.email))) roster.set(owner.id, { user_id: owner.id, name: owner.full_name || row.Buyer_Supplier_Trader__c, email: lowerEmail(owner.email) });
     else unresolved += 1;
   }
@@ -245,12 +272,13 @@ async function collectWeekly({ client, gateway, org, week, asOf, directory, memb
   const versions = new Map(data.map(row => [row.Id,row]));
   for (const f of facts) {
     f.filedAt = matchFiling(f,byUploadStem.get(f.stem.Id) || [],versions);
+    f.assignment = weeklyNomBReportAssignment(f,directory);
     f.deadlineOwner = deadlineAssignment(f,byStem.get(f.stem.Id) || []);
     f.waived = waivers.has(f.stem.Id) && !f.documents.length;
   }
   const directoryById = new Map(directory.map(x => [x.id,x]));
   return { ...buildNomBWeeklySnapshot({ week, asOf, facts, reminders, roster: members.roster, prior: prior.map(row => ({ week:row.week, snapshot:{ totals:row.totals } })), scanThrough:scan?.completed_through,
-    profileForReminder: userId => directoryById.get(userId) }), unresolvedRecipients: members.unresolved };
+    profileForReminder: userId => reportDisplayProfile(directoryById.get(userId)) }), unresolvedRecipients: members.unresolved };
 }
 
 export function renderNomBWeeklyMail(snapshot, recipient) {
