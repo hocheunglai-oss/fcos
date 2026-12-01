@@ -3156,6 +3156,8 @@
         "ApexTrigger:InvoiceTrigger",
         "ApexTrigger:TradeCashAllocationTrigger",
         "CustomField:Trade_Cash_Event__c.Currency__c",
+        "CustomField:Trade_Cash_Valuation__c.Cash_Event__c",
+        "CustomObject:Trade_Cash_Valuation__c",
         "LightningComponentBundle:fcbEditOfferLineItemModal",
         "LightningComponentBundle:fcbEditStemLineItemModal",
         "LightningComponentBundle:fcbEditSupplierBidModal",
@@ -7764,8 +7766,8 @@
             "size": 599
           },
           "objects/Trade_Cash_Event__c/fields/Currency__c.field-meta.xml": {
-            "sha256": "d31ea4908dcda28dc00fdf49deaf1ace7965d2311c37a81afa77778b823efb8e",
-            "size": 796
+            "sha256": "8a4cd9fe1c6d1308d8d9f10ed31c704b0c3476bd7c45002e2dd49b2cec214c41",
+            "size": 997
           },
           "objects/Trade_Cash_Event__c/fields/Direction__c.field-meta.xml": {
             "sha256": "9051a6ab9943647833083dcc69467e699ab01e66676a634298c31b3226bdb7fe",
@@ -7834,6 +7836,14 @@
           "objects/Trade_Cash_Event__c/fields/Trade_FX_Side__c.field-meta.xml": {
             "sha256": "6ea0f1965c5ff38656137fdf7bac1886bee46115222f7de14686d293c230dafc",
             "size": 548
+          },
+          "objects/Trade_Cash_Valuation__c/Trade_Cash_Valuation__c.object-meta.xml": {
+            "sha256": "42b88184160e4ed3144b8f75316b3de8dfeb50fb66b0e6e5d187b7e2eb514959",
+            "size": 5344
+          },
+          "objects/Trade_Cash_Valuation__c/fields/Cash_Event__c.field-meta.xml": {
+            "sha256": "4f205b4ef39d5804d46d743696bdbfe1611b14177a5990fb50dd8b7c26660799",
+            "size": 630
           },
           "objects/Trade_Currency_Side__c/Trade_Currency_Side__c.object-meta.xml": {
             "sha256": "76e2764d717e713464ca6cbde1c5cb6b13387373331ab5614773c141aed0b601",
@@ -8504,7 +8514,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "6661cdd484e9969d275f9e27903ed35744fbe15fade250a4635475b568008c0d"
+        "inventoryHash": "6217e0e51232787f81cd659350e49f26e30c8741fddc44d8382172781539d080"
       },
       "bootstrap": {
         "projected": true,
@@ -50357,12 +50367,12 @@
     }
   },
   "inventoryManifests": {
-    "6661cdd484e9969d275f9e27903ed35744fbe15fade250a4635475b568008c0d": {
+    "6217e0e51232787f81cd659350e49f26e30c8741fddc44d8382172781539d080": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
       "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
-        "path": "manifest/trade-eur-hkd-retrieval-baseline-reviewed-present.xml",
-        "sha256": "d548227a21993c744cd8ab27b139afa15f13fc813c58305207fdb85d5872d64d"
+        "path": "manifest/trade-eur-hkd-retrieval-devee-baseline-reviewed-present.xml",
+        "sha256": "a553f613deadb2eb9ebc13c3315228c703b4e953948effbc6f51505b0599250c"
       }
     },
     "c5b270b43199f7eae9388897123051886d790219e1a2c9bcd290bf2b57393ddc": {
