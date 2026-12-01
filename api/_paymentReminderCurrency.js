@@ -33,6 +33,11 @@ const SOURCE_OBJECTS = [
 ];
 const SCHEMA_ERROR = 'Salesforce native reminder schema could not be verified. Refresh before sending reminders.';
 const EVIDENCE_ERROR = 'Salesforce invoice and payment evidence is incomplete or unavailable. Refresh before sending reminders.';
+const V2_FIELDS = {
+  Invoice__c: ['FX_Valuation_Basis__c', 'FX_Native_Currency__c', 'FX_Valuation_Date__c', 'Document_Native_Amount__c'],
+  Trade_Cash_Event__c: ['FX_Valuation_Basis__c', 'FX_Native_Currency__c', 'Cash_Native_Amount__c'],
+};
+const V2_BLOCK = 'V2 invoice or cash evidence requires authoritative paid reconciliation before sending a reminder.';
 
 function unavailable(message) {
   return Object.assign(new Error(message), { status: 503, statusCode: 503 });
@@ -102,11 +107,52 @@ function validateScopedRecords(result, fields, stems, seen, recordInScope) {
   return result.records;
 }
 
+async function v2Capabilities(request) {
+  return Promise.all(Object.entries(V2_FIELDS).map(async ([name, fields]) => {
+    const describe = await request(`/sobjects/${name}/describe/`, { readOnly: true });
+    if (describe?.name !== name || describe.queryable !== true) throw unavailable(SCHEMA_ERROR);
+    const visible = fieldNames(describe.fields?.map(field => field?.name));
+    if (fields.every(field => visible.has(field))) return { name, fields, enabled: true };
+    if (fields.some(field => visible.has(field))) throw unavailable(SCHEMA_ERROR);
+    const catalog = await request(`/tooling/query/?q=${encodeURIComponent(`SELECT QualifiedApiName FROM FieldDefinition WHERE EntityDefinition.QualifiedApiName = '${name}'`)}`, { readOnly: true });
+    if (!complete(catalog) || catalog.done !== true) throw unavailable(SCHEMA_ERROR);
+    const all = fieldNames(catalog.records.map(field => field?.QualifiedApiName));
+    if (fields.some(field => all.has(field))) throw unavailable(SCHEMA_ERROR);
+    return { name, fields, enabled: false };
+  }));
+}
+
+async function v2StemScope(ids, query, request) {
+  const capabilities = await v2Capabilities(request);
+  const blocked = new Set();
+  for (let offset = 0; offset < ids.length; offset += STEM_BATCH_SIZE) {
+    const batch = ids.slice(offset, offset + STEM_BATCH_SIZE);
+    const stems = new Set(batch.map(stemKey));
+    const scope = batch.map(id => `'${id}'`).join(',');
+    for (const { name, fields, enabled } of capabilities) {
+      if (!enabled) continue;
+      const selected = ['Id', 'STEM__c', ...fields];
+      const result = await query(`SELECT ${selected.join(',')} FROM ${name} WHERE STEM__c IN (${scope})`, { clean: true, limit: 100000 });
+      const records = validateScopedRecords(result, selected, stems, new Set(), () => true);
+      for (const record of records) {
+        if (fields.some(field => record[field] != null)) blocked.add(stemKey(record.STEM__c));
+      }
+    }
+  }
+  return blocked;
+}
+
 export async function loadPaymentReminderCurrencies(rows, { query = sfQuery, request = sfRequest } = {}) {
   if (!rows.length) return rows;
   if (rows.some(row => !validId(row.stemId))) throw new Error('A valid STEM identity is required for native reminder review.');
-  const ids = [...new Map(rows.map(row => [stemKey(row.stemId), row.stemId])).values()];
-  if (!await hasNativeReminderSchema(request)) return rows;
+  let ids = [...new Map(rows.map(row => [stemKey(row.stemId), row.stemId])).values()];
+  let blocked;
+  try { blocked = await v2StemScope(ids, query, request); } catch { throw unavailable(SCHEMA_ERROR); }
+  const guardedRows = rows.map(row => blocked.has(stemKey(row.stemId))
+    ? { ...row, paymentReminderEligible: false, paymentReminderBlockingReason: V2_BLOCK } : row);
+  ids = ids.filter(id => !blocked.has(stemKey(id)));
+  if (!ids.length) return guardedRows;
+  if (!await hasNativeReminderSchema(request)) return blocked.size ? guardedRows : rows;
 
   const invoices = [];
   const payments = [];
@@ -132,7 +178,10 @@ export async function loadPaymentReminderCurrencies(rows, { query = sfQuery, req
     }
     // Unapplied receipts may have no Payment__c bridge yet.
     const ledger = await loadTradeCashLedger(ids, query);
-    return projectPaymentReminderCurrencies(rows, invoices, payments, ledger);
+    const eligibleRows = guardedRows.filter(row => !blocked.has(stemKey(row.stemId)));
+    const projected = projectPaymentReminderCurrencies(eligibleRows, invoices, payments, ledger);
+    let index = 0;
+    return guardedRows.map(row => blocked.has(stemKey(row.stemId)) ? row : projected[index++]);
   } catch {
     throw unavailable(EVIDENCE_ERROR);
   }

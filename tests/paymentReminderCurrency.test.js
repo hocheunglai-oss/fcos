@@ -54,14 +54,14 @@ function stubRequest(f, { visible = 'native', catalog = 'legacy', paths = [] } =
   return async (path, options) => {
     assert.equal(options.readOnly, true);
     paths.push(path);
-    const object = path.includes('Invoice__c') ? 'Invoice__c' : 'Payment__c';
+    const object = path.includes('Invoice__c') ? 'Invoice__c' : path.includes('Trade_Cash_Event__c') ? 'Trade_Cash_Event__c' : 'Payment__c';
     if (path.startsWith('/tooling/query/')) {
       if (catalog === 'unavailable') throw new Error('Tooling access denied');
       const names = catalog === 'native' ? fields(object) : legacyFields;
       return complete(names.map(name => ({ QualifiedApiName: name })));
     }
-    assert.match(path, /^\/sobjects\/(Invoice__c|Payment__c)\/describe\/$/);
-    const names = visible === 'native' || (visible === 'partial' && object === 'Invoice__c') ? fields(object) : legacyFields;
+    assert.match(path, /^\/sobjects\/(Invoice__c|Payment__c|Trade_Cash_Event__c)\/describe\/$/);
+    const names = object === 'Trade_Cash_Event__c' ? legacyFields : visible === 'native' || (visible === 'partial' && object === 'Invoice__c') ? fields(object) : legacyFields;
     return { name: object, queryable: true, fields: names.map(name => ({ name })) };
   };
 }
@@ -272,7 +272,7 @@ test('the loader confirms complete schema or confirmed absence and rejects hidde
   const query = async () => assert.fail('Legacy fallback must avoid native data queries');
   const legacy = await loadPaymentReminderCurrencies(f.rows, { query, request: stubRequest(f, { visible: 'legacy', paths }) });
   assert.equal(legacy, f.rows);
-  assert.equal(paths.filter(path => path.startsWith('/tooling/query/')).length, 2);
+  assert.equal(paths.filter(path => path.startsWith('/tooling/query/')).length, 4);
   for (const config of [{ visible: 'partial' }, { visible: 'legacy', catalog: 'native' }, { visible: 'legacy', catalog: 'unavailable' }]) {
     await assert.rejects(loadPaymentReminderCurrencies(f.rows, { query, request: stubRequest(f, config) }), /schema could not be verified/);
   }
@@ -288,7 +288,7 @@ test('native reads are scoped, batched, and require complete well-formed provide
   const query = stubQuery(f, queries);
   const rows = await loadPaymentReminderCurrencies(f.rows, { query, request });
   assert.equal(rows[0].receivableBalance, 3900);
-  assert.equal(paths.length, 2);
+  assert.equal(paths.length, 6);
   assert.equal(queries.length, 4);
   assert.ok(queries.every(sql => sql.includes(stemId)));
 
@@ -329,4 +329,53 @@ test('render helpers retain legacy USD formatting and display totals per currenc
   assert.equal(paymentReminderMoney(7800, 'HKD'), 'HKD 7,800.00');
   assert.equal(paymentReminderCurrencyTotal([{ receivableBalance: 1.004 }, { receivableBalance: 1.004 }]), '$2.01');
   assert.equal(paymentReminderCurrencyTotal([{ receivableBalance: 50 }, { currency: 'HKD', receivableBalance: 3900 }]), 'HKD 3,900.00 / USD 50.00');
+});
+
+test('V2 invoice or cash blocks only its STEM before any legacy ledger read', async () => {
+  const f = fixture();
+  const otherStem = sfId('a01', 2);
+  const v2 = {
+    Invoice__c: ['FX_Valuation_Basis__c', 'FX_Native_Currency__c', 'FX_Valuation_Date__c', 'Document_Native_Amount__c'],
+    Trade_Cash_Event__c: ['FX_Valuation_Basis__c', 'FX_Native_Currency__c', 'Cash_Native_Amount__c'],
+  };
+  for (const source of Object.keys(v2)) {
+    const baseRequest = stubRequest(f);
+    const request = async (path, options) => {
+      const object = Object.keys(v2).find(name => path === `/sobjects/${name}/describe/`);
+      const result = await baseRequest(path, options);
+      if (object) result.fields.push(...v2[object].map(name => ({ name })));
+      return result;
+    };
+    const queries = [];
+    const rows = [f.rows[0], { ...f.rows[0], stemId: otherStem }];
+    const result = await loadPaymentReminderCurrencies(rows, { request, query: async (sql, options) => {
+      queries.push(sql);
+      const match = Object.keys(v2).find(name => sql.includes(`FROM ${name}`) && sql.includes('FX_Valuation_Basis__c'));
+      if (match) return complete(match === source ? [{ Id: sfId('a05', 1), STEM__c: stemId,
+        ...Object.fromEntries(v2[match].map(name => [name, name === 'FX_Valuation_Basis__c' ? 'v2' : null])) }] : []);
+      assert.ok(!sql.includes(stemId), 'blocked STEM must not reach legacy reads');
+      return complete([]);
+    }});
+    assert.equal(result[0].paymentReminderEligible, false);
+    assert.match(result[0].paymentReminderBlockingReason, /authoritative paid reconciliation/);
+    assert.equal(result[1].paymentReminderEligible, true);
+    assert.ok(queries.some(sql => sql.includes('FROM Trade_Cash_Allocation__c')));
+  }
+});
+
+test('partial, hidden or incomplete V2 evidence fails closed', async () => {
+  const f = fixture();
+  const base = stubRequest(f);
+  const partial = async (path, options) => {
+    const result = await base(path, options);
+    if (path === '/sobjects/Invoice__c/describe/') result.fields.push({ name: 'FX_Valuation_Basis__c' });
+    return result;
+  };
+  await assert.rejects(loadPaymentReminderCurrencies(f.rows, { request: partial, query: stubQuery(f, []) }), /schema could not be verified/);
+  const hidden = async (path, options) => {
+    const result = await base(path, options);
+    if (path.startsWith('/tooling/query/') && path.includes('Invoice__c')) result.records.push({ QualifiedApiName: 'FX_Valuation_Basis__c' }), result.totalSize++;
+    return result;
+  };
+  await assert.rejects(loadPaymentReminderCurrencies(f.rows, { request: hidden, query: stubQuery(f, []) }), /schema could not be verified/);
 });
