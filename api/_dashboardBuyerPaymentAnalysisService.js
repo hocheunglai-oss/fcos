@@ -67,7 +67,7 @@ export async function loadDashboardBuyerPaymentAnalysis({ scopedStemIds, complet
   const [stem, invoice, payment] = await Promise.all(['STEM__c', 'Invoice__c', 'Payment__c'].map((object) => readProvider(() => describe(object))));
   const stemSelect = fields(stem, ['Id', 'Account__c', 'CreatedDate', 'Delivery_Date__c', 'Expected_Delivery_Date__c', 'Total_Invoice_Amount__c', 'QLIK_Receivable_Balance__c'], ['CurrencyIsoCode', 'Status__c']);
   stemSelect.push('Account__r.Name');
-  const invoiceSelect = fields(invoice, ['Id', 'Name', 'STEM__c', 'CreatedDate', 'Amount__c', 'Invoice_Due_Date__c', 'Proforma__c', 'Deprecated__c'], ['CurrencyIsoCode', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c']);
+  const invoiceSelect = fields(invoice, ['Id', 'Name', 'STEM__c', 'CreatedDate', 'Amount__c', 'Invoice_Due_Date__c', 'Proforma__c', 'Deprecated__c'], ['CurrencyIsoCode', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c', 'FX_Valuation_Basis__c']);
   const paymentSelect = fields(payment, ['Id', 'STEM__c', 'Account__c', 'Amount__c', 'Date__c', 'RecordTypeId', 'Supplier_Invoice__c', 'Is_Deposit__c', 'Is_Volume_Discount__c', 'Commission_Invoice__c'], ['CurrencyIsoCode', 'Status__c', 'Payment_Status__c']);
   paymentSelect.push('RecordType.DeveloperName', 'RecordType.Name');
   const references = (payment.fields || []).filter((field) => field.type === 'reference' && field.referenceTo?.includes('Supplier_Invoice__c')).map((field) => field.name);
@@ -110,6 +110,9 @@ export async function loadDashboardBuyerPaymentAnalysis({ scopedStemIds, complet
   const allowed = new Set(ids.map(idKey));
   if (new Set(stems.map((row) => idKey(row.Id))).size !== ids.length || stems.some((row) => !allowed.has(idKey(row.Id)) || idKey(row.Account__c) !== idKey(expectedAccounts[idKey(row.Id)]))) throw fail('The selected STEM scope changed during analysis. Refresh and retry.');
   if ([...invoices, ...payments].some((row) => !allowed.has(idKey(row.STEM__c)))) throw fail('Salesforce returned evidence outside the selected dashboard scope.');
+  if (invoiceSelect.includes('FX_Valuation_Basis__c') && invoices.some(row => !Object.hasOwn(row, 'FX_Valuation_Basis__c'))) {
+    throw fail('Salesforce returned incomplete invoice valuation evidence. Refresh and retry.');
+  }
   // Normalize additional supplier invoice lookups into the canonical blocker.
   const normalizeCurrency = (row) => reportingCurrency ? { ...row, CurrencyIsoCode: reportingCurrency } : row;
   const normalizedPayments = payments.map((row) => ({ ...normalizeCurrency(row), Supplier_Invoice__c: references.map((field) => row[field]).find(Boolean) || row.Supplier_Invoice__c }));

@@ -162,3 +162,18 @@ test('malformed and oversized evidence cannot return a partial analysis', async 
   } }), /complete invoice and payment evidence/);
   assert.equal(invoiceBatches, 2);
 });
+
+test('loader requests the exposed valuation marker and refuses invoices with a missing response field', async () => {
+  const query = async q => {
+    const object = objectName(q);
+    if (object === 'Invoice__c') assert.ok(q.includes('FX_Valuation_Basis__c'));
+    const records = object === 'STEM__c' ? [{ Id: stemId, Account__c: accountId }] :
+      object === 'Invoice__c' ? [{ Id: 'a01000000000001AAA', STEM__c: stemId }] : [];
+    return { records, totalSize: records.length };
+  };
+  await assert.rejects(loadDashboardBuyerPaymentAnalysis({
+    ...options,
+    describe: async object => ({ fields: schemas[object].concat(object === 'Invoice__c' ? ['FX_Valuation_Basis__c'] : []).map(name => ({ name })) }),
+    query,
+  }), /incomplete invoice valuation evidence/);
+});

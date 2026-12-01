@@ -215,7 +215,7 @@ export function buildDashboardBuyerPaymentAnalysis({
   ], exclusions, conflicted, 'stem');
   const uniqueInvoices = uniqueRecords(invoices, [
     'STEM__c', 'Name', 'CurrencyIsoCode', 'CreatedDate', 'Amount__c', 'Invoice_Due_Date__c',
-    'Proforma__c', 'Deprecated__c', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c',
+    'Proforma__c', 'Deprecated__c', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c', 'FX_Valuation_Basis__c',
   ], exclusions, conflicted, 'invoice');
   const uniquePayments = uniqueRecords(payments, [
     'STEM__c', 'Account__c', 'CurrencyIsoCode', 'Amount__c', 'Date__c', 'RecordType.DeveloperName',
@@ -243,6 +243,11 @@ export function buildDashboardBuyerPaymentAnalysis({
     if (documents.some(creditNote)) { reject('credit_note_or_adjustment'); continue; }
     if (documents.length !== 1) { reject(documents.length ? 'multiple_active_invoices' : 'no_active_invoice'); continue; }
     const invoice = documents[0];
+    // Versioned invoice applications are recorded in the trade cash ledger.
+    // Legacy Payment rows cannot establish receipt timing for these invoices.
+    if (invoice.FX_Valuation_Basis__c != null) {
+      reject('versioned_invoice_cash_excluded'); continue;
+    }
     const gross = money(invoice.Amount__c);
     if (!(gross > 0)) { reject('invalid_invoice_amount'); continue; }
     const stemCurrency = currency(stem.CurrencyIsoCode);

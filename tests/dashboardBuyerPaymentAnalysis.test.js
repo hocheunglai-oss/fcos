@@ -246,3 +246,13 @@ test('accepts Salesforce REST basic-offset audit timestamps without shifting Hon
   assert.equal(result.buyers[0].medianCreationLeadDays, 7);
   assert.equal(result.buyers[0].earlyPaidCount, 1);
 });
+
+test('versioned invoices are excluded from legacy receipt timing even with a receivable balance', () => {
+  const result = analyze(combine(
+    fixture(1),
+    fixture(2, { receipts: [], invoice: { FX_Valuation_Basis__c: 'invoice-date-v2' } }),
+  ));
+  assert.equal(result.buyers[0].invoiceCount, 1);
+  assert.equal(result.buyers[0].earlyPaidCount, 1);
+  assert.equal(result.exclusions.versioned_invoice_cash_excluded, 1);
+});
