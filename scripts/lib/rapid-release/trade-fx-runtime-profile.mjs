@@ -37,9 +37,11 @@ function enforce(proof, code) {
   if (!proof) throw Object.assign(new Error(code), { code });
 }
 
-export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, prerequisites, reportingActorHash, reviewedRateCases }) {
+export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, prerequisites, reportingActorHash, reviewedRateCases, staffAccessDigest }) {
   enforce(profile === TRADE_FX_SIGNED_RUNTIME_PROFILE ? /^[a-f0-9]{64}$/u.test(reportingActorHash) : reportingActorHash === undefined,
     'TRADE_FX_REPORTING_ACTOR_BINDING_INVALID');
+  enforce(profile === TRADE_FX_SIGNED_RUNTIME_PROFILE ? /^[a-f0-9]{64}$/u.test(staffAccessDigest) : staffAccessDigest === undefined,
+    'TRADE_FX_STAFF_ACCESS_BINDING_INVALID');
   if (profile === TRADE_FX_SIGNED_RUNTIME_PROFILE) validateReviewedTradeFxRateDigests(reviewedRateCases);
   else enforce(reviewedRateCases === undefined,'TRADE_FX_REVIEWED_RATE_CASES_OUT_OF_SCOPE');
   if (profile === undefined) return;

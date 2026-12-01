@@ -225,6 +225,9 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     requireCondition(!usesTradeFxSignedRuntime(manifest), 'TRADE_FX_CASH_ENTRY_RECEIPT_UNVERIFIED');
     return { state: 'complete', deploymentId: staged.id, reused: true };
   }
+  if (usesTradeFxSignedRuntime(manifest) && !all.some(event => event.event === 'prerequisites.intent')) {
+    await withTradeFxEntrySettings(({readStaffAccess}) => requireTradeFxStaffAccess(manifest,readStaffAccess));
+  }
   if (requiresDeveeDesktopCheckpoint(manifest)) await recordDeveeDesktopApproval({ journal, approval });
   else if (!all.some(event => event.event === 'approval.accepted')) await journal.append('approval.accepted', approval);
   let signingRateDigest, reusedPrerequisites;
@@ -478,7 +481,14 @@ export async function recordTradeFxLiveReadiness({ manifest, staged, live, runti
 }
 
 
-export async function ensureTradeFxEntryActivation({manifest,approval,staged,journal,provider,readEntry,activateEntry}) {
+async function requireTradeFxStaffAccess(manifest, readStaffAccess) {
+  requireCondition(typeof readStaffAccess === 'function','TRADE_FX_STAFF_ACCESS_UNVERIFIED');
+  const proof=await readStaffAccess(manifest.staffAccessDigest);
+  requireCondition(proof?.staffAccessDigest===manifest.staffAccessDigest && proof.businessWrites===0
+    && Number.isSafeInteger(proof.activeDirectGrants) && proof.activeDirectGrants>=2,'TRADE_FX_STAFF_ACCESS_UNVERIFIED');
+}
+
+export async function ensureTradeFxEntryActivation({manifest,approval,staged,journal,provider,readEntry,activateEntry,readStaffAccess}) {
   const manifestHash=validateManifest(manifest);
   assertAuthorization(approval,manifest,staged);
   requireCondition(usesTradeFxSignedRuntime(manifest) && manifest.authorization.actions.includes('enable_trade_fx_v2_entry'),
@@ -505,7 +515,8 @@ export async function ensureTradeFxEntryActivation({manifest,approval,staged,jou
     && typeof before.legacyFx==='boolean' && typeof before.legacyCash==='boolean'
     && (before.recordId===null || /^[a-zA-Z0-9]{18}$/u.test(before.recordId)),'TRADE_FX_ENTRY_PREIMAGE_UNVERIFIED');
   const openedAt=saved?.data.request.openedAt??new Date().toISOString();
-  const request={deploymentId:staged.id,buildId:manifest.build.buildId,readinessDigest:digest(readiness),before,openedAt};
+  const request={deploymentId:staged.id,buildId:manifest.build.buildId,readinessDigest:digest(readiness),
+    staffAccessDigest:manifest.staffAccessDigest,before,openedAt};
   if (saved) requireCondition(saved.data.requestHash===digest(request),'TRADE_FX_ENTRY_ACTIVATION_INTENT_CHANGED');
   function active(value) {
     return value.valuation===true&&value.entry===true&&value.legacyFx===before.legacyFx&&value.legacyCash===before.legacyCash
@@ -520,6 +531,7 @@ export async function ensureTradeFxEntryActivation({manifest,approval,staged,jou
       await provider.assertOwnership({phase:'prerequisites'});
       await checkAlias();
       assertAuthorization(approval,manifest,staged);
+      await requireTradeFxStaffAccess(manifest,readStaffAccess);
     },
     async discover() {
       return active(observed)?{outcome:'applied',result}:{outcome:'unknown'};
@@ -552,6 +564,7 @@ export async function completeTradeFxCashWitness({ manifest, approval, staged, j
     && readiness.signedRuntimeVerified===true && readiness.entryClosedDuringProbe===true
     && readiness.cashWitnessAbsent===true && readiness.approvedRateCases===2 && readiness.confirmedGapCases===1
     && request?.deploymentId===staged.id && request.buildId===manifest.build.buildId && request.readinessDigest===digest(readiness)
+    && request.staffAccessDigest===manifest.staffAccessDigest
     && typeof openedAt==='string' && Number.isFinite(Date.parse(openedAt)) && new Date(openedAt).toISOString()===openedAt
     && applied?.data.outcome==='applied' && applied.data.operationId===intent.data.operationId
     && digest(request)===intent.data.requestHash && chain.indexOf(intent)<chain.indexOf(applied)

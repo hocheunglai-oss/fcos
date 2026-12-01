@@ -41,6 +41,7 @@ function manifest(profile = TRADE_FX_RUNTIME_PROFILE) {
   if (profile===TRADE_FX_SIGNED_RUNTIME_PROFILE) {
     input.candidate.sha=signedSha;
     input.reportingActorHash=tradeFxRuntimeActorHash(canonicalFixture().expected.runtimeActorId);
+    input.staffAccessDigest='e'.repeat(64);
     input.reviewedRateCases=bindReviewedTradeFxRates(canonicalFixture().expected.cases);
   }
   return createManifest({...input,runtimeProfile:profile});
@@ -366,7 +367,7 @@ test('signed successor alone receives the signed probe runtime flag',()=>{
   const m=manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE);
   assert.ok(tradeFxRuntimeProfileArgs(m).includes('FCOS_ENABLE_TRADE_FX_RUNTIME_PROOF=true'));
   assert.ok(!tradeFxRuntimeProfileArgs(manifest()).includes('FCOS_ENABLE_TRADE_FX_RUNTIME_PROOF=true'));
-  assert.throws(()=>createManifest({...inputs(),runtimeProfile:TRADE_FX_SIGNED_RUNTIME_PROFILE,reportingActorHash:m.reportingActorHash,reviewedRateCases:m.reviewedRateCases}),/RUNTIME_PROFILE_SCOPE_INVALID/);
+  assert.throws(()=>createManifest({...inputs(),runtimeProfile:TRADE_FX_SIGNED_RUNTIME_PROFILE,reportingActorHash:m.reportingActorHash,reviewedRateCases:m.reviewedRateCases,staffAccessDigest:m.staffAccessDigest}),/RUNTIME_PROFILE_SCOPE_INVALID/);
   assert.notEqual(tradeFxRuntimeProfileBinding(m).tradeFxRuntimeDigest,tradeFxRuntimeProfileBinding(manifest()).tradeFxRuntimeDigest);
 });
 
@@ -548,6 +549,10 @@ async function entryFixture(before={recordId:null,legacyFx:false,legacyCash:fals
   Object.assign(staged,tradeFxRuntimeProfileBinding(m));
   x.args.provider.currentProduction=async()=>staged;
   const state={...before};
+  x.args.readStaffAccess=async digest=>{
+    assert.equal(digest,m.staffAccessDigest);
+    return {staffAccessDigest:digest,activeDirectGrants:2,businessWrites:0};
+  };
   x.args.readEntry=async()=>({...state});
   x.args.activateEntry=async preimage=>{
     assert.deepEqual(preimage,before);
@@ -592,6 +597,17 @@ test('entry remains closed on incomplete readiness, invalid approval, or alias m
   x.journal.records.pop();
   await assert.rejects(ensureTradeFxEntryActivation(x.args),/LIVE_READINESS_UNVERIFIED/u);
   assert.ok(!x.calls.includes('activate'));
+});
+
+test('entry activation does not persist an intent when the exact reviewed roster is absent',async()=>{
+  const x=await entryFixture();
+  x.args.readStaffAccess=async()=>({staffAccessDigest:'f'.repeat(64),activeDirectGrants:2,businessWrites:0});
+  await assert.rejects(ensureTradeFxEntryActivation(x.args),/TRADE_FX_STAFF_ACCESS_UNVERIFIED/u);
+  assert.ok(!x.journal.records.some(x=>x.payload.event==='trade_fx.entry_activation.intent'));
+  assert.ok(!x.calls.includes('activate'));
+  const m=x.args.manifest;
+  assert.throws(()=>validateManifest({...m,staffAccessDigest:undefined}),/STAFF_ACCESS_BINDING_INVALID/u);
+  assert.throws(()=>validateManifest({...manifest(),staffAccessDigest:m.staffAccessDigest}),/STAFF_ACCESS_BINDING_INVALID/u);
 });
 
 test('after entry activation, pending cash does not close the release and a matching proof closes it once',async()=>{

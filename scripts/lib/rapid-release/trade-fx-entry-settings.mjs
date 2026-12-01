@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { cliSalesforceProvider } from '../../deploy-salesforce-reviewed-manifest.mjs';
 import { authenticateHostedSalesforce } from './salesforce-hosted-auth.mjs';
+import { tradeFxStaffAccessQuery, verifyTradeFxStaffAccess } from './trade-fx-staff-access.mjs';
 
 const org=fcosSalesforceEnvironment('production');
 const id=/^[a-zA-Z0-9]{18}$/u;
@@ -62,8 +63,10 @@ export async function withTradeFxNativeEntrySettings({ env = process.env, cwd=pr
         assert.equal(update.success,true);
       }
     }
-    return await work({ readEntry, activateEntry });
-  } catch {
+    const readStaffAccess = digest => verifyTradeFxStaffAccess(run(['data','query','--query',tradeFxStaffAccessQuery]),digest);
+    return await work({ readEntry, activateEntry, readStaffAccess });
+  } catch (error) {
+    if (error?.code === 'TRADE_FX_STAFF_ACCESS_UNVERIFIED') throw error;
     throw new Error('TRADE_FX_NATIVE_ENTRY_SETTINGS_UNVERIFIED');
   } finally {
     rmSync(directory,{ recursive:true,force:true });

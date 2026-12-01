@@ -19,6 +19,7 @@ import { readEditorPreflightAttestation } from './lib/rapid-release/salesforce-e
 import { checkApprovalReadiness, planReleaseRecovery } from './lib/rapid-release/recovery.mjs';
 import { isSafeSmokeBrowserDiagnostic } from './lib/rapid-release/smoke-policy.mjs';
 import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-rates.mjs';
+import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
 import { usesTradeFxSignedRuntime, tradeFxRuntimeProfileBinding } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
@@ -28,13 +29,13 @@ const read = path => JSON.parse(readFileSync(resolve(path), 'utf8'));
 const write = (path, value) => { mkdirSync(resolve(path, '..'), { recursive: true }); writeFileSync(resolve(path), `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 }); };
 function options(args) {
   const [command = 'status', ...rest] = args, opts = {};
-  const allowed = new Set(['manifest', 'candidate', 'controller', 'baseline', 'public-environment', 'output', 'build', 'artifact-directory', 'incident', 'registry', 'approach', 'prerequisites', 'run-id', 'build-run-id', 'runtime-profile', 'reporting-actor-hash', 'reviewed-fx-rate-cases']);
+  const allowed = new Set(['manifest', 'candidate', 'controller', 'baseline', 'public-environment', 'output', 'build', 'artifact-directory', 'incident', 'registry', 'approach', 'prerequisites', 'run-id', 'build-run-id', 'runtime-profile', 'reporting-actor-hash', 'reviewed-fx-rate-cases', 'reviewed-fx-staff']);
   for (let index = 0; index < rest.length; index += 2) {
     const key = rest[index]?.replace(/^--/, '');
     requireCondition(rest[index]?.startsWith('--') && allowed.has(key) && !opts[key] && rest[index + 1] && !rest[index + 1].startsWith('--'), 'CLI_OPTION_INVALID');
     opts[key] = rest[index + 1];
   }
-  requireCondition(!(opts['runtime-profile'] || opts['reporting-actor-hash'] || opts['reviewed-fx-rate-cases']) || command === 'prepare', 'CLI_OPTION_INVALID');
+  requireCondition(!(opts['runtime-profile'] || opts['reporting-actor-hash'] || opts['reviewed-fx-rate-cases'] || opts['reviewed-fx-staff']) || command === 'prepare', 'CLI_OPTION_INVALID');
   return { command, opts };
 }
 async function context(manifest, env) {
@@ -66,6 +67,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const manifest = createManifest({ candidate: snapshot, controllerSha: git(controller, ['rev-parse', 'HEAD']), previous: baseline,
       paths: changedPaths(candidate, baseline.sha), moduleInventory: readCandidateModuleInventory(candidate), publicEnvironment: read(opts['public-environment']), prerequisites: opts.prerequisites ? read(opts.prerequisites) : null,
       runtimeProfile: opts['runtime-profile'], reportingActorHash: opts['reporting-actor-hash'],
+      staffAccessDigest: opts['reviewed-fx-staff'] ? bindTradeFxStaffAccess(read(opts['reviewed-fx-staff'])) : undefined,
       reviewedRateCases:opts['reviewed-fx-rate-cases'] ? bindReviewedTradeFxRates(read(opts['reviewed-fx-rate-cases'])) : undefined,
       releaseId: `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
     write(opts.output, manifest); return { state: 'prepared', releaseId: manifest.releaseId, selection: manifest.selection, manifestHash: digest(manifest) };
