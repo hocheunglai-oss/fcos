@@ -3,6 +3,13 @@ public with sharing class FcosTradeCurrencyGuard {
     private static final Set<String> SYSTEM_AUDIT_FIELDS = new Set<String>{
         'LastModifiedDate', 'LastModifiedById', 'SystemModstamp'
     };
+    private static final Set<String> PRODUCT_CHARGE_ROLLUP_FIELDS = new Set<String>{
+        'Total_Extra_Buy_At__c', 'Total_Extra_Sell_At__c', 'Subtotal_Buy_At__c', 'Subtotal_Sell_At__c'
+    };
+    private static final Set<String> BDN_FIELDS = new Set<String>{
+        'BDN_Number__c', 'BDN_Delivery_Date__c', 'Quantity_Delivered_Per_BDN__c'
+    };
+    private static final Set<String> PRODUCT_CHARGE_INPUT_SYNC_FIELDS = new Set<String>{'Input__c'};
     private static final List<String> INVOICE_FIELDS = new List<String>{'Buyer_Invoice__c','Supplier_Invoice__c'};
     private static final List<String> V2_NATIVE_FIELDS = new List<String>{'Native_Unit_Price__c','Native_Minimum__c','Native_Lumpsum__c'};
     private class InheritedAdmission {
@@ -28,11 +35,14 @@ public with sharing class FcosTradeCurrencyGuard {
         if (rows == null || rows.isEmpty()) return;
         Boolean inserting = oldRows == null || oldRows.isEmpty();
         if (!inserting) {
+            Set<Id> verifiedRollups = verifiedProductChargeRollups(rows, oldRows);
+            Set<Id> verifiedBdnUpdates = verifiedV2BdnUpdates(rows, oldRows);
             List<SObject> remaining = new List<SObject>();
             for (SObject row : rows) {
                 SObject previous = oldRows.get(row.Id);
                 if (!FcosSupplierInvoiceValuationV2.consumeAuthorizedSourceLink(row, previous)
-                    && !FcosBuyerInvoiceValuationV2.consumeAuthorizedSourceLink(row, previous)) {
+                    && !FcosBuyerInvoiceValuationV2.consumeAuthorizedSourceLink(row, previous)
+                    && !verifiedRollups.contains(row.Id) && !verifiedBdnUpdates.contains(row.Id)) {
                     remaining.add(row);
                 }
             }
@@ -89,6 +99,79 @@ public with sharing class FcosTradeCurrencyGuard {
             SObject oldRow = oldRows == null ? null : oldRows.get(rows[index].Id);
             for (String direction : directions) validate(rows[index], oldRow, index, direction, admitted, fxEnabled, sides, stems, quotes, bids);
         }
+    }
+
+    private static Set<Id> verifiedV2BdnUpdates(List<SObject> rows, Map<Id,SObject> previousRows) {
+        Set<Id> verified = new Set<Id>();
+        Schema.SObjectType type = rows[0].getSObjectType();
+        if ((type != STEM_Line_Item__c.SObjectType && type != STEM_Extra_Cost__c.SObjectType)
+            || !FcosTradeCurrencyService.v2EntryAllowed()) return verified;
+        Map<Id,Id> inputSyncParents = new Map<Id,Id>();
+        for (SObject row : rows) {
+            SObject previous = previousRows.get(row.Id);
+            if (previous == null || (!hasV2NativePrices(previous,'Buy') && !hasV2NativePrices(previous,'Sell'))
+                || hasInvoice(previous) || hasInvoice(row) || hasReissueLineage(row,previous) || row.get('Cancelled__c') == true) continue;
+
+            if (type == STEM_Line_Item__c.SObjectType) {
+                Decimal quantity = (Decimal)row.get('Quantity_Delivered_Per_BDN__c');
+                if ((quantity == null || quantity >= 0) && !hasUnexpectedInvoiceSourceChange(row,previous,BDN_FIELDS)) {
+                    verified.add(row.Id);
+                }
+            } else if (row.get('STEM_Line_Item__c') != null) {
+                // The BDN form refreshes linked charges by updating their IDs only. Native charge
+                // logic derives delivered quantity from the exact parent before recalculating totals.
+                if (!hasUnexpectedInvoiceSourceChange(row,previous,new Set<String>())) {
+                    verified.add(row.Id);
+                } else if (ContextManager.avoidSTEMExtraCostFiring == true
+                    && !hasUnexpectedInvoiceSourceChange(row,previous,PRODUCT_CHARGE_INPUT_SYNC_FIELDS)) {
+                    inputSyncParents.put(row.Id,(Id)row.get('STEM_Line_Item__c'));
+                }
+            }
+        }
+        if (inputSyncParents.isEmpty()) return verified;
+        Set<Id> parentIds = new Set<Id>(inputSyncParents.values());
+        Map<Id,STEM_Line_Item__c> parents = new Map<Id,STEM_Line_Item__c>([
+            SELECT Id,Input__c FROM STEM_Line_Item__c WHERE Id IN :parentIds WITH SYSTEM_MODE
+        ]);
+        for (SObject row : rows) {
+            STEM_Line_Item__c parent = parents.get(inputSyncParents.get(row.Id));
+            if (parent != null && row.get('Input__c') == parent.Input__c) verified.add(row.Id);
+        }
+        return verified;
+    }
+
+    private static Set<Id> verifiedProductChargeRollups(List<SObject> rows, Map<Id,SObject> previousRows) {
+        Set<Id> verified = new Set<Id>();
+        if (ContextManager.avoidSTEMLineItemFiring != true || rows[0].getSObjectType() != STEM_Line_Item__c.SObjectType) return verified;
+        Map<Id,SObject> candidates = new Map<Id,SObject>();
+        for (SObject row : rows) {
+            SObject previous = previousRows.get(row.Id);
+            if (previous != null && (hasV2NativePrices(previous,'Buy') || hasV2NativePrices(previous,'Sell'))
+                && !hasUnexpectedInvoiceSourceChange(row, previous, PRODUCT_CHARGE_ROLLUP_FIELDS)) candidates.put(row.Id, row);
+        }
+        if (candidates.isEmpty()) return verified;
+
+        // The existing product-charge trigger rolls up these four fields. Verify their actual persisted
+        // source totals before admitting a V2 fuel update; the trigger context alone is not proof.
+        Id productChargeType = STEM_Extra_Cost__c.SObjectType.getDescribe().getRecordTypeInfosByName()
+            .get('Product Charge').getRecordTypeId();
+        Set<Id> fuelIds = candidates.keySet();
+        Map<Id,AggregateResult> totals = new Map<Id,AggregateResult>();
+        for (AggregateResult item : [
+            SELECT STEM_Line_Item__c fuelId, SUM(Line_Total_Buy__c) buyTotal, SUM(Line_Total__c) sellTotal
+            FROM STEM_Extra_Cost__c WHERE STEM_Line_Item__c IN :fuelIds AND RecordTypeId = :productChargeType
+            WITH SYSTEM_MODE GROUP BY STEM_Line_Item__c
+        ]) totals.put((Id)item.get('fuelId'), item);
+        for (Id fuelId : candidates.keySet()) {
+            SObject row = candidates.get(fuelId);
+            AggregateResult total = totals.get(fuelId);
+            Decimal buy = total == null ? 0 : ((Decimal)total.get('buyTotal') ?? 0);
+            Decimal sell = total == null ? 0 : ((Decimal)total.get('sellTotal') ?? 0);
+            if (row.get('Total_Extra_Buy_At__c') == buy && row.get('Total_Extra_Sell_At__c') == sell
+                && row.get('Subtotal_Buy_At__c') == (Decimal)row.get('Total_Cost__c') + buy
+                && row.get('Subtotal_Sell_At__c') == (Decimal)row.get('Total_Price__c') + sell) verified.add(fuelId);
+        }
+        return verified;
     }
 
     public static Boolean hasUnexpectedInvoiceSourceChange(SObject current, SObject previous, Set<String> allowedFields) {

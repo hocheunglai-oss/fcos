@@ -52,6 +52,47 @@ private class FcosTradeCurrencyV2LineageTest {
         assertRejected(evidence, null, 'cannot inherit native charge');
     }
 
+    @IsTest static void groupedOfferLinesReuseOnlyTheirOwnCompatibleStemSide() {
+        Evidence evidence = offerToStem();
+        FcosTradeCurrencyV2Lineage.Proposal first = plan(evidence, null);
+        Trade_Currency_Side__c occupied = FcosTradeCurrencyV2Lineage.targetSide(first, evidence.target, evidence.side);
+        occupied.Id = demoId(Trade_Currency_Side__c.SObjectType, 2);
+        String before = JSON.serialize(occupied);
+
+        Id secondId = demoId(QuoteLineItem.SObjectType, 2);
+        evidence.source.row.put('Id', secondId);
+        evidence.source.row.put('Sell_Native_Unit_Price__c', 120);
+        evidence.target.row.put('Offer_Line_Item__c', secondId);
+        FcosTradeCurrencyV2Lineage.Proposal second = plan(evidence, occupied);
+        System.assertEquals(secondId, second.sourceRowId);
+        System.assertEquals(evidence.side.Id, second.sourceSideId);
+        System.assertEquals(120, second.nativePrices.unitPrice);
+        System.assertEquals(150, second.usdPrices.unitPrice);
+        System.assertEquals(1.25, second.approvedRate);
+        System.assertEquals(APPROVAL_ID, second.approvedRateId);
+        System.assertEquals(before, JSON.serialize(occupied), 'Planning a later line must not overwrite the occupied side.');
+
+        evidence.target.row.put('Offer_Line_Item__c', demoId(QuoteLineItem.SObjectType, 3));
+        assertAnyRejected(evidence, occupied);
+        evidence.target.row.put('Offer_Line_Item__c', secondId);
+        occupied.Source_Side__c = demoId(Trade_Currency_Side__c.SObjectType, 3);
+        assertAnyRejected(evidence, occupied);
+        occupied.Source_Side__c = evidence.side.Id;
+        occupied.FX_Rate__c = 1.30;
+        assertAnyRejected(evidence, occupied);
+        occupied.FX_Rate__c = 1.25;
+        evidence.target.row.put('Sell_Native_Unit_Price__c', 1);
+        assertAnyRejected(evidence, occupied);
+        assertAnyRejected(bidToOffer(false), occupied);
+    }
+
+    private static void assertAnyRejected(Evidence evidence, Trade_Currency_Side__c occupied) {
+        Boolean rejected = false;
+        try { plan(evidence, occupied); }
+        catch (FcosTradeCurrencyV2Lineage.LineageException expected) { rejected = true; }
+        System.assert(rejected, 'Conflicting or already populated evidence must be rejected.');
+    }
+
     @IsTest static void refusesUnscopedAndIncompleteLinksWithoutUsdFallback() {
         Evidence evidence = bidToOffer(false);
         evidence.target.row.put('Supplier_Bid__c', demoId(Supplier_Bid__c.SObjectType, 22));

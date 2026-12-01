@@ -3,6 +3,9 @@ private class FcosTradeCurrencyV2InheritanceTest {
     private static final String ACTOR_NAME = 'V2 inheritance operator';
     private static final String STANDARD_TRADER_NAME = 'V2 inheritance standard trader';
     private static final String QUOTE_NAME = 'V2 inheritance target';
+    private static final String GROUP_QUOTE = 'V2 grouped lineage offer';
+    private static final String GROUP_STEM = 'V2 grouped lineage stem';
+    private static final String CHARGE_STEM = 'V2 grouped charge stem';
     private static final String APPROVED_RATE_ID = '12345678-abcd-4321-9876-123456789abc';
 
     private class ApprovedRateMock implements HttpCalloutMock {
@@ -67,6 +70,38 @@ private class FcosTradeCurrencyV2InheritanceTest {
             insert target;
             TestDataFactory.createTestSupplierBid(target.Id, port.Id, productId, supplier.Id,
                 2, 80, System.now().addDays(1), false, null, 0, true);
+            Opportunity groupedEnquiry = TestDataFactory.createTestEnquiry('V2 grouped lineage enquiry', buyer.Id, null,
+                'Offer Sent & Negotiation', Date.today(), false, Time.newInstance(1,2,3,4), 10000);
+            groupedEnquiry.Pricebook2Id = pricebook.Id;
+            insert groupedEnquiry;
+            Quote grouped = TestDataFactory.createTestQuote(GROUP_QUOTE, groupedEnquiry.Id, port.Id, false);
+            grouped.Quote_Buyer__c = buyer.Id;
+            grouped.Status = 'Offer Sent & Negotiation';
+            grouped.Pricebook2Id = pricebook.Id;
+            if (Quote.SObjectType.getDescribe().fields.getMap().containsKey('CurrencyIsoCode')) grouped.put('CurrencyIsoCode', 'USD');
+            insert grouped;
+            Id supplierTerm = [SELECT Id FROM Payment_Term__c WHERE Name='2 P' LIMIT 1].Id;
+            Id buyerTerm = [SELECT Id FROM Payment_Term__c WHERE Name='7' LIMIT 1].Id;
+            List<QuoteLineItem> groupedLines = new List<QuoteLineItem>();
+            for (Integer i=0; i<3; i++) {
+                groupedLines.add(TestDataFactory.createTestQuoteLineItem(grouped.Id, port.Id, productId,
+                    2, 150, supplier.Id, Date.today().addDays(1), pricebook.Id, supplierTerm, buyerTerm, false, false));
+            }
+            insert groupedLines;
+            Product2 chargeProduct = TestDataFactory.insertTestProduct('V2 lineage product charge', pricebook.Id, 'NON-PETROLEUM', true);
+            QuoteLineItem chargeLine = TestDataFactory.createTestQuoteLineItem(grouped.Id, port.Id, chargeProduct.Id,
+                2, 10, supplier.Id, Date.today().addDays(1), pricebook.Id, supplierTerm, buyerTerm, false, false);
+            chargeLine.Product_Line_Item__c = groupedLines[0].Id;
+            insert chargeLine;
+            STEM__c stem = TestDataFactory.createTestSTEM('HISTORICAL', GROUP_STEM, buyer.Id, groupedEnquiry.Id,
+                grouped.Id, port.Id, null, null, null, 0, 0, Date.today(), Date.today(), '7', false);
+            if (STEM__c.SObjectType.getDescribe().fields.getMap().containsKey('CurrencyIsoCode')) stem.put('CurrencyIsoCode', 'USD');
+            insert stem;
+            STEM__c chargeStem = TestDataFactory.createTestSTEM('HISTORICAL', CHARGE_STEM, buyer.Id, groupedEnquiry.Id,
+                grouped.Id, port.Id, null, null, null, 0, 0, Date.today(), Date.today(), '7', false);
+            if (STEM__c.SObjectType.getDescribe().fields.getMap().containsKey('CurrencyIsoCode')) chargeStem.put('CurrencyIsoCode', 'USD');
+            insert chargeStem;
+            System.enqueueJob(new PrepareConfirmedGroup());
         }
         Test.stopTest();
     }
@@ -153,6 +188,218 @@ private class FcosTradeCurrencyV2InheritanceTest {
             System.assert(outcome[0].getErrors()[0].getMessage().contains('v2 lineage workflow'));
             System.assertEquals(true, outcome[1].isSuccess(), JSON.serialize(outcome[1].getErrors()));
         }
+    }
+
+    private class ConfirmedGroup {
+        Id stemId;
+        Id sourceSide;
+        List<QuoteLineItem> source;
+        QuoteLineItem chargeSource;
+    }
+
+    private static ConfirmedGroup confirmGroupedOffer() {
+        List<QuoteLineItem> source = [SELECT Id, Supplier__c, Product2Id FROM QuoteLineItem
+            WHERE Quote.Name=:GROUP_QUOTE AND Product2.Name='V2 lineage petroleum' ORDER BY Id];
+        System.assertEquals(3, source.size());
+        QuoteLineItem chargeSource = [SELECT Id, Supplier__c, Product2Id, Product_Line_Item__c FROM QuoteLineItem
+            WHERE Quote.Name=:GROUP_QUOTE AND Product2.Name='V2 lineage product charge' LIMIT 1];
+        STEM__c stem = [SELECT Id FROM STEM__c WHERE Name=:GROUP_STEM LIMIT 1];
+        settings(true);
+        Test.setMock(HttpCalloutMock.class, new ApprovedRateMock());
+        List<Object> terms = new List<Object>();
+        for (Integer i=0; i<source.size(); i++) terms.add(new Map<String,Object>{
+            'rowId'=>source[i].Id, 'unitPrice'=>String.valueOf(100 + i * 10), 'minimum'=>null, 'lumpSum'=>null
+        });
+        terms.add(new Map<String,Object>{'rowId'=>chargeSource.Id, 'unitPrice'=>'10', 'minimum'=>null, 'lumpSum'=>null});
+        String termsJson = JSON.serialize(terms);
+        Map<String,Object> review = (Map<String,Object>)JSON.deserializeUntyped(
+            FcosTradeCurrencyController.reviewOfferV2(source[0].Id, 'Sell', 'EUR', termsJson));
+        Map<String,Object> confirmation = (Map<String,Object>)JSON.deserializeUntyped(
+            FcosTradeCurrencyController.confirmOfferV2(source[0].Id, 'Sell', 'EUR', termsJson, (String)review.get('fingerprint')));
+        Id sourceSide = (Id)(String)confirmation.get('sideId');
+        ConfirmedGroup fixture = new ConfirmedGroup();
+        fixture.stemId=stem.Id; fixture.sourceSide=sourceSide; fixture.source=source; fixture.chargeSource=chargeSource;
+        return fixture;
+    }
+
+    // Seed the approved Offer in its own request. A real charge save remains synchronous:
+    // it enqueues both nomination and bundle work and therefore cannot be tested as a Queueable.
+    private class PrepareConfirmedGroup implements Queueable, Database.AllowsCallouts {
+        public void execute(QueueableContext context) {
+            ConfirmedGroup fixture = confirmGroupedOffer();
+            Id chargeStemId = [SELECT Id FROM STEM__c WHERE Name=:CHARGE_STEM LIMIT 1].Id;
+            for (QuoteLineItem fuel : fixture.source) {
+                if (fuel.Id == fixture.chargeSource.Product_Line_Item__c) {
+                    insert groupedStemLine(chargeStemId, fuel);
+                    return;
+                }
+            }
+            System.assert(false, 'The charge fixture needs a directly linked fuel line.');
+        }
+    }
+
+    private static ConfirmedGroup storedGroup(String targetName) {
+        settings(true);
+        ConfirmedGroup fixture = new ConfirmedGroup();
+        fixture.stemId=[SELECT Id FROM STEM__c WHERE Name=:targetName LIMIT 1].Id;
+        fixture.source=[SELECT Id, Supplier__c, Product2Id, Sell_FX_Side__c FROM QuoteLineItem
+            WHERE Quote.Name=:GROUP_QUOTE AND Product2.Name='V2 lineage petroleum' ORDER BY Id];
+        fixture.sourceSide=fixture.source[0].Sell_FX_Side__c;
+        fixture.chargeSource=[SELECT Id, Supplier__c, Product2Id, Product_Line_Item__c FROM QuoteLineItem
+            WHERE Quote.Name=:GROUP_QUOTE AND Product2.Name='V2 lineage product charge' LIMIT 1];
+        System.assertNotEquals(null,fixture.sourceSide);
+        return fixture;
+    }
+
+    @IsTest static void groupedOfferLinesFlowThroughStemTriggerWithoutReplacingSide() {
+        System.runAs(actor()) {
+            Test.startTest();
+            ConfirmedGroup fixture = storedGroup(GROUP_STEM);
+            Id stemId=fixture.stemId;
+            List<QuoteLineItem> source=fixture.source;
+            Integer callouts = Limits.getCallouts();
+            List<STEM_Line_Item__c> first = new List<STEM_Line_Item__c>{
+                groupedStemLine(stemId, source[0]), groupedStemLine(stemId, source[1])
+            };
+            insert first;
+            Id firstId = first[0].Id;
+            Id initialTargetSide = [SELECT Sell_FX_Side__c FROM STEM_Line_Item__c WHERE Id=:firstId].Sell_FX_Side__c;
+            Trade_Currency_Side__c beforeLater = [SELECT Id, Source_Side__c, FX_Native_Currency__c, FX_Rate__c,
+                FX_Revision__c, FX_Valuation_Date__c, Confirmed_At__c, Review_Fingerprint__c, Version__c
+                FROM Trade_Currency_Side__c WHERE Id=:initialTargetSide];
+            System.assertEquals(callouts, Limits.getCallouts(), 'The grouped fuel insertion reuses the approved rate.');
+            // Later desktop requests get fresh governor limits; preserve that separation in the fixture.
+            System.enqueueJob(new VerifyGroupedContinuation(stemId, source, first,
+                fixture.sourceSide, initialTargetSide, beforeLater));
+            Test.stopTest();
+        }
+    }
+
+    private class VerifyGroupedContinuation implements Queueable {
+        private Id stemId;
+        private List<QuoteLineItem> source;
+        private List<STEM_Line_Item__c> first;
+        private Id sourceSide;
+        private Id initialTargetSide;
+        private Trade_Currency_Side__c beforeLater;
+
+        VerifyGroupedContinuation(Id stemId, List<QuoteLineItem> source,
+            List<STEM_Line_Item__c> first, Id sourceSide, Id targetSide, Trade_Currency_Side__c beforeLater
+        ) {
+            this.stemId=stemId; this.source=source;
+            this.first=first; this.sourceSide=sourceSide; this.initialTargetSide=targetSide; this.beforeLater=beforeLater;
+        }
+
+        public void execute(QueueableContext context) {
+            settings(true);
+            STEM_Line_Item__c later = groupedStemLine(stemId, source[2]);
+            insert later;
+            Database.SaveResult duplicate = Database.insert(groupedStemLine(stemId, source[0]), false);
+            System.assertEquals(false, duplicate.isSuccess(), 'A source line cannot be inherited twice.');
+            System.assertEquals(0, Limits.getCallouts(), 'Inheritance reuses the approved rate without another lookup.');
+
+            Set<Id> ids = new Set<Id>{first[0].Id, first[1].Id, later.Id};
+            Map<Id,STEM_Line_Item__c> stored = new Map<Id,STEM_Line_Item__c>([SELECT Id, Offer_Line_Item__c,
+                Sell_FX_Side__c, Sell_Native_Unit_Price__c, Sell_USD_Unit_Price_Precise__c
+                FROM STEM_Line_Item__c WHERE Id IN :ids]);
+            Id targetSide = stored.get(first[0].Id).Sell_FX_Side__c;
+            System.assertNotEquals(null, targetSide);
+            List<Id> orderedIds = new List<Id>{first[0].Id, first[1].Id, later.Id};
+            for (Integer i=0; i<3; i++) {
+                STEM_Line_Item__c row = stored.get(orderedIds[i]);
+                System.assertEquals(source[i].Id, row.Offer_Line_Item__c);
+                System.assertEquals(targetSide, row.Sell_FX_Side__c);
+                System.assertEquals(100 + i * 10, row.Sell_Native_Unit_Price__c);
+                System.assertEquals((100 + i * 10) * 1.25, row.Sell_USD_Unit_Price_Precise__c);
+            }
+            String stemScope = String.valueOf(stemId);
+            List<Trade_Currency_Side__c> sides = [SELECT Id, Source_Side__c, FX_Native_Currency__c, FX_Rate__c,
+                FX_Revision__c, FX_Valuation_Date__c, Confirmed_At__c, Review_Fingerprint__c, Version__c
+                FROM Trade_Currency_Side__c WHERE Scope_Id__c=:stemScope AND Direction__c='Sell'];
+            System.assertEquals(1, sides.size());
+            System.assertEquals(JSON.serialize(beforeLater), JSON.serialize(sides[0]), 'Later insertion must preserve the existing side.');
+            System.assertEquals(targetSide, sides[0].Id);
+            System.assertEquals(sourceSide, sides[0].Source_Side__c);
+            System.assertEquals('EUR', sides[0].FX_Native_Currency__c);
+            System.assertEquals(1.25, sides[0].FX_Rate__c);
+            System.assertEquals(APPROVED_RATE_ID, sides[0].FX_Revision__c);
+        }
+    }
+
+    @IsTest static void linkedChargeAndBdnRetainConfirmedFx() {
+        System.runAs(actor()) {
+            ConfirmedGroup fixture = storedGroup(CHARGE_STEM);
+            Id stemId=fixture.stemId;
+            STEM_Line_Item__c target=[SELECT Id,Sell_FX_Side__c FROM STEM_Line_Item__c WHERE STEM__c=:stemId LIMIT 1];
+            Id chargedFuelId=target.Id, initialTargetSide=target.Sell_FX_Side__c;
+            QuoteLineItem chargeSource=fixture.chargeSource;
+            Test.startTest();
+            STEM_Extra_Cost__c charge = TestDataFactory.createTestStemExtraCost(stemId, chargedFuelId,
+                2, 0, 0, null, null, null, 'Product Charge', false);
+            charge.Supplier__c = chargeSource.Supplier__c;
+            charge.Offer_Line_Item__c = chargeSource.Id;
+            insert charge;
+            STEM_Extra_Cost__c savedCharge = [SELECT Offer_Line_Item__c, Sell_FX_Side__c, Sell_Native_Unit_Price__c,
+                Sell_USD_Unit_Price_Precise__c, Line_Total__c, Line_Total_Buy__c FROM STEM_Extra_Cost__c WHERE Id=:charge.Id];
+            System.assertEquals(chargeSource.Id, savedCharge.Offer_Line_Item__c);
+            System.assertEquals(initialTargetSide, savedCharge.Sell_FX_Side__c);
+            System.assertEquals(10, savedCharge.Sell_Native_Unit_Price__c);
+            System.assertEquals(12.5, savedCharge.Sell_USD_Unit_Price_Precise__c);
+            STEM_Line_Item__c rolled = [SELECT Total_Price__c, Total_Cost__c, Total_Extra_Sell_At__c,
+                Total_Extra_Buy_At__c, Subtotal_Sell_At__c, Subtotal_Buy_At__c FROM STEM_Line_Item__c WHERE Id=:chargedFuelId];
+            System.assertEquals(savedCharge.Line_Total__c, rolled.Total_Extra_Sell_At__c);
+            System.assertEquals(savedCharge.Line_Total_Buy__c, rolled.Total_Extra_Buy_At__c);
+            System.assertEquals(rolled.Total_Price__c + savedCharge.Line_Total__c, rolled.Subtotal_Sell_At__c);
+            System.assertEquals(rolled.Total_Cost__c + savedCharge.Line_Total_Buy__c, rolled.Subtotal_Buy_At__c);
+            new VerifyBdnOnGroupedLine(chargedFuelId, charge.Id, initialTargetSide).verify();
+            Test.stopTest();
+        }
+    }
+
+    private class VerifyBdnOnGroupedLine {
+        private Id fuelId;
+        private Id chargeId;
+        private Id sideId;
+
+        VerifyBdnOnGroupedLine(Id fuelId, Id chargeId, Id sideId) {
+            this.fuelId = fuelId;
+            this.chargeId = chargeId;
+            this.sideId = sideId;
+        }
+
+        public void verify() {
+            settings(true);
+            STEM_Line_Item__c before = [SELECT Id, Sell_Native_Unit_Price__c FROM STEM_Line_Item__c WHERE Id=:fuelId];
+            Date deliveryDay = Date.newInstance(2026, 12, 1);
+            update new STEM_Line_Item__c(Id=fuelId, BDN_Number__c='FX synthetic BDN',
+                BDN_Delivery_Date__c=deliveryDay, Quantity_Delivered_Per_BDN__c=3);
+            StemProcessingController.updateProductExtraCosts(fuelId);
+            STEM_Line_Item__c after = [SELECT BDN_Number__c, BDN_Delivery_Date__c,
+                Quantity_Delivered_Per_BDN__c, Sell_Native_Unit_Price__c, Sell_FX_Side__c,
+                Total_Extra_Sell_At__c FROM STEM_Line_Item__c WHERE Id=:fuelId];
+            STEM_Extra_Cost__c charge = [SELECT Quantity_Delivered_Per_BDN__c, Sell_FX_Side__c,
+                Sell_Native_Unit_Price__c, Line_Total__c FROM STEM_Extra_Cost__c WHERE Id=:chargeId];
+            System.assertEquals('FX synthetic BDN', after.BDN_Number__c);
+            System.assertEquals(deliveryDay, after.BDN_Delivery_Date__c);
+            System.assertEquals(3, after.Quantity_Delivered_Per_BDN__c);
+            System.assertEquals(sideId, after.Sell_FX_Side__c);
+            System.assertEquals(before.Sell_Native_Unit_Price__c, after.Sell_Native_Unit_Price__c);
+            System.assertEquals(3, charge.Quantity_Delivered_Per_BDN__c);
+            System.assertEquals(sideId, charge.Sell_FX_Side__c);
+            System.assertEquals(10, charge.Sell_Native_Unit_Price__c);
+            System.assertEquals(charge.Line_Total__c, after.Total_Extra_Sell_At__c);
+            Database.SaveResult tampered = Database.update(new STEM_Line_Item__c(Id=fuelId,
+                BDN_Number__c='Changed BDN', Sell_Native_Unit_Price__c=1), false);
+            System.assertEquals(false, tampered.isSuccess(), 'A BDN update cannot rewrite native price evidence.');
+            System.assertEquals(0, Limits.getCallouts());
+        }
+    }
+
+    private static STEM_Line_Item__c groupedStemLine(Id stemId, QuoteLineItem source) {
+        STEM_Line_Item__c row = TestDataFactory.createTestStemLineItem('V2 grouped fuel', stemId,
+            source.Supplier__c, source.Product2Id, 2, 0, 0, 2, '7', false);
+        row.Offer_Line_Item__c = source.Id;
+        return row;
     }
 
     private static Id confirmBid(Id sourceId) {

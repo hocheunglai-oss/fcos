@@ -27,7 +27,7 @@ public with sharing class FcosTradeCurrencyV2Lineage {
         }
         requireScope(source, target);
         requireLineageLink(source, target);
-        requireCleanTarget(target, existingTarget);
+        requireCleanTarget(target);
         requireSourceEvidence(source, sourceTerms, sourceSide);
 
         String currencyCode = sourceSide.FX_Native_Currency__c;
@@ -57,6 +57,10 @@ public with sharing class FcosTradeCurrencyV2Lineage {
         result.approvedRateId = sourceSide.FX_Revision__c;
         result.nativePrices = nativePrices;
         result.usdPrices = projectOriginal(nativePrices, sourceSide);
+        if (existingTarget != null && (!'STEM'.equals(target.scopeType)
+            || !matchesGroupedSide(existingTarget, targetSide(result, target, sourceSide)))) {
+            throw new LineageException('The target trading side already has evidence. Use a separately reviewed transition.');
+        }
         return result;
     }
 
@@ -66,15 +70,37 @@ public with sharing class FcosTradeCurrencyV2Lineage {
             || !proof.targetSideKey.equals(target.key)) {
             throw new LineageException('The planned native side must match the exact destination.');
         }
-        List<Object> evidence = new List<Object>{'v2-lineage', source.Id, source.Review_Fingerprint__c, proof.sourceRowId,
-            proof.targetSideKey, proof.currencyCode, proof.originalValuationDate, proof.originalConfirmationTime,
-            proof.approvedRateId, proof.approvedRate, proof.nativePrices};
+        List<Object> evidence;
+        if ('STEM'.equals(target.scopeType)) {
+            // The source review binds the original scope and its reviewed prices.
+            // Each child independently proves its own direct source-line link.
+            evidence = new List<Object>{'v2-grouped-stem-lineage', source.Id, source.External_Key__c,
+                source.Version__c, source.Review_Fingerprint__c, proof.targetSideKey, proof.currencyCode,
+                proof.originalValuationDate, proof.originalConfirmationTime, proof.approvedRateId, proof.approvedRate};
+        } else {
+            evidence = new List<Object>{'v2-lineage', source.Id, source.Review_Fingerprint__c, proof.sourceRowId,
+                proof.targetSideKey, proof.currencyCode, proof.originalValuationDate, proof.originalConfirmationTime,
+                proof.approvedRateId, proof.approvedRate, proof.nativePrices};
+        }
         String fingerprint = EncodingUtil.convertToHex(Crypto.generateDigest('SHA-256', Blob.valueOf(JSON.serialize(evidence))));
         return new Trade_Currency_Side__c(External_Key__c=target.key, Scope_Id__c=String.valueOf(target.scopeId),
             Scope_Type__c=target.scopeType, Party__c=target.partyId, Port__c=target.portId, Direction__c=target.direction,
             Currency__c='USD', FX_Native_Currency__c=proof.currencyCode, FX_Valuation_Date__c=proof.originalValuationDate,
             Confirmed_At__c=proof.originalConfirmationTime, FX_Revision__c=proof.approvedRateId, FX_Rate__c=proof.approvedRate,
             Source_Side__c=proof.sourceSideId, Version__c=1, Review_Fingerprint__c=fingerprint);
+    }
+
+    private static Boolean matchesGroupedSide(Trade_Currency_Side__c existing, Trade_Currency_Side__c expected) {
+        return existing.Id != null && expected.External_Key__c.equals(existing.External_Key__c)
+            && expected.Scope_Id__c.equals(existing.Scope_Id__c) && expected.Scope_Type__c.equals(existing.Scope_Type__c)
+            && expected.Direction__c.equals(existing.Direction__c) && expected.Party__c == existing.Party__c
+            && expected.Port__c == existing.Port__c && 'USD'.equals(existing.Currency__c)
+            && expected.FX_Native_Currency__c.equals(existing.FX_Native_Currency__c)
+            && expected.FX_Valuation_Date__c == existing.FX_Valuation_Date__c
+            && expected.Confirmed_At__c == existing.Confirmed_At__c && expected.FX_Rate__c == existing.FX_Rate__c
+            && (expected.FX_Revision__c == null ? existing.FX_Revision__c == null : expected.FX_Revision__c.equals(existing.FX_Revision__c))
+            && existing.FX_Effective_At__c == null && existing.Version__c == 1 && existing.Source_Side__c == expected.Source_Side__c
+            && expected.Review_Fingerprint__c.equals(existing.Review_Fingerprint__c);
     }
 
     private static void requireScope(FcosTradeCurrencyService.Context source, FcosTradeCurrencyService.Context target) {
@@ -106,11 +132,11 @@ public with sharing class FcosTradeCurrencyV2Lineage {
         throw new LineageException('The source record must prove its exact parent and counterparty.');
     }
 
-    private static void requireCleanTarget(FcosTradeCurrencyService.Context target, Trade_Currency_Side__c side) {
+    private static void requireCleanTarget(FcosTradeCurrencyService.Context target) {
         Map<String,Object> values = target.row.getPopulatedFieldsAsMap();
         String p = target.direction + '_';
         String projectedCurrency = (String)values.get(p + 'Currency__c');
-        if (side != null || values.get(p + 'FX_Side__c') != null || values.get(p + 'FX_Confirmed_At__c') != null
+        if (values.get(p + 'FX_Side__c') != null || values.get(p + 'FX_Confirmed_At__c') != null
             || values.get(p + 'FX_Rate__c') != null || values.get(p + 'FX_Revision__c') != null
             || (!String.isBlank(projectedCurrency) && !'USD'.equals(projectedCurrency))
             || FcosTradeCurrencyGuard.hasV2NativePrices(target.row, target.direction)) {

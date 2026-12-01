@@ -1,7 +1,7 @@
 /**
- * Internal canonical currency-side metadata only. Callers must derive exact
- * keys or IDs from sharing-visible, authorized source records before calling
- * this store. It never reads business rows and exposes no public endpoint.
+ * Internal currency-side metadata and lineage checks. Callers must derive
+ * exact keys or IDs from sharing-visible, authorized records. Lineage checks
+ * expose occupancy and duplicate evidence without returning business rows.
  */
 public without sharing class FcosTradeEvidenceStore {
     private static final String SIDE_FIELDS =
@@ -41,14 +41,14 @@ public without sharing class FcosTradeEvidenceStore {
     public static Map<String,Trade_Currency_Side__c> lineageTargets(Set<String> keys) {
         Map<String,Trade_Currency_Side__c> result = new Map<String,Trade_Currency_Side__c>();
         if (keys.isEmpty()) return result;
-        for (Trade_Currency_Side__c side : readSides('SELECT ' + SIDE_FIELDS
+        for (Trade_Currency_Side__c side : readSides('SELECT ' + SIDE_FIELDS + ',Source_Side__c'
             + ' FROM Trade_Currency_Side__c WHERE External_Key__c IN :keys', new Map<String,Object>{'keys'=>keys})) {
             result.put(side.External_Key__c, side);
         }
         return result;
     }
 
-    public static Map<Id,Integer> lineageSourceCounts(Set<Id> bidSides, Set<Id> offerBuy, Set<Id> offerSell) {
+    public static Map<Id,Integer> bidLineageSourceCounts(Set<Id> bidSides) {
         Map<Id,Integer> counts = new Map<Id,Integer>();
         if (!bidSides.isEmpty()) {
             addLineageCounts(counts, [SELECT Buy_FX_Side__c sideId, COUNT(Id) total FROM Supplier_Bid__c
@@ -56,10 +56,6 @@ public without sharing class FcosTradeEvidenceStore {
             addLineageCounts(counts, [SELECT Buy_FX_Side__c sideId, COUNT(Id) total FROM Supplier_Bid_Extra_Cost__c
                 WHERE Buy_FX_Side__c IN :bidSides GROUP BY Buy_FX_Side__c]);
         }
-        if (!offerBuy.isEmpty()) addLineageCounts(counts, [SELECT Buy_FX_Side__c sideId, COUNT(Id) total FROM QuoteLineItem
-            WHERE Buy_FX_Side__c IN :offerBuy GROUP BY Buy_FX_Side__c]);
-        if (!offerSell.isEmpty()) addLineageCounts(counts, [SELECT Sell_FX_Side__c sideId, COUNT(Id) total FROM QuoteLineItem
-            WHERE Sell_FX_Side__c IN :offerSell GROUP BY Sell_FX_Side__c]);
         return counts;
     }
 
@@ -70,7 +66,7 @@ public without sharing class FcosTradeEvidenceStore {
         }
     }
 
-    public static Set<String> occupiedLineageTargets(Set<Id> quotes, Set<Id> stems) {
+    public static Set<String> occupiedOfferBuyTargets(Set<Id> quotes) {
         Set<String> occupied = new Set<String>();
         if (!quotes.isEmpty()) {
             for (AggregateResult item : [SELECT QuoteId, Port__c, Supplier__c FROM QuoteLineItem
@@ -78,19 +74,55 @@ public without sharing class FcosTradeEvidenceStore {
                 occupied.add('Offer:' + item.get('QuoteId') + ':' + item.get('Port__c') + ':Buy:' + item.get('Supplier__c'));
             }
         }
-        if (!stems.isEmpty()) {
-            for (AggregateResult item : [SELECT STEM__c, Original_Supplier__c FROM STEM_Line_Item__c
-                WHERE STEM__c IN :stems AND Cancelled__c = false GROUP BY STEM__c, Original_Supplier__c]) {
-                occupied.add('STEM:Sell:' + item.get('STEM__c'));
-                occupied.add('STEM:Buy:' + item.get('STEM__c') + ':' + item.get('Original_Supplier__c'));
-            }
-            for (AggregateResult item : [SELECT STEM__c, Supplier__c FROM STEM_Extra_Cost__c
-                WHERE STEM__c IN :stems AND Cancelled__c = false GROUP BY STEM__c, Supplier__c]) {
-                occupied.add('STEM:Sell:' + item.get('STEM__c'));
-                occupied.add('STEM:Buy:' + item.get('STEM__c') + ':' + item.get('Supplier__c'));
-            }
-        }
         return occupied;
+    }
+
+    public class StemLineageTargets {
+        private Map<String,Set<Id>> activeSidesByScope = new Map<String,Set<Id>>();
+        private Map<Id,Set<Id>> activeOfferLinesByStem = new Map<Id,Set<Id>>();
+
+        public Boolean acceptsSide(Id stemId, String direction, Id partyId, Id sideId) {
+            Set<Id> activeSides = activeSidesByScope.get(scopeKey(stemId, direction, partyId));
+            return activeSides == null || (sideId != null && activeSides.size() == 1 && activeSides.contains(sideId));
+        }
+
+        public Boolean includesOfferLine(Id stemId, Id offerLineId) {
+            Set<Id> activeLines = activeOfferLinesByStem.get(stemId);
+            return activeLines != null && activeLines.contains(offerLineId);
+        }
+
+        public void addRow(Id stemId, Id supplierId, Id offerLineId, Id buySideId, Id sellSideId) {
+            if (offerLineId != null) {
+                if (!activeOfferLinesByStem.containsKey(stemId)) activeOfferLinesByStem.put(stemId, new Set<Id>());
+                activeOfferLinesByStem.get(stemId).add(offerLineId);
+            }
+            addSide(scopeKey(stemId, 'Buy', supplierId), offerLineId == null ? null : buySideId);
+            addSide(scopeKey(stemId, 'Sell', null), offerLineId == null ? null : sellSideId);
+        }
+
+        private void addSide(String scope, Id sideId) {
+            if (!activeSidesByScope.containsKey(scope)) activeSidesByScope.put(scope, new Set<Id>());
+            activeSidesByScope.get(scope).add(sideId);
+        }
+
+        private String scopeKey(Id stemId, String direction, Id partyId) {
+            return direction + ':' + stemId + (direction == 'Buy' ? ':' + partyId : '');
+        }
+    }
+
+    // The caller holds the authorized STEM parent locks before invoking these checks.
+    public static StemLineageTargets activeStemLineageTargets(Set<Id> stems) {
+        StemLineageTargets targets = new StemLineageTargets();
+        if (stems.isEmpty()) return targets;
+        for (STEM_Line_Item__c row : [SELECT STEM__c, Original_Supplier__c, Offer_Line_Item__c, Buy_FX_Side__c, Sell_FX_Side__c
+            FROM STEM_Line_Item__c WHERE STEM__c IN :stems AND Cancelled__c = false]) {
+            targets.addRow(row.STEM__c, row.Original_Supplier__c, row.Offer_Line_Item__c, row.Buy_FX_Side__c, row.Sell_FX_Side__c);
+        }
+        for (STEM_Extra_Cost__c row : [SELECT STEM__c, Supplier__c, Offer_Line_Item__c, Buy_FX_Side__c, Sell_FX_Side__c
+            FROM STEM_Extra_Cost__c WHERE STEM__c IN :stems AND Cancelled__c = false]) {
+            targets.addRow(row.STEM__c, row.Supplier__c, row.Offer_Line_Item__c, row.Buy_FX_Side__c, row.Sell_FX_Side__c);
+        }
+        return targets;
     }
 
     public static List<Trade_Currency_Side__c> buySidesForScopes(Set<String> scopeIds, Set<Id> partyIds) {

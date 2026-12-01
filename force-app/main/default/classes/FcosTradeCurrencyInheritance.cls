@@ -21,9 +21,12 @@ public with sharing class FcosTradeCurrencyInheritance {
 
     private class V2Batch {
         public Boolean allowed = false;
-        public Map<Id,Integer> sourceCounts = new Map<Id,Integer>();
-        public Map<String,Integer> targetCounts = new Map<String,Integer>();
-        public Set<String> occupiedTargets = new Set<String>();
+        public Map<Id,Integer> bidSourceCounts = new Map<Id,Integer>();
+        public Map<String,Integer> offerTargetCounts = new Map<String,Integer>();
+        public Set<String> occupiedOfferTargets = new Set<String>();
+        public Map<String,Set<Id>> stemSourceSides = new Map<String,Set<Id>>();
+        public Map<String,Integer> pendingOfferLineCounts = new Map<String,Integer>();
+        public FcosTradeEvidenceStore.StemLineageTargets activeStemTargets;
         public Map<Id,SObject> lockedParents = new Map<Id,SObject>();
     }
     private class Candidate {
@@ -121,7 +124,7 @@ public with sharing class FcosTradeCurrencyInheritance {
         // Parent/source rows above remain sharing-scoped. Their visible
         // contexts produce these exact canonical side IDs for verification.
         Map<Id, Trade_Currency_Side__c> sourceSides = FcosTradeEvidenceStore.lineageSources(sourceSideIds);
-        V2Batch v2 = prepareV2Batch(candidates, sourceSides, locked);
+        V2Batch v2 = prepareV2Batch(rows, candidates, sourceSides, locked);
         Set<String> keys = new Set<String>();
         for (Candidate candidate : candidates) if (candidate.key != null) keys.add(candidate.key);
         Map<String, Trade_Currency_Side__c> existingByKey = FcosTradeEvidenceStore.lineageTargets(keys);
@@ -214,7 +217,7 @@ public with sharing class FcosTradeCurrencyInheritance {
             Trade_Currency_Side__c existing = existingByKey.get(candidate.key);
             Id sourceSideId = candidate.source == null ? null : (Id)candidate.source.get(candidate.direction + '_FX_Side__c');
             Trade_Currency_Side__c v2Source = sourceSides.get(sourceSideId);
-            if (hasV2Marker(existing) || hasV2Marker(v2Source)
+            if (hasV2Marker(existing) || hasV2Marker(v2Source) || v2.stemSourceSides.containsKey(candidate.key)
                 || FcosTradeCurrencyGuard.hasV2NativePrices(candidate.source, candidate.direction)) {
                 planV2(result, v2, candidate, v2Source, existing, portNames, portCountries);
                 continue;
@@ -325,15 +328,17 @@ public with sharing class FcosTradeCurrencyInheritance {
     }
 
     public static Map<String,Trade_Currency_Side__c> persistAndApplyV2(Plan plan) {
-        Map<String,Trade_Currency_Side__c> authorized = new Map<String,Trade_Currency_Side__c>();
+        Map<String,Trade_Currency_Side__c> newSides = new Map<String,Trade_Currency_Side__c>();
         for (RowBinding binding : plan.v2Rows) {
-            if (!binding.row.hasErrors()) authorized.put(binding.sideKey, binding.side);
+            if (!binding.row.hasErrors() && binding.side.Id == null && !newSides.containsKey(binding.sideKey)) {
+                newSides.put(binding.sideKey, binding.side);
+            }
         }
-        FcosTradeCurrencyService.persistV2InheritedSides(authorized);
+        FcosTradeCurrencyService.persistV2InheritedSides(newSides);
         Map<String,Trade_Currency_Side__c> admitted = new Map<String,Trade_Currency_Side__c>();
         for (RowBinding binding : plan.v2Rows) {
             if (binding.row.hasErrors()) continue;
-            Trade_Currency_Side__c side = authorized.get(binding.sideKey);
+            Trade_Currency_Side__c side = binding.side.Id == null ? newSides.get(binding.sideKey) : binding.side;
             if (side == null || side.Id == null) {
                 binding.row.addError('The scoped v2 destination pricing side was not saved.');
                 continue;
@@ -370,15 +375,15 @@ public with sharing class FcosTradeCurrencyInheritance {
         return evidence.get('FX_Native_Currency__c') != null || evidence.get('FX_Valuation_Date__c') != null;
     }
 
-    private static V2Batch prepareV2Batch(List<Candidate> candidates, Map<Id,Trade_Currency_Side__c> sources, Map<Id,SObject> locked) {
+    private static V2Batch prepareV2Batch(List<SObject> rows, List<Candidate> candidates,
+        Map<Id,Trade_Currency_Side__c> sources, Map<Id,SObject> locked) {
         V2Batch batch = new V2Batch();
         batch.allowed = FcosTradeCurrencyService.v2EntryAllowed();
         if (!batch.allowed) return batch;
-        Set<Id> bidSides = new Set<Id>(), offerBuy = new Set<Id>(), offerSell = new Set<Id>();
         batch.lockedParents = locked;
-        Set<Id> quoteTargets = new Set<Id>(), stemTargets = new Set<Id>();
+        Set<Id> bidSides = new Set<Id>(), quoteTargets = new Set<Id>(), stemTargets = new Set<Id>();
         for (Candidate candidate : candidates) {
-            batch.targetCounts.put(candidate.key, (batch.targetCounts.containsKey(candidate.key) ? batch.targetCounts.get(candidate.key) : 0) + 1);
+            if (candidate.scopeType == 'Offer') addCount(batch.offerTargetCounts, candidate.key);
             if (candidate.source == null) continue;
             Trade_Currency_Side__c side = sources.get((Id)candidate.source.get(candidate.direction + '_FX_Side__c'));
             if (!hasV2Marker(side)) continue;
@@ -386,15 +391,36 @@ public with sharing class FcosTradeCurrencyInheritance {
                 bidSides.add(side.Id);
                 quoteTargets.add(candidate.scopeId);
             } else if (candidate.scopeType == 'STEM' && side.Scope_Type__c == 'Offer') {
-                if (candidate.direction == 'Buy') offerBuy.add(side.Id);
-                else offerSell.add(side.Id);
+                batch.stemSourceSides.put(candidate.key, new Set<Id>());
                 stemTargets.add(candidate.scopeId);
             }
         }
-        if (quoteTargets.isEmpty() && stemTargets.isEmpty()) return batch;
-        batch.occupiedTargets = FcosTradeEvidenceStore.occupiedLineageTargets(quoteTargets, stemTargets);
-        batch.sourceCounts = FcosTradeEvidenceStore.lineageSourceCounts(bidSides, offerBuy, offerSell);
+        batch.occupiedOfferTargets = FcosTradeEvidenceStore.occupiedOfferBuyTargets(quoteTargets);
+        batch.bidSourceCounts = FcosTradeEvidenceStore.bidLineageSourceCounts(bidSides);
+        if (!stemTargets.isEmpty()) collectStemLineage(batch, rows, candidates, stemTargets);
         return batch;
+    }
+
+    private static void collectStemLineage(V2Batch batch, List<SObject> rows, List<Candidate> candidates, Set<Id> stems) {
+        batch.activeStemTargets = FcosTradeEvidenceStore.activeStemLineageTargets(stems);
+        for (Candidate candidate : candidates) {
+            Set<Id> sourceSides = batch.stemSourceSides.get(candidate.key);
+            if (sourceSides != null) {
+                sourceSides.add(candidate.source == null ? null : (Id)candidate.source.get(candidate.direction + '_FX_Side__c'));
+            }
+        }
+        // Each new row owns a single provenance link, shared by Buy and Sell.
+        for (SObject row : rows) {
+            if (row.Id != null || (row.getSObjectType() != STEM_Line_Item__c.SObjectType
+                && row.getSObjectType() != STEM_Extra_Cost__c.SObjectType)) continue;
+            Id stemId = (Id)row.get('STEM__c');
+            Id offerLineId = (Id)row.get('Offer_Line_Item__c');
+            if (stems.contains(stemId) && offerLineId != null) addCount(batch.pendingOfferLineCounts, stemId + ':' + offerLineId);
+        }
+    }
+
+    private static void addCount(Map<String,Integer> counts, String key) {
+        counts.put(key, counts.containsKey(key) ? counts.get(key) + 1 : 1);
     }
 
     private static void planV2(Plan plan, V2Batch batch, Candidate candidate, Trade_Currency_Side__c sourceSide,
@@ -408,8 +434,11 @@ public with sharing class FcosTradeCurrencyInheritance {
             candidate.row.addError('V2 supplier deposits require the scoped settlement workflow.');
             return;
         }
-        if (batch.sourceCounts.get(sourceSide.Id) != 1 || batch.targetCounts.get(candidate.key) != 1
-            || batch.occupiedTargets.contains(v2OccupancyKey(candidate)) || !matchesLockedParents(batch, candidate, sourceSide)) {
+        Boolean grouped = candidate.scopeType == 'STEM';
+        if (grouped) {
+            if (!validStemGroup(batch, candidate, sourceSide, existing)) return;
+        } else if (batch.bidSourceCounts.get(sourceSide.Id) != 1 || batch.offerTargetCounts.get(candidate.key) != 1
+            || batch.occupiedOfferTargets.contains(candidate.key) || !matchesLockedParents(batch, candidate, sourceSide)) {
             candidate.row.addError('V2 lineage requires one complete source line and an empty matching target side.');
             return;
         }
@@ -426,19 +455,38 @@ public with sharing class FcosTradeCurrencyInheritance {
             binding.rowIndex = candidate.rowIndex;
             binding.direction = candidate.direction;
             binding.sideKey = candidate.key;
-            binding.side = FcosTradeCurrencyV2Lineage.targetSide(binding.v2, target, sourceSide);
+            binding.side = existing == null ? FcosTradeCurrencyV2Lineage.targetSide(binding.v2, target, sourceSide) : existing;
             plan.v2Rows.add(binding);
         } catch (Exception refused) {
-            candidate.row.addError('The original v2 pricing evidence could not be verified for this destination.');
+            candidate.row.addError(existing == null ? 'The original v2 pricing evidence could not be verified for this destination.'
+                : 'V2 lineage requires compatible source and destination sides. Use a separately reviewed transition.');
         }
     }
 
-    private static String v2OccupancyKey(Candidate candidate) {
-        if (candidate.scopeType == 'Offer') return candidate.key;
-        return 'STEM:' + candidate.direction + ':' + candidate.scopeId + (candidate.direction == 'Buy' ? ':' + candidate.partyId : '');
+    private static Boolean validStemGroup(V2Batch batch, Candidate candidate, Trade_Currency_Side__c sourceSide,
+        Trade_Currency_Side__c existing) {
+        Set<Id> pendingSources = batch.stemSourceSides.get(candidate.key);
+        if (pendingSources == null || pendingSources.size() != 1 || !pendingSources.contains(sourceSide.Id)
+            || !matchesLockedParents(batch, candidate, sourceSide)
+            || !batch.activeStemTargets.acceptsSide(candidate.scopeId, candidate.direction, candidate.partyId,
+                existing == null ? null : existing.Id)) {
+            candidate.row.addError('V2 lineage requires compatible source and destination sides. Use a separately reviewed transition.');
+            return false;
+        }
+        Id offerLineId = candidate.source.Id;
+        if (batch.pendingOfferLineCounts.get(candidate.scopeId + ':' + offerLineId) != 1
+            || batch.activeStemTargets.includesOfferLine(candidate.scopeId, offerLineId)) {
+            candidate.row.addError('The Offer line already has a pending or active conversion in this STEM.');
+            return false;
+        }
+        return true;
     }
 
     private static Boolean matchesLockedParents(V2Batch batch, Candidate candidate, Trade_Currency_Side__c source) {
+        if ((candidate.scopeType == 'Offer' && source.Scope_Type__c != 'Bid')
+            || (candidate.scopeType == 'STEM' && (source.Scope_Type__c != 'Offer'
+                || candidate.source.getSObjectType() != QuoteLineItem.SObjectType
+                || !String.valueOf(candidate.source.get('QuoteId')).equals(source.Scope_Id__c)))) return false;
         SObject sourceParent = batch.lockedParents.get((Id)source.Scope_Id__c);
         SObject targetParent = batch.lockedParents.get(candidate.scopeId);
         if (sourceParent == null || targetParent == null || !candidate.principalUsd) return false;

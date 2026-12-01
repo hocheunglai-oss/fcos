@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "releaseMode": "reviewed-manifest-incremental-v1",
   "baselineMode": "read-only-owned-tree-inventory",
-  "sourceTreeHash": "9c283a7e426bb81a7d40a51de2a8f487858d02894f7d67c5d34706ad47bc2ab5",
+  "sourceTreeHash": "e878b99c519690526757c8d35681f2a42538eb178444f6cdfb857e84ad4a3097",
   "manifestSha256": "23441079888978401830621a5861096b59c610288ae0009905e99f39b635990b",
   "baselineCommit": "43edd4dedbfbbc09758b1153c036636d9747173b",
   "baselineSourceTreeHash": "e7dc96823c94f68d82c406d559288da17c2de2f34c10c670747395474f3e8d7d",
@@ -2103,7 +2103,7 @@
   "dependencyReview": {
     "complete": true,
     "reviewer": "FCOS release preparation",
-    "evidence": "DEVEE check-only 0AfHF000007LrDO0A0 passed 130 reviewed components and 229 Apex tests. Schema check-only 0AfHF000007Lrq50AC passed 63 components. The private invoice draft is actor, STEM, side, supplier where applicable, and line-selection scoped, uses a neutral draft record without accounting writes, and rejects stale revisions. Existing mixed invoice, attachment and settlement proofs are preserved."
+    "evidence": "DEVEE check-only 0AfHF000007Lqu40AC passed all 130 reviewed components and 232 Apex tests. Native grouped Offer-to-STEM tests preserved exact same-source currency-side and line lineage, refused duplicate conversions, verified linked Product Charge rollup and ordinary unissued BDN update without repricing. The 63-component schema package remains exact from job 0AfHF000007Lrq50AC. Scope remains dormant pending protected rollout."
   },
   "testPlan": {
     "level": "RunLocalTests",
