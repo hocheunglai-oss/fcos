@@ -214,7 +214,7 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     get showCashForm() {
-        return this.showPayment || this.showRefund;
+        return Boolean(this.context) && (this.showPayment || this.showRefund);
     }
 
     get showPosition() {
@@ -234,7 +234,7 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     get controlsDisabled() {
-        return this.isLoading || this.isSaving;
+        return !this.context || this.isLoading || this.isSaving;
     }
 
     get cashCommitDisabled() {

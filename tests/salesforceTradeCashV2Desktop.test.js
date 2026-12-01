@@ -20,6 +20,28 @@ test('V2-only cash entry offers the cash form without legacy allocation and refu
     assert.deepEqual(Array.from(cash.modeOptions, option => option.value), ['payment', 'refund', 'allocation']);
 });
 
+test('the cash form waits for the Lightning record context before rendering date fields', () => {
+    const visibility = source.slice(source.indexOf('    get showPayment('), source.indexOf('    get cashCommitDisabled('));
+    const Cash = runInNewContext('(class Cash {' + visibility + '})');
+    const cash = Object.assign(new Cash(), { mode: 'payment', isLoading: false, isSaving: false });
+
+    assert.equal(cash.showCashForm, false);
+    assert.equal(cash.controlsDisabled, true);
+
+    cash.isLoading = true;
+    assert.equal(cash.showCashForm, false);
+    assert.equal(cash.controlsDisabled, true);
+
+    cash.context = { hongKongDate: '2026-12-01' };
+    cash.isLoading = false;
+    assert.equal(cash.showCashForm, true);
+    assert.equal(cash.controlsDisabled, false);
+
+    cash.context = undefined;
+    assert.equal(cash.showCashForm, false);
+    assert.equal(cash.controlsDisabled, true);
+});
+
 function fixture({ report = async () => [], complete = async () => {} } = {}) {
     const calls = [];
     const Cash = runInNewContext(`(class Cash { ${reporting} ${request} ${refreshInvoiceReport} })`, {
