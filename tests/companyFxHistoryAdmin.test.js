@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { listCompanyFxHistory, saveHistoricalCompanyFxRate } from '../api/_companyFxHistoryAdmin.js';
 import { runWithDeploymentRequestSafety } from '../api/_deploymentReadOnly.js';
+import { createTradeFxFunctionHandlers, TRADE_FX_FUNCTION_MODULES } from '../api/_tradeFxFunctionRoutes.js';
 
 const actor = '1ecfd6d1-f4e5-4e37-b68e-e07a34d21d5e';
 const inputs = { effectiveDate: '2026-09-10', usdHkdRate: '7.812346', reason: 'Approved historical rate' };
@@ -84,4 +85,28 @@ test('invalid history dates share one error and Hong Kong midnight changes the a
   t.mock.timers.setTime(new Date('2026-09-10T16:00:00Z').getTime());
   await saveHistoricalCompanyFxRate(inputs, admin);
   assert.equal(admin.calls.find(call => call[0] === 'insert')[2].effective_at, '2026-09-09T16:00:00.000Z');
+});
+
+
+test('dispatcher history handlers preserve their module scope and active-user fallback', async () => {
+  const admin = context('administrator');
+  const employee = context('employee');
+  const req = { headers: {} };
+  let authenticationReads = 0;
+  const handlers = createTradeFxFunctionHandlers({
+    async requireActiveUser(request) {
+      assert.equal(request, req);
+      authenticationReads++;
+      return admin;
+    },
+  });
+
+  assert.deepEqual(TRADE_FX_FUNCTION_MODULES.companyFxHistoryGet, ['buyer_invoices', 'incoming_payments']);
+  assert.deepEqual(TRADE_FX_FUNCTION_MODULES.companyFxHistorySave, TRADE_FX_FUNCTION_MODULES.companyFxHistoryGet);
+  await assert.rejects(handlers.companyFxHistoryGet({}, req, employee), { status: 403 });
+  assert.equal(authenticationReads, 0);
+  assert.equal((await handlers.companyFxHistoryGet({}, req)).rows[0].rateId, 'historical-rate');
+  assert.equal(authenticationReads, 1);
+  assert.equal((await handlers.companyFxHistorySave(inputs, req, admin)).row.rateId, 'historical-rate');
+  assert.equal(authenticationReads, 1);
 });

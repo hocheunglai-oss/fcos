@@ -1,3 +1,6 @@
+import { listCompanyFxHistory, saveHistoricalCompanyFxRate } from './_companyFxHistoryAdmin.js';
+import { isDeploymentReadOnly } from './_deploymentReadOnly.js';
+import { sendJson } from './_salesforce.js';
 import {
   COMPANY_FX_RANGE_ROUTES, companyFxRangeRouteEnabled, createCompanyFxRateRange,
   loadCompanyFxRangeSuggestions, loadCompanyFxRateRangeForDate, prepareCompanyFxRateRangeApproval,
@@ -7,8 +10,11 @@ import {
   loadTradeCashValuationReport, tradeCashValuationReportEnabled, TRADE_CASH_VALUATION_REPORT_HANDLER,
 } from './_tradeCashValuationReportService.js';
 
-const rangeModules = Object.freeze(['dashboard', 'buyer_invoices', 'incoming_payments']);
+const historyModules = Object.freeze(['buyer_invoices', 'incoming_payments']);
+const rangeModules = Object.freeze(['dashboard', ...historyModules]);
 export const TRADE_FX_FUNCTION_MODULES = Object.freeze({
+  companyFxHistoryGet: historyModules,
+  companyFxHistorySave: historyModules,
   ...Object.fromEntries(COMPANY_FX_RANGE_ROUTES.map(name => [name, rangeModules])),
   [TRADE_CASH_VALUATION_REPORT_HANDLER]: Object.freeze(['cashflow_forecast']),
 });
@@ -29,9 +35,27 @@ export function tradeFxFunctionPreflight(name, method, env = process.env) {
   return null;
 }
 
-export function createTradeFxFunctionHandlers({ requireCapability, isInterofficeAccess, appError }) {
+export function sendTradeFxPreflight(name, method, res) {
+  const denial = tradeFxFunctionPreflight(name, method);
+  if (!denial) return false;
+  if (denial.allow) res.setHeader('allow', denial.allow);
+  sendJson(res, denial.body, denial.status);
+  return true;
+}
+
+export function tradeCashValuationAvailable(context, isInterofficeAccess) {
+  return tradeCashValuationReportEnabled() && !isInterofficeAccess(context) && !isDeploymentReadOnly();
+}
+
+export function createTradeFxFunctionHandlers({ requireCapability, requireActiveUser, isInterofficeAccess, appError }) {
   const options = { authorize: requireCapability };
   return {
+    async companyFxHistoryGet(body, req, context) {
+      return listCompanyFxHistory(body, context || await requireActiveUser(req));
+    },
+    async companyFxHistorySave(body, req, context) {
+      return saveHistoricalCompanyFxRate(body, context || await requireActiveUser(req));
+    },
     companyFxRangeSuggestions(body, _req, context) {
       if (Object.keys(body).length) throw appError('The FX suggestions request accepts no parameters.', 400);
       return loadCompanyFxRangeSuggestions(context, options);
