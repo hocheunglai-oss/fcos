@@ -20,7 +20,7 @@ import {
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const sha='8fc6311930ecab74dd700fe11055a808901cdf7c';
-const signedSha='8a57f877936046ed7d0d8ff43857b7802597ebd8';
+const signedSha='24c3f981d3fab932d83cdfc043aac45b3b9acd9e';
 const previousSha='bd667b5bedad905101f31a7e2152ee15d1dd26a8';
 const sha256='a'.repeat(64);
 const pins=targets();
