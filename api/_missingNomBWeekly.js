@@ -38,12 +38,20 @@ export function weeklyNomBReportAssignment(fact, directory) {
   const original = fact.assignment;
   if (original?.profile) return { ...original, profile: reportDisplayProfile(original.profile) };
   if (!activeNomBConfirmation(fact.nomination)) return original;
-  const label = normalizeTrader(fact.nomination.Buyer_Supplier_Trader__c);
+  const sourceName = String(fact.nomination.Buyer_Supplier_Trader__c ?? '').trim().replace(/\s+/g, ' ');
+  if (!sourceName) return original;
+  const label = normalizeTrader(sourceName);
   const display = reportTraders.find(trader => trader.aliases.includes(label));
-  if (!display) return original;
-  const matches = directory.filter(profile => profile.active === true && lowerEmail(profile.email) === display.login);
-  if (matches.length !== 1) return original;
-  return { status: 'resolved', profile: reportDisplayProfile(matches[0]) };
+  if (display) {
+    const matches = directory.filter(profile => profile.active === true && lowerEmail(profile.email) === display.login);
+    if (matches.length === 1) return { status: 'resolved', profile: reportDisplayProfile(matches[0]) };
+  }
+  // Keep confirmed ownership visible without treating a name or shared mailbox
+  // as a verified FCOS account, or using it to verify deadline ownership.
+  return {
+    ...original,
+    reportedTrader: { id: 'salesforce-trader:' + label, full_name: display?.name || sourceName },
+  };
 }
 
 const epoch = v => typeof v === 'string' ? Date.parse(v) : NaN;
@@ -123,7 +131,7 @@ export function buildNomBWeeklySnapshot({ week, asOf, facts, reminders, roster, 
     if (windowed(r.sent_at, from, to)) count(owner, 'remindersWeek');
   }
   for (const f of eligible) {
-    const stem = f.stem, owner = trader(f.assignment?.profile);
+    const stem = f.stem, owner = trader(f.assignment?.profile || f.assignment?.reportedTrader);
     const deadline = nomBWeeklyDeadline(stem.CreatedDate);
     if (f.waived) continue;
     const delivered = nomBDate(stem.Delivery_Date__c);
@@ -135,13 +143,16 @@ export function buildNomBWeeklySnapshot({ week, asOf, facts, reminders, roster, 
       count(owner, 'missing');
       if (overdue) count(owner, 'overdue');
       if (overdueDelivered) count(owner, 'overdueDelivered');
+      let reason = f.assignment?.status || 'UNRESOLVED_TRADER';
+      if (f.assignment?.profile) reason = 'Nom B not filed';
+      if (f.assignment?.reportedTrader) reason = 'FCOS login unverified';
       cases.push({
         stemId: stem.Id, reference: stem.RefCode__c || stem.Name,
         trader: { traderId:owner.traderId, name:owner.name }, buyer: f.nomination?.Account__r?.Name || stem.Account__r?.Name,
         vessel: stem.Vessel__r?.Name, port: stem.Port__r?.Name, createdAt: stem.CreatedDate,
         deadline, actualDeliveryDate,
         lastReminderAt: (byStem.get(stem.Id) || []).map(r => r.sent_at).sort().at(-1) || null,
-        overdue, overdueDelivered, reason: f.assignment?.status === 'resolved' ? 'Nom B not filed' : (f.assignment?.status || 'UNRESOLVED_TRADER'),
+        overdue, overdueDelivered, reason,
       });
     }
     if (windowed(f.filedAt, from, to)) count(owner, 'filed');

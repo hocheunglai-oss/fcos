@@ -48,11 +48,32 @@ test('weekly reporting attributes confirmed trader names without extending filin
     const nomination = { Buyer_Supplier_Trader__c:label, Deprecated__c:false, RecordType:{DeveloperName:'Buyer'} };
     const assignment = { status:'UNRESOLVED_TRADER' };
     assert.deepEqual(weeklyNomBReportAssignment({ nomination,assignment },[profile]), {status:'resolved',profile:{...profile,full_name:name}});
-    assert.equal(weeklyNomBReportAssignment({ nomination,assignment },[{...profile,active:false}]),assignment);
-    assert.equal(weeklyNomBReportAssignment({ nomination,assignment },[profile,{...profile,id:'duplicate'}]),assignment);
+    assert.equal(weeklyNomBReportAssignment({ nomination,assignment },[{...profile,active:false}]).profile,undefined);
+    assert.equal(weeklyNomBReportAssignment({ nomination,assignment },[profile,{...profile,id:'duplicate'}]).profile,undefined);
     assert.equal(weeklyNomBReportAssignment({ nomination:{...nomination,Deprecated__c:true},assignment },[profile]),assignment);
     assert.deepEqual(weeklyNomBReportAssignment({ nomination,assignment:{status:'resolved',profile} },[profile]).profile, {...profile,full_name:name});
   }
+});
+
+test('a named confirmation counts under the Salesforce trader without scoring an unverified FCOS identity', () => {
+  const nomination = { Buyer_Supplier_Trader__c:'Ken Ito', BT_ST_Email_Address__c:'shared@example.invalid',
+    Deprecated__c:false, RecordType:{DeveloperName:'Buyer'} };
+  const original = {status:'UNRESOLVED_TRADER'};
+  const named = weeklyNomBReportAssignment({nomination,assignment:original},[]);
+  const absent = weeklyNomBReportAssignment({nomination:null,assignment:original},[]);
+  const report = buildNomBWeeklySnapshot({
+    week, asOf, roster:[], prior:[], reminders:[], facts:[
+      fact('named','2026-11-02T02:00:00.000Z',{nomination,assignment:named,deadlineOwner:null}),
+      fact('absent','2026-11-02T03:00:00.000Z',{nomination:null,assignment:absent,deadlineOwner:null}),
+    ],
+  });
+  assert.equal(named.profile,undefined);
+  assert.deepEqual(report.cases.map(c=>[c.trader.name,c.reason]).sort(),[
+    ['Ken Ito','FCOS login unverified'],
+    ['Unassigned','UNRESOLVED_TRADER'],
+  ]);
+  assert.deepEqual(report.traders.map(t=>[t.name,t.missing,t.due]),[['Ken Ito',1,0],['Unassigned',1,0]]);
+  assert.equal(report.unverified,2);
 });
 
 test('November cohort, red subset, reassignment and accepted sends reconcile to the email', () => {
