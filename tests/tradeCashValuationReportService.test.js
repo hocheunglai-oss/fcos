@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
+import { createHash } from 'node:crypto';
+import { verifyTradeFxApplicationCashWitness } from '../api/_tradeFxReleaseReadiness.js';
+import { fcosSalesforceEnvironment, FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { COMPANY_FX_RANGE_ROUTES } from '../api/_companyFxRangeAdmin.js';
 import { TRADE_FX_FUNCTION_MODULES } from '../api/_tradeFxFunctionRoutes.js';
 import dispatcher from '../api/functions/[name].js';
@@ -293,4 +295,68 @@ test('reuses one bounded query for legacy, pending and completed originals witho
   assert.equal(report.events[2].usdAmount, null);
   assert.equal(report.totalsByDirection[0].valuedUsdCashFlow, '2.88');
   assert.equal(report.totalsByDirection[0].usdCashFlow, null);
+});
+
+
+function signedCashWitness() {
+  const org=fcosSalesforceEnvironment('production'), actor='005000000000001AAA';
+  const actorHash=createHash('sha256').update(actor.slice(0,15)).digest('hex');
+  const eventId='a00000000000001AAA', childId='a01000000000001AAA', payDate='2026-11-30';
+  const rateId='00000000-0000-4000-8000-000000000001';
+  const child={Id:childId,Cash_Event__c:eventId,Event_Key__c:eventId,Original_Fingerprint__c:'a'.repeat(64),
+    Completion_Fingerprint__c:'b'.repeat(64),Cash_USD_Amount__c:'1.88',Rate__c:'1.25',Rate_Id__c:rateId,
+    Effective_From__c:payDate,Effective_To__c:payDate};
+  const native={Id:eventId,OwnerId:'005000000000002AAA',CashValuations__r:{done:true,totalSize:1,records:[child]}};
+  const reportRow=pending(1,{Id:eventId,CashValuations__r:native.CashValuations__r});
+  const witnessDigest=createHash('sha256').update(JSON.stringify([eventId,childId,payDate,'Sell','EUR','1.50','1.88',rateId])).digest('hex');
+  const payload={version:3,purpose:'reporting-witness',buildId:'test-build',deploymentId:'dpl_Test1',
+    actorHash,cashEventId:eventId,paymentDate:payDate,direction:'Sell',witnessDigest};
+  const calls=[];
+  const options={env:{...COMPLETE_SCOPE,VERCEL_DEPLOYMENT_ID:payload.deploymentId},
+    accessToken:async()=> 'fixture private session',instanceUrl:()=>org.instanceUrl,apiVersion:()=> 'v67.0',
+    buildIdentity:()=>({buildId:payload.buildId,commit:'a'.repeat(40)}),
+    async fetchImpl(url,opts) {
+      assert.equal(url.origin,org.instanceUrl);
+      calls.push(url.pathname);
+      if (url.pathname.includes('/Soap/')) return {status:200,text:async()=>
+        `<Envelope><Body><getUserInfoResponse><result><organizationId>${org.orgId}</organizationId><userId>${actor}</userId></result></getUserInfoResponse></Body></Envelope>`};
+      assert.equal(opts.method,'GET');
+      assert.equal(opts.headers.Authorization,'Bearer fixture private session');
+      const q=url.searchParams.get('q');
+      let response;
+      if (url.pathname.endsWith(DESCRIBE)) response=schema();
+      else if (url.pathname.endsWith(CHILD_DESCRIBE)) response=childSchema();
+      else if (q.includes('WHERE Id =')) {
+        assert.ok(q.endsWith(eventId+"' LIMIT 2"));
+        response={done:true,totalSize:1,records:[native]};
+      } else {
+        assert.match(q,/Payment_Date__c >= 2026-11-30 AND Payment_Date__c <= 2026-11-30/);
+        response={done:true,totalSize:1,records:[reportRow]};
+      }
+      return {status:200,json:async()=>response};
+    },
+  };
+  return {payload,options,calls,native,child,actor,reportRow};
+}
+
+test('signed release witness checks a genuine cross-owner event in the same application report',async()=>{
+  const x=signedCashWitness();
+  const result=await verifyTradeFxApplicationCashWitness(x.payload,x.options);
+  assert.equal(result.cashReportVerified,true);
+  assert.equal(result.witnessDigest,x.payload.witnessDigest);
+  assert.equal(result.businessWrites,0);
+  assert.equal(x.calls.length,5);
+  assert.doesNotMatch(JSON.stringify(result),/fixture private session|a00000000000001AAA|1\.88|2026-11-30/u);
+});
+
+for (const [label,change] of [
+  ['event owned by the report principal',x=>{x.native.OwnerId=x.actor;}],
+  ['valuation child of another payment',x=>{x.child.Cash_Event__c='a00000000000002AAA';}],
+  ['payment missing from the app report',x=>{x.reportRow.Id='a00000000000002AAA';}],
+  ['no valuation in the app report',x=>{x.reportRow.CashValuations__r={done:true,totalSize:0,records:[]};}],
+  ['different USD evidence commitment',x=>{x.payload.witnessDigest='f'.repeat(64);}],
+]) test('signed witness rejects '+label,async()=>{
+  const x=signedCashWitness();
+  change(x);
+  await assert.rejects(verifyTradeFxApplicationCashWitness(x.payload,x.options));
 });

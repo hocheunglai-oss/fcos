@@ -6,7 +6,7 @@ import { loadCompanyFxRateForDate, loadCurrentCompanyFxRate } from './_companyFx
 import { currentDeploymentRequestSafety, deploymentRequestSafety } from './_deploymentReadOnly.js';
 import { deploymentSafeSupabaseFetch } from './_deploymentReadOnlyFetch.js';
 import { serverSupabaseConfig } from './_supabaseConfig.js';
-import { verifyTradeFxApplicationRuntime } from './_tradeFxReleaseReadiness.js';
+import { verifyTradeFxApplicationRuntime, verifyTradeFxApplicationCashWitness } from './_tradeFxReleaseReadiness.js';
 
 const MAX_BODY_BYTES = 2 * 1024;
 const MAX_REQUEST_AGE_MS = 5 * 60 * 1000;
@@ -16,6 +16,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const RATE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const VALUATION_FIELDS = ['version', 'purpose', 'pair', 'valuationDate'];
 const READINESS_FIELDS = ['version', 'purpose', 'deploymentId', 'buildId', 'actorHash'];
+const WITNESS_FIELDS = [...READINESS_FIELDS,'cashEventId','paymentDate','direction','witnessDigest'];
 const SIGNATURE_HEADERS = new Set(['x-salesforce-org-id', 'x-salesforce-event-id', 'x-salesforce-timestamp', 'x-salesforce-signature']);
 
 function companyFxRequestError(message, status = 400, code = 'SALESFORCE_COMPANY_FX_REJECTED', expose = status < 500) {
@@ -187,11 +188,16 @@ export function parseSalesforceCompanyFxPayload(rawBody, { allowValuation = fals
   const keys = Object.keys(body);
   if (body.version === 3) {
     if (!allowReadiness) throw companyFxRequestError('Company FX release probe is unavailable.', 404, 'SALESFORCE_COMPANY_FX_RELEASE_PROBE_UNAVAILABLE');
-    if (body.purpose !== 'reporting-readiness' || keys.length !== READINESS_FIELDS.length
-      || signedKeyCount(text) !== READINESS_FIELDS.length || keys.some(key => !READINESS_FIELDS.includes(key))
+    const witness=body.purpose==='reporting-witness';
+    const fields=witness ? WITNESS_FIELDS : READINESS_FIELDS;
+    if ((!witness && body.purpose !== 'reporting-readiness') || keys.length !== fields.length
+      || signedKeyCount(text) !== fields.length || keys.some(key => !fields.includes(key))
       || typeof body.deploymentId !== 'string' || !/^dpl_[A-Za-z0-9]{1,100}$/u.test(body.deploymentId)
       || typeof body.buildId !== 'string' || !/^[a-zA-Z0-9._:-]{1,160}$/u.test(body.buildId)
-      || typeof body.actorHash !== 'string' || !/^[a-f0-9]{64}$/u.test(body.actorHash)) {
+      || typeof body.actorHash !== 'string' || !/^[a-f0-9]{64}$/u.test(body.actorHash)
+      || witness && (typeof body.cashEventId !== 'string' || !/^[a-zA-Z0-9]{18}$/u.test(body.cashEventId)
+        || !validValuationDate(body.paymentDate) || !['Buy','Sell'].includes(body.direction)
+        || typeof body.witnessDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(body.witnessDigest))) {
       throw companyFxRequestError('Company FX release probe scope is invalid.', 400, 'SALESFORCE_COMPANY_FX_RELEASE_PROBE_INVALID');
     }
     return body;
@@ -282,6 +288,7 @@ export async function handleSalesforceCompanyFx(req, res, {
   loadRateForDate = loadCompanyFxRateForDate,
   loadApprovedRateForDate = loadCompanyFxRateRangeForDate,
   verifyRuntime = verifyTradeFxApplicationRuntime,
+  verifyWitness = verifyTradeFxApplicationCashWitness,
 } = {}) {
   let requestId = null;
   try {
@@ -311,9 +318,10 @@ export async function handleSalesforceCompanyFx(req, res, {
       allowValuation: env.FCOS_ENABLE_TRADE_FX_RANGES === 'true', allowReadiness,
     });
     if (payload.version === 3) {
-      const proof = await verifyRuntime(payload,{ env });
+      const verify = payload.purpose==='reporting-witness' ? verifyWitness : verifyRuntime;
+      const proof = await verify(payload,{ env });
       res.setHeader('cache-control','no-store');
-      return sendJson(res,{ ok:true, version:3, purpose:'reporting-readiness', requestId:verified.requestId, ...proof });
+      return sendJson(res,{ ok:true, version:3, purpose:payload.purpose, requestId:verified.requestId, ...proof });
     }
     const storage = client || serviceClient(env);
     if (payload.version === 2) {

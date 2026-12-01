@@ -174,6 +174,11 @@ export async function loadTradeCashValuationReport(input, {
   if (profile?.active !== true || interoffice !== false) {
     throw reportError(403, 'TRADE_CASH_REPORT_SCOPE_DENIED', 'This cash report requires standard Cashflow Bank access.');
   }
+  return readTradeCashValuationProjection(input,{ request, env, apiVersion });
+}
+
+// Internal callers must already have verified their own authentication boundary.
+export async function readTradeCashValuationProjection(input, { request, env, apiVersion }) {
   const scope = reportScope(input);
   try {
     const options = { readOnly: true, signal: AbortSignal.timeout(20_000) };

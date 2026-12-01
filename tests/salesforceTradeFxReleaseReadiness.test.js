@@ -103,3 +103,21 @@ test('signed parser rejects duplicate, extra, and malformed scope fields',()=>{
     assert.throws(()=>parseSalesforceCompanyFxPayload(body,{allowReadiness:true}),/scope is invalid/);
   }
 });
+
+test('signed witness permits only its fixed exact payment-date scope',async()=>{
+  const witness={...payload,purpose:'reporting-witness',cashEventId:'a00000000000001AAA',paymentDate:'2026-11-30',
+    direction:'Sell',witnessDigest:'a'.repeat(64)};
+  const res=response();
+  await handleSalesforceCompanyFx(incoming({body:JSON.stringify(witness)}),res,{
+    env,now,verifyRuntime:()=>assert.fail('wrong runtime-purpose handler'),
+    verifyWitness:body=>{
+      assert.deepEqual(body,witness);
+      return {cashReportVerified:true,businessWrites:0};
+    },
+  });
+  assert.equal(res.statusCode,200);
+  assert.equal(res.value.purpose,'reporting-witness');
+  for (const changed of [{cashEventId:"a0000'foreign"},{paymentDate:'2026-02-30'},{direction:'both'},{unreviewed:true}]) {
+    assert.throws(()=>parseSalesforceCompanyFxPayload(JSON.stringify({...witness,...changed}),{allowReadiness:true}));
+  }
+});
