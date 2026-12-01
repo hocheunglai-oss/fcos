@@ -50,7 +50,12 @@ jobs:
         with:
           version: 2.113.0
       - id: start-supabase
-        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
+        run: |
+          fixture=supabase/migrations/20261129172300_local_release_audit_preimage.sql
+          test -z "$(find supabase/migrations -name '20261129172300_*.sql' -print -quit)"
+          trap 'rm -f "$fixture"' EXIT
+          cp supabase/tests/release_audit_notes_preimage.sql "$fixture"
+          supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
         env:
           # setup-cli forces GHCR; a blank override restores the pinned CLI's
           # built-in registry fallback when that registry throttles downloads.

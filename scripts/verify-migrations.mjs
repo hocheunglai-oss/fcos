@@ -28,6 +28,10 @@ let client;
 async function applyMigrations(migrations, label) {
   for (const migration of migrations) {
     try {
+      if (migration.name === '20261129172301_fcos_release_audit_notes.sql') {
+        const preimage = new URL('../supabase/tests/release_audit_notes_preimage.sql', import.meta.url);
+        await client.query(await readFile(preimage, 'utf8'));
+      }
       await client.query(migration.sql);
     } catch (error) {
       throw new Error(`${label} failed at ${migration.name}: ${error.message}`, { cause: error });
