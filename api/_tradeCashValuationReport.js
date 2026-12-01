@@ -73,6 +73,23 @@ function completionChild(row) {
   return child;
 }
 
+function cashDateUsdCents(currency, native, rate) {
+  const match = ['string', 'number'].includes(typeof rate) && /^(\d{1,3})(?:\.(\d{1,6}))?$/.exec(String(rate));
+  if (!match || !['EUR','HKD'].includes(currency)) return null;
+  const rateMicros = BigInt(match[1] + (match[2] || '').padEnd(6, '0'));
+  if (rateMicros <= 0n || rateMicros > 100n * RATE_UNIT) return null;
+  const numerator = currency === 'EUR' ? native * rateMicros : native * RATE_UNIT;
+  const denominator = currency === 'EUR' ? RATE_UNIT : rateMicros;
+  return (numerator * 2n + denominator) / (denominator * 2n);
+}
+
+export function matchesCashDateUsd({ id, nativeCurrency, nativeAmount, usdAmount, fxRate }) {
+  const native = exactCents(nativeAmount, id, 'native');
+  const usd = exactCents(usdAmount, id, 'USD valuation');
+  return native > 0n && native <= MAX_COMPLETION_CENTS && usd <= MAX_COMPLETION_CENTS
+    && usd === cashDateUsdCents(nativeCurrency, native, fxRate);
+}
+
 function completionEvidence(row, child, currency, native, capturedUsd) {
   if (!child) return null;
   const id = row.Id;
@@ -92,18 +109,10 @@ function completionEvidence(row, child, currency, native, capturedUsd) {
   const to = tradeCashReportCalendarDay(child.Effective_To__c);
   const paymentDate = tradeCashReportCalendarDay(row.Payment_Date__c);
   const rate = String(child.Rate__c);
-  const match = ['string', 'number'].includes(typeof child.Rate__c) && /^(\d{1,3})(?:\.(\d{1,6}))?$/.exec(rate);
-  if (!match || from === null || to === null || from > paymentDate || to < paymentDate) {
+  const expectedUsd = cashDateUsdCents(currency, native, child.Rate__c);
+  if (expectedUsd === null || from === null || to === null || from > paymentDate || to < paymentDate) {
     throw invalid(`Cash event ${id} has no approved rate covering the actual payment date.`);
   }
-  const rateMicros = BigInt(match[1] + (match[2] || '').padEnd(6, '0'));
-  if (rateMicros <= 0n || rateMicros > 100n * RATE_UNIT) {
-    throw invalid(`Cash event ${id} has an invalid approved completion rate.`);
-  }
-  const numerator = currency === 'EUR' ? native * rateMicros : native * RATE_UNIT;
-  const denominator = currency === 'EUR' ? RATE_UNIT : rateMicros;
-  // Match Apex HALF_UP at exact cents for positive native cash. Apply the cash-flow sign later.
-  const expectedUsd = (numerator * 2n + denominator) / (denominator * 2n);
   const usd = exactCents(child.Cash_USD_Amount__c, id, 'completion USD');
   if (usd > MAX_COMPLETION_CENTS || usd !== expectedUsd) {
     throw invalid(`Cash event ${id} has a valuation completion that disagrees with the original native amount.`);

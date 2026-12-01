@@ -349,6 +349,43 @@ test('signed release witness checks a genuine cross-owner event in the same appl
   assert.doesNotMatch(JSON.stringify(result),/fixture private session|a00000000000001AAA|1\.88|2026-11-30/u);
 });
 
+function valuedAtEntry(currency, nativeAmount, usdAmount, rate) {
+  const x=signedCashWitness();
+  const { cashEventId,paymentDate,direction }=x.payload;
+  const rateId=x.child.Rate_Id__c;
+  const snapshot={Cash_USD_Amount__c:usdAmount,FX_Rate__c:rate,FX_Revision__c:rateId,CashValuations__r:null};
+  Object.assign(x.native,snapshot);
+  Object.assign(x.reportRow,snapshot,{ Currency__c:currency,FX_Native_Currency__c:currency,Cash_Native_Amount__c:nativeAmount });
+  x.payload.witnessDigest=createHash('sha256').update(JSON.stringify([cashEventId,null,paymentDate,direction,currency,nativeAmount,usdAmount,rateId])).digest('hex');
+  const pair=currency==='EUR' ? 'EUR/USD' : 'USD/HKD';
+  const approved={ id:rateId,pair,rate,effectiveFrom:paymentDate,effectiveTo:paymentDate };
+  x.options.loadApprovedRateForDate=async input=>{
+    assert.deepEqual(input,{pair,date:paymentDate});
+    return approved;
+  };
+  return { ...x,approved };
+}
+
+test('EUR multiplication and HKD division verify entry USD against the approved payment-date rate',async()=>{
+  for (const values of [['EUR','1.50','1.88','1.25'],['HKD','780.00','100.00','7.8']]) {
+    const x=valuedAtEntry(...values);
+    const result=await verifyTradeFxApplicationCashWitness(x.payload,x.options);
+    assert.equal(result.cashReportVerified,true);
+    assert.equal(result.witnessDigest,x.payload.witnessDigest);
+    assert.equal(x.calls.length,5);
+  }
+});
+
+test('entry USD proof rejects wrong arithmetic, different approval and out-of-range approval',async()=>{
+  const wrongAmount=valuedAtEntry('EUR','1.50','1.87','1.25');
+  await assert.rejects(verifyTradeFxApplicationCashWitness(wrongAmount.payload,wrongAmount.options),/entry valuation/u);
+  for (const change of [{rate:'1.26'},{id:'unmatched'},{effectiveFrom:'2026-12-01'}]) {
+    const x=valuedAtEntry('EUR','1.50','1.88','1.25');
+    Object.assign(x.approved,change);
+    await assert.rejects(verifyTradeFxApplicationCashWitness(x.payload,x.options),/not approved/u);
+  }
+});
+
 for (const [label,change] of [
   ['event owned by the report principal',x=>{x.native.OwnerId=x.actor;}],
   ['valuation child of another payment',x=>{x.child.Cash_Event__c='a00000000000002AAA';}],

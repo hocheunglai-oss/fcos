@@ -6,6 +6,7 @@ import { marketCronDeploymentId } from './_marketCronIngress.js';
 import { getAccessToken, getInstanceUrl, getApiVersion } from './_salesforce.js';
 import { salesforceUserInfoEnvelope } from './_salesforceCurrency.js';
 import { readTradeCashValuationProjection, tradeCashReadinessPath } from './_tradeCashValuationReportService.js';
+import { matchesCashDateUsd } from './_tradeCashValuationReport.js';
 
 const nativeOrg = fcosSalesforceEnvironment('production');
 const nativeOrigin = new URL(nativeOrg.instanceUrl).origin;
@@ -91,15 +92,17 @@ export async function verifyTradeFxApplicationCashWitness(payload, options = {})
     || new Date(paymentDate+'T00:00:00Z').toISOString().slice(0,10)!==paymentDate) {
     throw new Error('Cash reporting witness scope is invalid.');
   }
-  const soql='SELECT Id, OwnerId, (SELECT Id, Cash_Event__c FROM CashValuations__r LIMIT 2)'
+  const soql='SELECT Id, OwnerId, Cash_USD_Amount__c, FX_Revision__c, FX_Rate__c, (SELECT Id, Cash_Event__c FROM CashValuations__r LIMIT 2)'
     +" FROM Trade_Cash_Event__c WHERE Id = '"+cashEventId+"' LIMIT 2";
   const native=await query('/query/?q='+encodeURIComponent(soql));
   const record=native.records?.[0], valuations=record?.CashValuations__r, child=valuations?.records?.[0];
+  const completeRelationship = valuations === null || valuations?.done === true && !valuations.nextRecordsUrl
+    && Array.isArray(valuations.records) && valuations.records.length === valuations.totalSize && valuations.totalSize <= 1;
   if (native.done !== true || native.totalSize !== 1 || native.records.length !== 1 || native.nextRecordsUrl
     || record?.Id !== cashEventId || !/^005[a-zA-Z0-9]{15}$/u.test(record.OwnerId)
     || createHash('sha256').update(record.OwnerId.slice(0,15)).digest('hex') === identity.actorHash
-    || valuations?.done !== true || valuations.totalSize !== 1 || valuations.records.length !== 1 || valuations.nextRecordsUrl
-    || !/^[a-zA-Z0-9]{18}$/u.test(child.Id) || child.Cash_Event__c !== cashEventId) {
+    || !completeRelationship || valuations?.totalSize === 1 && (!child
+      || !/^[a-zA-Z0-9]{18}$/u.test(child.Id) || child.Cash_Event__c !== cashEventId)) {
     throw new Error('Cross-owner cash valuation witness is outside scope.');
   }
   const scope={fromDate:paymentDate,toDate:paymentDate,direction};
@@ -110,8 +113,23 @@ export async function verifyTradeFxApplicationCashWitness(payload, options = {})
     throw new Error('Cashflow report has no exact completed payment witness.');
   }
   const actualDigest=createHash('sha256').update(JSON.stringify([
-    event.id,child.Id,event.paymentDate,event.direction,event.nativeCurrency,event.nativeAmount,event.usdAmount,event.fxRevision,
+    event.id,child?.Id ?? null,event.paymentDate,event.direction,event.nativeCurrency,event.nativeAmount,event.usdAmount,event.fxRevision,
   ])).digest('hex');
   if (actualDigest!==witnessDigest) throw new Error('Cashflow witness changed.');
+  if (!child) {
+    if (record.Cash_USD_Amount__c == null || Number(record.Cash_USD_Amount__c) !== Number(event.usdAmount)
+      || record.FX_Revision__c !== event.fxRevision || record.FX_Rate__c == null || Number(record.FX_Rate__c) !== Number(event.fxRate)
+      || !matchesCashDateUsd(event) || typeof options.loadApprovedRateForDate !== 'function') {
+      throw new Error('Cashflow entry valuation evidence is invalid.');
+    }
+    const pair = event.nativeCurrency === 'EUR' ? 'EUR/USD' : 'USD/HKD';
+    const approved = await options.loadApprovedRateForDate({ pair,date:paymentDate });
+    if (approved?.pair !== pair || approved.id !== event.fxRevision
+      || approved.effectiveFrom > paymentDate || approved.effectiveTo < paymentDate
+      || !approved.effectiveFrom || !approved.effectiveTo || !approved.rate
+      || Number(approved.rate) !== Number(event.fxRate)) {
+      throw new Error('Cashflow entry rate is not approved for the payment date.');
+    }
+  }
   return { ...identity,witnessDigest,cashReportVerified:true,businessWrites:0 };
 }

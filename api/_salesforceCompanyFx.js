@@ -319,7 +319,11 @@ export async function handleSalesforceCompanyFx(req, res, {
     });
     if (payload.version === 3) {
       const verify = payload.purpose==='reporting-witness' ? verifyWitness : verifyRuntime;
-      const proof = await verify(payload,{ env });
+      const proof = await verify(payload,{ env,
+        ...(payload.purpose==='reporting-witness' ? {
+          loadApprovedRateForDate: scope => loadApprovedRateForDate(client || serviceClient(env), scope),
+        } : {}),
+      });
       res.setHeader('cache-control','no-store');
       return sendJson(res,{ ok:true, version:3, purpose:payload.purpose, requestId:verified.requestId, ...proof });
     }
