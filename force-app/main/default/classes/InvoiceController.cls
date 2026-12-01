@@ -6,6 +6,51 @@ public class InvoiceController {
     @TestVisible private static Boolean failBuyerChargeReminderForTest = false;
 
     @AuraEnabled
+    public static Boolean buyerUsesInvoiceDateRates(Id stemId, List<Id> lineIds) {
+        return FcosTradeDocumentValuationV2.buyerUsesInvoiceDateRates(stemId, lineIds);
+    }
+
+    @AuraEnabled
+    public static Map<String,Object> reviewBuyerInvoiceV2(Id stemId, List<Id> lineIds,
+        Date invoiceDate, Date deliveryDate, Date invoiceDueDate) {
+        FcosBuyerInvoiceValuationV2.Review reviewed = FcosBuyerInvoiceValuationV2.review(
+            buyerV2Request(stemId, lineIds, invoiceDate, deliveryDate, invoiceDueDate));
+        return new Map<String,Object>{'fxFingerprint'=>reviewed.fxFingerprint, 'intentFingerprint'=>reviewed.intentFingerprint,
+            'invoiceName'=>reviewed.invoiceName, 'invoiceDate'=>reviewed.invoiceDate, 'currencyCode'=>reviewed.currencyCode,
+            'nativeAmount'=>reviewed.nativeAmount, 'accountingUsd'=>reviewed.accountingUsd, 'approvedRate'=>reviewed.approvedRate,
+            'approvedRateId'=>reviewed.approvedRateId, 'lines'=>reviewed.lines};
+    }
+
+    @AuraEnabled
+    public static Map<String,Object> recordBuyerInvoiceV2(Id stemId, List<Id> lineIds, Date invoiceDate, Date deliveryDate,
+        Date invoiceDueDate, String reviewedFx, String reviewedIntent, String operationId) {
+        try {
+            Id invoiceId = FcosBuyerInvoiceValuationV2.record(buyerV2Request(stemId, lineIds, invoiceDate, deliveryDate, invoiceDueDate),
+                reviewedFx, reviewedIntent, operationId);
+            return new Map<String,Object>{'state'=>'recorded', 'invoiceId'=>invoiceId};
+        } catch (FcosBuyerInvoiceValuationV2.BuyerInvoiceReviewRequiredException changed) {
+            // The record path already resolved the original operation under its lock and made no writes.
+            return new Map<String,Object>{'state'=>'review_required', 'message'=>changed.getMessage()};
+        }
+    }
+
+    @AuraEnabled
+    public static String attachBuyerInvoicePdfV2(Id invoiceId) {
+        return FcosBuyerInvoicePdfV2.attach(invoiceId);
+    }
+
+    private static FcosBuyerInvoiceValuationV2.Request buyerV2Request(Id stemId, List<Id> lineIds,
+        Date invoiceDate, Date deliveryDate, Date invoiceDueDate) {
+        FcosBuyerInvoiceValuationV2.Request request = new FcosBuyerInvoiceValuationV2.Request();
+        request.stemId = stemId;
+        request.lineIds = lineIds;
+        request.invoiceDate = invoiceDate;
+        request.deliveryDate = deliveryDate;
+        request.invoiceDueDate = invoiceDueDate;
+        return request;
+    }
+
+    @AuraEnabled
     public static FcosTradeDocumentService.DocumentReview previewTradingDocument(Id stemId,List<Id> lineIds) {
         return FcosTradeDocumentService.previewForLegacyController(stemId,'Sell',null,lineIds);
     }
@@ -356,6 +401,43 @@ public class InvoiceController {
            STEM__c stem = [SELECT Id, KeyStem__c, Invoice_Date__c, Total__c, Mailing_Requirement__c, Acknowledge_Receipt__c,
                         (SELECT Id, Refcode_Index__c FROM Invoices__r ORDER By Refcode_Index__c)
                         FROM STEM__c WHERE Id =: stemId LIMIT 1];
+        InvoiceNumber invoiceNumber = nextInvoiceNumber(stem, createProforma, isCreditNote);
+        String invoiceVersionName = invoiceNumber.name;
+        String refcodeIndex = invoiceNumber.refcode;
+
+        Invoice__c invoice = new Invoice__c(Name = invoiceVersionName,
+                                            STEM__c = stemId,
+                                            Invoice_Date__c = invoiceDate,
+                                            Proforma__c = createProforma,
+                                            Delivery_Date__c = deliveryDate,
+                                            Invoice_Due_Date__c = invoiceDueDate,
+                                            Refcode_Index__c = refcodeIndex
+                                           );
+        if(nativeReview!=null) {
+            invoice.Amount__c=nativeReview.usdTotal;
+            Map<String,Object> presentation=(Map<String,Object>)JSON.deserializeUntyped(FcosNativeInvoiceController.capturePresentation(Id.valueOf(stemId)));
+            presentation.put('customerPo',refcodeIndex+' '+String.valueOf(presentation.get('vessel')));
+            invoice.Document_Presentation_JSON__c=JSON.serialize(presentation);
+            FcosTradeDocumentService.applySnapshot(invoice,nativeReview);
+        }
+        insert invoice;
+        if(nativeReview!=null) FcosTradeDocumentLineService.persist(invoice,nativeReview);
+        createAcknowledgeReceiptTask(stem, invoice);
+        return invoice;
+    }
+
+    public class InvoiceNumber {
+        public String name;
+        public String refcode;
+    }
+
+    /** Caller locks the STEM before using this numbering for a write. */
+    public static InvoiceNumber nextFinalBuyerInvoiceNumber(STEM__c stem) {
+        return nextInvoiceNumber(stem, false, false);
+    }
+
+    private static InvoiceNumber nextInvoiceNumber(STEM__c stem, Boolean createProforma, Boolean isCreditNote) {
+        Id stemId = stem.Id;
         List<Invoice__c> currentInvoices = new List<Invoice__c>();
         if(createProforma){
             currentInvoices = [SELECT Id, Name, STEM__c, Deprecated__c FROM Invoice__c
@@ -433,25 +515,10 @@ public class InvoiceController {
             refcodeIndex = base + 'S' + nextChar;
         }
 
-        Invoice__c invoice = new Invoice__c(Name = invoiceVersionName,
-                                            STEM__c = stemId,
-                                            Invoice_Date__c = invoiceDate,
-                                            Proforma__c = createProforma,
-                                            Delivery_Date__c = deliveryDate,
-                                            Invoice_Due_Date__c = invoiceDueDate,
-                                            Refcode_Index__c = refcodeIndex
-                                           );
-        if(nativeReview!=null) {
-            invoice.Amount__c=nativeReview.usdTotal;
-            Map<String,Object> presentation=(Map<String,Object>)JSON.deserializeUntyped(FcosNativeInvoiceController.capturePresentation(Id.valueOf(stemId)));
-            presentation.put('customerPo',refcodeIndex+' '+String.valueOf(presentation.get('vessel')));
-            invoice.Document_Presentation_JSON__c=JSON.serialize(presentation);
-            FcosTradeDocumentService.applySnapshot(invoice,nativeReview);
-        }
-        insert invoice;
-        if(nativeReview!=null) FcosTradeDocumentLineService.persist(invoice,nativeReview);
-        createAcknowledgeReceiptTask(stem, invoice);
-        return invoice;
+        InvoiceNumber result = new InvoiceNumber();
+        result.name = invoiceVersionName;
+        result.refcode = refcodeIndex;
+        return result;
     }
 
     @TestVisible private static void assertNativeCreateReview(FcosTradeDocumentService.DocumentReview review,String fingerprint,List<Id> selectedIds) {

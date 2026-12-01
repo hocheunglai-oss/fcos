@@ -15,6 +15,8 @@ public with sharing class FcosNativeInvoiceController {
     public String companyRate {get;private set;}
     public String currencyCode {get;private set;}
     public Boolean isHkd {get {return currencyCode=='HKD';}}
+    public Boolean isForeign {get {return currencyCode=='HKD' || currencyCode=='EUR';}}
+    public String rateLabel {get {return currencyCode=='EUR' ? 'USD per EUR' : 'HKD per USD';}}
     public Boolean isProforma {get;private set;}
     public String depositRequested {get;private set;}
     public String depositUsdEquivalent {get;private set;}
@@ -28,16 +30,24 @@ public with sharing class FcosNativeInvoiceController {
     public FcosNativeInvoiceController() {
         Id invoiceId=(Id)ApexPages.currentPage().getParameters().get('id');
         if(invoiceId==null) throw new NativeInvoiceException('An exact saved native invoice is required.');
-        invoice=[SELECT Id,Name,Invoice_Date__c,Invoice_Due_Date__c,Delivery_Date__c,
-            Amount__c,Reissue_Of_Invoice__c,Document_FX_Fingerprint__c,Document_Presentation_JSON__c,Document_Currency__c,Document_HKD_Amount__c,Document_FX_Rate__c,
+        Invoice__c stored=[SELECT Id,Name,Invoice_Date__c,Invoice_Due_Date__c,Delivery_Date__c,
+            Amount__c,FX_Valuation_Basis__c,FX_Native_Currency__c,FX_Valuation_Date__c,Document_Native_Amount__c,Reissue_Of_Invoice__c,Document_FX_Fingerprint__c,Document_Presentation_JSON__c,Document_Currency__c,Document_HKD_Amount__c,Document_FX_Rate__c,
             Document_FX_Revision__c,Document_FX_Confirmed_At__c,Document_FX_Side__c,Proforma__c,Deprecated__c,Final_Of_Proforma__c,Final_Of_Proforma__r.Name,
             Deposit_Requested_HKD__c,Deposit_Requested_USD__c,Deposit_Due_Date__c
             FROM Invoice__c WHERE Id=:invoiceId];
-        List<Trade_Document_Line__c> evidence=FcosTradeDocumentLineService.readForAuthorizedDocument(invoiceId);
+        applyDocument(stored,FcosTradeDocumentLineService.readForAuthorizedDocument(invoiceId));
+    }
+
+    @TestVisible private FcosNativeInvoiceController(Invoice__c stored,List<Trade_Document_Line__c> evidence) {
+        applyDocument(stored,evidence);
+    }
+
+    private void applyDocument(Invoice__c stored,List<Trade_Document_Line__c> evidence) {
+        invoice=stored;
         lines=project(invoice,evidence);
         presentation=readPresentation(invoice.Document_Presentation_JSON__c);
-        currencyCode=invoice.Document_Currency__c;
-        nativeTotal=decimalText(isHkd?invoice.Document_HKD_Amount__c:invoice.Amount__c,2);
+        currencyCode=invoice.FX_Valuation_Basis__c=='invoice-date-v2' ? invoice.FX_Native_Currency__c : invoice.Document_Currency__c;
+        nativeTotal=decimalText(invoice.FX_Valuation_Basis__c=='invoice-date-v2' ? invoice.Document_Native_Amount__c : (isHkd?invoice.Document_HKD_Amount__c:invoice.Amount__c),2);
         accountingTotal=decimalText(invoice.Amount__c,2);
         companyRate=decimalText(invoice.Document_FX_Rate__c,6);
         isProforma=invoice.Proforma__c==true;depositDueDate=invoice.Deposit_Due_Date__c;
@@ -116,37 +126,46 @@ public with sharing class FcosNativeInvoiceController {
         return value==null?'':String.valueOf(value.setScale(scale,RoundingMode.HALF_UP));
     }
     @TestVisible private static List<DisplayLine> project(Invoice__c document,List<Trade_Document_Line__c> evidence) {
+        Boolean v2=document.FX_Valuation_Basis__c=='invoice-date-v2';
         Boolean hkd=document.Document_Currency__c=='HKD';
-        Boolean managedUsd=document.Document_Currency__c=='USD' && document.Document_FX_Side__c!=null
+        String nativeCurrency=v2?document.FX_Native_Currency__c:document.Document_Currency__c;
+        Boolean v2Foreign=v2 && (nativeCurrency=='HKD' || nativeCurrency=='EUR');
+        Boolean v2Usd=v2 && nativeCurrency=='USD';
+        Boolean managedUsd=!v2 && document.Document_Currency__c=='USD' && document.Document_FX_Side__c!=null
             && document.Document_FX_Confirmed_At__c!=null && !String.isBlank(document.Document_FX_Fingerprint__c);
-        if((!hkd && !managedUsd) || document.Amount__c==null
+        if((!v2 && !hkd && !managedUsd) || (v2 && !v2Foreign && !v2Usd) || document.Amount__c==null
+            || (v2 && (document.Document_Currency__c!='USD' || document.Document_Native_Amount__c==null || document.FX_Valuation_Date__c!=document.Invoice_Date__c || String.isBlank(document.Document_FX_Fingerprint__c) || document.Document_FX_Side__c==null))
+            || (v2Foreign && (document.Document_FX_Rate__c==null || document.Document_FX_Rate__c<=0 || String.isBlank(document.Document_FX_Revision__c)))
+            || (v2Usd && (document.Document_FX_Rate__c!=null || document.Document_FX_Revision__c!=null))
             || (hkd && (document.Document_HKD_Amount__c==null || document.Document_FX_Rate__c==null || document.Document_FX_Rate__c<=0 || String.isBlank(document.Document_FX_Revision__c)))
             || (managedUsd && (document.Document_HKD_Amount__c!=null || document.Document_FX_Rate__c!=null || document.Document_FX_Revision__c!=null || String.isBlank(document.Document_FX_Fingerprint__c)))
             || document.Document_FX_Confirmed_At__c==null || document.Deprecated__c==true || evidence.isEmpty())
             throw new NativeInvoiceException('A confirmed active native invoice and immutable line evidence are required.');
-        Decimal total=0;List<DisplayLine> output=new List<DisplayLine>();
+        Decimal total=0;Decimal usdTotal=0;List<DisplayLine> output=new List<DisplayLine>();
         for(Trade_Document_Line__c line:evidence) {
-            if(line.Currency__c!=document.Document_Currency__c || line.FX_Rate__c!=document.Document_FX_Rate__c || line.FX_Revision__c!=document.Document_FX_Revision__c || line.Native_Amount__c==null || (managedUsd && line.Native_Amount__c!=line.Accounting_USD__c))
+            if(line.Currency__c!=document.Document_Currency__c || (v2 && (line.FX_Valuation_Basis__c!=document.FX_Valuation_Basis__c || line.FX_Native_Currency__c!=nativeCurrency || line.FX_Valuation_Date__c!=document.FX_Valuation_Date__c)) || line.FX_Rate__c!=document.Document_FX_Rate__c || line.FX_Revision__c!=document.Document_FX_Revision__c || line.Native_Amount__c==null || (managedUsd && line.Native_Amount__c!=line.Accounting_USD__c))
                 throw new NativeInvoiceException('The document line currency or original rate does not match the invoice.');
             DisplayLine display=new DisplayLine();display.description=line.Description__c;
             if(line.Pricing_Mode__c=='Minimum') {
                 if(line.Native_Minimum__c==null) throw new NativeInvoiceException('The immutable minimum charge is missing.');
-                display.pricingBasis='Minimum charge '+document.Document_Currency__c+' '+decimalText(line.Native_Minimum__c,8)+' applies';
+                display.pricingBasis='Minimum charge '+nativeCurrency+' '+decimalText(line.Native_Minimum__c,8)+' applies';
             } else if(line.Pricing_Mode__c=='Lumpsum') {
                 if(line.Native_Lumpsum__c==null) throw new NativeInvoiceException('The immutable lumpsum charge is missing.');
-                display.pricingBasis='Fixed lumpsum '+document.Document_Currency__c+' '+decimalText(line.Native_Lumpsum__c,8);
+                display.pricingBasis='Fixed lumpsum '+nativeCurrency+' '+decimalText(line.Native_Lumpsum__c,8);
             } else if(line.Pricing_Mode__c=='Excluded') {
                 if(line.Native_Amount__c!=0) throw new NativeInvoiceException('An excluded charge must have zero amount.');
                 display.pricingBasis='Excluded from this trading side';
             } else if(line.Pricing_Mode__c=='Unit') display.pricingBasis='Quantity × agreed unit price';
             else throw new NativeInvoiceException('The immutable pricing basis is missing or unsupported.');
+            if(v2 && line.Accounting_USD__c==null) throw new NativeInvoiceException('The immutable USD line amount is missing.');
+            if(v2) usdTotal+=line.Accounting_USD__c;
             Decimal exactAmount=FcosTradeDocumentLineService.nativeAmount(line);
             total+=exactAmount;
             display.quantity=decimalText(line.Quantity__c,6)+' '+(line.Unit__c==null?'':line.Unit__c);
             display.unitPrice=decimalText(line.Native_Unit_Price__c,8);display.amount=decimalText(exactAmount,2);output.add(display);
         }
-        Decimal expectedNative=hkd?document.Document_HKD_Amount__c:document.Amount__c;
-        if(total.setScale(2,RoundingMode.HALF_UP)!=expectedNative || (hkd && (expectedNative/document.Document_FX_Rate__c).setScale(2,RoundingMode.HALF_UP)!=document.Amount__c))
+        Decimal expectedNative=v2?document.Document_Native_Amount__c:(hkd?document.Document_HKD_Amount__c:document.Amount__c);
+        if(total.setScale(2,RoundingMode.HALF_UP)!=expectedNative || (v2 && usdTotal.setScale(2,RoundingMode.HALF_UP)!=document.Amount__c) || (hkd && (expectedNative/document.Document_FX_Rate__c).setScale(2,RoundingMode.HALF_UP)!=document.Amount__c))
             throw new NativeInvoiceException('Immutable document lines do not reconcile to the saved native and USD totals.');
         return output;
     }

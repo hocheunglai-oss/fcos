@@ -92,6 +92,7 @@
                                     </c-fcb-offer-broker-pricing-input>
                                 </template>
                                 <c-fcos-trade-currency-editor record-id={currentOfferLineItem.Id} direction="Buy" fixture-id={buyEditorFixtureId}
+                                    v2-offer-host legacy-blocked={offerV2Locked} onv2priceconfirmation={handleV2PriceConfirmation}
                                     oncurrencyreview={handleCurrencyReview} oncurrencychange={handleCurrencyChange}>
                                 </c-fcos-trade-currency-editor>
                                 <c-fcb-offer-broker-pricing-input field-label="Supplier's Broker Commission"
@@ -144,6 +145,7 @@
                                     </c-fcb-offer-broker-pricing-input>
                                 </template>
                                 <c-fcos-trade-currency-editor record-id={currentOfferLineItem.Id} direction="Sell" fixture-id={sellEditorFixtureId}
+                                    v2-offer-host legacy-blocked={offerV2Locked} onv2priceconfirmation={handleV2PriceConfirmation}
                                     oncurrencyreview={handleCurrencyReview} oncurrencychange={handleCurrencyChange}>
                                 </c-fcos-trade-currency-editor>
                                 <c-fcb-offer-broker-pricing-input field-label={buyerBrokerCommissionLabel}
@@ -186,10 +188,11 @@
                     </lightning-record-edit-form>
                 </template>
             </div>
-            <c-fcb-offer-line-item-extra-costs quote-id={recordId} quote-line-item={currentOfferLineItem}>
+            <c-fcb-offer-line-item-extra-costs quote-id={recordId} quote-line-item={currentOfferLineItem}
+                onclick={markOfferDraftDirty} onchange={markOfferDraftDirty} onkeydown={markOfferDraftDirty}>
             </c-fcb-offer-line-item-extra-costs>
             <footer class="slds-modal__footer">
-                <button class="slds-button slds-button_success" onclick={handleAddAction}>Save</button>
+                <button class="slds-button slds-button_success" onclick={handleAddAction} disabled={offerV2Locked}>Save</button>
                 <button class="slds-button slds-button_neutral" onclick={closeModal}>Cancel</button>
             </footer>
         </div>

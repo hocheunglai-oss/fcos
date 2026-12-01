@@ -7,32 +7,106 @@ public without sharing class FcosTradeEvidenceStore {
     private static final String SIDE_FIELDS =
         'Id,External_Key__c,Currency__c,FX_Rate__c,FX_Revision__c,FX_Effective_At__c,' +
         'Confirmed_At__c,Version__c,Review_Fingerprint__c,Scope_Id__c,Scope_Type__c,' +
-        'Party__c,Port__c,Direction__c';
+        'Party__c,Port__c,Direction__c,FX_Native_Currency__c,FX_Valuation_Date__c';
 
     public static List<Trade_Currency_Side__c> sidesByIds(Set<Id> sideIds) {
         if (sideIds == null || sideIds.isEmpty()) return new List<Trade_Currency_Side__c>();
         return sides('SELECT '+SIDE_FIELDS+' FROM Trade_Currency_Side__c WHERE Id IN :sideIds',
-            new Map<String,Object>{'sideIds'=>sideIds});
+            new Map<String,Object>{'sideIds'=>sideIds}, true);
     }
 
     public static List<Trade_Currency_Side__c> sidesByKeys(Set<String> keys, Boolean lockRows) {
         if (keys == null || keys.isEmpty()) return new List<Trade_Currency_Side__c>();
         return sides('SELECT '+SIDE_FIELDS+' FROM Trade_Currency_Side__c WHERE External_Key__c IN :keys'+
-            (lockRows == true ? ' FOR UPDATE' : ''),new Map<String,Object>{'keys'=>keys});
+            (lockRows == true ? ' FOR UPDATE' : ''),new Map<String,Object>{'keys'=>keys}, false);
+    }
+
+    /** Cash entry derives exact keys only after verifying the caller can read the business STEM. */
+    public static List<Trade_Currency_Side__c> cashEntrySides(Id stemId, Set<String> keys) {
+        if (keys == null || keys.isEmpty()) return new List<Trade_Currency_Side__c>();
+        FcosTradeCashService.assertV2StemReadAccess(stemId);
+        return readSides('SELECT Id, External_Key__c, Currency__c, Confirmed_At__c, FX_Native_Currency__c, FX_Valuation_Date__c'
+            + ' FROM Trade_Currency_Side__c WHERE Scope_Id__c = :scopeId AND Scope_Type__c = :scopeType'
+            + ' AND External_Key__c IN :keys',
+            new Map<String,Object>{'scopeId'=>String.valueOf(stemId), 'scopeType'=>'STEM', 'keys'=>keys});
+    }
+
+    // Inheritance supplies only IDs and keys derived from its sharing-visible source and destination rows.
+    public static Map<Id,Trade_Currency_Side__c> lineageSources(Set<Id> ids) {
+        if (ids.isEmpty()) return new Map<Id,Trade_Currency_Side__c>();
+        return new Map<Id,Trade_Currency_Side__c>(readSides('SELECT ' + SIDE_FIELDS
+            + ' FROM Trade_Currency_Side__c WHERE Id IN :ids', new Map<String,Object>{'ids'=>ids}));
+    }
+
+    public static Map<String,Trade_Currency_Side__c> lineageTargets(Set<String> keys) {
+        Map<String,Trade_Currency_Side__c> result = new Map<String,Trade_Currency_Side__c>();
+        if (keys.isEmpty()) return result;
+        for (Trade_Currency_Side__c side : readSides('SELECT ' + SIDE_FIELDS
+            + ' FROM Trade_Currency_Side__c WHERE External_Key__c IN :keys', new Map<String,Object>{'keys'=>keys})) {
+            result.put(side.External_Key__c, side);
+        }
+        return result;
+    }
+
+    public static Map<Id,Integer> lineageSourceCounts(Set<Id> bidSides, Set<Id> offerBuy, Set<Id> offerSell) {
+        Map<Id,Integer> counts = new Map<Id,Integer>();
+        if (!bidSides.isEmpty()) {
+            addLineageCounts(counts, [SELECT Buy_FX_Side__c sideId, COUNT(Id) total FROM Supplier_Bid__c
+                WHERE Buy_FX_Side__c IN :bidSides GROUP BY Buy_FX_Side__c]);
+            addLineageCounts(counts, [SELECT Buy_FX_Side__c sideId, COUNT(Id) total FROM Supplier_Bid_Extra_Cost__c
+                WHERE Buy_FX_Side__c IN :bidSides GROUP BY Buy_FX_Side__c]);
+        }
+        if (!offerBuy.isEmpty()) addLineageCounts(counts, [SELECT Buy_FX_Side__c sideId, COUNT(Id) total FROM QuoteLineItem
+            WHERE Buy_FX_Side__c IN :offerBuy GROUP BY Buy_FX_Side__c]);
+        if (!offerSell.isEmpty()) addLineageCounts(counts, [SELECT Sell_FX_Side__c sideId, COUNT(Id) total FROM QuoteLineItem
+            WHERE Sell_FX_Side__c IN :offerSell GROUP BY Sell_FX_Side__c]);
+        return counts;
+    }
+
+    private static void addLineageCounts(Map<Id,Integer> counts, List<AggregateResult> groups) {
+        for (AggregateResult groupItem : groups) {
+            Id sideId = (Id)groupItem.get('sideId');
+            counts.put(sideId, (counts.containsKey(sideId) ? counts.get(sideId) : 0) + (Integer)groupItem.get('total'));
+        }
+    }
+
+    public static Set<String> occupiedLineageTargets(Set<Id> quotes, Set<Id> stems) {
+        Set<String> occupied = new Set<String>();
+        if (!quotes.isEmpty()) {
+            for (AggregateResult item : [SELECT QuoteId, Port__c, Supplier__c FROM QuoteLineItem
+                WHERE QuoteId IN :quotes GROUP BY QuoteId, Port__c, Supplier__c]) {
+                occupied.add('Offer:' + item.get('QuoteId') + ':' + item.get('Port__c') + ':Buy:' + item.get('Supplier__c'));
+            }
+        }
+        if (!stems.isEmpty()) {
+            for (AggregateResult item : [SELECT STEM__c, Original_Supplier__c FROM STEM_Line_Item__c
+                WHERE STEM__c IN :stems AND Cancelled__c = false GROUP BY STEM__c, Original_Supplier__c]) {
+                occupied.add('STEM:Sell:' + item.get('STEM__c'));
+                occupied.add('STEM:Buy:' + item.get('STEM__c') + ':' + item.get('Original_Supplier__c'));
+            }
+            for (AggregateResult item : [SELECT STEM__c, Supplier__c FROM STEM_Extra_Cost__c
+                WHERE STEM__c IN :stems AND Cancelled__c = false GROUP BY STEM__c, Supplier__c]) {
+                occupied.add('STEM:Sell:' + item.get('STEM__c'));
+                occupied.add('STEM:Buy:' + item.get('STEM__c') + ':' + item.get('Supplier__c'));
+            }
+        }
+        return occupied;
     }
 
     public static List<Trade_Currency_Side__c> buySidesForScopes(Set<String> scopeIds, Set<Id> partyIds) {
         if (scopeIds == null || scopeIds.isEmpty() || partyIds == null || partyIds.isEmpty()) return new List<Trade_Currency_Side__c>();
         return sides('SELECT '+SIDE_FIELDS+' FROM Trade_Currency_Side__c WHERE Scope_Id__c IN :scopeIds '+
             'AND Scope_Type__c = :scopeType AND Direction__c = :direction AND Party__c IN :partyIds',
-            new Map<String,Object>{'scopeIds'=>scopeIds,'scopeType'=>'STEM','direction'=>'Buy','partyIds'=>partyIds});
+            new Map<String,Object>{'scopeIds'=>scopeIds,'scopeType'=>'STEM','direction'=>'Buy','partyIds'=>partyIds}, false);
     }
 
     public static Set<String> nativeScopes(Set<String> scopeIds) {
         Set<String> found=new Set<String>();
         if(scopeIds==null || scopeIds.isEmpty()) return found;
-        for(Trade_Currency_Side__c side:sides('SELECT '+SIDE_FIELDS+' FROM Trade_Currency_Side__c WHERE Scope_Id__c IN :scopeIds AND Currency__c = :currencyCode',
-            new Map<String,Object>{'scopeIds'=>scopeIds,'currencyCode'=>'HKD'})) found.add(side.Scope_Id__c);
+        for (Trade_Currency_Side__c side : [SELECT Scope_Id__c FROM Trade_Currency_Side__c
+            WHERE Scope_Id__c IN :scopeIds AND (Currency__c = 'HKD' OR FX_Native_Currency__c != null OR FX_Valuation_Date__c != null)]) {
+            found.add(side.Scope_Id__c);
+        }
         return found;
     }
 
@@ -54,7 +128,18 @@ public without sharing class FcosTradeEvidenceStore {
         Database.update(side,true,AccessLevel.SYSTEM_MODE);
     }
 
-    private static List<Trade_Currency_Side__c> sides(String query, Map<String,Object> binds) {
+    private static List<Trade_Currency_Side__c> sides(String query, Map<String,Object> binds, Boolean allowManagedV2Check) {
+        List<Trade_Currency_Side__c> result = readSides(query, binds);
+        for (Trade_Currency_Side__c side : result) {
+            if ((side.FX_Native_Currency__c != null || side.FX_Valuation_Date__c != null)
+                && (!allowManagedV2Check || !FcosTradeCurrencyService.isManagedV2SideCheck(side.Id))) {
+                throw new FcosTradeCurrencyService.TradeFxException('This trading side requires the v2 valuation workflow.');
+            }
+        }
+        return result;
+    }
+
+    private static List<Trade_Currency_Side__c> readSides(String query, Map<String,Object> binds) {
         List<Trade_Currency_Side__c> result = new List<Trade_Currency_Side__c>();
         for (SObject row : Database.queryWithBinds(query,binds,AccessLevel.SYSTEM_MODE)) result.add((Trade_Currency_Side__c)row);
         return result;

@@ -190,7 +190,7 @@ test('buyer v2 evidence uses the existing single scoped query and requires compl
 
   const partial = new Map(fields);
   partial.delete('Document_FX_Revision__c');
-  await assert.rejects(dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], partial, true, scopedInvoiceQuery([], [raw])),
+  await assert.rejects(dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], partial, true, assert.fail),
     { code: 'ACCOUNT_INSIGHT_INVOICE_VALUATION_SCHEMA' });
   await assert.rejects(dashboardAccountInsightServiceInternals.queryBuyerInvoices([STEM_A], fields, true, scopedInvoiceQuery([], [{ ...raw, Amount__c: '111' }])),
     { code: 'ACCOUNT_INSIGHT_INVOICE_VALUATION_INVALID' });
@@ -260,6 +260,10 @@ test('supplier v2 uses existing batch scope, does not consume legacy payment bri
   assert.match(enabledCalls[0], new RegExp(`FROM Supplier_Invoice__c WHERE STEM__c IN \\('${STEM_A}'\\)`));
   assert.deepEqual(enabled.rows[0], disabled.rows[0]);
   assert.deepEqual(enabled.rows.map(row => row.invoiceId), [legacy.Id, raw.Id]);
+  const missingNativeAmount = options.invoiceDescribe.fields.filter(field => field.name !== 'Document_Native_Amount__c');
+  await assert.rejects(dashboardAccountInsightServiceInternals.querySupplierInvoices({
+    ...options, invoiceDescribe: { fields: missingNativeAmount }, invoiceValuation: true, query: assert.fail,
+  }), { code: 'ACCOUNT_INSIGHT_INVOICE_VALUATION_SCHEMA' });
   await assert.rejects(dashboardAccountInsightServiceInternals.querySupplierInvoices({
     ...options, invoiceValuation: true, lineItems: [{ Original_Supplier__c: SUPPLIER_A, Supplier_Invoice__c: raw.Id }],
     query: scopedInvoiceQuery([], [{ ...raw, Supplier__c: null }]),

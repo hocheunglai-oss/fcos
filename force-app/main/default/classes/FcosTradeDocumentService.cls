@@ -45,6 +45,10 @@ public with sharing class FcosTradeDocumentService {
     public static void guardDocuments(List<SObject> rows,Map<Id,SObject> oldRows,Boolean deleting) {
         for(SObject row:rows) {
             SObject oldRow=oldRows==null?null:oldRows.get(row.Id);
+            if(FcosTradeDocumentValuationV2.hasEvidence(row) || FcosTradeDocumentValuationV2.hasEvidence(oldRow)) {
+                FcosTradeDocumentValuationV2.guardSnapshot(row,oldRow,deleting);
+                continue;
+            }
             Boolean hkd=row.get('Document_Currency__c')=='HKD' || (oldRow!=null && oldRow.get('Document_Currency__c')=='HKD');
             Boolean managedDocument=hkd || isManagedDocument(row) || isManagedDocument(oldRow);
             if(!managedDocument) continue;
@@ -115,6 +119,22 @@ public with sharing class FcosTradeDocumentService {
         return p+'USD_Unit_Price_Precise__c,'+p+'Currency__c,'+p+'HKD_Unit_Price__c,'+p+'HKD_Minimum__c,'+p+'HKD_Lumpsum__c,'+p+'FX_Rate__c,'+p+'FX_Revision__c,'+p+'FX_Confirmed_At__c,'+p+'FX_Side__c';
     }
     private static Decimal value(SObject row,String field) { return row.get(field)==null ? 0 : (Decimal)row.get(field); }
+
+    /** Shared native document term calculation for explicit quantity, minimum, lump sum, and excluded charges. */
+    public static void priceNativeLine(SObject row, Line line, String direction) {
+        line.pricingMode='Unit';
+        if(row.getSObjectType()==STEM_Line_Item__c.SObjectType) line.nativeAmount=line.quantity*line.nativeUnitPrice;
+        else if((direction=='Buy' && row.get('Nundination_Type__c')=='Sell') || (direction=='Sell' && row.get('Nundination_Type__c')=='Buy')) {
+            line.nativeAmount=0;line.pricingMode='Excluded';
+        } else if(row.get('Fixed__c')==true) {
+            line.nativeAmount=line.nativeLumpsum==null?0:line.nativeLumpsum;line.pricingMode='Lumpsum';
+        } else {
+            line.nativeAmount=line.quantity*line.nativeUnitPrice;
+            if(line.nativeMinimum!=null && line.nativeMinimum>line.nativeAmount) {
+                line.nativeAmount=line.nativeMinimum;line.pricingMode='Minimum';
+            }
+        }
+    }
     public static void requireReconciledPrepayments(Id stemId,String direction,Id partyId) {
         String unallocated=direction=='Buy'?'Supplier_Invoice__c = null AND Account__c = :partyId AND RecordType.DeveloperName = \'Payable\'':'Buyer_Invoice__c = null AND RecordType.DeveloperName IN (\'Receivable\',\'Bank_Charge\',\'Write_Off\')';
         List<SObject> payments=Database.query('SELECT Id FROM Payment__c WHERE STEM__c=:stemId AND Amount__c != 0 AND '+unallocated+' LIMIT 1');
@@ -207,10 +227,7 @@ public with sharing class FcosTradeDocumentService {
                     else if(line.nativeMinimum!=null && line.nativeMinimum>line.quantity*line.nativeUnitPrice) line.pricingMode='Minimum';
                 }
             }
-            else if (fuel) line.nativeAmount=line.quantity*line.nativeUnitPrice;
-            else if ((direction=='Buy' && row.get('Nundination_Type__c')=='Sell') || (direction=='Sell' && row.get('Nundination_Type__c')=='Buy')) {line.nativeAmount=0;line.pricingMode='Excluded';}
-            else if (row.get('Fixed__c')==true) {line.nativeAmount=value(row,p+'HKD_Lumpsum__c');line.pricingMode='Lumpsum';}
-            else { line.nativeAmount=line.quantity*line.nativeUnitPrice;Decimal minimum=(Decimal)row.get(p+'HKD_Minimum__c');if(minimum!=null && minimum>line.nativeAmount) {line.nativeAmount=minimum;line.pricingMode='Minimum';} }
+            else priceNativeLine(row,line,direction);
             nativeTotal+=line.nativeAmount;usdTotal+=line.usdAmount;result.lines.add(line);
         }
         result.nativeTotal=nativeTotal.setScale(2,RoundingMode.HALF_UP);
@@ -282,6 +299,44 @@ public with sharing class FcosTradeDocumentService {
         }
         return previewInternal(nomination.STEM__c,buyer?'Sell':'Buy',buyer?null:nomination.Account__c,selected,false,legacyController,false);
     }
+    @AuraEnabled
+    public static Boolean supplierUsesInvoiceDateRates(Id stemId, Id supplierId, List<Id> lineIds) {
+        return FcosTradeDocumentValuationV2.supplierUsesInvoiceDateRates(stemId, supplierId, lineIds);
+    }
+
+    @AuraEnabled
+    public static Map<String,Object> reviewSupplierInvoiceV2(Id stemId, Id supplierId, List<Id> lineIds,
+            Date invoiceDate, Date deliveryDate, String reference, String bankDetails, String fcbsReference) {
+        FcosSupplierInvoiceValuationV2.Review result = FcosSupplierInvoiceValuationV2.review(
+            supplierV2Request(stemId, supplierId, lineIds, invoiceDate, deliveryDate, reference, bankDetails, fcbsReference));
+        return new Map<String,Object>{ 'fxFingerprint' => result.fxFingerprint, 'intentFingerprint' => result.intentFingerprint,
+            'currencyCode' => result.currencyCode, 'nativeTotal' => result.nativeAmount, 'usdTotal' => result.accountingUsd,
+            'approvedRate' => result.approvedRate, 'invoiceDate' => result.invoiceDate };
+    }
+
+    @AuraEnabled
+    public static Id recordSupplierInvoiceV2(Id stemId, Id supplierId, List<Id> lineIds, Date invoiceDate,
+            Date deliveryDate, String reference, String bankDetails, String fcbsReference, String reviewedFx,
+            String reviewedIntent, String operationId) {
+        return FcosSupplierInvoiceValuationV2.record(
+            supplierV2Request(stemId, supplierId, lineIds, invoiceDate, deliveryDate, reference, bankDetails, fcbsReference),
+            reviewedFx, reviewedIntent, operationId);
+    }
+
+    private static FcosSupplierInvoiceValuationV2.Request supplierV2Request(Id stemId, Id supplierId,
+            List<Id> lineIds, Date invoiceDate, Date deliveryDate, String reference, String bankDetails, String fcbsReference) {
+        FcosSupplierInvoiceValuationV2.Request request = new FcosSupplierInvoiceValuationV2.Request();
+        request.stemId = stemId;
+        request.supplierId = supplierId;
+        request.lineIds = lineIds;
+        request.invoiceDate = invoiceDate;
+        request.deliveryDate = deliveryDate;
+        request.reference = reference;
+        request.bankDetails = bankDetails;
+        request.fcbsReference = fcbsReference;
+        return request;
+    }
+
     @AuraEnabled
     public static Id recordSupplierInvoice(Id stemId,Id supplierId,List<Id> lineIds,String reviewedFxFingerprint,Map<String,Object> invoiceFields) {
         if(!FcosCompanyFxRateService.enabled() || !FeatureManagement.checkPermission('Fcos_Trading_FX_Entry')) throw new AuraHandledException('HKD supplier invoice entry is not enabled.');

@@ -33,7 +33,7 @@
         <lightning-record-edit-form class="general-form"
                                     object-api-name="Supplier_Bid__c"
                                     record-id={supplierBid.Id}
-                                    onchange={handleSupplierBidChange}
+                                    onchange={handleSupplierBidChange} oninput={markLegacyDraftDirty}
                                     onsubmit={handleSubmitForm}
                                     onerror={handleErrorForm}>
           <lightning-messages></lightning-messages>
@@ -176,17 +176,20 @@
           </lightning-input-field>
           <input type="submit" class="hidden"/>
         </lightning-record-edit-form>
-        <c-fcb-supplier-bid-extra-costs supplier-bids={productSupplierBids}
+        <c-fcb-supplier-bid-extra-costs onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
+            oninput={markLegacyDraftDirty} onkeydown={markLegacyDraftDirty} supplier-bids={productSupplierBids}
             quote-id={quoteId} onchangeprice={handlePriceChange} onchangetransportationtype={handleTransportationChange}
             onchangequantity={handleQuantityChange} onchangecompany={handleCompanyChange}></c-fcb-supplier-bid-extra-costs>
         <template for:each={productSupplierBids} for:item="productSupplierBid">
           <c-fcos-trade-currency-editor key={productSupplierBid.Id} record-id={productSupplierBid.Id} direction="Buy" fixture-id={editorFixtureId}
+            v2-trade-host legacy-blocked={v2LegacySaveBlocked} onv2priceconfirmation={handleV2PriceConfirmation}
             oncurrencyreview={handleCurrencyReview} oncurrencychange={handleCurrencyChange}>
           </c-fcos-trade-currency-editor>
         </template>
         </div>
       <footer class="slds-modal__footer">
-        <button class="slds-button slds-button_success" onclick={handleAddAction}>Save</button>
+        <p if:true={v2Persisted} class="slds-text-body_small slds-m-right_small">This form cannot save changes to confirmed v2 prices.</p>
+        <button class="slds-button slds-button_success" onclick={handleAddAction} disabled={v2LegacySaveBlocked}>Save</button>
         <button class="slds-button slds-button_neutral" onclick={closeModal}>Cancel</button>
       </footer>
     </div>

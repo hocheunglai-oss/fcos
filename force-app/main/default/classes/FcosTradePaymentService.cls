@@ -2,6 +2,9 @@
 public with sharing class FcosTradePaymentService {
     @TestVisible private static Boolean managedWrite = false;
     private static final List<String> SNAPSHOT_FIELDS = new List<String>{'Cash_Event__c','Remittance__c','Is_Deposit__c','Auto_Planned_Deposit__c','Payment_Currency__c','Payment_HKD_Amount__c','Payment_FX_Rate__c','Payment_FX_Revision__c','Payment_FX_Effective_At__c','Invoice_Carrying_USD__c','Settlement_FX_USD__c','Bank_Currency__c','Bank_Native_Amount__c','Bank_FX_Evidence__c','Buyer_Invoice__c','Supplier_Invoice__c','Amount__c','Date__c','STEM__c','Account__c','RecordTypeId','CurrencyIsoCode','Bank__c','Payment_Operation_Id__c','Payment_Request_Fingerprint__c'};
+    private static final Set<String> V2_SNAPSHOT_FIELDS = new Set<String>{
+        'FX_Valuation_Basis__c', 'FX_Native_Currency__c', 'Payment_Native_Amount__c'
+    };
     public class PaymentReview {
         @AuraEnabled public String rateId;
         @AuraEnabled public Decimal usdHkdRate;
@@ -265,9 +268,10 @@ public with sharing class FcosTradePaymentService {
         return false;
     }
     public static void guard(List<Payment__c> rows, Map<Id,Payment__c> oldRows) {
+        preventUnmanagedV2Evidence(rows, oldRows);
         if (managedWrite) return;
         List<Payment__c> remaining=new List<Payment__c>();
-        for(Payment__c row:rows) if(!FcosTradeCashService.isAuthorizedPayment(row)) remaining.add(row);
+        for(Payment__c row:rows) if(!row.hasErrors() && !FcosTradeCashService.isAuthorizedPayment(row)) remaining.add(row);
         rows=remaining;if(rows.isEmpty()) return;
         for(Payment__c row:rows) {
             Payment__c previous=oldRows==null?null:oldRows.get(row.Id);
@@ -314,6 +318,33 @@ public with sharing class FcosTradePaymentService {
         }
         validateRows(rows,oldRows,buyers,suppliers,hkdStems);
     }
+    private static Boolean hasV2PaymentEvidence(Payment__c row) {
+        if (row == null) return false;
+        Map<String,Object> fields = row.getPopulatedFieldsAsMap();
+        for (String field : V2_SNAPSHOT_FIELDS) {
+            if (fields.get(field) != null) return true;
+        }
+        return false;
+    }
+    private static void preventUnmanagedV2Evidence(List<Payment__c> rows, Map<Id,Payment__c> oldRows) {
+        for (Payment__c row : rows) {
+            Payment__c previous = oldRows == null ? null : oldRows.get(row.Id);
+            if (!hasV2PaymentEvidence(row) && !hasV2PaymentEvidence(previous)) continue;
+            // No existing payment entry point is authorized to create or amend v2 settlement evidence.
+            if (previous == null || v2PaymentChanged(row, previous)) {
+                row.addError('Use the reviewed native settlement workflow for versioned payment evidence.');
+            }
+        }
+    }
+    private static Boolean v2PaymentChanged(Payment__c row, Payment__c previous) {
+        Map<String,Object> nowFields = row.getPopulatedFieldsAsMap(), priorFields = previous.getPopulatedFieldsAsMap();
+        Set<String> governed = V2_SNAPSHOT_FIELDS.clone();
+        governed.addAll(SNAPSHOT_FIELDS);
+        for (String field : governed) {
+            if (nowFields.get(field) != priorFields.get(field)) return true;
+        }
+        return false;
+    }
     @TestVisible private static Boolean touchesHkd(Payment__c row,Map<Id,Invoice__c> buyers,Map<Id,Supplier_Invoice__c> suppliers,Set<Id> hkdStems) {
         return row!=null && ((row.Cash_Event__c!=null || row.Payment_Currency__c=='HKD' || !String.isBlank(row.Payment_Operation_Id__c))
             || (buyers.containsKey(row.Buyer_Invoice__c) && FcosTradeDocumentService.isManagedDocument(buyers.get(row.Buyer_Invoice__c)))
@@ -334,7 +365,12 @@ public with sharing class FcosTradePaymentService {
         Set<String> protectedSides=managedUnallocatedSides(rows);
         for(Payment__c row:rows) if(protectedSides.contains(unallocatedSideKey(row)) && !(row.Auto_Planned_Deposit__c==true && row.Is_Deposit__c==true && row.Remittance__c==null && String.isBlank(row.Payment_Operation_Id__c)))
             row.addError('Retain historical unallocated cash until its original bank and currency evidence is reconciled.');
-        for(Payment__c row:rows) if(row.Cash_Event__c!=null || row.Payment_Currency__c=='HKD' || !String.isBlank(row.Payment_Operation_Id__c)) row.addError('Posted HKD payment evidence cannot be deleted. Use the reviewed reversal workflow.');
+        for (Payment__c row : rows) {
+            if (hasV2PaymentEvidence(row)) row.addError('Posted versioned payment evidence cannot be deleted. Use the reviewed reversal workflow.');
+            else if (row.Cash_Event__c!=null || row.Payment_Currency__c=='HKD' || !String.isBlank(row.Payment_Operation_Id__c)) {
+                row.addError('Posted HKD payment evidence cannot be deleted. Use the reviewed reversal workflow.');
+            }
+        }
     }
     private static String unallocatedSideKey(Payment__c row) {
         if(row==null || row.STEM__c==null) return null;

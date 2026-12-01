@@ -10,6 +10,9 @@ import { refreshApex } from "@salesforce/apex";
 import { updateRecord , createRecord} from "lightning/uiRecordApi";
 import previewTradeDocument from "@salesforce/apex/VariableChargeInvoiceReadinessService.previewSupplierTradingDocument";
 import recordNativeSupplierInvoice from "@salesforce/apex/FcosTradeDocumentService.recordSupplierInvoice";
+import supplierUsesInvoiceDateRates from "@salesforce/apex/FcosTradeDocumentService.supplierUsesInvoiceDateRates";
+import reviewSupplierInvoiceV2 from "@salesforce/apex/FcosTradeDocumentService.reviewSupplierInvoiceV2";
+import recordSupplierInvoiceV2 from "@salesforce/apex/FcosTradeDocumentService.recordSupplierInvoiceV2";
 import getSupplierVariableChargeReadiness from "@salesforce/apex/VariableChargeInvoiceReadinessService.getSupplierReadiness";
 import getSupplierMasterContractReadiness from "@salesforce/apex/MasterContractInvoiceReadinessService.getSupplierReadiness";
 
@@ -62,28 +65,83 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   currencyReviewLoading = false;
   currencyReviewRequest = 0;
   createdNativeInvoiceId = null;
+  usesInvoiceDateRates = false;
+  reviewedV2Request = null;
+  pendingV2Invoice = null;
+
 
   get isHkdInvoice() { return this.currencyReview?.currencyCode === 'HKD'; }
-  get isManagedInvoice() { return this.isHkdInvoice || Boolean(this.currencyReview?.reissueOfId); }
+  get isManagedInvoice() { return this.usesInvoiceDateRates || this.isHkdInvoice || Boolean(this.currencyReview?.reissueOfId); }
   get nativeInvoiceRecorded() { return Boolean(this.createdNativeInvoiceId); }
-  get invoiceAmountLabel() { return this.isHkdInvoice ? 'Invoice Amount (HKD)' : 'Invoice Amount (USD)'; }
-  get createButtonLabel() { return this.createdNativeInvoiceId ? 'Retry Invoice File Attachment' : 'Create Supplier Invoice'; }
+  get invoiceDetailsLocked() { return !this.isSaved || this.nativeInvoiceRecorded || Boolean(this.pendingV2Invoice); }
+  get invoiceAmountDisabled() { return this.isManagedInvoice || this.invoiceDetailsLocked; }
+  get invoiceAmountLabel() {
+    const currencyCode = this.currencyReview?.currencyCode;
+    if (this.usesInvoiceDateRates && !currencyCode) return 'Invoice Amount';
+    return `Invoice Amount (${currencyCode || 'USD'})`;
+  }
+  get createButtonLabel() {
+    if (this.createdNativeInvoiceId) return 'Retry Invoice File Attachment';
+    return this.pendingV2Invoice ? 'Recover Supplier Invoice' : 'Create Supplier Invoice';
+  }
   get currencyReviewSummary() {
     if (!this.currencyReview) return '';
+    if (this.usesInvoiceDateRates) {
+      return `${this.currencyReview.currencyCode} ${this._numberWithCommas(Number(this.currencyReview.nativeTotal))} · USD reporting ${this._numberWithCommas(Number(this.currencyReview.usdTotal))} · Invoice date ${this.currencyReview.invoiceDate}`;
+    }
     return this.isHkdInvoice
       ? `HKD ${this._numberWithCommas(Number(this.currencyReview.nativeTotal))} · USD ${this._numberWithCommas(Number(this.currencyReview.usdTotal))} · Company rate ${this.currencyReview.rate} HKD per USD`
       : `USD ${this._numberWithCommas(Number(this.currencyReview.usdTotal))}`;
   }
+  get showLegacyHkdReview() { return !this.usesInvoiceDateRates && this.isHkdInvoice; }
   get currencyConfirmedAt() { return this.currencyReview?.confirmedAt || ''; }
 
-  async refreshCurrencyReview() {
+  selectedInvoiceDetails() {
+    return { stemId: this.recordId, supplierId: this.supplierValue, lineIds: [...this.selectedProducts],
+      invoiceDate: this.invoiceDateValue, deliveryDate: this.deliveryDateValue, reference: this.invoiceNumber || '',
+      bankDetails: this.bankDetailsValue || '', fcbsReference: this.fcbsReferenceVisible ? this.fcbsReference || '' : '' };
+  }
+
+  invalidateV2Review() {
+    if (this.invoiceDetailsLocked || (!this.usesInvoiceDateRates && !this.currencyReviewLoading)) return;
+    this.currencyReviewRequest += 1;
+    this.currencyReviewLoading = false;
+    this.currencyReview = null;
+    this.reviewedV2Request = null;
+    this.currencyReviewError = '';
+    if (this.usesInvoiceDateRates) this.invoiceAmountValue = null;
+  }
+
+  async refreshCurrencyReview(event) {
+    if (this.invoiceDetailsLocked) return;
     const request = ++this.currencyReviewRequest;
     this.currencyReview = null;
+    this.reviewedV2Request = null;
     this.currencyReviewError = '';
-    if (!this.supplierValue || !this.selectedProducts?.length) { this.currencyReviewLoading = false; return; }
+    if (!this.supplierValue || !this.selectedProducts?.length) {
+      this.usesInvoiceDateRates = false;
+      this.currencyReviewLoading = false;
+      return;
+    }
     this.currencyReviewLoading = true;
     try {
-      const review = await previewTradeDocument({ stemId: this.recordId, supplierId: this.supplierValue, lineIds: [...this.selectedProducts] });
+      const scope = { stemId: this.recordId, supplierId: this.supplierValue, lineIds: [...this.selectedProducts] };
+      const versioned = await supplierUsesInvoiceDateRates(scope);
+      if (request !== this.currencyReviewRequest) return;
+      this.usesInvoiceDateRates = versioned;
+      const details = this.selectedInvoiceDetails();
+      if (versioned) {
+        this.invoiceAmountValue = null;
+        if (!event) return;
+        if (this.partialCIA) throw new Error('Invoice-date valuation requires supported supplier payment terms.');
+        const review = await reviewSupplierInvoiceV2(details);
+        if (request !== this.currencyReviewRequest) return;
+        this.reviewedV2Request = details;
+        this.currencyReview = review;
+        this.invoiceAmountValue = Number(review.nativeTotal);
+        return;
+      }
+      const review = await previewTradeDocument(scope);
       if (request !== this.currencyReviewRequest) return;
       this.currencyReview = review;
       if (review.currencyCode === 'HKD' || review.reissueOfId) this.invoiceAmountValue = Number(review.nativeTotal);
@@ -93,11 +151,27 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
     } finally { if (request === this.currencyReviewRequest) this.currencyReviewLoading = false; }
   }
 
+  async recordReviewedV2Invoice() {
+    if (!this.pendingV2Invoice) {
+      const review = this.currencyReview;
+      if (!this.reviewedV2Request || !review?.fxFingerprint || !review?.intentFingerprint
+        || JSON.stringify(this.selectedInvoiceDetails()) !== JSON.stringify(this.reviewedV2Request)) {
+        throw new Error('Review the exact supplier invoice details before recording it.');
+      }
+      this.pendingV2Invoice = { ...this.reviewedV2Request, reviewedFx: review.fxFingerprint, reviewedIntent: review.intentFingerprint,
+        operationId: globalThis.crypto.randomUUID() };
+    }
+    this.createdNativeInvoiceId = await recordSupplierInvoiceV2(this.pendingV2Invoice);
+    this.pendingV2Invoice = null;
+    await this.finishNativeInvoice();
+  }
+
   async finishNativeInvoice() {
     const binder = this.template.querySelector('c-fcb-file-upload-binder');
     if (!binder) throw new Error('The invoice was recorded. Refresh and attach its supplier invoice file.');
     binder.relatedTo = this.createdNativeInvoiceId;
     await binder.bindWithParent();
+    this.createdNativeInvoiceId = null;
     this.handleReset();
     await Promise.all([refreshApex(this.wiredProductSuppliers), refreshApex(this.wiredSupplierInvoices)]);
     this.isSaved = true;
@@ -127,7 +201,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   }
 
   get supplierInvoiceCreateDisabled() {
-    if (this.createdNativeInvoiceId) return !this.isSaved;
+    if (this.createdNativeInvoiceId || this.pendingV2Invoice) return !this.isSaved;
     return !this.isSaved || this.currencyReviewLoading || (this.selectedProducts?.length > 0 && !this.currencyReview) || (this.supplierVariableChargeReadiness && this.supplierVariableChargeReadiness.ready !== true);
   }
 
@@ -220,6 +294,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
       this.isSaved = false;
       this.currencyReviewError = '';
       if (this.createdNativeInvoiceId) { await this.finishNativeInvoice(); return; }
+      if (this.pendingV2Invoice) { await this.recordReviewedV2Invoice(); return; }
       const readiness = await this.loadSupplierVariableChargeReadiness();
       if (readiness && readiness.ready !== true) {
         this.dispatchEvent(new ShowToastEvent({
@@ -274,6 +349,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
         this.isSaved = true;
         return;
       }
+      if (this.usesInvoiceDateRates) { await this.recordReviewedV2Invoice(); return; }
       const reviewedCurrency = this.currencyReview;
       const latest = await previewTradeDocument({ stemId: this.recordId, supplierId: this.supplierValue, lineIds: [...this.selectedProducts] });
       this.currencyReview = latest;
@@ -341,7 +417,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
         })
       } 
     } catch (error) {
-      this.currencyReviewError = `${this.createdNativeInvoiceId ? 'Invoice recorded; retry attaching the file. ' : ''}${error.body?.message || error.message || 'Unable to create supplier invoice.'}`;
+      this.currencyReviewError = `${this.createdNativeInvoiceId ? 'Invoice recorded; retry attaching the file. ' : this.pendingV2Invoice ? 'Recover this exact invoice before changing its details. ' : ''}${error.body?.message || error.message || 'Unable to create supplier invoice.'}`;
       this.dispatchEvent(new ShowToastEvent({ title: 'Supplier Invoice requires attention', message: this.currencyReviewError, variant: 'error' }));
       this.isSaved = true;
     }
@@ -400,23 +476,31 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   }
 
   handleChangeInvoiceNumber(event){
+    if (this.invoiceDetailsLocked) return;
+    this.invalidateV2Review();
     this.invoiceNumber = event.detail.value;
   }
 
   handleChangeDeliveryDate(event){
+    if (this.invoiceDetailsLocked) return;
+    this.invalidateV2Review();
     this.deliveryDateValue = event.detail.value;
   }
 
   handleChangeInvoiceDate(event){
+    if (this.invoiceDetailsLocked) return;
+    this.invalidateV2Review();
     this.invoiceDateValue = event.detail.value;
   }
 
   handleChangeFcbsReference(event){
+    if (this.invoiceDetailsLocked) return;
+    this.invalidateV2Review();
     this.fcbsReference = event.detail.value;
   }
 
   async handleChange(event){
-    if (this.createdNativeInvoiceId) return;
+    if (this.invoiceDetailsLocked) return;
     try {
       const [supplierId, paymentTerm] = event.detail.value.split('_');
       this.optionValue = event.detail.value;
@@ -487,7 +571,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   }
 
   async handleProductChange(event) {
-    if (this.createdNativeInvoiceId) return;
+    if (this.invoiceDetailsLocked) return;
     try { 
       this.selectedProducts = event.detail.selectedRows.map(row => row.id);
       this.recaclulateInoviceAmountValue();
@@ -499,6 +583,8 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   }
 
   handleBankDetailChange(event){
+    if (this.invoiceDetailsLocked) return;
+    this.invalidateV2Review();
     this.bankDetailsValue = event.target.value;
   }
   
@@ -518,6 +604,9 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   }
 
   handleReset() {
+    if (this.pendingV2Invoice || this.createdNativeInvoiceId) return;
+    this.usesInvoiceDateRates = false;
+    this.reviewedV2Request = null;
     this.currencyReviewRequest += 1;
     this.currencyReview = null;
     this.currencyReviewError = '';

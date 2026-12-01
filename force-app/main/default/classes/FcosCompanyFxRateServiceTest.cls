@@ -1,6 +1,8 @@
 @IsTest
 private class FcosCompanyFxRateServiceTest {
     private static HttpRequest capturedRequest;
+    private static final Date VALUATION_DAY = Date.newInstance(2026, 11, 30);
+    private static final String APPROVED_RANGE_ID = '12345678-abcd-4321-9876-123456789abc';
 
     private class CompanyFxMock implements HttpCalloutMock {
         private Integer statusCode;
@@ -42,6 +44,143 @@ private class FcosCompanyFxRateServiceTest {
         }
     }
 
+    private class ValuationMock implements HttpCalloutMock {
+        private String mode;
+        ValuationMock(String mode) { this.mode = mode; }
+
+        public HttpResponse respond(HttpRequest request) {
+            capturedRequest = request;
+            Map<String, Object> query = (Map<String, Object>) JSON.deserializeUntyped(request.getBody());
+            Map<String, Object> approval = new Map<String, Object>{
+                'rateId' => APPROVED_RANGE_ID, 'rate' => '1.123456',
+                'effectiveFrom' => '2026-11-01', 'effectiveTo' => '2026-11-30'
+            };
+            Map<String, Object> envelope = new Map<String, Object>{
+                'ok' => true, 'version' => 2, 'purpose' => 'valuation', 'environment' => 'devee',
+                'orgId' => request.getHeader('x-salesforce-org-id'),
+                'requestId' => request.getHeader('x-salesforce-event-id'), 'pair' => query.get('pair'),
+                'valuationDate' => query.get('valuationDate'), 'rate' => approval
+            };
+            if (mode == 'none') envelope.put('rate', null);
+            if (mode == 'missing-field') envelope.remove('rate');
+            if (mode == 'unexpected-field') envelope.put('unrecognized', 'value');
+            if (mode == 'wrong-org') envelope.put('orgId', 'another-org');
+            if (mode == 'wrong-version') envelope.put('version', '2');
+            if (mode == 'wrong-purpose') envelope.put('purpose', 'payment');
+            if (mode == 'wrong-environment') envelope.put('environment', 'preview');
+            if (mode == 'wrong-request') envelope.put('requestId', 'previous-event');
+            if (mode == 'wrong-pair') envelope.put('pair', 'USD/HKD');
+            if (mode == 'wrong-day') envelope.put('valuationDate', '2026-11-29');
+            if (mode == 'opaque-failure') {
+                envelope.put('ok', false);
+                envelope.put('rate', null);
+            }
+            if (mode == 'numeric-rate') approval.put('rate', 1.123456);
+            if (mode == 'overprecision') approval.put('rate', '1.1234567');
+            if (mode == 'nonpositive') approval.put('rate', '0.000000');
+            if (mode == 'invalid-uuid') approval.put('rateId', APPROVED_RANGE_ID.toUpperCase());
+            if (mode == 'expired') approval.put('effectiveTo', '2026-11-29');
+            if (mode == 'impossible-date') approval.put('effectiveTo', '2026-11-31');
+            if (mode == 'other-effective-date-type') approval.put('effectiveFrom', 20261101);
+            HttpResponse response = new HttpResponse();
+            response.setStatusCode(mode == 'transport-failure' ? 503 : 200);
+            response.setBody(mode == 'malformed-json' ? '<error>' : JSON.serialize(envelope));
+            return response;
+        }
+    }
+
+    private static User valuationActor(String alias, Boolean permitted) {
+        User actor = new User(Alias=alias, LastName='FX Valuation Test', Email=alias + '@example.invalid',
+            Username=alias + '.' + UserInfo.getOrganizationId() + '.' + System.now().getTime() + '@example.invalid',
+            EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US', LocaleSidKey='en_US',
+            TimeZoneSidKey='Asia/Hong_Kong', ProfileId=UserInfo.getProfileId());
+        insert actor;
+        if (permitted) {
+            insert new PermissionSetAssignment(AssigneeId=actor.Id,
+                PermissionSetId=[SELECT Id FROM PermissionSet WHERE Name='Fcos_Trading_FX_Access' LIMIT 1].Id);
+        }
+        return actor;
+    }
+
+    private static void assertValuationRejected(String expectedMessage) {
+        try {
+            FcosCompanyFxRateService.forValuationDate('EUR', VALUATION_DAY);
+            System.assert(false, 'Failure must throw instead of returning an absent approved rate.');
+        } catch (FcosCompanyFxRateService.FxException error) {
+            System.assert(error.getMessage().contains(expectedMessage), error.getMessage());
+        }
+    }
+
+    @IsTest
+    static void valuationRequiresEnabledSettingAndEntryPermission() {
+        User denied = valuationActor('fxnovo', false);
+        User allowed = valuationActor('fxv2ok', true);
+        Test.setMock(HttpCalloutMock.class, new ValuationMock('valid'));
+        configure(true);
+        System.runAs(allowed) {
+            System.assertEquals(true, FeatureManagement.checkPermission('Fcos_Trading_FX_Entry'));
+            assertValuationRejected('requires the v2 setting and FX Entry');
+        }
+        FcosCompanyFxRateService.settingsOverride.Valuation_V2_Enabled__c = true;
+        System.runAs(denied) {
+            System.assertEquals(false, FeatureManagement.checkPermission('Fcos_Trading_FX_Entry'));
+            assertValuationRejected('requires the v2 setting and FX Entry');
+        }
+        System.assertEquals(null, capturedRequest);
+    }
+
+    @IsTest
+    static void valuationUsesExactSignedContractWithNoLegacyFallback() {
+        User allowed = valuationActor('fxv2get', true);
+        configure(false);
+        FcosCompanyFxRateService.settingsOverride.Valuation_V2_Enabled__c = true;
+        System.runAs(allowed) {
+            Test.startTest();
+            Test.setMock(HttpCalloutMock.class, new ValuationMock('valid'));
+            System.assertEquals(null, FcosCompanyFxRateService.forValuationDate('USD', VALUATION_DAY));
+            System.assertEquals(null, capturedRequest, 'USD should make zero callouts.');
+            FcosTradeValuation.ApprovedRate approval = FcosCompanyFxRateService.forValuationDate('EUR', VALUATION_DAY);
+            assertDedicatedSignedRequest('valuation', null);
+            Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(capturedRequest.getBody());
+            System.assertEquals(new Set<String>{'version', 'purpose', 'pair', 'valuationDate'}, body.keySet());
+            System.assertEquals(2, body.get('version'));
+            System.assertEquals('EUR/USD', body.get('pair'));
+            System.assertEquals('2026-11-30', body.get('valuationDate'));
+            System.assertEquals('EUR/USD', approval.pair);
+            System.assertEquals(APPROVED_RANGE_ID, approval.rateId);
+            System.assertEquals(Decimal.valueOf('1.123456'), approval.rate);
+            System.assertEquals(Date.newInstance(2026, 11, 1), approval.effectiveFrom);
+            System.assertEquals(VALUATION_DAY, approval.effectiveTo);
+
+            Test.setMock(HttpCalloutMock.class, new ValuationMock('none'));
+            System.assertEquals(null, FcosCompanyFxRateService.forValuationDate('HKD', VALUATION_DAY));
+            body = (Map<String, Object>) JSON.deserializeUntyped(capturedRequest.getBody());
+            System.assertEquals('USD/HKD', body.get('pair'));
+            System.assertEquals(2, Limits.getCallouts());
+            Test.stopTest();
+        }
+    }
+
+    @IsTest
+    static void valuationRejectsInvalidBoundResponses() {
+        User allowed = valuationActor('fxv2err', true);
+        configure(true);
+        FcosCompanyFxRateService.settingsOverride.Valuation_V2_Enabled__c = true;
+        System.runAs(allowed) {
+            Test.startTest();
+            for (String mode : new List<String>{ 'missing-field', 'unexpected-field', 'wrong-org', 'wrong-version', 'wrong-purpose',
+                'wrong-environment', 'wrong-request', 'wrong-pair', 'wrong-day', 'opaque-failure', 'numeric-rate',
+                'overprecision', 'nonpositive', 'invalid-uuid', 'expired', 'impossible-date', 'other-effective-date-type',
+                'malformed-json' }) {
+                Test.setMock(HttpCalloutMock.class, new ValuationMock(mode));
+                assertValuationRejected('could not be verified');
+            }
+            Test.setMock(HttpCalloutMock.class, new ValuationMock('transport-failure'));
+            assertValuationRejected('lookup failed');
+            Test.stopTest();
+        }
+    }
+
     private static void configure(Boolean enabled) {
         FcosCompanyFxRateService.settingsOverride = new Fcos_Trading_FX_Setting__c(
             Enabled__c = enabled
@@ -78,6 +217,8 @@ private class FcosCompanyFxRateServiceTest {
         Test.stopTest();
 
         assertDedicatedSignedRequest('preview', null);
+        Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(capturedRequest.getBody());
+        System.assertEquals(new Set<String>{'purpose'}, body.keySet(), 'Legacy preview request shape must remain unchanged.');
         System.assertEquals('immutable-rate-1', result.rateId);
         System.assertEquals('9', result.revision);
         System.assertEquals(Decimal.valueOf('7.8'), result.usdHkdRate);

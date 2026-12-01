@@ -24,7 +24,7 @@
                 <template if:true={currentStemLineItem}>
                     <lightning-record-edit-form object-api-name="STEM_Line_Item__c" record-id={currentStemLineItem.Id}
                         onsubmit={handleSubmitForm} onerror={handleErrorForm} onsuccess={handleStemLineItemAdded}
-                        onchange={handleStemLineItemChange}>
+                        onchange={handleStemLineItemChange} oninput={captureLegacyInput}>
                         <lightning-messages></lightning-messages>
                         <lightning-input-field field-name="STEM__c.Id" value={recordId} disabled variant="label-stacked">
                         </lightning-input-field>
@@ -101,14 +101,18 @@
                                         onchange={calculateFormulas}>
                                     </c-fcb-offer-broker-pricing-input>
                                 </template>
-                                <c-fcos-trade-currency-editor record-id={currentStemLineItem.Id} direction="Sell" oncurrencyreview={handleCurrencyReview} oncurrencychange={handleCurrencyChange}></c-fcos-trade-currency-editor>
+                                <c-fcos-trade-currency-editor record-id={currentStemLineItem.Id} direction="Sell" v2-trade-host
+                                    legacy-blocked={v2LegacySaveBlocked} onv2priceconfirmation={handleV2PriceConfirmation}
+                                    oncurrencyreview={handleCurrencyReview} oncurrencychange={handleCurrencyChange}></c-fcos-trade-currency-editor>
                                 <template if:true={showBuyUsdPrice}>
                                     <c-fcb-offer-broker-pricing-input field-label="Unit Buy At"
                                         field-name="Unit_Buy_At__c" decimal-places=3 step=0.001 min=0.000
                                         initial-value={unitBuyAt} onchange={calculateFormulas}>
                                     </c-fcb-offer-broker-pricing-input>
                                 </template>
-                                <c-fcos-trade-currency-editor record-id={currentStemLineItem.Id} direction="Buy" oncurrencyreview={handleCurrencyReview} oncurrencychange={handleCurrencyChange}></c-fcos-trade-currency-editor>
+                                <c-fcos-trade-currency-editor record-id={currentStemLineItem.Id} direction="Buy" v2-trade-host
+                                    legacy-blocked={v2LegacySaveBlocked} onv2priceconfirmation={handleV2PriceConfirmation}
+                                    oncurrencyreview={handleCurrencyReview} oncurrencychange={handleCurrencyChange}></c-fcos-trade-currency-editor>
                                 <lightning-input-field field-name="Partial_Lumpsum_Buy_At__c" value={currentStemLineItem.Partial_Lumpsum_Buy_At__c} 
                                     variant="label-stacked" disabled={isDisabledPartialCIA}>
                                 </lightning-input-field>
@@ -131,9 +135,11 @@
                     </lightning-record-edit-form>
                 </template>
             </div>
-            <c-fcb-stem-line-item-extra-costs stem-id={recordId} stem-line-item={currentStemLineItem}>
+            <c-fcb-stem-line-item-extra-costs onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
+                oninput={markLegacyDraftDirty} onkeydown={markLegacyDraftDirty} stem-id={recordId} stem-line-item={currentStemLineItem}>
             </c-fcb-stem-line-item-extra-costs>
-            <c-fcb-stem-unofficial-compensations record-id={recordId} stem-line-item-id={currentStemLineItem.Id} 
+            <c-fcb-stem-unofficial-compensations onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
+                oninput={markLegacyDraftDirty} onkeydown={markLegacyDraftDirty} record-id={recordId} stem-line-item-id={currentStemLineItem.Id}
                 stem-line-item={currentStemLineItem}>
             </c-fcb-stem-unofficial-compensations>
                 <!-- PRODUCT EXTRA COSTS -->
@@ -142,7 +148,8 @@
                 add-button-title="Add Product Extra Charge" quantity-delivered-per-bdn={currentStemLineItem.Quantity_Delivered_Per_BDN__c}>
             </c-fcb-stem-extra-costs> -->
             <footer class="slds-modal__footer">
-                <button class="slds-button slds-button_success" onclick={handleAddAction}>Save</button>
+                <p if:true={v2Persisted} class="slds-text-body_small slds-m-right_small">This form cannot save changes to confirmed v2 prices.</p>
+                <button class="slds-button slds-button_success" onclick={handleAddAction} disabled={v2LegacySaveBlocked}>Save</button>
                 <button class="slds-button slds-button_neutral" onclick={closeModal}>Cancel</button>
             </footer>
         </div>

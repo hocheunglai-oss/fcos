@@ -6,7 +6,7 @@ import getPaymentTermOptions from '@salesforce/apex/SupplierBidManagerController
 import getBDNCompany from '@salesforce/apex/SupplierBidManagerController.getBDNCompany';
 import updateSupplierBids from '@salesforce/apex/SupplierBidManagerController.updateSupplierBids';
 import updateOfferLineItemSupplierPartialAmount from '@salesforce/apex/SupplierBidManagerController.updateOfferLineItemSupplierPartialAmount';
-import {fireEvent} from 'c/pubsub';
+import {notifyRecordUpdateAvailable} from 'lightning/uiRecordApi';
 
 export default class FcbEditSupplierBidModal extends LightningElement {
   @api enquiryLineItems;
@@ -22,6 +22,9 @@ export default class FcbEditSupplierBidModal extends LightningElement {
   @track enquiryLineItemId;
   @track _supplierBid;
   actionExecuting = true;
+  legacyDraftDirty = false;
+  v2ConfirmationId;
+  v2Persisted = false;
   paymentTermOptions;
   wiredPaymentTermOptions;
   supplierPaymentTermRecordType = 'Supplier';
@@ -164,6 +167,7 @@ export default class FcbEditSupplierBidModal extends LightningElement {
   }
 
   closeModal() {
+    if (this.v2ConfirmationId) return;
     let closeEvent = new CustomEvent('close', {
       detail: {
         modal: 'editSupplierBid'
@@ -174,14 +178,17 @@ export default class FcbEditSupplierBidModal extends LightningElement {
   }
 
   handlePaymentTermChange(event){
+    this.markLegacyDraftDirty();
     this._supplierBid.Supplier_Payment_Term__c = event.detail.value;
   }
 
   handleChangeExpirationDate(event){
+    this.markLegacyDraftDirty();
     this._supplierBid.Expiration_Date__c = event.detail.value;
   }
 
   handleAddAction() {
+    if (this.v2LegacySaveBlocked) return;
     try {
       this.actionExecuting = true;
       let isValid = this.validateInputsAndGetValidationResult();
@@ -204,6 +211,8 @@ export default class FcbEditSupplierBidModal extends LightningElement {
   handleSubmitForm(event) {
     try {
       event.preventDefault();
+      if (this.v2LegacySaveBlocked) return;
+      this.actionExecuting = true;
       const fields = event.detail.fields;
       fields['sobjectType'] = 'Supplier_Bid__c';
       let supplierBidToSave = [];
@@ -289,6 +298,7 @@ export default class FcbEditSupplierBidModal extends LightningElement {
   }
 
   handleSupplierBidChange(event) {
+    this.markLegacyDraftDirty();
     this.actionExecuting = true;
     let attribute = event.target.fieldName;
     if (attribute !== 'enquiryLineItems') {
@@ -336,6 +346,7 @@ export default class FcbEditSupplierBidModal extends LightningElement {
   }
 
   handleQuantityChange(event) {
+    this.markLegacyDraftDirty();
     let changedSupplierBid = this.productSupplierBids.find(bid => bid.Id === event.detail.supplierBidId);
     changedSupplierBid.Quantity__c = event.detail.quantity;
     changedSupplierBid.IsQuantityRange__c = event.detail.isQuantityRange;
@@ -344,6 +355,7 @@ export default class FcbEditSupplierBidModal extends LightningElement {
 }
 
   handleTransportationChange(event){
+    this.markLegacyDraftDirty();
     this.actionExecuting = true;
     let changedSupplierBid = this.productSupplierBids.find(bid => bid.Id === event.detail.supplierBidId);
     changedSupplierBid.Transportation_Type_Buy__c = event.detail.value;
@@ -354,8 +366,51 @@ export default class FcbEditSupplierBidModal extends LightningElement {
   }
 
   handlePriceChange(event) {
+    this.markLegacyDraftDirty();
     let changedSupplierBid = this.productSupplierBids.find(bid => bid.Id === event.detail.supplierBidId);
     changedSupplierBid[event.detail.name] = event.detail.value;
+  }
+
+  get v2LegacySaveBlocked() {
+    return Boolean(this.v2ConfirmationId || this.v2Persisted);
+  }
+
+  markLegacyDraftDirty() {
+    this.legacyDraftDirty = true;
+  }
+
+  handleV2PriceConfirmation(event) {
+    const { recordId, direction, phase } = event.detail || {};
+    const bid = recordId && this.productSupplierBids?.find(item => item.Id === recordId);
+    if (!bid || direction !== 'Buy') {
+      if (phase === 'before') event.preventDefault();
+      return;
+    }
+    if (phase === 'before') {
+      if (this.legacyDraftDirty || this.actionExecuting || this.v2ConfirmationId) event.preventDefault();
+      else this.v2ConfirmationId = recordId;
+      return;
+    }
+    if (phase !== 'existing' && this.v2ConfirmationId !== recordId) return;
+    if (phase === 'finished') {
+      this.v2ConfirmationId = undefined;
+      return;
+    }
+    if (phase !== 'existing' && phase !== 'committed') return;
+    this.v2Persisted = true;
+    if (phase === 'committed') {
+      this.v2ConfirmationId = undefined;
+      if (this.legacyDraftDirty) {
+        this.dispatchEvent(new ShowToastEvent({ title: 'Prices confirmed', variant: 'warning',
+          message: 'The Supplier Bid form still contains unsaved edits. Review them before closing.' }));
+      } else {
+        this.closeModal();
+      }
+      notifyRecordUpdateAvailable([{ recordId }]).catch(() => {
+        this.dispatchEvent(new ShowToastEvent({ title: 'Prices confirmed', variant: 'warning',
+          message: 'Refresh the Supplier Bid list to load the saved prices.' }));
+      });
+    }
   }
 
   handleCurrencyReview(event) {
@@ -367,7 +422,8 @@ export default class FcbEditSupplierBidModal extends LightningElement {
   }
 
   applyCurrencyReview({ recordId, direction, review } = {}, saved) {
-    if (!recordId || direction !== 'Buy' || typeof review?.managedPrice !== 'boolean') return;
+    if (!recordId || direction !== 'Buy' || typeof review?.managedPrice !== 'boolean'
+        || (review.currencyCode != null && review.currencyCode !== 'USD' && review.currencyCode !== 'HKD')) return;
     const bid = this.productSupplierBids?.find(item => item.Id === recordId);
     if (!bid) return;
     const priceChanged = saved && review.enabled === true && review.usdUnitPrice != null;
@@ -386,11 +442,13 @@ export default class FcbEditSupplierBidModal extends LightningElement {
   }
 
   handleCompanyChange(event) {
+    this.markLegacyDraftDirty();
     let changedSupplierBid = this.productSupplierBids.find(bid => bid.Id === event.detail.supplierBidId);
     changedSupplierBid.BDN_Company__c = event.detail.value;
   }
 
   handleCustomCurrencyInputChange(event) {
+    this.markLegacyDraftDirty();
     if (event.detail.fieldName === 'Supplier_Unit_Price__c') {
       this.productSupplierBids.find(bid => bid.Id === event.target.dataset.id)['Supplier_Unit_Price__c'] = event.target.value;
       this.template.querySelector('c-fcb-supplier-bid-extra-costs').refreshData(this.productSupplierBids);

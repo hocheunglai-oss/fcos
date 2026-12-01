@@ -9,6 +9,7 @@
             <sorted>false</sorted>
             <value><fullName>USD</fullName><default>true</default><label>USD</label></value>
             <value><fullName>HKD</fullName><default>false</default><label>HKD</label></value>
+            <value><fullName>EUR</fullName><default>false</default><label>EUR</label></value>
         </valueSetDefinition>
     </valueSet>
 </CustomField>

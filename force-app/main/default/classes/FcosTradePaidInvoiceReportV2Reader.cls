@@ -1,0 +1,108 @@
+/** Finance-only, scoped read adapter. This endpoint never mutates the cash ledger. */
+public with sharing class FcosTradePaidInvoiceReportV2Reader {
+    public class ReadException extends Exception {}
+    public static FcosTradePaidInvoiceReportV2.Result report(Id stemId, Id invoiceId) {
+        FcosTradeCashService.requireV2Access();
+        FcosTradeCashService.assertV2StemReadAccess(stemId);
+        if (invoiceId == null || (invoiceId.getSObjectType() != Invoice__c.SObjectType && invoiceId.getSObjectType() != Supplier_Invoice__c.SObjectType))
+            throw new ReadException('The selected invoice is unavailable.');
+        Boolean supplier = invoiceId.getSObjectType() == Supplier_Invoice__c.SObjectType;
+        String objectName = supplier ? 'Supplier_Invoice__c' : 'Invoice__c';
+        String scope = ' FROM '+objectName+' WHERE Id=:invoiceId AND STEM__c=:stemId';
+        try {
+            if (Database.query('SELECT Id'+scope, AccessLevel.USER_MODE).size() != 1)
+                throw new ReadException('The selected invoice is unavailable.');
+        } catch (QueryException ex) { throw new ReadException('The selected invoice is unavailable.'); }
+        return new ScopedRead().read(stemId, invoiceId, supplier, objectName, scope);
+    }
+    private static FcosTradePaidInvoiceReportV2.Result withInvoice(FcosTradePaidInvoiceReportV2.Result report, SObject invoice, Boolean supplier) {
+        report.invoiceDate=(Date)invoice.get('Invoice_Date__c');
+        report.invoiceDirection=supplier?'Buy':'Sell';
+        report.invoiceCurrencyCode=(String)invoice.get('FX_Native_Currency__c');
+        report.invoiceNativeAmount=(Decimal)invoice.get('Document_Native_Amount__c');
+        report.invoiceUsdAmount=(Decimal)invoice.get(supplier?'Invoice_Amount__c':'Amount__c');
+        return report;
+    }
+    /** Runs only after permission and exact USER_MODE STEM and invoice checks. */
+    private without sharing class ScopedRead {
+        public FcosTradePaidInvoiceReportV2.Result read(Id stemId, Id invoiceId, Boolean supplier, String objectName, String scope) {
+            String parent = supplier ? 'Supplier_Invoice__c' : 'Buyer_Invoice__c';
+            String fields = 'Id,STEM__c,STEM__r.Account__c,Document_FX_Side__c,FX_Native_Currency__c,FX_Valuation_Basis__c,Document_Native_Amount__c,'
+                + 'Invoice_Date__c,FX_Valuation_Date__c,Proforma__c,'
+                + (supplier ? 'Supplier__c,Invoice_Amount__c,Invoice_File__c,Original_Supplier_Invoice__c'
+                    : 'Amount__c,File__c,Deprecated__c,Original_Invoice__c');
+            List<SObject> invoices = Database.query('SELECT '+fields+scope, AccessLevel.SYSTEM_MODE);
+            if (invoices.size()!=1) throw new ReadException('The selected invoice is unavailable.');
+            SObject invoice=invoices[0];
+            Id party = supplier ? (Id)invoice.get('Supplier__c') : (Id)invoice.getSObject('STEM__r').get('Account__c');
+            String currencyCode = (String)invoice.get('FX_Native_Currency__c');
+            if (!FcosTradeValuation.INVOICE_BASIS.equals((String)invoice.get('FX_Valuation_Basis__c')) || party==null
+                || invoice.get('Invoice_Date__c')==null || invoice.get('Invoice_Date__c')!=invoice.get('FX_Valuation_Date__c')
+                || invoice.get('Proforma__c')==true || (!supplier && invoice.get('Deprecated__c')==true)
+                || invoice.get(supplier?'Original_Supplier_Invoice__c':'Original_Invoice__c')!=null
+                || String.isBlank((String)invoice.get(supplier?'Invoice_File__c':'File__c'))
+                || invoice.get('Document_FX_Side__c')==null || invoice.get('Document_Native_Amount__c')==null
+                || invoice.get(supplier?'Invoice_Amount__c':'Amount__c')==null)
+                throw new ReadException('Invoice evidence requires reconciliation.');
+            String original = supplier ? 'Original_Supplier_Invoice__c' : 'Original_Invoice__c';
+            if (!Database.query('SELECT Id FROM '+objectName+' WHERE '+original+'=:invoiceId LIMIT 1',AccessLevel.SYSTEM_MODE).isEmpty())
+                throw new ReadException('Credit evidence requires reconciliation.');
+            if (!Database.query('SELECT Id FROM Payment__c WHERE '+parent+'=:invoiceId LIMIT 1',AccessLevel.SYSTEM_MODE).isEmpty())
+                throw new ReadException('Existing payment evidence requires reconciliation.');
+            List<Trade_Cash_Allocation__c> invoiceRows=Database.query('SELECT Id,Cash_Event__c FROM Trade_Cash_Allocation__c WHERE '+parent+'=:invoiceId LIMIT 201',AccessLevel.SYSTEM_MODE);
+            if (invoiceRows.size()>200) throw new ReadException('Invoice cash history is too large.');
+            Set<Id> ids=new Set<Id>();
+            for (Trade_Cash_Allocation__c row:invoiceRows) { if(row.Cash_Event__c==null) throw new ReadException('Incomplete cash history.'); ids.add(row.Cash_Event__c); }
+            if(ids.isEmpty()) return withInvoice(FcosTradePaidInvoiceReportV2.project(String.valueOf(invoiceId),new List<FcosTradePaidInvoiceReportV2.EventEvidence>()),invoice,supplier);
+            if (!Database.query('SELECT Id FROM Payment__c WHERE Cash_Event__c IN :ids LIMIT 1',AccessLevel.SYSTEM_MODE).isEmpty()
+                || !Database.query('SELECT Id FROM Trade_Cash_Event__c WHERE Original_Cash_Event__c IN :ids LIMIT 1',AccessLevel.SYSTEM_MODE).isEmpty())
+                throw new ReadException('Existing payment or refund evidence requires reconciliation.');
+            List<Trade_Cash_Event__c> events=Database.query('SELECT Id,STEM__c,Party__c,Direction__c,Currency__c,Kind__c,Cash_USD_Amount__c,FX_Rate__c,FX_Revision__c,FX_Effective_At__c,Payment_Date__c,Bank__c,Bank_Currency__c,Bank_Native_Amount__c,Bank_Evidence__c,Trade_FX_Side__c,Original_Cash_Event__c,Operation_Id__c,Request_Fingerprint__c,FX_Valuation_Basis__c,FX_Native_Currency__c,Cash_Native_Amount__c FROM Trade_Cash_Event__c WHERE Id IN :ids AND STEM__c=:stemId ORDER BY Payment_Date__c ASC, Id ASC LIMIT 201',AccessLevel.SYSTEM_MODE);
+            if(events.size()!=ids.size()) throw new ReadException('Incomplete cash event evidence.');
+            List<Trade_Cash_Allocation__c> rows=Database.query('SELECT Id,Cash_Event__c,Buyer_Invoice__c,Supplier_Invoice__c,Payment__c,Kind__c,Reverses_Allocation__c,Event_Sequence__c,Operation_Id__c,Request_Fingerprint__c,FX_Valuation_Basis__c,FX_Native_Currency__c,Allocated_Native_Amount__c,Bank_Native_Allocation__c,Allocated_Cash_USD__c,Invoice_Carrying_USD__c,Settlement_FX_USD__c FROM Trade_Cash_Allocation__c WHERE Cash_Event__c IN :ids ORDER BY Event_Sequence__c ASC NULLS FIRST,Id ASC LIMIT 201',AccessLevel.SYSTEM_MODE);
+            if(rows.size()>200 || rows.size()<invoiceRows.size()) throw new ReadException('Cash history is incomplete or too large.');
+            Map<Id,Trade_Cash_Valuation__c> completions=FcosTradeCashStore.v2ReportCompletions(stemId,ids);
+            Map<Id,FcosTradePaidInvoiceReportV2.EventEvidence> grouped=new Map<Id,FcosTradePaidInvoiceReportV2.EventEvidence>();
+            List<FcosTradePaidInvoiceReportV2.EventEvidence> ordered = new List<FcosTradePaidInvoiceReportV2.EventEvidence>();
+            for(Trade_Cash_Event__c e:events) {
+                if(e.Kind__c!='Payment' || e.Original_Cash_Event__c!=null || e.Party__c!=party || e.Trade_FX_Side__c!=(Id)invoice.get('Document_FX_Side__c')
+                    || e.Direction__c!=(supplier?'Buy':'Sell') || !FcosTradeValuation.CASH_BASIS.equals(e.FX_Valuation_Basis__c)
+                    || e.FX_Native_Currency__c!=currencyCode || e.Currency__c!=currencyCode || e.Bank_Currency__c!=currencyCode
+                    || e.Cash_Native_Amount__c==null || e.Bank_Native_Amount__c!=e.Cash_Native_Amount__c || e.Payment_Date__c==null
+                    || String.isBlank(e.Bank__c) || String.isBlank(e.Bank_Evidence__c)
+                    || (e.Cash_USD_Amount__c!=null && currencyCode!='USD' && (e.FX_Rate__c==null || e.FX_Rate__c<=0 || String.isBlank(e.FX_Revision__c)))
+                    || String.isBlank(e.Operation_Id__c) || !Pattern.matches('[a-f0-9]{64}',e.Request_Fingerprint__c==null?'':e.Request_Fingerprint__c))
+                    throw new ReadException('Cash event evidence requires reconciliation.');
+                Trade_Cash_Valuation__c c=completions.get(e.Id); Decimal usd=e.Cash_USD_Amount__c;
+                if(usd!=null && c!=null) throw new ReadException('Duplicate valuation evidence.');
+                if(usd==null) {
+                    FcosTradeCashValuationV2.pendingOriginalFingerprint(e);
+                    if(c!=null) { if(c.Event_Key__c!=String.valueOf(e.Id)) throw new ReadException('Invalid valuation evidence.'); usd=FcosTradeCashValuationV2.storedCompletion(e,c).valuation.accountingUsd; }
+                }
+                FcosTradePaidInvoiceReportV2.EventEvidence item=new FcosTradePaidInvoiceReportV2.EventEvidence(); item.cashDate=e.Payment_Date__c;
+                item.event=new FcosTradeCashAllocationHistoryV2.EventScope(); item.event.eventId=String.valueOf(e.Id);
+                item.event.currencyCode=currencyCode; item.event.direction=e.Direction__c; item.event.nativeAmount=e.Cash_Native_Amount__c;
+                item.event.paymentUsd=usd; item.event.completeHistory=true; item.event.serializedSequenceProven=true;
+                item.rows=new List<FcosTradeCashAllocationHistoryV2.Row>(); grouped.put(e.Id,item); ordered.add(item);
+            }
+            Decimal nativeSum=0; Decimal carryingSum=0; Set<Id> found=new Set<Id>();
+            for(Trade_Cash_Allocation__c a:rows) {
+                if(a.Payment__c!=null || !FcosTradeValuation.CASH_BASIS.equals(a.FX_Valuation_Basis__c) || a.Event_Sequence__c==null
+                    || a.Event_Sequence__c<1 || a.Event_Sequence__c>200 || String.isBlank(a.Operation_Id__c)
+                    || !Pattern.matches('[a-f0-9]{64}',a.Request_Fingerprint__c==null?'':a.Request_Fingerprint__c)
+                    || (a.Buyer_Invoice__c==null)==(a.Supplier_Invoice__c==null)) throw new ReadException('Allocation evidence requires reconciliation.');
+                Id related=a.Buyer_Invoice__c==null?a.Supplier_Invoice__c:a.Buyer_Invoice__c;
+                FcosTradeCashAllocationHistoryV2.Row row=new FcosTradeCashAllocationHistoryV2.Row(); row.id=String.valueOf(a.Id);
+                row.eventId=String.valueOf(a.Cash_Event__c); row.invoiceId=String.valueOf(related); row.sequence=a.Event_Sequence__c.intValue();
+                row.kind=a.Kind__c; row.reversesId=a.Reverses_Allocation__c==null?null:String.valueOf(a.Reverses_Allocation__c);
+                row.currencyCode=a.FX_Native_Currency__c; row.direction=grouped.get(a.Cash_Event__c).event.direction;
+                row.nativeAmount=a.Allocated_Native_Amount__c; row.bankNativeAmount=a.Bank_Native_Allocation__c;
+                row.carryingUsd=a.Invoice_Carrying_USD__c; row.paymentUsd=a.Allocated_Cash_USD__c; row.settlementFxUsd=a.Settlement_FX_USD__c;
+                grouped.get(a.Cash_Event__c).rows.add(row);
+                if(related==invoiceId) { if(row.nativeAmount==null || row.carryingUsd==null) throw new ReadException('Incomplete invoice allocation.'); found.add(a.Id); nativeSum+=row.nativeAmount; carryingSum+=row.carryingUsd; }
+            }
+            if(found.size()!=invoiceRows.size() || nativeSum<0 || nativeSum>(Decimal)invoice.get('Document_Native_Amount__c') || carryingSum<0 || carryingSum>(Decimal)invoice.get(supplier?'Invoice_Amount__c':'Amount__c')) throw new ReadException('Invoice allocation totals require reconciliation.');
+            return withInvoice(FcosTradePaidInvoiceReportV2.project(String.valueOf(invoiceId),ordered),invoice,supplier);
+        }
+    }
+}

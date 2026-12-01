@@ -8,6 +8,12 @@ public with sharing class FcosCompanyFxRateService {
         @AuraEnabled public Datetime effectiveAt;
     }
     private static final String ENDPOINT = 'https://fcos.fcuno.com/api/salesforce/company-fx';
+    private static final String VALUATION_PURPOSE = 'valuation';
+    private static final Integer VALUATION_VERSION = 2;
+    private static final Set<String> VALUATION_ENVIRONMENTS = new Set<String>{'devee', 'qat', 'production'};
+    private static final Set<String> VALUATION_RESPONSE_KEYS = new Set<String>{
+        'ok', 'version', 'purpose', 'environment', 'orgId', 'requestId', 'pair', 'valuationDate', 'rate'
+    };
     private static final String SIGNING_CERTIFICATE = 'FCOS_Company_FX_Signing';
     @TestVisible private static final Id DEVEE = '00D1m0000008kioEAA';
     private static final String DEVEE_FIXTURE_ENDPOINT = 'callout:FCOS_DEVEE_Editor_Fixture/api/fixtures/salesforce/company-fx';
@@ -120,6 +126,116 @@ public with sharing class FcosCompanyFxRateService {
     public static Snapshot forPaymentDate(Date paymentDate) {
         if (paymentDate == null) throw new FxException('The Hong Kong payment date is required.');
         return fetch('payment', paymentDate, null);
+    }
+
+    public static FcosTradeValuation.ApprovedRate forValuationDate(String currencyCode, Date valuationDate) {
+        Fcos_Trading_FX_Setting__c configuration = settings();
+        if (configuration == null || configuration.Valuation_V2_Enabled__c != true
+            || !FeatureManagement.checkPermission('Fcos_Trading_FX_Entry')) {
+            throw new FxException('Trade valuation requires the v2 setting and FX Entry access.');
+        }
+        return fetchValuationDate(currencyCode, valuationDate);
+    }
+
+    /** Internal Settlement read after the cash service has resolved the exact business scope. */
+    public static FcosTradeValuation.ApprovedRate forCashValuationDate(Id stemId, String currencyCode, Date valuationDate) {
+        FcosTradeCashService.requireV2Access();
+        FcosTradeCashService.assertV2StemReadAccess(stemId);
+        return fetchValuationDate(currencyCode, valuationDate);
+    }
+
+    private static FcosTradeValuation.ApprovedRate fetchValuationDate(String currencyCode, Date valuationDate) {
+        if (valuationDate == null) {
+            throw new FxException('The Hong Kong valuation date is required.');
+        }
+        String pair;
+        try {
+            pair = FcosTradeValuation.pairForCurrency(currencyCode);
+        } catch (FcosTradeValuation.InvalidValuationException error) {
+            throw new FxException(error.getMessage());
+        }
+        if (pair == null) return null;
+
+        Map<String, Object> payload = new Map<String, Object>{
+            'version' => VALUATION_VERSION, 'purpose' => VALUATION_PURPOSE,
+            'pair' => pair, 'valuationDate' => isoDate(valuationDate)
+        };
+        HttpRequest request;
+        HttpResponse response;
+        try {
+            request = signedRequest(ENDPOINT, UserInfo.getOrganizationId(), payload);
+            response = sendSignedRequest(request);
+        } catch (FxException error) {
+            throw new FxException('The approved trade valuation rate lookup failed.');
+        }
+        return readValuationResponse(response.getBody(), request, payload, valuationDate);
+    }
+
+    private static FcosTradeValuation.ApprovedRate readValuationResponse(
+        String body, HttpRequest request, Map<String, Object> payload, Date valuationDate
+    ) {
+        try {
+            Map<String, Object> envelope = (Map<String, Object>) JSON.deserializeUntyped(body);
+            assertResponseIdentity(envelope, VALUATION_PURPOSE, request.getHeader('x-salesforce-event-id'), null);
+            assertValuationResponseIdentity(envelope, request, payload);
+            if (envelope.get('rate') == null) return null;
+
+            Map<String, Object> rate = (Map<String, Object>) envelope.get('rate');
+            return parseValuationRate(rate, (String)payload.get('pair'), valuationDate);
+        } catch (Exception error) {
+            throw new FxException('The trade valuation rate response could not be verified.');
+        }
+    }
+
+    private static FcosTradeValuation.ApprovedRate parseValuationRate(
+        Map<String, Object> rate, String pair, Date valuationDate
+    ) {
+        if (rate.size() != 4 || !(rate.get('rateId') instanceof String) || !(rate.get('rate') instanceof String)) {
+            throw new FxException('Invalid approved trade valuation rate.');
+        }
+        String rateId = (String) rate.get('rateId');
+        String rateText = (String) rate.get('rate');
+        if (!Pattern.matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', rateId)
+            || !Pattern.matches('[0-9]{1,3}(\\.[0-9]{1,6})?', rateText)) {
+            throw new FxException('Invalid approved trade valuation rate.');
+        }
+        Decimal value = Decimal.valueOf(rateText);
+        Date fromDate = readIsoDate((String) rate.get('effectiveFrom'));
+        Date toDate = readIsoDate((String) rate.get('effectiveTo'));
+        if (value <= 0 || value > 100 || valuationDate < fromDate || valuationDate > toDate) {
+            throw new FxException('Approved trade valuation rate is outside its approved range.');
+        }
+        return new FcosTradeValuation.ApprovedRate(pair, rateId, value, fromDate, toDate);
+    }
+
+    private static void assertValuationResponseIdentity(
+        Map<String, Object> envelope, HttpRequest request, Map<String, Object> payload
+    ) {
+        Object version = envelope.get('version');
+        if (!envelope.keySet().equals(VALUATION_RESPONSE_KEYS) || !(version instanceof Integer) || (Integer)version != VALUATION_VERSION
+            || !VALUATION_PURPOSE.equals((String)envelope.get('purpose'))
+            || !request.getHeader('x-salesforce-event-id').equals((String)envelope.get('requestId'))
+            || !VALUATION_ENVIRONMENTS.contains((String)envelope.get('environment'))
+            || !request.getHeader('x-salesforce-org-id').equals((String)envelope.get('orgId'))
+            || !((String)payload.get('pair')).equals((String)envelope.get('pair'))
+            || !((String)payload.get('valuationDate')).equals((String)envelope.get('valuationDate'))) {
+            throw new FxException('Invalid trade valuation rate response scope.');
+        }
+    }
+
+    private static String isoDate(Date value) {
+        return Datetime.newInstanceGmt(value, Time.newInstance(0, 0, 0, 0)).formatGmt('yyyy-MM-dd');
+    }
+
+    private static Date readIsoDate(String value) {
+        if (String.isBlank(value) || !Pattern.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}', value)) {
+            throw new FxException('Invalid trade valuation rate date.');
+        }
+        Date parsed = Date.valueOf(value + ' 00:00:00');
+        if (!value.equals(isoDate(parsed))) {
+            throw new FxException('Invalid trade valuation rate date.');
+        }
+        return parsed;
     }
 
     public static Snapshot editorFixtureRate(EditorFixtureEnrollment enrollment, FcosTradeCurrencyService.Context context,

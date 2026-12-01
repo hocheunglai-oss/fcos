@@ -19,7 +19,13 @@ trigger InvoiceTrigger on Invoice__c (before insert, before update, after update
             }
         }
         if(Trigger.isUpdate && Trigger.isAfter){
-            InvoiceTriggerHandler.updateLineItemsAndExtraCosts(Trigger.newMap);
+            Map<Id, Invoice__c> businessUpdates = Trigger.newMap.clone();
+            for (Invoice__c current : Trigger.new) {
+                if (FcosBuyerInvoicePdfV2.consumeFileOnlyChange(current, Trigger.oldMap.get(current.Id))) {
+                    businessUpdates.remove(current.Id);
+                }
+            }
+            if (!businessUpdates.isEmpty()) InvoiceTriggerHandler.updateLineItemsAndExtraCosts(businessUpdates);
         }
         if(Trigger.isDelete && Trigger.isBefore){
             InvoiceTriggerHandler.updateMyobInvoices(Trigger.oldMap);

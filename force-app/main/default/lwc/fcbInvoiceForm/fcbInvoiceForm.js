@@ -1,6 +1,7 @@
 import { LightningElement , api , track , wire} from 'lwc';
 import jsPDF from '@salesforce/resourceUrl/jsPDF';
 import {loadScript} from "lightning/platformResourceLoader";
+import userId from '@salesforce/user/Id';
 import { CurrentPageReference } from 'lightning/navigation';
 import jspdfAutotable from '@salesforce/resourceUrl/jspdfAutotable';
 import InvoiceHeaderLogo from '@salesforce/resourceUrl/InvoiceHeaderLogo';
@@ -18,6 +19,10 @@ import upsertLastInvoiceForm from "@salesforce/apex/InvoiceController.upsertLast
 import getBDNBase64Strings from "@salesforce/apex/InvoiceController.getBDNBase64Strings";
 import getVariableChargeInvoiceReadiness from "@salesforce/apex/InvoiceController.getVariableChargeInvoiceReadiness";
 import getTradeDocument from "@salesforce/apex/InvoiceController.previewTradingDocument";
+import buyerUsesInvoiceDateRates from "@salesforce/apex/InvoiceController.buyerUsesInvoiceDateRates";
+import reviewBuyerInvoiceV2 from "@salesforce/apex/InvoiceController.reviewBuyerInvoiceV2";
+import recordBuyerInvoiceV2 from "@salesforce/apex/InvoiceController.recordBuyerInvoiceV2";
+import attachBuyerInvoicePdfV2 from "@salesforce/apex/InvoiceController.attachBuyerInvoicePdfV2";
 import pdfLib from '@salesforce/resourceUrl/pdfLib';
 import { fireEvent } from 'c/pubsub';
 import { buildInvoiceVesselText, normalizeInvoiceVesselText } from './invoiceVesselText';
@@ -67,6 +72,11 @@ export default class FcbInvoiceForm extends LightningElement {
     invoiceFormLoadSequence = 0;
     tradeDocument;
     @track tradeDocumentError;
+    buyerV2 = false;
+    buyerV2Dates;
+    buyerV2Review;
+    buyerV2Pending;
+    buyerV2StorageKey;
 
     @wire(CurrentPageReference) pageRef;
 
@@ -98,6 +108,11 @@ export default class FcbInvoiceForm extends LightningElement {
             this.generationError = null;
             this.tradeDocument = undefined;
             this.tradeDocumentError = undefined;
+            this.buyerV2 = false;
+            this.buyerV2Dates = null;
+            this.buyerV2Review = null;
+            this.buyerV2Pending = null;
+            this.buyerV2StorageKey = null;
             this.stem = null;
             this.paymentTerm = null;
             this.partialCiaPaymentTermInputId = null;
@@ -115,6 +130,16 @@ export default class FcbInvoiceForm extends LightningElement {
             this.stem = loadedStem;
             this.invoiceNumber = this.stem.KeyStem__c;
             this.isCreditNote = products.length > 0 && products.every(product => product.total < 0);
+            const lineIds = products.map(product => product.id)
+                .filter(id => typeof id === 'string' && id.length > 7).sort();
+            if (!proforma && !this.isCreditNote && lineIds.length) {
+                const versioned = await buyerUsesInvoiceDateRates({ stemId, lineIds });
+                if (loadSequence !== this.invoiceFormLoadSequence) return;
+                if (versioned) {
+                    this.openBuyerV2(stemId, lineIds);
+                    return;
+                }
+            }
             if (!lastInvoiceForm || this.hasPartialCiaPaymentTerm) {
                 if (this.hasPartialCiaPaymentTerm && !this.stem.Payment_Term__c) {
                     buildInvoicePaymentTerm(this.stem, null);
@@ -147,6 +172,130 @@ export default class FcbInvoiceForm extends LightningElement {
                 : 'Invoice form could not be loaded. Close and reopen the invoice; refresh the page if the problem continues.';
         } finally {
             if (loadSequence === this.invoiceFormLoadSequence) this.actionExecuted = true;
+        }
+    }
+
+    openBuyerV2(stemId, lineIds) {
+        this.buyerV2 = true;
+        this.buyerV2StorageKey = `fcos:buyer-invoice-v2:${userId}:${stemId}:${lineIds.join(',')}`;
+        const stored = sessionStorage.getItem(this.buyerV2StorageKey);
+        if (stored) {
+            const pending = JSON.parse(stored);
+            if (pending.stemId !== stemId || JSON.stringify(pending.lineIds) !== JSON.stringify(lineIds)
+                || !/^[a-f0-9-]{36}$/.test(pending.operationId)
+                || !/^[a-f0-9]{64}$/.test(pending.reviewedFx) || !/^[a-f0-9]{64}$/.test(pending.reviewedIntent)) {
+                throw new Error('The saved invoice recovery request is invalid.');
+            }
+            this.buyerV2Pending = pending;
+        }
+        const pending = this.buyerV2Pending;
+        this.buyerV2Dates = {
+            stemId, lineIds,
+            invoiceDate: pending?.invoiceDate || (this.buyerV2DeliveryDated ? this.stem.Delivery_Date__c : null),
+            deliveryDate: pending?.deliveryDate ?? this.stem.Delivery_Date__c ?? null,
+            invoiceDueDate: pending?.invoiceDueDate ?? this.stem.Invoice_Due_Date__c ?? null,
+        };
+    }
+
+    get buyerV2DeliveryDated() {
+        return this.stem?.Mailing_Requirement__c?.includes('-3') === true;
+    }
+
+    get buyerV2DatesLocked() {
+        return !this.actionExecuted || Boolean(this.buyerV2Pending);
+    }
+
+    get buyerV2InvoiceDateLocked() {
+        return this.buyerV2DatesLocked || this.buyerV2DeliveryDated;
+    }
+
+    get buyerV2ReviewDisabled() {
+        return this.buyerV2DatesLocked || Boolean(this.formLoadError) || !this.buyerV2Dates?.invoiceDate || !this.buyerV2Dates?.invoiceDueDate;
+    }
+
+    get buyerV2ActionDisabled() {
+        return !this.actionExecuted || Boolean(this.formLoadError)
+            || (!this.buyerV2Pending && (this.buyerV2Review?.accountingUsd == null || this.isFinalInvoiceBlocked));
+    }
+
+    get buyerV2RateMissing() {
+        return Boolean(this.buyerV2Review) && this.buyerV2Review.accountingUsd == null;
+    }
+
+    get buyerV2RateLabel() {
+        return this.buyerV2Review?.currencyCode === 'EUR' ? 'USD per EUR' : 'HKD per USD';
+    }
+
+    get buyerV2ActionLabel() {
+        return this.buyerV2Pending ? 'Recover invoice and PDF' : 'Issue invoice and save PDF';
+    }
+
+    handleBuyerV2Date(event) {
+        if (this.buyerV2DatesLocked) return;
+        const field = event.target.dataset.field;
+        this.buyerV2Dates = { ...this.buyerV2Dates, [field]: event.detail.value || null };
+        this.buyerV2Review = null;
+        this.generationError = null;
+    }
+
+    async handleReviewBuyerV2() {
+        if (this.buyerV2ReviewDisabled) return;
+        const sequence = this.invoiceFormLoadSequence;
+        this.buyerV2Review = null;
+        this.generationError = null;
+        this.actionExecuted = false;
+        try {
+            const review = await reviewBuyerInvoiceV2(this.buyerV2Dates);
+            if (sequence === this.invoiceFormLoadSequence) this.buyerV2Review = review;
+        } catch (error) {
+            if (sequence === this.invoiceFormLoadSequence) {
+                this.generationError = error?.body?.message || error.message || 'The invoice could not be reviewed.';
+            }
+        } finally {
+            if (sequence === this.invoiceFormLoadSequence) this.actionExecuted = true;
+        }
+    }
+
+    async handleIssueBuyerV2() {
+        if (this.buyerV2ActionDisabled) return;
+        const sequence = this.invoiceFormLoadSequence;
+        const storageKey = this.buyerV2StorageKey;
+        this.generationError = null;
+        this.actionExecuted = false;
+        try {
+            if (!this.buyerV2Pending) {
+                const pending = { ...this.buyerV2Dates, operationId: globalThis.crypto.randomUUID(),
+                    reviewedFx: this.buyerV2Review.fxFingerprint, reviewedIntent: this.buyerV2Review.intentFingerprint };
+                // Record intent before making either request so a reload can recover an uncertain result.
+                sessionStorage.setItem(storageKey, JSON.stringify(pending));
+                this.buyerV2Pending = pending;
+            }
+            const result = await recordBuyerInvoiceV2(this.buyerV2Pending);
+            if (result?.state === 'review_required') {
+                sessionStorage.removeItem(storageKey);
+                if (sequence === this.invoiceFormLoadSequence) {
+                    this.buyerV2Pending = null;
+                    this.buyerV2Review = null;
+                    this.generationError = result.message;
+                }
+                return;
+            }
+            if (sequence !== this.invoiceFormLoadSequence) return;
+            if (result?.state !== 'recorded' || !result.invoiceId) {
+                throw new Error('The invoice outcome is unknown. Use the recovery action.');
+            }
+            await attachBuyerInvoicePdfV2({ invoiceId: result.invoiceId });
+            sessionStorage.removeItem(storageKey);
+            if (sequence !== this.invoiceFormLoadSequence) return;
+            this.buyerV2Pending = null;
+            this.closeModal();
+            fireEvent(this.pageRef, 'refreshInvoices', true);
+        } catch (error) {
+            if (sequence === this.invoiceFormLoadSequence) {
+                this.generationError = error?.body?.message || error.message || 'Use the recovery action to check the saved invoice.';
+            }
+        } finally {
+            if (sequence === this.invoiceFormLoadSequence) this.actionExecuted = true;
         }
     }
 
@@ -205,7 +354,7 @@ export default class FcbInvoiceForm extends LightningElement {
     }
 
     get invoicePrerequisiteError() {
-        return this.formLoadError || this.tradeDocumentError || this.pdfLibraryError || this.partialCiaPaymentTermValidationError;
+        return this.formLoadError || (!this.buyerV2 && (this.tradeDocumentError || this.pdfLibraryError || this.partialCiaPaymentTermValidationError));
     }
 
     get partialCiaPaymentTermValidationError() {

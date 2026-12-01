@@ -1,6 +1,20 @@
 /** Actual bank cash, invoice applications and application reversals are distinct immutable evidence. */
 public with sharing class FcosTradeCashService {
     private static Boolean managedLedgerWrite=false;
+    private static String authorizedV2Event;
+    private static String authorizedV2Completion;
+
+    public class V2CaptureRequest {
+        public Id anchorId;
+        public String direction;
+        public Date paymentDate;
+        public Decimal nativeAmount;
+        public String bankName;
+        public String bankCurrencyCode;
+        public Decimal bankNativeAmount;
+        public String bankEvidence;
+    }
+
     private static Map<String,Payment__c> authorizedPayments=new Map<String,Payment__c>();
     public class CashRequest {
         public Id tradeRecordId; public String direction; public Id proformaId; public Id originalCashId;
@@ -50,9 +64,76 @@ public with sharing class FcosTradeCashService {
         @AuraEnabled public String direction;
         @AuraEnabled public String currencyCode;
         @AuraEnabled public Boolean needsConfirmation;
+        @AuraEnabled public Boolean valuationV2;
     }
+    @AuraEnabled
+    public static FcosTradePaidInvoiceReportV2.Result invoiceCashReport(Id stemId, Id invoiceId) {
+        return FcosTradePaidInvoiceReportV2Reader.report(stemId, invoiceId);
+    }
+
+    @AuraEnabled
+    public static List<Map<String,String>> invoiceCashOptions(Id stemId) {
+        requireV2Access();
+        assertV2StemReadAccess(stemId);
+        String basis = FcosTradeValuation.INVOICE_BASIS;
+        List<Map<String,String>> choices = new List<Map<String,String>>();
+        for (Boolean supplier : new List<Boolean>{false,true}) {
+            String objectName = supplier ? 'Supplier_Invoice__c' : 'Invoice__c';
+            String finalFilter = supplier ? 'Invoice_File__c!=null AND Original_Supplier_Invoice__c=null'
+                : 'File__c!=null AND Deprecated__c=false AND Original_Invoice__c=null';
+            List<SObject> candidates = Database.query('SELECT Id FROM '+objectName+
+                ' WHERE STEM__c=:stemId AND FX_Valuation_Basis__c=:basis AND Proforma__c=false AND '+
+                finalFilter+' LIMIT 201', AccessLevel.SYSTEM_MODE);
+            if (candidates.size()>200) throw new AuraHandledException('Too many invoices for this STEM cash review.');
+            if (candidates.isEmpty()) continue;
+            Set<Id> eligibleIds = new Map<Id,SObject>(candidates).keySet();
+            List<SObject> visible;
+            try {
+                visible = Database.query('SELECT Id,Name FROM '+objectName+' WHERE Id IN :eligibleIds ORDER BY Name,Id',
+                    AccessLevel.USER_MODE);
+            } catch (QueryException denied) {
+                continue;
+            }
+            for (SObject invoice : visible) {
+                choices.add(new Map<String,String>{'value'=>String.valueOf(invoice.Id),
+                    'label'=>(supplier?'Supplier: ':'Buyer: ')+(String)invoice.get('Name')});
+            }
+        }
+        return choices;
+    }
+
+    @AuraEnabled
+    public static FcosTradeCashAllocationPreviewV2.Preview reviewInvoiceApplication(Id stemId, Id eventId, Id invoiceId,
+        Decimal nativeAmount, Id allocationId) {
+        validateInvoiceApplicationIntent(nativeAmount, allocationId);
+        return allocationId == null ? FcosTradeCashAllocationPreviewV2.preview(stemId,eventId,invoiceId,nativeAmount)
+            : FcosTradeCashAllocationPreviewV2.previewReversal(stemId,eventId,invoiceId,allocationId);
+    }
+
+    @AuraEnabled
+    public static Map<String,Object> recordInvoiceApplication(Id stemId, Id eventId, Id invoiceId, Decimal nativeAmount,
+        Id allocationId, String reviewedFingerprint, String operationKey) {
+        validateInvoiceApplicationIntent(nativeAmount, allocationId);
+        try {
+            Id applied = allocationId == null
+                ? FcosTradeCashAllocationPreviewV2.record(stemId,eventId,invoiceId,nativeAmount,reviewedFingerprint,operationKey)
+                : FcosTradeCashAllocationPreviewV2.recordReversal(stemId,eventId,invoiceId,allocationId,reviewedFingerprint,operationKey);
+            return new Map<String,Object>{'state'=>'recorded','id'=>applied};
+        } catch (FcosTradeCashAllocationPreviewV2.ReviewRequiredException changed) {
+            return new Map<String,Object>{'state'=>'review_required','message'=>changed.getMessage()};
+        }
+    }
+
+    private static void validateInvoiceApplicationIntent(Decimal nativeAmount, Id allocationId) {
+        if ((nativeAmount == null) == (allocationId == null)) {
+            throw new AuraHandledException('Choose an amount to apply or one exact prior application to reverse.');
+        }
+    }
+
     public class EntryContext {
         @AuraEnabled public Id stemId;
+        @AuraEnabled public Id versionedInvoiceId;
+        @AuraEnabled public Boolean versionedCashEnabled;
         @AuraEnabled public String hongKongDate;
         @AuraEnabled public List<SideOption> sides=new List<SideOption>();
         @AuraEnabled public List<Map<String,String>> banks=new List<Map<String,String>>();
@@ -64,14 +145,19 @@ public with sharing class FcosTradeCashService {
         requireEntry();
         if(recordId==null) throw new AuraHandledException('Select a business STEM or its invoice.');
         Id stemId=recordId;
+        Id reportInvoiceId;
         String objectName=recordId.getSObjectType().getDescribe().getName();
         if(objectName!='STEM__c') {
             if(!new Set<String>{'STEM_Line_Item__c','STEM_Extra_Cost__c','Invoice__c','Supplier_Invoice__c'}.contains(objectName)) throw new AuraHandledException('Unsupported cash entry context.');
-            SObject source=Database.query('SELECT STEM__c FROM '+objectName+' WHERE Id=:recordId');stemId=(Id)source.get('STEM__c');
+            Boolean isInvoice = objectName == 'Invoice__c' || objectName == 'Supplier_Invoice__c';
+            SObject source = Database.query('SELECT STEM__c'+(isInvoice ? ',FX_Valuation_Basis__c' : '')
+                +' FROM '+objectName+' WHERE Id=:recordId', AccessLevel.SYSTEM_MODE);
+            stemId=(Id)source.get('STEM__c');
+            if (isInvoice && FcosTradeValuation.INVOICE_BASIS.equals((String)source.get('FX_Valuation_Basis__c'))) reportInvoiceId=recordId;
         }
         assertStemAccess(stemId);
         STEM__c stem=[SELECT Id,Account__c,Account__r.Name,Port__c FROM STEM__c WHERE Id=:stemId];
-        EntryContext result=new EntryContext();result.stemId=stemId;result.hongKongDate=Datetime.now().format('yyyy-MM-dd','Asia/Hong_Kong');
+        EntryContext result=new EntryContext();result.stemId=stemId;result.versionedInvoiceId=reportInvoiceId;result.versionedCashEnabled=v2CashEnabled();result.hongKongDate=Datetime.now().format('yyyy-MM-dd','Asia/Hong_Kong');
         Map<String,SideOption> choices=new Map<String,SideOption>();Set<String> keys=new Set<String>();
         List<SObject> rows=new List<SObject>();
         rows.addAll([SELECT Id,Original_Supplier__c,Original_Supplier__r.Name FROM STEM_Line_Item__c WHERE STEM__c=:stemId AND Cancelled__c=false ORDER BY Id]);
@@ -85,18 +171,21 @@ public with sharing class FcosTradeCashService {
             SideOption option=new SideOption();option.value=String.valueOf(row.Id)+'|'+direction;option.tradeRecordId=row.Id;option.direction=direction;
             SObject account=direction=='Sell'?stem.Account__r:row.getSObject(fuel?'Original_Supplier__r':'Supplier__r');
             option.label=(direction=='Sell'?'Buyer: ':'Supplier: ')+(account==null?'':(String)account.get('Name'));
-            option.currencyCode='USD';option.needsConfirmation=true;choices.put(key,option);keys.add(key);
+            option.currencyCode='USD';option.needsConfirmation=true;option.valuationV2=false;choices.put(key,option);keys.add(key);
         }
-        for(Trade_Currency_Side__c side:FcosTradeEvidenceStore.sidesByKeys(keys,false)) {
-            SideOption option=choices.get(side.External_Key__c);option.currencyCode=side.Currency__c;option.needsConfirmation=side.Confirmed_At__c==null;
+        for(Trade_Currency_Side__c side:FcosTradeEvidenceStore.cashEntrySides(stemId, keys)) {
+            SideOption option=choices.get(side.External_Key__c);
+            option.valuationV2=side.FX_Native_Currency__c!=null || side.FX_Valuation_Date__c!=null;
+            option.currencyCode=option.valuationV2 ? side.FX_Native_Currency__c : side.Currency__c;
+            option.needsConfirmation=side.Confirmed_At__c==null || (option.valuationV2 && (String.isBlank(side.FX_Native_Currency__c) || side.FX_Valuation_Date__c==null));
         }
         List<String> ordered=new List<String>(choices.keySet());ordered.sort();
         for(String key:ordered) {SideOption option=choices.get(key);option.label+=' ('+option.currencyCode+')';result.sides.add(option);}
         for(Schema.PicklistEntry bank:Payment__c.Bank__c.getDescribe().getPicklistValues()) if(bank.isActive()) result.banks.add(new Map<String,String>{'label'=>bank.getLabel(),'value'=>bank.getValue()});
         result.invoices.addAll([SELECT Id,Name,STEM__c,Document_Currency__c,Document_HKD_Amount__c,Amount__c,Document_FX_Rate__c,Document_FX_Revision__c
-            FROM Invoice__c WHERE STEM__c=:stemId AND Proforma__c=false AND Deprecated__c=false AND Original_Invoice__c=null AND File__c!=null AND Document_FX_Side__c!=null ORDER BY Invoice_Date__c,Id]);
+            FROM Invoice__c WHERE STEM__c=:stemId AND Proforma__c=false AND Deprecated__c=false AND Original_Invoice__c=null AND File__c!=null AND Document_FX_Side__c!=null AND FX_Valuation_Basis__c=null ORDER BY Invoice_Date__c,Id]);
         result.invoices.addAll([SELECT Id,Name,STEM__c,Supplier__c,Document_Currency__c,Document_HKD_Amount__c,Invoice_Amount__c,Document_FX_Rate__c,Document_FX_Revision__c
-            FROM Supplier_Invoice__c WHERE STEM__c=:stemId AND Proforma__c=false AND Original_Supplier_Invoice__c=null AND Invoice_File__c!=null AND Document_FX_Side__c!=null ORDER BY Invoice_Date__c,Id]);
+            FROM Supplier_Invoice__c WHERE STEM__c=:stemId AND Proforma__c=false AND Original_Supplier_Invoice__c=null AND Invoice_File__c!=null AND Document_FX_Side__c!=null AND FX_Valuation_Basis__c=null ORDER BY Invoice_Date__c,Id]);
         result.events=FcosTradeCashStore.events(stemId);return result;
     }
     public static Boolean enabled() {
@@ -168,11 +257,12 @@ public with sharing class FcosTradeCashService {
             FcosTradeCurrencyService.Context context=FcosTradeCurrencyService.context(request.tradeRecordId,request.direction);
             if(context.scopeType!='STEM') throw new AuraHandledException('Record cash against a confirmed STEM side.');
             assertStemAccess(context.scopeId);
+            List<Trade_Currency_Side__c> sides=FcosTradeEvidenceStore.cashEntrySides(context.scopeId, new Set<String>{context.key});
+            if(sides.size()!=1) throw new AuraHandledException('The confirmed currency side is unavailable.');
+            rejectV2LegacyCapture(sides[0]);
             FcosTradeCurrencyService.Review confirmed=FcosTradeCurrencyService.review(request.tradeRecordId,request.direction,null);
             if(confirmed.needsConfirmation || confirmed.confirmedAt==null) throw new AuraHandledException('Confirm the current agreed currency and prices before recording cash.');
             if(confirmed.currencyCode=='HKD' && !confirmed.hongKong) throw new AuraHandledException('HKD cash requires a fixed-price Hong Kong trading side.');
-            List<Trade_Currency_Side__c> sides=FcosTradeEvidenceStore.sidesByKeys(new Set<String>{context.key},false);
-            if(sides.size()!=1) throw new AuraHandledException('The confirmed currency side is unavailable.');
             review.stemId=context.scopeId;review.partyId=context.partyId;review.direction=context.direction;review.sideId=sides[0].Id;review.currencyCode=confirmed.currencyCode;
             sourceFingerprint=confirmed.fingerprint;review.tradeFingerprint=confirmed.fingerprint;
             if(request.proformaId!=null) sourceFingerprint+='|'+proformaFingerprint(request.proformaId,review);
@@ -208,11 +298,15 @@ public with sharing class FcosTradeCashService {
         }
         review.fingerprint=digest(new List<Object>{request,review,sourceFingerprint});return review;
     }
+    @TestVisible private static void rejectV2LegacyCapture(Trade_Currency_Side__c side) {
+        if (side.FX_Native_Currency__c != null || side.FX_Valuation_Date__c != null)
+            throw new AuraHandledException('Use the v2 cash workflow for this confirmed trading side.');
+    }
     private static String proformaFingerprint(Id proformaId,CashReview cash) {
         Boolean supplier=cash.direction=='Buy';
         if(proformaId.getSObjectType()!=(supplier?Supplier_Invoice__c.SObjectType:Invoice__c.SObjectType)) throw new AuraHandledException('The proforma must belong to the same trading side.');
         String objectName=supplier?'Supplier_Invoice__c':'Invoice__c';
-        SObject row=Database.query('SELECT Id,STEM__c,STEM__r.Account__c,Proforma__c,Document_Currency__c,Document_FX_Side__c,Document_FX_Fingerprint__c,'+(supplier?'Supplier__c,Invoice_File__c':'File__c,Deprecated__c')+' FROM '+objectName+' WHERE Id=:proformaId');
+        SObject row=Database.query('SELECT Id,STEM__c,STEM__r.Account__c,Proforma__c,Document_Currency__c,Document_FX_Side__c,Document_FX_Fingerprint__c,'+(supplier?'Supplier__c,Invoice_File__c':'File__c,Deprecated__c')+' FROM '+objectName+' WHERE Id=:proformaId AND FX_Valuation_Basis__c=null');
         if(row.get('Proforma__c')!=true || row.get('STEM__c')!=cash.stemId || row.get('Document_Currency__c')!=cash.currencyCode || row.get('Document_FX_Side__c')!=cash.sideId
             || (supplier?row.get('Supplier__c'):row.getSObject('STEM__r').get('Account__c'))!=cash.partyId || String.isBlank((String)row.get(supplier?'Invoice_File__c':'File__c'))
             || (!supplier && row.get('Deprecated__c')==true)) throw new AuraHandledException('Select an issued proforma for the exact counterparty, currency and trading side.');
@@ -250,6 +344,298 @@ public with sharing class FcosTradeCashService {
         } finally {managedLedgerWrite=false;}
         return event.Id;
     }
+    public static void requireV2Access() {
+        requireEntry();
+        if (!v2CashEnabled()) throw new AuraHandledException('V2 cash capture and valuation are disabled.');
+    }
+
+    private static Boolean v2CashEnabled() {
+        Fcos_Trading_FX_Setting__c setting = Fcos_Trading_FX_Setting__c.getOrgDefaults();
+        return setting != null && setting.Valuation_V2_Enabled__c == true && setting.Valuation_V2_Entry_Enabled__c == true;
+    }
+
+    public static void assertV2StemReadAccess(Id stemId) {
+        requireAccess();
+        if (stemId != null && stemId.getSObjectType() == STEM__c.SObjectType) {
+            try {
+                List<STEM__c> visible = [SELECT Id FROM STEM__c WHERE Id=:stemId WITH USER_MODE];
+                if (visible.size() == 1) return;
+            } catch (QueryException denied) {
+                // The scoped application error is the same for an absent or inaccessible STEM.
+            }
+        }
+        throw new AuraHandledException('The cash record business STEM is unavailable.');
+    }
+
+    private static Id v2CaptureStem(V2CaptureRequest request) {
+        requireV2Access();
+        if (request == null || request.anchorId == null || (request.anchorId.getSObjectType() != STEM_Line_Item__c.SObjectType
+            && request.anchorId.getSObjectType() != STEM_Extra_Cost__c.SObjectType)
+            || (!'Buy'.equals(request.direction) && !'Sell'.equals(request.direction))
+            || request.paymentDate == null || request.paymentDate > FcosTradeValuation.hongKongDate(System.now())) {
+            throw new AuraHandledException('Select a STEM cash side and the actual Hong Kong bank payment date.');
+        }
+        assertConfiguredV2Bank(request.bankName);
+        FcosTradeCashValuationV2.assertVisibleAnchor(request.anchorId);
+        FcosTradeCurrencyService.Context context = FcosTradeCurrencyService.context(request.anchorId, request.direction);
+        assertV2StemReadAccess(context.scopeId);
+        return context.scopeId;
+    }
+
+    @TestVisible private static void assertConfiguredV2Bank(String bankName) {
+        Set<String> banks = new Set<String>();
+        for (Schema.PicklistEntry bank : Payment__c.Bank__c.getDescribe().getPicklistValues()) {
+            if (bank.isActive()) banks.add(bank.getValue());
+        }
+        if (String.isBlank(bankName) || (!banks.isEmpty() && !banks.contains(bankName))) {
+            throw new AuraHandledException('Select a configured payment bank.');
+        }
+    }
+
+    private static FcosTradeCashValuationV2.Capture prepareV2Capture(V2CaptureRequest request) {
+        return FcosTradeCashValuationV2.prepareCapture(request.anchorId, request.direction, request.paymentDate,
+            request.nativeAmount, request.bankName, request.bankCurrencyCode, request.bankNativeAmount, request.bankEvidence);
+    }
+
+    public static FcosTradeCashValuationV2.Capture previewV2Cash(V2CaptureRequest request) {
+        v2CaptureStem(request);
+        return prepareV2Capture(request);
+    }
+
+    public class V2CashReview {
+        @AuraEnabled public String direction;
+        @AuraEnabled public String currencyCode;
+        @AuraEnabled public Decimal nativeAmount;
+        @AuraEnabled public Date paymentDate;
+        @AuraEnabled public Decimal cashUsd;
+        @AuraEnabled public Boolean pending;
+        @AuraEnabled public String fingerprint;
+    }
+    private static V2CaptureRequest parseV2Capture(String requestJson) {
+        if (String.isBlank(requestJson) || requestJson.length() > 6000) throw new AuraHandledException('A complete cash review is required.');
+        return (V2CaptureRequest)JSON.deserializeStrict(requestJson, V2CaptureRequest.class);
+    }
+    @AuraEnabled
+    public static V2CashReview previewV2CashForEditor(String requestJson) {
+        FcosTradeCashValuationV2.Capture capture = previewV2Cash(parseV2Capture(requestJson));
+        V2CashReview result = new V2CashReview();
+        result.direction=capture.direction; result.currencyCode=capture.valuation.currencyCode;
+        result.nativeAmount=capture.valuation.nativeAmount; result.paymentDate=capture.valuation.businessDate;
+        result.cashUsd=capture.valuation.accountingUsd; result.pending=capture.valuation.pending; result.fingerprint=capture.fingerprint;
+        return result;
+    }
+    @AuraEnabled
+    public static Id recordV2CashForEditor(String requestJson, String reviewedFingerprint, String operationId) {
+        return recordV2Cash(parseV2Capture(requestJson), reviewedFingerprint, operationId);
+    }
+
+    public static Id recordV2Cash(V2CaptureRequest request, String reviewedFingerprint, String operation) {
+        Id stemId = v2CaptureStem(request);
+        operation = operationId(operation);
+        requireReviewHash(reviewedFingerprint);
+        String requestFingerprint = digest(new List<Object>{'cash-record-v2', UserInfo.getUserId(), operation,
+            request.anchorId, request.direction, request.paymentDate, request.nativeAmount, request.bankName,
+            request.bankCurrencyCode, request.bankNativeAmount, request.bankEvidence, reviewedFingerprint});
+        Trade_Cash_Event__c prior = FcosTradeCashStore.v2Operation(stemId, operation, requestFingerprint);
+        if (prior != null) return prior.Id;
+
+        FcosTradeCashValuationV2.Capture capture = prepareV2Capture(request);
+        lockStem(stemId);
+        prior = FcosTradeCashStore.v2Operation(stemId, operation, requestFingerprint);
+        if (prior != null) return prior.Id;
+        FcosTradeCashValuationV2.assertReviewedCapture(capture, reviewedFingerprint);
+        if (capture.stemId != stemId) throw new AuraHandledException('The cash STEM changed. Review the payment again.');
+
+        Trade_Cash_Event__c event = v2EventRow(capture, operation, requestFingerprint);
+        authorizedV2Event = v2EventWriteProof(event);
+        try {
+            FcosTradeCashStore.insertV2Event(event);
+        } catch (DmlException error) {
+            if (error.getDmlStatusCode(0) == String.valueOf(StatusCode.DUPLICATE_VALUE)) {
+                prior = FcosTradeCashStore.v2Operation(stemId, operation, requestFingerprint);
+                if (prior != null) return prior.Id;
+            }
+            throw error;
+        } finally {
+            authorizedV2Event = null;
+        }
+        return event.Id;
+    }
+
+    @TestVisible private static Trade_Cash_Event__c v2EventRow(
+        FcosTradeCashValuationV2.Capture capture, String operation, String requestFingerprint
+    ) {
+        FcosTradeValuation.Result value = capture.valuation;
+        FcosTradeValuation.ApprovedRate approved = value.approvedRate;
+        return new Trade_Cash_Event__c(STEM__c=capture.stemId, Party__c=capture.partyId, Direction__c=capture.direction,
+            Trade_FX_Side__c=capture.sideId, Kind__c='Payment', Currency__c=value.currencyCode, FX_Native_Currency__c=value.currencyCode,
+            FX_Valuation_Basis__c=FcosTradeValuation.CASH_BASIS, Payment_Date__c=value.businessDate,
+            Cash_Native_Amount__c=value.nativeAmount, Cash_HKD_Amount__c='HKD'.equals(value.currencyCode) ? value.nativeAmount : null,
+            Cash_USD_Amount__c=value.accountingUsd, FX_Rate__c=approved == null ? null : approved.rate,
+            FX_Revision__c=approved == null ? null : approved.rateId, Bank__c=capture.bankName,
+            Bank_Currency__c=value.currencyCode, Bank_Native_Amount__c=value.nativeAmount, Bank_Evidence__c=capture.bankEvidence,
+            Operation_Id__c=operation, Request_Fingerprint__c=requestFingerprint);
+    }
+
+    public static FcosTradeCashValuationV2.Completion previewV2Completion(Id stemId, Id eventId) {
+        requireV2Access();
+        Trade_Cash_Event__c original = FcosTradeCashStore.v2Event(stemId, eventId, false);
+        Trade_Cash_Valuation__c prior = FcosTradeCashStore.completion(stemId, eventId);
+        return prior == null ? FcosTradeCashValuationV2.prepareCompletion(original)
+            : FcosTradeCashValuationV2.storedCompletion(original, prior);
+    }
+
+    public class V2CompletionReview {
+        @AuraEnabled public Id eventId;
+        @AuraEnabled public String currencyCode;
+        @AuraEnabled public Decimal nativeAmount;
+        @AuraEnabled public Date paymentDate;
+        @AuraEnabled public Decimal cashUsd;
+        @AuraEnabled public Boolean pending;
+        @AuraEnabled public String fingerprint;
+        @AuraEnabled public String rateId;
+        @AuraEnabled public Decimal rate;
+        @AuraEnabled public Date effectiveFrom;
+        @AuraEnabled public Date effectiveTo;
+    }
+    @AuraEnabled
+    public static V2CompletionReview previewV2CompletionForEditor(Id stemId, Id eventId) {
+        FcosTradeCashValuationV2.Completion source = previewV2Completion(stemId,eventId);
+        V2CompletionReview result = new V2CompletionReview();
+        result.eventId=source.cashEventId; result.currencyCode=source.valuation.currencyCode;
+        result.nativeAmount=source.valuation.nativeAmount; result.paymentDate=source.valuation.businessDate;
+        result.cashUsd=source.valuation.accountingUsd; result.pending=source.valuation.pending; result.fingerprint=source.fingerprint;
+        FcosTradeValuation.ApprovedRate rate=source.valuation.approvedRate;
+        if (rate!=null) {result.rateId=rate.rateId; result.rate=rate.rate; result.effectiveFrom=rate.effectiveFrom; result.effectiveTo=rate.effectiveTo;}
+        return result;
+    }
+    @AuraEnabled
+    public static Id completeV2CashForEditor(Id stemId, Id eventId, String reviewedFingerprint) {
+        return completeV2Cash(stemId,eventId,reviewedFingerprint);
+    }
+
+    /** Read only the persisted payment-date valuation. Null means the original remains pending;
+     * this event-level value does not establish that any invoice allocation is valued. */
+    public static FcosTradeCashValuationV2.Completion reportedV2CashCompletion(Id stemId, Id eventId) {
+        requireV2Access();
+        Trade_Cash_Event__c original = FcosTradeCashStore.v2Event(stemId, eventId, false);
+        FcosTradeCashValuationV2.pendingOriginalFingerprint(original);
+        Trade_Cash_Valuation__c stored = FcosTradeCashStore.completion(stemId, eventId);
+        return stored == null ? null : FcosTradeCashValuationV2.storedCompletion(original, stored);
+    }
+
+    public class V2CashReportRow {
+        @AuraEnabled public Id eventId;
+        @AuraEnabled public String direction;
+        @AuraEnabled public String currencyCode;
+        @AuraEnabled public Decimal nativeAmount;
+        @AuraEnabled public Date paymentDate;
+        @AuraEnabled public Decimal cashUsd;
+        @AuraEnabled public String valuationStatus;
+    }
+
+    /** Event valuation only; this does not report invoice allocation status. */
+    @AuraEnabled
+    public static List<V2CashReportRow> reportedV2CashEvents(Id stemId) {
+        requireV2Access();
+        List<Trade_Cash_Event__c> events = FcosTradeCashStore.v2ReportEvents(stemId);
+        if (events.size() > 200) throw new AuraHandledException('Too many cash events to report safely.');
+        Set<Id> ids = new Set<Id>();
+        for (Trade_Cash_Event__c event : events) ids.add(event.Id);
+        Map<Id,Trade_Cash_Valuation__c> completions = FcosTradeCashStore.v2ReportCompletions(stemId, ids);
+        List<V2CashReportRow> result = new List<V2CashReportRow>();
+        for (Trade_Cash_Event__c event : events) result.add(projectV2CashReport(event, completions.get(event.Id)));
+        return result;
+    }
+
+    @TestVisible private static V2CashReportRow projectV2CashReport(Trade_Cash_Event__c event, Trade_Cash_Valuation__c completion) {
+        if (event == null || event.Id == null || event.STEM__c == null || event.Party__c == null || event.Trade_FX_Side__c == null
+            || !FcosTradeValuation.CASH_BASIS.equals(event.FX_Valuation_Basis__c) || event.Kind__c != 'Payment'
+            || !new Set<String>{'Buy','Sell'}.contains(event.Direction__c) || event.Original_Cash_Event__c != null
+            || String.isBlank(event.FX_Native_Currency__c) || event.Currency__c != event.FX_Native_Currency__c
+            || event.Cash_Native_Amount__c == null || event.Cash_Native_Amount__c <= 0 || event.Payment_Date__c == null) {
+            throw new AuraHandledException('The cash event evidence could not be verified.');
+        }
+        V2CashReportRow row = new V2CashReportRow();
+        row.eventId=event.Id; row.direction=event.Direction__c; row.currencyCode=event.FX_Native_Currency__c;
+        row.nativeAmount=event.Cash_Native_Amount__c; row.paymentDate=event.Payment_Date__c;
+        if (event.Cash_USD_Amount__c != null) {
+            if (completion != null || event.Cash_USD_Amount__c < 0) throw new AuraHandledException('The cash valuation evidence could not be verified.');
+            row.cashUsd=event.Cash_USD_Amount__c; row.valuationStatus='Valued';
+        } else {
+            FcosTradeCashValuationV2.pendingOriginalFingerprint(event);
+            if (completion == null) row.valuationStatus='Pending';
+            else {
+                if (completion.Event_Key__c != String.valueOf(event.Id)) throw new AuraHandledException('The cash valuation evidence could not be verified.');
+                row.cashUsd=FcosTradeCashValuationV2.storedCompletion(event,completion).valuation.accountingUsd;
+                row.valuationStatus='Valued';
+            }
+        }
+        return row;
+    }
+
+    public static Id completeV2Cash(Id stemId, Id eventId, String reviewedFingerprint) {
+        requireV2Access();
+        requireReviewHash(reviewedFingerprint);
+        Trade_Cash_Event__c original = FcosTradeCashStore.v2Event(stemId, eventId, false);
+        Id priorId = replayV2Completion(original, reviewedFingerprint);
+        if (priorId != null) return priorId;
+        FcosTradeCashValuationV2.Completion prepared = FcosTradeCashValuationV2.prepareCompletion(original);
+
+        lockStem(stemId);
+        original = FcosTradeCashStore.v2Event(stemId, eventId, true);
+        priorId = replayV2Completion(original, reviewedFingerprint);
+        if (priorId != null) return priorId;
+        FcosTradeCashValuationV2.assertReadyCompletion(original, prepared);
+        if (!reviewedFingerprint.equals(prepared.fingerprint)) {
+            throw new AuraHandledException('The approved cash rate changed. Review the original event again.');
+        }
+
+        FcosTradeValuation.ApprovedRate rate = prepared.valuation.approvedRate;
+        Trade_Cash_Valuation__c entry = new Trade_Cash_Valuation__c(Cash_Event__c=eventId, Event_Key__c=String.valueOf(eventId),
+            Original_Fingerprint__c=prepared.originalFingerprint, Completion_Fingerprint__c=prepared.fingerprint,
+            Cash_USD_Amount__c=prepared.valuation.accountingUsd, Rate_Id__c=rate.rateId, Rate__c=rate.rate,
+            Effective_From__c=rate.effectiveFrom, Effective_To__c=rate.effectiveTo);
+        authorizedV2Completion = v2CompletionWriteProof(entry);
+        try {
+            FcosTradeCashStore.insertV2Completion(stemId, entry);
+        } catch (DmlException error) {
+            if (error.getDmlStatusCode(0) == String.valueOf(StatusCode.DUPLICATE_VALUE)) {
+                priorId = replayV2Completion(original, reviewedFingerprint);
+                if (priorId != null) return priorId;
+            }
+            throw error;
+        } finally {
+            authorizedV2Completion = null;
+        }
+        return entry.Id;
+    }
+
+    private static Id replayV2Completion(Trade_Cash_Event__c original, String reviewedFingerprint) {
+        Trade_Cash_Valuation__c prior = FcosTradeCashStore.completion(original.STEM__c, original.Id);
+        if (prior == null) return null;
+        return exactV2Replay(original, prior, reviewedFingerprint);
+    }
+
+    @TestVisible private static Id exactV2Replay(Trade_Cash_Event__c original, Trade_Cash_Valuation__c prior, String reviewedFingerprint) {
+        FcosTradeCashValuationV2.Completion stored = FcosTradeCashValuationV2.storedCompletion(original, prior);
+        if (!reviewedFingerprint.equals(stored.fingerprint)) {
+            throw new AuraHandledException('The original cash event already has a different approved valuation.');
+        }
+        return prior.Id;
+    }
+
+    private static void requireReviewHash(String fingerprint) {
+        if (String.isBlank(fingerprint) || !Pattern.matches('[a-f0-9]{64}', fingerprint)) {
+            throw new AuraHandledException('Review the exact cash and rate evidence before recording it.');
+        }
+    }
+
+    private static void lockStem(Id stemId) {
+        List<STEM__c> rows = [SELECT Id FROM STEM__c WHERE Id=:stemId FOR UPDATE];
+        if (rows.size() != 1) throw new AuraHandledException('The cash record business STEM is unavailable.');
+    }
+
     private static CashPosition position(Trade_Cash_Event__c event) {
         if(event.Kind__c!='Payment') throw new AuraHandledException('Only an original cash receipt or payment can be allocated.');
         CashPosition result=new CashPosition();result.nativeRemaining=nativeCash(event);result.cashUsdRemaining=event.Cash_USD_Amount__c;result.bankRemaining=event.Bank_Native_Amount__c;
@@ -273,7 +659,7 @@ public with sharing class FcosTradeCashService {
     private static SObject invoice(Id invoiceId,Boolean lockRow) {
         if(invoiceId==null || (invoiceId.getSObjectType()!=Invoice__c.SObjectType && invoiceId.getSObjectType()!=Supplier_Invoice__c.SObjectType)) throw new AuraHandledException('Select a final buyer or supplier invoice.');
         Boolean supplier=invoiceId.getSObjectType()==Supplier_Invoice__c.SObjectType;
-        SObject row=Database.query('SELECT Id,STEM__c,STEM__r.Account__c,Proforma__c,Document_Currency__c,Document_HKD_Amount__c,Document_FX_Side__c,Document_FX_Rate__c,Document_FX_Revision__c,Document_FX_Confirmed_At__c,Document_FX_Fingerprint__c,'+(supplier?'Supplier__c,Invoice_Amount__c,Invoice_File__c,Original_Supplier_Invoice__c':'Amount__c,File__c,Deprecated__c,Original_Invoice__c')+' FROM '+invoiceId.getSObjectType().getDescribe().getName()+' WHERE Id=:invoiceId'+(lockRow?' FOR UPDATE':''));
+        SObject row=Database.query('SELECT Id,STEM__c,STEM__r.Account__c,Proforma__c,Document_Currency__c,Document_HKD_Amount__c,Document_FX_Side__c,Document_FX_Rate__c,Document_FX_Revision__c,Document_FX_Confirmed_At__c,Document_FX_Fingerprint__c,'+(supplier?'Supplier__c,Invoice_Amount__c,Invoice_File__c,Original_Supplier_Invoice__c':'Amount__c,File__c,Deprecated__c,Original_Invoice__c')+' FROM '+invoiceId.getSObjectType().getDescribe().getName()+' WHERE Id=:invoiceId AND FX_Valuation_Basis__c=null'+(lockRow?' FOR UPDATE':''));
         if(row.get('Proforma__c')==true || (!supplier && row.get('Deprecated__c')==true) || String.isBlank((String)row.get(supplier?'Invoice_File__c':'File__c'))
             || row.get(supplier?'Original_Supplier_Invoice__c':'Original_Invoice__c')!=null || !FcosTradeDocumentService.isManagedDocument(row))
             throw new AuraHandledException('Allocate cash only to an active issued final invoice, not a proforma or credit note.');
@@ -391,8 +777,56 @@ public with sharing class FcosTradeCashService {
         if(row.Is_Deposit__c==true || row.Auto_Planned_Deposit__c==true) return false;
         return !Payment__c.SObjectType.getDescribe().fields.getMap().containsKey('CurrencyIsoCode') || row.get('CurrencyIsoCode')==expected.get('CurrencyIsoCode');
     }
-    public static void guardLedger(List<SObject> rows,Boolean inserting) {
-        if(inserting && managedLedgerWrite) return;
-        for(SObject row:rows) row.addError('Cash and allocation evidence is immutable. Use the reviewed cash, allocation, reversal or refund workflow.');
+    private static Decimal v2Decimal(Decimal amount, Integer scale) {
+        return amount == null ? null : amount.setScale(scale);
+    }
+
+    private static String v2EventWriteProof(Trade_Cash_Event__c row) {
+        return digest(new List<Object>{row.STEM__c, row.Party__c, row.Direction__c, row.Trade_FX_Side__c, row.Kind__c,
+            row.Currency__c, row.FX_Native_Currency__c, row.FX_Valuation_Basis__c, row.Payment_Date__c, v2Decimal(row.Cash_Native_Amount__c, 2),
+            v2Decimal(row.Cash_HKD_Amount__c, 2), v2Decimal(row.Cash_USD_Amount__c, 2), v2Decimal(row.FX_Rate__c, 6), row.FX_Revision__c, row.FX_Effective_At__c,
+            row.Bank__c, row.Bank_Currency__c, v2Decimal(row.Bank_Native_Amount__c, 2), row.Bank_Evidence__c, row.Reference__c,
+            row.Buyer_Proforma__c, row.Supplier_Proforma__c, row.Credit_Invoice__c, row.Credit_Supplier_Invoice__c,
+            row.Original_Cash_Event__c, v2Decimal(row.Original_Carrying_USD__c, 2), v2Decimal(row.Original_Bank_Allocation__c, 2), v2Decimal(row.Settlement_FX_USD__c, 2),
+            row.Operation_Id__c, row.Request_Fingerprint__c});
+    }
+
+    private static String v2CompletionWriteProof(Trade_Cash_Valuation__c row) {
+        return digest(new List<Object>{row.Cash_Event__c, row.Event_Key__c, row.Original_Fingerprint__c,
+            row.Completion_Fingerprint__c, v2Decimal(row.Cash_USD_Amount__c, 2), row.Rate_Id__c, v2Decimal(row.Rate__c, 6), row.Effective_From__c, row.Effective_To__c});
+    }
+
+    public static void guardLedger(List<SObject> rows, Boolean inserting) {
+        for (SObject row : rows) {
+            if (inserting) {
+                if (row.getSObjectType() == Trade_Cash_Event__c.SObjectType) {
+                    Trade_Cash_Event__c event = (Trade_Cash_Event__c)row;
+                    if (FcosTradeValuation.CASH_BASIS.equals(event.FX_Valuation_Basis__c)
+                        && authorizedV2Event != null && authorizedV2Event.equals(v2EventWriteProof(event))) {
+                        authorizedV2Event = null;
+                        continue;
+                    }
+                    if (managedLedgerWrite && event.FX_Valuation_Basis__c == null && event.FX_Native_Currency__c == null
+                        && event.Cash_Native_Amount__c == null && !'EUR'.equals(event.Currency__c)) continue;
+                } else if (row.getSObjectType() == Trade_Cash_Allocation__c.SObjectType) {
+                    Trade_Cash_Allocation__c allocation = (Trade_Cash_Allocation__c)row;
+                    if (FcosTradeCashAllocationPreviewV2.consumeAuthorizedInsert(allocation)) continue;
+                    if (managedLedgerWrite && allocation.FX_Valuation_Basis__c == null
+                        && allocation.FX_Native_Currency__c == null && allocation.Event_Sequence__c == null
+                        && allocation.Allocated_Native_Amount__c == null) continue;
+                }
+            }
+            row.addError('Cash and allocation evidence is immutable. Use the reviewed cash, allocation, reversal or refund workflow.');
+        }
+    }
+
+    public static void guardCashValuation(List<Trade_Cash_Valuation__c> rows, Boolean inserting) {
+        for (Trade_Cash_Valuation__c row : rows) {
+            if (inserting && authorizedV2Completion != null && authorizedV2Completion.equals(v2CompletionWriteProof(row))) {
+                authorizedV2Completion = null;
+                continue;
+            }
+            row.addError('Cash valuation evidence is immutable. Use the reviewed completion workflow.');
+        }
     }
 }

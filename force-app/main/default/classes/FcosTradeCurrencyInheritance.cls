@@ -6,6 +6,7 @@ public with sharing class FcosTradeCurrencyInheritance {
     public class Plan {
         public List<Trade_Currency_Side__c> newSides = new List<Trade_Currency_Side__c>();
         public List<RowBinding> rowsToStamp = new List<RowBinding>();
+        public List<RowBinding> v2Rows = new List<RowBinding>();
     }
     public class RowBinding {
         public SObject row;
@@ -15,6 +16,15 @@ public with sharing class FcosTradeCurrencyInheritance {
         public Trade_Currency_Side__c side;
         public SObject source;
         public Boolean isNewSide;
+        public FcosTradeCurrencyV2Lineage.Proposal v2;
+    }
+
+    private class V2Batch {
+        public Boolean allowed = false;
+        public Map<Id,Integer> sourceCounts = new Map<Id,Integer>();
+        public Map<String,Integer> targetCounts = new Map<String,Integer>();
+        public Set<String> occupiedTargets = new Set<String>();
+        public Map<Id,SObject> lockedParents = new Map<Id,SObject>();
     }
     private class Candidate {
         public SObject row;
@@ -31,7 +41,8 @@ public with sharing class FcosTradeCurrencyInheritance {
     }
 
     public static Plan prepare(List<SObject> rows, Boolean fxEnabled) {
-        if (!fxEnabled || rows == null || rows.isEmpty()) return new Plan();
+        Boolean v2Support = FcosTradeCurrencyService.v2SupportEnabled();
+        if (rows == null || rows.isEmpty() || (!fxEnabled && !v2Support)) return new Plan();
         Set<Id> bidIds = new Set<Id>(), bidExtraIds = new Set<Id>(), offerIds = new Set<Id>(), quoteIds = new Set<Id>(), stemIds = new Set<Id>();
         for (Integer rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
             SObject row = rows[rowIndex];
@@ -47,35 +58,58 @@ public with sharing class FcosTradeCurrencyInheritance {
                 if (row.get('STEM__c') != null) stemIds.add((Id)row.get('STEM__c'));
             }
         }
-        Map<Id, SObject> parents = new Map<Id, SObject>();
-        if (!bidIds.isEmpty()) for (Supplier_Bid__c row : [SELECT Id,Port__c,Supplier__c,
-            Buy_Currency__c,Buy_USD_Unit_Price_Precise__c,Buy_HKD_Unit_Price__c,Buy_HKD_Minimum__c,Buy_HKD_Lumpsum__c,
-            Buy_FX_Rate__c,Buy_FX_Revision__c,Buy_FX_Confirmed_At__c,Buy_FX_Side__c
-            FROM Supplier_Bid__c WHERE Id IN :bidIds]) parents.put(row.Id, row);
-        if (!bidExtraIds.isEmpty()) for (Supplier_Bid_Extra_Cost__c row : [SELECT Id,Supplier_Bid__c,Port__c,Supplier__c,
-            Buy_Currency__c,Buy_USD_Unit_Price_Precise__c,Buy_HKD_Unit_Price__c,Buy_HKD_Minimum__c,Buy_HKD_Lumpsum__c,
-            Buy_FX_Rate__c,Buy_FX_Revision__c,Buy_FX_Confirmed_At__c,Buy_FX_Side__c
-            FROM Supplier_Bid_Extra_Cost__c WHERE Id IN :bidExtraIds]) parents.put(row.Id, row);
-        if (!offerIds.isEmpty()) for (QuoteLineItem row : [SELECT Id,QuoteId,Port__c,Supplier__c,
-            Buy_Currency__c,Buy_USD_Unit_Price_Precise__c,Buy_HKD_Unit_Price__c,Buy_HKD_Minimum__c,Buy_HKD_Lumpsum__c,
-            Buy_FX_Rate__c,Buy_FX_Revision__c,Buy_FX_Confirmed_At__c,Buy_FX_Side__c,
-            Sell_Currency__c,Sell_USD_Unit_Price_Precise__c,Sell_HKD_Unit_Price__c,Sell_HKD_Minimum__c,Sell_HKD_Lumpsum__c,
-            Sell_FX_Rate__c,Sell_FX_Revision__c,Sell_FX_Confirmed_At__c,Sell_FX_Side__c
-            FROM QuoteLineItem WHERE Id IN :offerIds]) parents.put(row.Id, row);
-        Map<Id, Quote> quotes = new Map<Id, Quote>();
-        if (!quoteIds.isEmpty()) {
-            for (SObject quoteRow : Database.query('SELECT Id,Quote_Buyer__c' +
-                (hasField(Schema.getGlobalDescribe().get('Quote'), 'CurrencyIsoCode') ? ',CurrencyIsoCode' : '') +
-                ' FROM Quote WHERE Id IN :quoteIds')) {
-                quotes.put((Id)quoteRow.get('Id'), (Quote)quoteRow);
+        // Lock prospective source and target parents before reading inherited price evidence.
+        if (v2Support && !bidExtraIds.isEmpty()) {
+            for (Supplier_Bid_Extra_Cost__c charge : [SELECT Supplier_Bid__c FROM Supplier_Bid_Extra_Cost__c WHERE Id IN :bidExtraIds]) {
+                if (charge.Supplier_Bid__c != null) bidIds.add(charge.Supplier_Bid__c);
             }
         }
-        Map<Id, STEM__c> stems = new Map<Id, STEM__c>();
-        if(!stemIds.isEmpty()) for(SObject stem:Database.query('SELECT Id,Account__c,Port__c'
-            +(hasField(STEM__c.SObjectType,'CurrencyIsoCode')?',CurrencyIsoCode':'')+' FROM STEM__c WHERE Id IN :stemIds')) {
-            stems.put((Id)stem.get('Id'),(STEM__c)stem);
+        if (v2Support && !offerIds.isEmpty()) {
+            for (QuoteLineItem offer : [SELECT QuoteId FROM QuoteLineItem WHERE Id IN :offerIds]) quoteIds.add(offer.QuoteId);
         }
-        List<Candidate> candidates = candidates(rows, parents, quotes, stems);
+        String lockParents = v2Support ? ' FOR UPDATE' : '';
+        Map<Id,SObject> parents = new Map<Id,SObject>(), locked = new Map<Id,SObject>();
+        if (!bidIds.isEmpty()) {
+            for (SObject bid : Database.query('SELECT Id,Port__c,Supplier__c,Buy_Currency__c,Buy_USD_Unit_Price_Precise__c,'
+                + 'Buy_HKD_Unit_Price__c,Buy_HKD_Minimum__c,Buy_HKD_Lumpsum__c,Buy_Native_Unit_Price__c,'
+                + 'Buy_FX_Rate__c,Buy_FX_Revision__c,Buy_FX_Confirmed_At__c,Buy_FX_Side__c '
+                + 'FROM Supplier_Bid__c WHERE Id IN :bidIds' + lockParents)) {
+                parents.put(bid.Id, bid);
+                if (v2Support) locked.put(bid.Id, bid);
+            }
+        }
+        Map<Id,Quote> quotes = new Map<Id,Quote>();
+        if (!quoteIds.isEmpty()) {
+            for (SObject quoteRow : Database.query('SELECT Id,Quote_Buyer__c'
+                + (hasField(Quote.SObjectType, 'CurrencyIsoCode') ? ',CurrencyIsoCode' : '')
+                + ' FROM Quote WHERE Id IN :quoteIds' + lockParents)) {
+                quotes.put(quoteRow.Id, (Quote)quoteRow);
+                if (v2Support) locked.put(quoteRow.Id, quoteRow);
+            }
+        }
+        Map<Id,STEM__c> stems = new Map<Id,STEM__c>();
+        if (!stemIds.isEmpty()) {
+            for (SObject stem : Database.query('SELECT Id,Account__c,Port__c'
+                + (hasField(STEM__c.SObjectType, 'CurrencyIsoCode') ? ',CurrencyIsoCode' : '')
+                + ' FROM STEM__c WHERE Id IN :stemIds' + lockParents)) {
+                stems.put(stem.Id, (STEM__c)stem);
+                if (v2Support) locked.put(stem.Id, stem);
+            }
+        }
+        if (!bidExtraIds.isEmpty()) for (Supplier_Bid_Extra_Cost__c row : [SELECT Id,Supplier_Bid__c,Port__c,Supplier__c,
+            Buy_Currency__c,Buy_USD_Unit_Price_Precise__c,Buy_HKD_Unit_Price__c,Buy_HKD_Minimum__c,Buy_HKD_Lumpsum__c,
+            Buy_Native_Unit_Price__c,Buy_Native_Minimum__c,Buy_Native_Lumpsum__c,
+            Buy_FX_Rate__c,Buy_FX_Revision__c,Buy_FX_Confirmed_At__c,Buy_FX_Side__c
+            FROM Supplier_Bid_Extra_Cost__c WHERE Id IN :bidExtraIds]) parents.put(row.Id, row);
+        if (!offerIds.isEmpty()) for (QuoteLineItem row : [SELECT Id,QuoteId,Quote.Quote_Buyer__c,Port__c,Supplier__c,
+            Buy_Currency__c,Buy_USD_Unit_Price_Precise__c,Buy_HKD_Unit_Price__c,Buy_HKD_Minimum__c,Buy_HKD_Lumpsum__c,
+            Buy_Native_Unit_Price__c,Buy_Native_Minimum__c,Buy_Native_Lumpsum__c,
+            Buy_FX_Rate__c,Buy_FX_Revision__c,Buy_FX_Confirmed_At__c,Buy_FX_Side__c,
+            Sell_Currency__c,Sell_USD_Unit_Price_Precise__c,Sell_HKD_Unit_Price__c,Sell_HKD_Minimum__c,Sell_HKD_Lumpsum__c,
+            Sell_Native_Unit_Price__c,Sell_Native_Minimum__c,Sell_Native_Lumpsum__c,
+            Sell_FX_Rate__c,Sell_FX_Revision__c,Sell_FX_Confirmed_At__c,Sell_FX_Side__c
+            FROM QuoteLineItem WHERE Id IN :offerIds]) parents.put(row.Id, row);
+        List<Candidate> candidates = candidates(rows, parents, quotes, stems, fxEnabled);
         Set<Id> sourceSideIds = new Set<Id>(), portIds = new Set<Id>();
         for (Candidate candidate : candidates) {
             if (candidate.portId != null) portIds.add(candidate.portId);
@@ -86,29 +120,28 @@ public with sharing class FcosTradeCurrencyInheritance {
         }
         // Parent/source rows above remain sharing-scoped. Their visible
         // contexts produce these exact canonical side IDs for verification.
-        Map<Id, Trade_Currency_Side__c> sourceSides = new Map<Id, Trade_Currency_Side__c>();
-        for (Trade_Currency_Side__c side : FcosTradeEvidenceStore.sidesByIds(sourceSideIds)) sourceSides.put(side.Id,side);
+        Map<Id, Trade_Currency_Side__c> sourceSides = FcosTradeEvidenceStore.lineageSources(sourceSideIds);
+        V2Batch v2 = prepareV2Batch(candidates, sourceSides, locked);
         Set<String> keys = new Set<String>();
         for (Candidate candidate : candidates) if (candidate.key != null) keys.add(candidate.key);
-        Map<String, Trade_Currency_Side__c> existingByKey = new Map<String, Trade_Currency_Side__c>();
-        for (Trade_Currency_Side__c side : FcosTradeEvidenceStore.sidesByKeys(keys,false)) {
-            existingByKey.put(side.External_Key__c, side);
-        }
+        Map<String, Trade_Currency_Side__c> existingByKey = FcosTradeEvidenceStore.lineageTargets(keys);
         Map<Id, String> portNames = new Map<Id, String>(), portCountries = new Map<Id, String>();
         if (!portIds.isEmpty()) for (Port__c port : [SELECT Id,Name,Country__c FROM Port__c WHERE Id IN :portIds]) {
             portNames.put(port.Id, port.Name);
             portCountries.put(port.Id, port.Country__c);
         }
-        return plan(candidates, sourceSides, existingByKey, portNames, portCountries);
+        return plan(candidates, sourceSides, existingByKey, portNames, portCountries, fxEnabled, v2);
     }
 
     @TestVisible
     static Plan planForTest(List<SObject> rows, Map<Id, SObject> parents, Map<Id, Quote> quotes, Map<Id, STEM__c> stems,
         Map<Id, Trade_Currency_Side__c> sourceSides, Map<String, Trade_Currency_Side__c> existingByKey, Map<Id, String> portNames) {
-        return plan(candidates(rows, parents, quotes, stems), sourceSides, existingByKey, portNames, new Map<Id, String>());
+        return plan(candidates(rows, parents, quotes, stems, true), sourceSides, existingByKey, portNames,
+            new Map<Id, String>(), true, new V2Batch());
     }
 
-    private static List<Candidate> candidates(List<SObject> rows, Map<Id, SObject> parents, Map<Id, Quote> quotes, Map<Id, STEM__c> stems) {
+    private static List<Candidate> candidates(List<SObject> rows, Map<Id, SObject> parents, Map<Id, Quote> quotes,
+        Map<Id, STEM__c> stems, Boolean fxEnabled) {
         List<Candidate> result = new List<Candidate>();
         for (Integer rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
             SObject row = rows[rowIndex];
@@ -117,17 +150,25 @@ public with sharing class FcosTradeCurrencyInheritance {
             String type = row.getSObjectType().getDescribe().getName();
             if (type == 'QuoteLineItem') {
                 Quote quote = quotes.get((Id)row.get('QuoteId'));
-                if (!isUsdQuote(quote)) {
+                Boolean principalUsd = isUsdQuote(quote);
+                if (fxEnabled && !principalUsd) {
                     row.addError('HKD lineage requires a USD-denominated Quote parent.');
                     continue;
                 }
                 SObject bid = parents.get((Id)row.get('Supplier_Bid__c'));
                 SObject bidExtra = parents.get((Id)row.get('Supplier_Bid_Extra_Cost__c'));
+                if (bidExtra != null && FcosTradeCurrencyGuard.hasV2NativePrices(bid, 'Buy')
+                    && !FcosTradeCurrencyGuard.hasV2NativePrices(bidExtra, 'Buy')) {
+                    row.addError('A v2 bid charge requires its own scoped native pricing evidence.');
+                    continue;
+                }
                 SObject source = bidExtra == null ? bid : bidExtra;
+                Integer firstCandidate = result.size();
                 addCandidate(result, row, rowIndex, 'Buy', (Id)row.get('QuoteId'), 'Offer', (Id)row.get('Supplier__c'),
                     (Id)row.get('Port__c'), source, source == null ? null : (Id)source.get('Port__c'));
                 addCandidate(result, row, rowIndex, 'Sell', (Id)row.get('QuoteId'), 'Offer', quote == null ? null : quote.Quote_Buyer__c,
                     (Id)row.get('Port__c'), null, null);
+                for (Integer position = firstCandidate; position < result.size(); position++) result[position].principalUsd = principalUsd;
             } else if (type == 'Supplier_Bid_Extra_Cost__c') {
                 SObject bid = parents.get((Id)row.get('Supplier_Bid__c'));
                 addCandidate(result, row, rowIndex, 'Buy', bid == null ? null : bid.Id, 'Bid',
@@ -151,7 +192,12 @@ public with sharing class FcosTradeCurrencyInheritance {
 
     private static void addCandidate(List<Candidate> rows, SObject row, Integer rowIndex, String direction, Id scopeId, String scopeType,
         Id partyId, Id portId, SObject source, Id sourcePortId) {
-        if (scopeId == null || partyId == null || portId == null) return;
+        if (scopeId == null || partyId == null || portId == null) {
+            if (FcosTradeCurrencyGuard.hasV2NativePrices(source, direction)) {
+                row.addError('V2 lineage requires a complete destination parent, counterparty and delivery port.');
+            }
+            return;
+        }
         Candidate candidate = new Candidate();
         candidate.row = row; candidate.rowIndex = rowIndex; candidate.direction = direction; candidate.scopeId = scopeId; candidate.scopeType = scopeType;
         candidate.partyId = partyId; candidate.portId = portId; candidate.source = source; candidate.sourcePortId = sourcePortId;
@@ -160,11 +206,20 @@ public with sharing class FcosTradeCurrencyInheritance {
     }
 
     private static Plan plan(List<Candidate> candidates, Map<Id, Trade_Currency_Side__c> sourceSides,
-        Map<String, Trade_Currency_Side__c> existingByKey, Map<Id, String> portNames, Map<Id, String> portCountries) {
+        Map<String, Trade_Currency_Side__c> existingByKey, Map<Id, String> portNames, Map<Id, String> portCountries,
+        Boolean fxEnabled, V2Batch v2) {
         Plan result = new Plan();
         Map<String, Trade_Currency_Side__c> proposed = new Map<String, Trade_Currency_Side__c>();
         for (Candidate candidate : candidates) {
             Trade_Currency_Side__c existing = existingByKey.get(candidate.key);
+            Id sourceSideId = candidate.source == null ? null : (Id)candidate.source.get(candidate.direction + '_FX_Side__c');
+            Trade_Currency_Side__c v2Source = sourceSides.get(sourceSideId);
+            if (hasV2Marker(existing) || hasV2Marker(v2Source)
+                || FcosTradeCurrencyGuard.hasV2NativePrices(candidate.source, candidate.direction)) {
+                planV2(result, v2, candidate, v2Source, existing, portNames, portCountries);
+                continue;
+            }
+            if (!fxEnabled) continue;
             Boolean bidExtra = candidate.row.getSObjectType().getDescribe().getName() == 'Supplier_Bid_Extra_Cost__c';
             Trade_Currency_Side__c sourceSide = verifiedHkdSource(candidate.source, candidate.direction, sourceSides, bidExtra);
             Trade_Currency_Side__c sourceUsdSide = verifiedUsdSource(candidate.source, candidate.direction, sourceSides);
@@ -252,6 +307,10 @@ public with sharing class FcosTradeCurrencyInheritance {
         for (RowBinding binding : plan.rowsToStamp) {
             Trade_Currency_Side__c side = persistedByKey == null ? binding.side : persistedByKey.get(binding.sideKey);
             if (side == null) side = binding.side;
+            if (hasV2Marker(side) || FcosTradeCurrencyGuard.hasV2NativePrices(binding.source, binding.direction)) {
+                binding.row.addError('Use the v2 lineage workflow to carry native trading prices into a new line.');
+                continue;
+            }
             if (side != null && side.Currency__c == 'USD') {
                 stampUsdFromVerifiedSource(binding, side);
                 continue;
@@ -263,6 +322,147 @@ public with sharing class FcosTradeCurrencyInheritance {
             }
             stamp(binding, side);
         }
+    }
+
+    public static Map<String,Trade_Currency_Side__c> persistAndApplyV2(Plan plan) {
+        Map<String,Trade_Currency_Side__c> authorized = new Map<String,Trade_Currency_Side__c>();
+        for (RowBinding binding : plan.v2Rows) {
+            if (!binding.row.hasErrors()) authorized.put(binding.sideKey, binding.side);
+        }
+        FcosTradeCurrencyService.persistV2InheritedSides(authorized);
+        Map<String,Trade_Currency_Side__c> admitted = new Map<String,Trade_Currency_Side__c>();
+        for (RowBinding binding : plan.v2Rows) {
+            if (binding.row.hasErrors()) continue;
+            Trade_Currency_Side__c side = authorized.get(binding.sideKey);
+            if (side == null || side.Id == null) {
+                binding.row.addError('The scoped v2 destination pricing side was not saved.');
+                continue;
+            }
+            stampV2(binding, side);
+            admitted.put(binding.rowIndex + ':' + binding.direction, side);
+        }
+        return admitted;
+    }
+
+    @TestVisible private static void stampV2(RowBinding binding, Trade_Currency_Side__c side) {
+        SObject row = binding.row;
+        String p = binding.direction + '_';
+        FcosTradeSideValuation.Prices nativePrices = binding.v2.nativePrices;
+        FcosTradeSideValuation.Prices usdPrices = binding.v2.usdPrices;
+        Map<String,String> projection = usdFields(row, binding.direction);
+        putIfWritable(row, p + 'Native_Unit_Price__c', nativePrices.unitPrice);
+        putIfWritable(row, p + 'Native_Minimum__c', nativePrices.minimum);
+        putIfWritable(row, p + 'Native_Lumpsum__c', nativePrices.lumpSum);
+        putIfWritable(row, p + 'USD_Unit_Price_Precise__c', usdPrices.unitPrice);
+        putIfWritable(row, projection.get('Unit_Price'), usdPrices.unitPrice == null ? 0 : usdPrices.unitPrice);
+        if (projection.containsKey('Minimum')) putIfWritable(row, projection.get('Minimum'), usdPrices.minimum);
+        if (projection.containsKey('Lumpsum')) putIfWritable(row, projection.get('Lumpsum'), usdPrices.lumpSum);
+        putIfWritable(row, p + 'Currency__c', 'USD');
+        putIfWritable(row, p + 'FX_Side__c', side.Id);
+        putIfWritable(row, p + 'FX_Confirmed_At__c', side.Confirmed_At__c);
+        if (binding.direction == 'Buy') putIfWritable(row, 'Buy_Agent_Currency_Pending__c', false);
+        putIfWritable(row, 'CurrencyIsoCode', 'USD');
+    }
+
+    private static Boolean hasV2Marker(Trade_Currency_Side__c side) {
+        if (side == null) return false;
+        Map<String,Object> evidence = side.getPopulatedFieldsAsMap();
+        return evidence.get('FX_Native_Currency__c') != null || evidence.get('FX_Valuation_Date__c') != null;
+    }
+
+    private static V2Batch prepareV2Batch(List<Candidate> candidates, Map<Id,Trade_Currency_Side__c> sources, Map<Id,SObject> locked) {
+        V2Batch batch = new V2Batch();
+        batch.allowed = FcosTradeCurrencyService.v2EntryAllowed();
+        if (!batch.allowed) return batch;
+        Set<Id> bidSides = new Set<Id>(), offerBuy = new Set<Id>(), offerSell = new Set<Id>();
+        batch.lockedParents = locked;
+        Set<Id> quoteTargets = new Set<Id>(), stemTargets = new Set<Id>();
+        for (Candidate candidate : candidates) {
+            batch.targetCounts.put(candidate.key, (batch.targetCounts.containsKey(candidate.key) ? batch.targetCounts.get(candidate.key) : 0) + 1);
+            if (candidate.source == null) continue;
+            Trade_Currency_Side__c side = sources.get((Id)candidate.source.get(candidate.direction + '_FX_Side__c'));
+            if (!hasV2Marker(side)) continue;
+            if (candidate.scopeType == 'Offer' && side.Scope_Type__c == 'Bid') {
+                bidSides.add(side.Id);
+                quoteTargets.add(candidate.scopeId);
+            } else if (candidate.scopeType == 'STEM' && side.Scope_Type__c == 'Offer') {
+                if (candidate.direction == 'Buy') offerBuy.add(side.Id);
+                else offerSell.add(side.Id);
+                stemTargets.add(candidate.scopeId);
+            }
+        }
+        if (quoteTargets.isEmpty() && stemTargets.isEmpty()) return batch;
+        batch.occupiedTargets = FcosTradeEvidenceStore.occupiedLineageTargets(quoteTargets, stemTargets);
+        batch.sourceCounts = FcosTradeEvidenceStore.lineageSourceCounts(bidSides, offerBuy, offerSell);
+        return batch;
+    }
+
+    private static void planV2(Plan plan, V2Batch batch, Candidate candidate, Trade_Currency_Side__c sourceSide,
+        Trade_Currency_Side__c existing, Map<Id,String> portNames, Map<Id,String> portCountries) {
+        if (!batch.allowed || !hasV2Marker(sourceSide)) {
+            candidate.row.addError('Use the v2 lineage workflow to carry native trading prices into a new line.');
+            return;
+        }
+        if (candidate.scopeType == 'STEM' && candidate.direction == 'Buy'
+            && candidate.row.getPopulatedFieldsAsMap().get('Payment_Term__c') == 'Deposit') {
+            candidate.row.addError('V2 supplier deposits require the scoped settlement workflow.');
+            return;
+        }
+        if (batch.sourceCounts.get(sourceSide.Id) != 1 || batch.targetCounts.get(candidate.key) != 1
+            || batch.occupiedTargets.contains(v2OccupancyKey(candidate)) || !matchesLockedParents(batch, candidate, sourceSide)) {
+            candidate.row.addError('V2 lineage requires one complete source line and an empty matching target side.');
+            return;
+        }
+        FcosTradeCurrencyService.Context source = lineageContext(candidate.source, sourceSide.Scope_Type__c,
+            (Id)sourceSide.Scope_Id__c, candidate.direction, sourceSide.Party__c, candidate.sourcePortId);
+        FcosTradeCurrencyService.Context target = lineageContext(candidate.row, candidate.scopeType, candidate.scopeId,
+            candidate.direction, candidate.partyId, candidate.portId);
+        target.portName = portNames.get(candidate.portId);
+        target.portCountry = portCountries.get(candidate.portId);
+        try {
+            RowBinding binding = new RowBinding();
+            binding.v2 = FcosTradeCurrencyV2Lineage.plan(source, candidate.source, sourceSide, target, existing);
+            binding.row = candidate.row;
+            binding.rowIndex = candidate.rowIndex;
+            binding.direction = candidate.direction;
+            binding.sideKey = candidate.key;
+            binding.side = FcosTradeCurrencyV2Lineage.targetSide(binding.v2, target, sourceSide);
+            plan.v2Rows.add(binding);
+        } catch (Exception refused) {
+            candidate.row.addError('The original v2 pricing evidence could not be verified for this destination.');
+        }
+    }
+
+    private static String v2OccupancyKey(Candidate candidate) {
+        if (candidate.scopeType == 'Offer') return candidate.key;
+        return 'STEM:' + candidate.direction + ':' + candidate.scopeId + (candidate.direction == 'Buy' ? ':' + candidate.partyId : '');
+    }
+
+    private static Boolean matchesLockedParents(V2Batch batch, Candidate candidate, Trade_Currency_Side__c source) {
+        SObject sourceParent = batch.lockedParents.get((Id)source.Scope_Id__c);
+        SObject targetParent = batch.lockedParents.get(candidate.scopeId);
+        if (sourceParent == null || targetParent == null || !candidate.principalUsd) return false;
+        if (candidate.scopeType == 'Offer') {
+            return sourceParent.get('Supplier__c') == source.Party__c && sourceParent.get('Port__c') == source.Port__c
+                && isUsdQuote((Quote)targetParent);
+        }
+        return isUsdQuote((Quote)sourceParent) && isUsdStem((STEM__c)targetParent)
+            && targetParent.get('Port__c') == candidate.portId
+            && (candidate.direction == 'Buy' || (sourceParent.get('Quote_Buyer__c') == source.Party__c
+                && targetParent.get('Account__c') == candidate.partyId));
+    }
+
+    private static FcosTradeCurrencyService.Context lineageContext(SObject row, String scopeType, Id scopeId,
+        String direction, Id partyId, Id portId) {
+        FcosTradeCurrencyService.Context ctx = new FcosTradeCurrencyService.Context();
+        ctx.row = row;
+        ctx.scopeType = scopeType;
+        ctx.scopeId = scopeId;
+        ctx.direction = direction;
+        ctx.partyId = partyId;
+        ctx.portId = portId;
+        ctx.key = scopeType + ':' + scopeId + ':' + portId + ':' + direction + ':' + partyId;
+        return ctx;
     }
 
     private static void stamp(RowBinding binding, Trade_Currency_Side__c side) {

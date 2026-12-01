@@ -37,6 +37,11 @@ function getErrorMessage(error) {
  
 export default class FcbEditStemLineItemModal extends LightningElement {
     @api recordId;
+    legacyDraftDirty = false;
+    v2Confirmation;
+    v2Persisted = false;
+    v2BuyManaged = false;
+    v2SellManaged = false;
     @api stem
     @wire(CurrentPageReference) pageRef;
   
@@ -195,11 +200,55 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     }
 
     get showBuyUsdPrice() {
-      return this.buyCurrencyCode !== 'HKD';
+      return (!this.v2BuyManaged || this.legacyDraftDirty) && this.buyCurrencyCode !== 'HKD';
     }
 
     get showSellUsdPrice() {
-      return this.sellCurrencyCode !== 'HKD';
+      return (!this.v2SellManaged || this.legacyDraftDirty) && this.sellCurrencyCode !== 'HKD';
+    }
+
+    get v2LegacySaveBlocked() {
+      return Boolean(this.v2Confirmation || this.v2Persisted);
+    }
+
+    markLegacyDraftDirty() {
+      this.legacyDraftDirty = true;
+    }
+
+    captureLegacyInput(event) {
+      if (event.target?.localName !== 'c-fcos-trade-currency-editor') this.markLegacyDraftDirty();
+    }
+
+    handleV2PriceConfirmation(event) {
+      const { recordId, direction, phase } = event.detail || {};
+      if (!recordId || recordId !== this._currentStemLineItem?.Id || (direction !== 'Buy' && direction !== 'Sell')) {
+        if (phase === 'before') event.preventDefault();
+        return;
+      }
+      if (phase === 'before') {
+        if (this.legacyDraftDirty || this.actionExecuting || this.v2Confirmation) event.preventDefault();
+        else this.v2Confirmation = { recordId, direction };
+        return;
+      }
+      if (phase !== 'existing' && (this.v2Confirmation?.recordId !== recordId || this.v2Confirmation.direction !== direction)) return;
+      if (phase === 'finished') {
+        this.v2Confirmation = undefined;
+        return;
+      }
+      if (phase !== 'existing' && phase !== 'committed') return;
+      this.v2Persisted = true;
+      if (direction === 'Buy') this.v2BuyManaged = true;
+      else this.v2SellManaged = true;
+      if (phase === 'committed') {
+        this.v2Confirmation = undefined;
+        if (this.legacyDraftDirty) {
+          this.dispatchEvent(new ShowToastEvent({ title: 'Prices confirmed', variant: 'warning',
+            message: 'The STEM line still contains unsaved edits. Review them before closing.' }));
+        } else {
+          this.closeModal();
+          fireEvent(this.pageRef, 'refreshStemLineItemList', true);
+        }
+      }
     }
 
     handleCurrencyReview(event) {
@@ -214,6 +263,8 @@ export default class FcbEditStemLineItemModal extends LightningElement {
       if (detail?.recordId !== this.currentStemLineItem?.Id || !detail?.review) return;
       const { direction, review } = detail;
       if (direction !== 'Buy' && direction !== 'Sell') return;
+      if (review.currencyCode !== 'USD' && review.currencyCode !== 'HKD') return;
+      if (direction === 'Buy' ? this.v2BuyManaged : this.v2SellManaged) return;
       const priceField = direction === 'Buy' ? 'Unit_Buy_At__c' : 'Unit_Sell_At__c';
       const currencyField = `${direction}_Currency__c`;
       const nativeField = `${direction}_HKD_Unit_Price__c`;
@@ -287,6 +338,7 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     }
   
     closeModal() {
+      if (this.v2Confirmation) return;
       let closeEvent = new CustomEvent('close', {
         detail: {
           modal: 'editstemlineitem'
@@ -297,21 +349,25 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     }
   
     handleQuantityRangeChange(event) {
+      this.markLegacyDraftDirty();
       this._resetQuantityRangeMaximum(event.target.value);
       this._reassignObject();
     }
 
     handlePaymentTermChange(event){
+      this.markLegacyDraftDirty();
       this._currentStemLineItem.Payment_Term__c = event.detail.value;
     }
 
     handleTransportationSellChange(event){
+      this.markLegacyDraftDirty();
       this._currentStemLineItem[event.target.fieldName] = event.target.value;
       this._currentStemLineItem['transportationChanged'] = 'Sell';
       this._currentStemLineItem = {...this._currentStemLineItem};
     }
   
     handleTransportationBuyChange(event){
+      this.markLegacyDraftDirty();
       this._currentStemLineItem[event.target.fieldName] = event.target.value;
       this._currentStemLineItem['transportationChanged'] = 'Buy';
       this._currentStemLineItem = {...this._currentStemLineItem};
@@ -324,6 +380,7 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     }
 
     handleChangeBuyerBrokerCommission(event){
+      this.markLegacyDraftDirty();
       this.stemBuyerBrokers.find(stemBuyerBroker => stemBuyerBroker.Id === event.target.dataset.id).commission = event.detail.value;
       console.log(this.stemBuyerBrokers);
       
@@ -333,6 +390,7 @@ export default class FcbEditStemLineItemModal extends LightningElement {
      * 
      */
     handleAddAction() {
+      if (this.v2LegacySaveBlocked) return;
       try {
       this.actionExecuting = true;
       let isValid = this.validateInputsAndGetValidationResult();
@@ -354,6 +412,7 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     }
   
     calculateFormulas(event) {
+      this.markLegacyDraftDirty();
       if (event.detail.fieldName === 'Unit_Buy_At__c') {
         this.unitBuyAt = event.detail.value;
       } else if (event.detail.fieldName === 'Unit_Sell_At__c') {
@@ -370,6 +429,8 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     async handleSubmitForm(event) {
       try {
       event.preventDefault();
+      if (this.v2LegacySaveBlocked) return;
+      this.actionExecuting = true;
       let fields = event.detail.fields;
       let result = true;
       if(!fields.Original_Supplier__c){
@@ -378,6 +439,10 @@ export default class FcbEditStemLineItemModal extends LightningElement {
           label: "Please Confirm",
           theme: "warning",
         });
+      }
+      if (this.v2LegacySaveBlocked) {
+        this.actionExecuting = false;
+        return;
       }
       if(result){
         if(this.currentStemLineItem.Original_Supplier__r.Name.includes('**NEW SUPPLIER')
@@ -408,6 +473,8 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     }
 
     handleStemLineItemChange(event) {
+      if (event.target?.localName === 'c-fcos-trade-currency-editor') return;
+      this.markLegacyDraftDirty();
       try {
         let attribute = event.target.fieldName;
         let stemLineItem = { ...this._currentStemLineItem };

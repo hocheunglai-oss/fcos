@@ -10,6 +10,37 @@
             </div>
         </template>
 
+        <template lwc:if={hasInvoiceChoices}>
+            <lightning-combobox label="Invoice for cash review" value={selectedInvoiceId}
+                options={invoiceChoices} onchange={selectInvoice} disabled={controlsDisabled}>
+            </lightning-combobox>
+        </template>
+        <template lwc:if={invoiceReportError}>
+            <p role="status" class="slds-m-bottom_small">Invoice cash report unavailable. {invoiceReportError}</p>
+        </template>
+        <template lwc:if={invoiceReport}>
+            <section class="slds-box slds-m-bottom_small" aria-label="Invoice cash report">
+                <h2 class="slds-text-title_bold">Invoice cash report</h2>
+                <dl class="slds-list_horizontal slds-wrap slds-m-top_x-small">
+                    <dt class="slds-item_label">Invoice date</dt>
+                    <dd class="slds-item_detail">{invoiceReport.invoiceDate}</dd>
+                    <dt class="slds-item_label">Invoice-date USD</dt>
+                    <dd class="slds-item_detail">{invoiceCarryingUsdDisplay}</dd>
+                    <dt class="slds-item_label">Actual payment-date USD</dt>
+                    <dd class="slds-item_detail">{invoiceCashUsdDisplay}</dd>
+                </dl>
+                <ul class="slds-list_dotted slds-m-top_small">
+                    <template for:each={invoiceReportRows} for:item="row">
+                        <li key={row.allocationId}>{row.cashDate} · {row.nativeDisplay} · {row.usdDisplay}</li>
+                    </template>
+                </ul>
+            </section>
+            <c-fcos-trade-invoice-cash-actions stem-id={context.stemId} invoice-id={selectedInvoiceId}
+                currency-code={invoiceReport.invoiceCurrencyCode} direction={invoiceReport.invoiceDirection}
+                events={invoiceReportEvents} cash-lines={invoiceReport.cashLines} onapplicationsaved={handleApplicationSaved}>
+            </c-fcos-trade-invoice-cash-actions>
+        </template>
+
         <lightning-combobox
             label="Cash action"
             value={mode}
@@ -36,6 +67,41 @@
                         onchange={handleSideChange}
                         disabled={controlsDisabled}>
                     </lightning-combobox>
+                    <template lwc:if={isV2Payment}>
+                        <p class="slds-text-body_small slds-m-top_small">Record actual cash in the same currency and amount as the bank statement. USD reporting uses the payment date; a missing approved rate leaves the event pending.</p>
+                        <template lwc:if={hasV2ReportRows}>
+                            <section class="slds-box slds-m-top_small" aria-label="Recorded cash event valuations">
+                                <p class="slds-text-title_bold">Recorded cash event valuations</p>
+                                <template lwc:if={v2CashTotalIncomplete}>
+                                    <p class="slds-text-body_small slds-text-color_weak" role="status">
+                                        USD cash total is incomplete. At least one payment date still needs an approved rate.
+                                    </p>
+                                </template>
+                                <template for:each={v2ReportRows} for:item="row">
+                                    <article key={row.eventId} class="slds-m-top_x-small">
+                                        <p>{row.direction} · {row.nativeDisplay} · {row.paymentDate} · {row.usdDisplay}</p>
+                                        <template lwc:if={row.canComplete}>
+                                            <lightning-button label="Review payment-date valuation" data-id={row.eventId}
+                                                onclick={handleReviewCompletion} disabled={controlsDisabled}></lightning-button>
+                                        </template>
+                                    </article>
+                                </template>
+                                <template lwc:if={showCompletionReview}>
+                                    <section class="slds-box slds-m-top_small" aria-label="Review payment-date cash valuation">
+                                        <p class="slds-text-title_bold">Review payment-date cash valuation</p>
+                                        <p>{completionNative} · payment date {completionReview.paymentDate}</p>
+                                        <p>{completionStatus} · {completionUsd}</p>
+                                        <template lwc:if={completionReview.rateId}>
+                                            <p>Rate {completionReview.rate} · {completionReview.rateId} · effective {completionReview.effectiveFrom} through {completionReview.effectiveTo}</p>
+                                        </template>
+                                        <p class="slds-text-body_small">This completes the cash event valuation; invoice allocations are separate.</p>
+                                        <lightning-button class="slds-m-top_small" variant="brand" label="Confirm reviewed valuation"
+                                            onclick={handleCompleteCash} disabled={completionDisabled}></lightning-button>
+                                    </section>
+                                </template>
+                            </section>
+                        </template>
+                    </template>
                     <template lwc:if={showPosition}>
                         <section class="review-card slds-box slds-m-top_small" aria-label="Original cash available for refund">
                             <p class="slds-text-title_bold">Original cash available for refund</p>
@@ -105,9 +171,11 @@
                         </lightning-input>
                     </div>
                 </div>
-                <lightning-input class="cash-input slds-m-top_x-small" type="text" label="Reference"
-                    value={reference} maxlength="255" onchange={handleReferenceChange} disabled={controlsDisabled}>
-                </lightning-input>
+                <template lwc:if={showReference}>
+                    <lightning-input class="cash-input slds-m-top_x-small" type="text" label="Reference"
+                        value={reference} maxlength="255" onchange={handleReferenceChange} disabled={controlsDisabled}>
+                    </lightning-input>
+                </template>
 
                 <div class="slds-m-top_small">
                     <lightning-button variant="neutral" label="Review cash event" onclick={handlePreviewCash}
@@ -122,11 +190,16 @@
                             <dt class="slds-item_label">Direction and kind</dt><dd class="slds-item_detail">{cashReview.direction} · {cashReview.kind}</dd>
                             <dt class="slds-item_label">Currency and native amount</dt><dd class="slds-item_detail">{cashReviewNative}</dd>
                             <dt class="slds-item_label">Cash USD basis</dt><dd class="slds-item_detail">{cashReviewUsd}</dd>
-                            <dt class="slds-item_label">Original carrying USD</dt><dd class="slds-item_detail">{cashReviewOriginalUsd}</dd>
-                            <dt class="slds-item_label">Payment-date rate</dt><dd class="slds-item_detail wrap-value">{cashReviewRate}</dd>
+                            <template lwc:if={isV2Payment}>
+                                <dt class="slds-item_label">USD valuation status</dt><dd class="slds-item_detail">{cashReviewV2Status}</dd>
+                            </template>
+                            <template lwc:else>
+                                <dt class="slds-item_label">Original carrying USD</dt><dd class="slds-item_detail">{cashReviewOriginalUsd}</dd>
+                                <dt class="slds-item_label">Payment-date rate</dt><dd class="slds-item_detail wrap-value">{cashReviewRate}</dd>
+                                <dt class="slds-item_label">Settlement FX USD</dt><dd class="slds-item_detail">{cashReviewSettlementFx}</dd>
+                            </template>
                             <dt class="slds-item_label">Actual bank date</dt><dd class="slds-item_detail">{paymentDate}</dd>
                             <dt class="slds-item_label">Actual bank evidence</dt><dd class="slds-item_detail wrap-value">{bankName} · {bankCurrencyCode} {bankNativeAmount} · {bankEvidence}</dd>
-                            <dt class="slds-item_label">Settlement FX USD</dt><dd class="slds-item_detail">{cashReviewSettlementFx}</dd>
                         </dl>
                         <lightning-button class="slds-m-top_small" variant="brand" label="Record reviewed cash"
                             onclick={handleRecordCash} disabled={cashCommitDisabled}>

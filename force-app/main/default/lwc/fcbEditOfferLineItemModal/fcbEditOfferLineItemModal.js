@@ -33,6 +33,9 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   _supplierUnitPrice = 0.000;
   buyPriceManaged = false;
   sellPriceManaged = false;
+  offerDraftDirty = false;
+  v2Confirmation;
+  v2Persisted = false;
   _today = this._convertDate(new Date());
   paymentTermOptions;
   wiredPaymentTermOptions;
@@ -134,6 +137,11 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
 
   @api
   set currentOfferLineItem(value) {
+    if (this._currentOfferLineItem?.Id !== value?.Id) {
+      this.offerDraftDirty = false;
+      this.v2Confirmation = undefined;
+      this.v2Persisted = false;
+    }
     this._currentOfferLineItem = { ...value };
     this.buyPriceManaged = value?.Buy_Currency__c === 'HKD' || value?.Buy_USD_Unit_Price_Precise__c != null
       || value?.Buy_FX_Confirmed_At__c != null;
@@ -193,6 +201,51 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
 
   handleCurrencyChange(event) {
     this.applyCurrencyReview(event.detail, true);
+  }
+
+  get offerV2Locked() {
+    return Boolean(this.v2Confirmation || this.v2Persisted);
+  }
+
+  markOfferDraftDirty() {
+    this.offerDraftDirty = true;
+  }
+
+  handleV2PriceConfirmation(event) {
+    const { recordId, direction, phase } = event.detail || {};
+    if (!recordId || recordId !== this._currentOfferLineItem?.Id || (direction !== 'Buy' && direction !== 'Sell')) {
+      if (phase === 'before') event.preventDefault();
+      return;
+    }
+    if (phase === 'before') {
+      if (this.offerDraftDirty || this.actionExecuting || this.v2Confirmation) event.preventDefault();
+      else this.v2Confirmation = { recordId, direction };
+      return;
+    }
+    if (phase === 'existing') {
+      this.markV2Persisted(direction);
+      return;
+    }
+    if (this.v2Confirmation?.recordId !== recordId || this.v2Confirmation.direction !== direction) return;
+    if (phase === 'finished') {
+      this.v2Confirmation = undefined;
+    } else if (phase === 'committed') {
+      this.markV2Persisted(direction);
+      this.v2Confirmation = undefined;
+      if (this.offerDraftDirty) {
+        this.dispatchEvent(new ShowToastEvent({ title: 'Prices confirmed', variant: 'warning',
+          message: 'The Offer still contains unsaved edits. Review them before closing and reopening the line.' }));
+      } else {
+        this.closeModal();
+        fireEvent(this.pageRef, 'refreshQuoteLineItemsRelateList', true);
+      }
+    }
+  }
+
+  markV2Persisted(direction) {
+    this.v2Persisted = true;
+    if (direction === 'Buy') this.buyPriceManaged = true;
+    else this.sellPriceManaged = true;
   }
 
   applyCurrencyReview({ recordId, direction, review } = {}, saved) {
@@ -264,18 +317,22 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   }
 
   handlePaymentTermChange(event){
+    this.markOfferDraftDirty();
     this.currentOfferLineItem.Buyer_Payment_Term__c = event.detail.value;
   }
 
   handleChangeExpirationDate(event){
+    this.markOfferDraftDirty();
     this.currentOfferLineItem.Validity_Date__c = event.detail.value;
   }
 
   handleChangeExpectedDeliverynDate(event){
+    this.markOfferDraftDirty();
     this.currentOfferLineItem.Expected_Delivery_Date__c = event.detail.value;
   }
 
   handleStopChange(event) {
+    this.markOfferDraftDirty();
     this.actionExecuting = true;
     let lineItemId = event.detail.value;
     let enquiryLineItem = this.enquiryLineItems.find(lineItem => lineItem.Id === lineItemId);
@@ -344,6 +401,8 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   };
 
   handleQuoteLineItemChange(event) {
+    if (event.target.localName === 'c-fcos-trade-currency-editor') return;
+    this.markOfferDraftDirty();
     let attribute = event.target.fieldName;
     if (attribute !== 'enquiryLineItems') {
       let offerLineItem = { ...this._currentOfferLineItem };
@@ -368,12 +427,14 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   }
 
   handleTransportationSellChange(event){
+    this.markOfferDraftDirty();
     this._currentOfferLineItem[event.target.fieldName] = event.target.value;
     this._currentOfferLineItem['transportationChanged'] = 'Sell';
     this._currentOfferLineItem = {...this._currentOfferLineItem};
   }
 
   handleTransportationBuyChange(event){
+    this.markOfferDraftDirty();
     this._currentOfferLineItem[event.target.fieldName] = event.target.value;
     this._currentOfferLineItem['transportationChanged'] = 'Buy';
     this._currentOfferLineItem = {...this._currentOfferLineItem};
@@ -409,6 +470,7 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   }
 
   closeModal() {
+    if (this.v2Confirmation) return;
     let closeEvent = new CustomEvent('close', {
       detail: {
         modal: 'editofferlineitem'
@@ -419,6 +481,7 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   }
 
   handleQuantityRangeChange(event) {
+    this.markOfferDraftDirty();
     this._resetQuantityRangeMaximum(event.target.value);
     this._reassignObject();
   }
@@ -430,6 +493,7 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   }
 
   handleChangeBuyerBrokerCommission(event){
+    this.markOfferDraftDirty();
     this.quoteBuyerBrokers.find(quoteBuyerBroker => quoteBuyerBroker.Id === event.target.dataset.id).commission = event.detail.value;
   }
 
@@ -437,6 +501,7 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
    * 
    */
   handleAddAction() {
+    if (this.offerV2Locked) return;
     this.actionExecuting = true;
     let isValid = this.validateInputsAndGetValidationResult();
     if (isValid) {
@@ -457,6 +522,7 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   }
 
   calculateFormulas(event) {
+    this.markOfferDraftDirty();
     if (event.detail.fieldName === 'Supplier_Unit_Price__c') {
       this.supplierUnitPrice = event.detail.value;
     } else if (event.detail.fieldName === 'UnitPrice') {
@@ -473,6 +539,7 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   async handleSubmitForm(event) {
     try {
     event.preventDefault();
+    if (this.offerV2Locked) return;
     let isValid = this.validateQuoteBuyerAndBroker();
     if(isValid){
       let fields = event.detail.fields;
@@ -485,6 +552,7 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
         });
       }
       if(result){
+        if (this.offerV2Locked) return;
         fields.Supplier_Unit_Price__c = this.supplierUnitPrice;
         fields.UnitPrice = this.unitPrice;
         fields.Validity_Time__c = this._currentOfferLineItem.Validity_Time__c

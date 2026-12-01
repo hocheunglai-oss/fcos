@@ -31,6 +31,44 @@
                             <span>{tradeDocumentError}</span>
                         </div>
                     </template>
+                    <template lwc:if={buyerV2}>
+                        <template lwc:if={buyerV2Dates}>
+                            <h2 class="slds-text-heading_small slds-m-bottom_small">Buyer invoice</h2>
+                            <div class="slds-grid slds-gutters slds-wrap">
+                                <lightning-input class="slds-col slds-size_4-of-12" type="date"
+                                    data-field="invoiceDate" value={buyerV2Dates.invoiceDate} label="Invoice date"
+                                    onchange={handleBuyerV2Date} disabled={buyerV2InvoiceDateLocked} required></lightning-input>
+                                <lightning-input class="slds-col slds-size_4-of-12" type="date"
+                                    data-field="deliveryDate" value={buyerV2Dates.deliveryDate} label="Delivery date"
+                                    onchange={handleBuyerV2Date} disabled={buyerV2DatesLocked}></lightning-input>
+                                <lightning-input class="slds-col slds-size_4-of-12" type="date"
+                                    data-field="invoiceDueDate" value={buyerV2Dates.invoiceDueDate} label="Due date"
+                                    onchange={handleBuyerV2Date} disabled={buyerV2DatesLocked} required></lightning-input>
+                            </div>
+                            <template lwc:if={buyerV2Review}>
+                                <dl class="slds-list_horizontal slds-wrap slds-m-top_medium">
+                                    <dt class="slds-item_label slds-truncate">Invoice number</dt>
+                                    <dd class="slds-item_detail">{buyerV2Review.invoiceName}</dd>
+                                    <dt class="slds-item_label slds-truncate">Invoice total</dt>
+                                    <dd class="slds-item_detail">{buyerV2Review.currencyCode} {buyerV2Review.nativeAmount}</dd>
+                                    <dt class="slds-item_label slds-truncate">USD reporting total</dt>
+                                    <dd class="slds-item_detail"><template lwc:if={buyerV2RateMissing}>Pending Finance rate approval</template>
+                                        <template lwc:else>USD {buyerV2Review.accountingUsd}</template>
+                                    </dd>
+                                    <template lwc:if={buyerV2Review.approvedRate}>
+                                        <dt class="slds-item_label slds-truncate">Approved rate</dt>
+                                        <dd class="slds-item_detail">{buyerV2Review.approvedRate} {buyerV2RateLabel}</dd>
+                                    </template>
+                                </dl>
+                                <ul class="slds-list_dotted slds-m-top_small">
+                                    <template for:each={buyerV2Review.lines} for:item="line">
+                                        <li key={line.id}>{line.name} · {buyerV2Review.currencyCode} {line.nativeAmount}</li>
+                                    </template>
+                                </ul>
+                            </template>
+                        </template>
+                    </template>
+                    <template lwc:else>
                     <div class="slds-grid slds-gutters slds-wrap">
                         <lightning-input class="slds-col slds-size_1-of-2" value={vesselText} label="Vessel Text" onchange={handleChangeVesselText}></lightning-input>
                         <lightning-input class="slds-col slds-size_1-of-2" value={invoiceNumber} label={invoiceNumberLabel} onchange={handleChangeInvoiceNumber}></lightning-input>
@@ -119,10 +157,18 @@
                             </lightning-button-icon>
                         </div>
                     </template>
+                    </template>
                 </div>
 
                 <footer class="slds-modal__footer">
-                    <button class="slds-button slds-button_brand" onclick={handleGeneratePDF} title="Generate" disabled={isGenerateDisabled}>Generate</button>
+                    <template lwc:if={buyerV2}>
+                        <lightning-button label="Review invoice" onclick={handleReviewBuyerV2} disabled={buyerV2ReviewDisabled}></lightning-button>
+                        <lightning-button class="slds-m-left_x-small" label={buyerV2ActionLabel} variant="brand"
+                            onclick={handleIssueBuyerV2} disabled={buyerV2ActionDisabled}></lightning-button>
+                    </template>
+                    <template lwc:else>
+                        <button class="slds-button slds-button_brand" onclick={handleGeneratePDF} title="Generate" disabled={isGenerateDisabled}>Generate</button>
+                    </template>
                 </footer>
             </div>
         </section>

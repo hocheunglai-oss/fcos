@@ -1,0 +1,164 @@
+@IsTest
+private class FcosSupplierInvoiceValuationV2Test {
+    private static final String ACTOR_NAME = 'Supplier invoice v2 caller test';
+    private static final String OPERATION_ID = '36a71e98-ad9b-4ac0-b338-40a365dc62c1';
+
+    @TestSetup static void baseSupplierFixture() {
+        Profile trader = [SELECT Id FROM Profile WHERE Name='FCB Trader' AND PermissionsModifyAllData=false LIMIT 1];
+        User actor = new User(Alias='fxv2sup', LastName=ACTOR_NAME, Email='fxv2sup@example.invalid',
+            Username='fxv2sup.' + UserInfo.getOrganizationId() + '.' + System.now().getTime() + '@example.invalid',
+            EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US', LocaleSidKey='en_US',
+            TimeZoneSidKey='Asia/Hong_Kong', ProfileId=trader.Id);
+        insert actor;
+        List<PermissionSetAssignment> assignments = new List<PermissionSetAssignment>();
+        for (PermissionSet permission : [SELECT Id FROM PermissionSet
+            WHERE Name IN ('Fcos_Trading_FX_Access','Fcos_Trading_FX_Amend_Access','FCOS_Variable_Charges_User')]) {
+            assignments.add(new PermissionSetAssignment(AssigneeId=actor.Id, PermissionSetId=permission.Id));
+        }
+        System.assertEquals(3, assignments.size());
+        insert assignments;
+        System.runAs(actor) {
+            Fcos_Trading_FX_Setting__c configured = Fcos_Trading_FX_Setting__c.getOrgDefaults();
+            configured.SetupOwnerId = UserInfo.getOrganizationId();
+            configured.Enabled__c = true;
+            configured.Valuation_V2_Enabled__c = true;
+            configured.Valuation_V2_Entry_Enabled__c = true;
+            upsert configured;
+            Test.startTest();
+            TestDataFactory.prepareDataForNominationConfirmationFlow();
+            Test.stopTest();
+        }
+    }
+
+    private static FcosSupplierInvoiceValuationV2.Request request(Id stemId, Id supplierId, List<Id> lineIds) {
+        FcosSupplierInvoiceValuationV2.Request result = new FcosSupplierInvoiceValuationV2.Request();
+        result.stemId = stemId;
+        result.supplierId = supplierId;
+        result.lineIds = lineIds;
+        result.invoiceDate = FcosTradeValuation.hongKongDate(System.now());
+        result.deliveryDate = result.invoiceDate.addDays(-1);
+        result.reference = 'Supplier invoice native test 01';
+        result.bankDetails = 'Synthetic supplier bank reference';
+        return result;
+    }
+
+    // Confirm one USD side using the existing pricing workflow before resetting test limits.
+    private static void confirmSupplier(STEM_Line_Item__c source) {
+        FcosTradeCurrencyService.V2PricingRequest proposed = new FcosTradeCurrencyService.V2PricingRequest();
+        proposed.recordId = source.Id;
+        proposed.direction = 'Buy';
+        proposed.currencyCode = 'USD';
+        proposed.amendmentReason = 'Retain confirmed supplier projections in the invoice test fixture';
+        proposed.nativePricesById = new Map<Id,FcosTradeSideValuation.Prices>();
+        Id stemId = source.STEM__c;
+        Id supplierId = source.Original_Supplier__c;
+        for (STEM_Line_Item__c line : [SELECT Id, Buy_USD_Unit_Price_Precise__c, Unit_Buy_At__c FROM STEM_Line_Item__c
+            WHERE STEM__c=:stemId AND Original_Supplier__c=:supplierId AND Cancelled__c=false WITH SYSTEM_MODE]) {
+            Decimal price = line.Buy_USD_Unit_Price_Precise__c ?? line.Unit_Buy_At__c;
+            proposed.nativePricesById.put(line.Id, new FcosTradeSideValuation.Prices(price, null, null));
+        }
+        for (STEM_Extra_Cost__c line : [SELECT Id, Fixed__c, Buy_USD_Unit_Price_Precise__c, Unit_Cost__c,
+            Minimum_Buy_At__c, Lumpsum_Cost__c FROM STEM_Extra_Cost__c
+            WHERE STEM__c=:stemId AND Supplier__c=:supplierId AND Cancelled__c=false WITH SYSTEM_MODE]) {
+            Decimal price = line.Buy_USD_Unit_Price_Precise__c ?? (line.Fixed__c ? 0 : line.Unit_Cost__c);
+            proposed.nativePricesById.put(line.Id, new FcosTradeSideValuation.Prices(price, line.Minimum_Buy_At__c, line.Lumpsum_Cost__c));
+        }
+        FcosTradeCurrencyService.V2Review reviewed = FcosTradeCurrencyService.reviewV2(proposed);
+        System.assertNotEquals(null, FcosTradeCurrencyService.confirmV2(proposed, reviewed.fingerprint));
+    }
+
+    @IsTest static void recordsExactReviewedHeaderAndLinesAndRecoversTheOriginalOperation() {
+        User actor = [SELECT Id FROM User WHERE LastName=:ACTOR_NAME LIMIT 1];
+        STEM_Line_Item__c source = [SELECT Id, STEM__c, Original_Supplier__c FROM STEM_Line_Item__c
+            WHERE Cancelled__c=false AND Master_Contract_Source__c=false WITH SYSTEM_MODE ORDER BY Id LIMIT 1];
+        System.runAs(actor) {
+            confirmSupplier(source);
+            FcosSupplierInvoiceValuationV2.Request details = request(source.STEM__c, source.Original_Supplier__c, new List<Id>{source.Id});
+            Test.startTest();
+            Integer beforeReview = Limits.getDmlStatements();
+            System.assert(FcosTradeDocumentService.supplierUsesInvoiceDateRates(details.stemId, details.supplierId, details.lineIds));
+            Map<String,Object> desktopReview = FcosTradeDocumentService.reviewSupplierInvoiceV2(details.stemId, details.supplierId,
+                details.lineIds, details.invoiceDate, details.deliveryDate, details.reference, details.bankDetails, details.fcbsReference);
+            FcosSupplierInvoiceValuationV2.Review reviewed = FcosSupplierInvoiceValuationV2.review(details);
+            System.assertEquals(reviewed.fxFingerprint, (String)desktopReview.get('fxFingerprint'));
+            System.assertEquals(reviewed.intentFingerprint, (String)desktopReview.get('intentFingerprint'));
+            System.assertEquals(beforeReview, Limits.getDmlStatements(), 'The draft review has no writes.');
+            System.assertEquals(details.invoiceDate, reviewed.invoiceDate);
+            System.assertEquals('USD', reviewed.currencyCode);
+            System.assertEquals(reviewed.nativeAmount, reviewed.accountingUsd);
+            Id invoiceId = FcosTradeDocumentService.recordSupplierInvoiceV2(details.stemId, details.supplierId, details.lineIds,
+                details.invoiceDate, details.deliveryDate, details.reference, details.bankDetails, details.fcbsReference,
+                (String)desktopReview.get('fxFingerprint'), (String)desktopReview.get('intentFingerprint'), OPERATION_ID);
+            System.assertEquals(invoiceId,
+                FcosSupplierInvoiceValuationV2.record(details, reviewed.fxFingerprint, reviewed.intentFingerprint, OPERATION_ID));
+            details.reference = 'Different supplier reference';
+            try {
+                FcosSupplierInvoiceValuationV2.record(details, reviewed.fxFingerprint, reviewed.intentFingerprint, OPERATION_ID);
+                System.assert(false, 'Changed operation details must not reuse the posted invoice.');
+            } catch (FcosSupplierInvoiceValuationV2.SupplierInvoiceException expected) {
+                System.assert(expected.getMessage().contains('different invoice details'));
+            }
+            System.assertEquals(0, Limits.getCallouts());
+            Test.stopTest();
+
+            Supplier_Invoice__c invoice = [SELECT Invoice_Amount__c, FX_Native_Currency__c, FX_Valuation_Date__c,
+                Document_Native_Amount__c, Invoice_File__c, Supplier__c FROM Supplier_Invoice__c WHERE Id=:invoiceId WITH SYSTEM_MODE];
+            System.assertEquals(reviewed.accountingUsd, invoice.Invoice_Amount__c);
+            System.assertEquals(reviewed.nativeAmount, invoice.Document_Native_Amount__c);
+            System.assertEquals(details.supplierId, invoice.Supplier__c);
+            System.assertEquals(details.invoiceDate, invoice.FX_Valuation_Date__c);
+            System.assertEquals(null, invoice.Invoice_File__c);
+
+            List<Trade_Document_Line__c> lines = [SELECT Source_Record_Id__c, FX_Valuation_Basis__c,
+                Native_Amount__c, Accounting_USD__c, FX_Valuation_Date__c
+                FROM Trade_Document_Line__c WHERE Supplier_Invoice__c=:invoiceId WITH SYSTEM_MODE];
+            System.assertEquals(1, lines.size());
+            System.assertEquals(source.Id, Id.valueOf(lines[0].Source_Record_Id__c));
+            System.assertEquals('invoice-date-v2', lines[0].FX_Valuation_Basis__c);
+            System.assertEquals(details.invoiceDate, lines[0].FX_Valuation_Date__c);
+            System.assertEquals(reviewed.accountingUsd, lines[0].Accounting_USD__c);
+            STEM_Line_Item__c linked = [SELECT Supplier_Invoice__c, Supplier_Issued__c FROM STEM_Line_Item__c
+                WHERE Id=:source.Id WITH SYSTEM_MODE];
+            System.assertEquals(invoiceId, linked.Supplier_Invoice__c);
+            System.assertEquals(true, linked.Supplier_Issued__c);
+        }
+    }
+
+    @IsTest static void exactIntentBindsDatesReferenceTermsAndSealedFx() {
+        Id stemId = fakeId(STEM__c.SObjectType, '000000000001');
+        Id supplierId = fakeId(Account.SObjectType, '000000000001');
+        Id first = fakeId(STEM_Line_Item__c.SObjectType, '000000000001');
+        Id second = fakeId(STEM_Line_Item__c.SObjectType, '000000000002');
+        FcosSupplierInvoiceValuationV2.Request details = request(stemId, supplierId, new List<Id>{first, second});
+        String original = FcosSupplierInvoiceValuationV2.intentFingerprint(details, 'fx-review', '7', 'presentation');
+        details.lineIds = new List<Id>{second, first};
+        System.assertEquals(original, FcosSupplierInvoiceValuationV2.intentFingerprint(details, 'fx-review', '7', 'presentation'));
+        System.assertNotEquals(original, FcosSupplierInvoiceValuationV2.intentFingerprint(details, 'new-fx', '7', 'presentation'));
+        System.assertNotEquals(original, FcosSupplierInvoiceValuationV2.intentFingerprint(details, 'fx-review', '14', 'presentation'));
+        System.assertNotEquals(original, FcosSupplierInvoiceValuationV2.intentFingerprint(details, 'fx-review', '7', 'changed presentation'));
+        details.invoiceDate = details.invoiceDate.addDays(1);
+        System.assertNotEquals(original, FcosSupplierInvoiceValuationV2.intentFingerprint(details, 'fx-review', '7', 'presentation'));
+        details.invoiceDate = details.invoiceDate.addDays(-1);
+        details.reference = 'Changed reference';
+        System.assertNotEquals(original, FcosSupplierInvoiceValuationV2.intentFingerprint(details, 'fx-review', '7', 'presentation'));
+        details.bankDetails = '  ';
+        try {
+            FcosSupplierInvoiceValuationV2.validateRequest(details);
+            System.assert(false, 'Missing required bank details must fail before invoice review.');
+        } catch (FcosSupplierInvoiceValuationV2.SupplierInvoiceException expected) {
+            System.assert(expected.getMessage().contains('bank details'));
+        }
+        details.bankDetails = 'Synthetic supplier bank reference';
+        details.lineIds.add(first);
+        try {
+            FcosSupplierInvoiceValuationV2.validateRequest(details);
+            System.assert(false, 'Duplicate selected source lines cannot be approved.');
+        } catch (FcosSupplierInvoiceValuationV2.SupplierInvoiceException expected) {
+            System.assert(expected.getMessage().contains('unique invoice lines'));
+        }
+    }
+
+    private static Id fakeId(Schema.SObjectType type, String suffix) {
+        return Id.valueOf(type.getDescribe().getKeyPrefix() + suffix);
+    }
+}

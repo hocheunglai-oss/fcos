@@ -36,6 +36,57 @@ private class FcosTradeCurrencyInheritanceTest {
     }
 
     @IsTest
+    static void rejectsV2BidSourceBeforeTheLegacyUsdFallback() {
+        Id bidId = idFor(Supplier_Bid__c.SObjectType, 91);
+        Id portRecordId = portId();
+        Id quoteRecordId = quoteId();
+        Id supplierRecordId = supplierId();
+        Trade_Currency_Side__c nativeSide = usdSide(null, 91, true);
+        nativeSide.FX_Native_Currency__c = 'USD';
+        nativeSide.FX_Valuation_Date__c = Date.newInstance(2026,11,30);
+        Supplier_Bid__c bid = new Supplier_Bid__c(Id=bidId, Port__c=portRecordId, Supplier__c=supplierRecordId,
+            Buy_Currency__c='USD', Buy_USD_Unit_Price_Precise__c=100,
+            Buy_FX_Confirmed_At__c=nativeSide.Confirmed_At__c, Buy_FX_Side__c=nativeSide.Id);
+        QuoteLineItem offer = new QuoteLineItem(QuoteId=quoteRecordId, Port__c=portRecordId,
+            Supplier__c=supplierRecordId, Supplier_Bid__c=bidId);
+        FcosTradeCurrencyInheritance.Plan plan = FcosTradeCurrencyInheritance.planForTest(new List<SObject>{offer},
+            new Map<Id,SObject>{bidId=>bid}, new Map<Id,Quote>{quoteRecordId=>usdQuote(quoteRecordId,buyerId())},
+            new Map<Id,STEM__c>(), new Map<Id,Trade_Currency_Side__c>{nativeSide.Id=>nativeSide},
+            new Map<String,Trade_Currency_Side__c>(), new Map<Id,String>());
+        System.assertEquals(0, plan.newSides.size());
+        System.assertEquals(0, plan.rowsToStamp.size());
+        System.assert(offer.hasErrors(), 'A v2 USD side must never be processed by the legacy USD fallback.');
+    }
+
+    @IsTest
+    static void rejectsNativeOfferTermsWithoutAVisibleMarker() {
+        Id offerId = idFor(QuoteLineItem.SObjectType, 92);
+        Id portRecordId = portId();
+        Id stemRecordId = stemId();
+        Id supplierRecordId = supplierId();
+        QuoteLineItem offer = new QuoteLineItem(Id=offerId, QuoteId=quoteId(), Port__c=portRecordId,
+            Supplier__c=supplierRecordId, Sell_Currency__c='USD', Sell_USD_Unit_Price_Precise__c=100,
+            Sell_Native_Unit_Price__c=0);
+        STEM_Line_Item__c fuel = new STEM_Line_Item__c(STEM__c=stemRecordId, Original_Supplier__c=supplierRecordId,
+            Offer_Line_Item__c=offerId);
+        FcosTradeCurrencyInheritance.Plan plan = FcosTradeCurrencyInheritance.planForTest(new List<SObject>{fuel},
+            new Map<Id,SObject>{offerId=>offer}, new Map<Id,Quote>(),
+            new Map<Id,STEM__c>{stemRecordId=>usdStem(stemRecordId,buyerId(),portRecordId)},
+            new Map<Id,Trade_Currency_Side__c>(), new Map<String,Trade_Currency_Side__c>(), new Map<Id,String>());
+        System.assertEquals(0, plan.newSides.size());
+        System.assert(fuel.hasErrors(), 'Native source terms require v2 lineage even if a source marker is missing.');
+        STEM_Line_Item__c incomplete = new STEM_Line_Item__c(STEM__c=stemRecordId, Offer_Line_Item__c=offerId);
+        QuoteLineItem buyOffer = new QuoteLineItem(Id=offerId, QuoteId=quoteId(), Port__c=portRecordId,
+            Supplier__c=supplierRecordId, Buy_Currency__c='USD', Buy_Native_Unit_Price__c=1);
+        FcosTradeCurrencyInheritance.planForTest(new List<SObject>{incomplete},
+            new Map<Id,SObject>{offerId=>buyOffer}, new Map<Id,Quote>(),
+            new Map<Id,STEM__c>{stemRecordId=>usdStem(stemRecordId,buyerId(),portRecordId)},
+            new Map<Id,Trade_Currency_Side__c>(), new Map<String,Trade_Currency_Side__c>(), new Map<Id,String>());
+        System.assert(incomplete.hasErrors(), 'An incomplete destination must not drop v2 source evidence.');
+        System.assert(incomplete.getErrors()[0].getMessage().contains('complete destination'));
+    }
+
+    @IsTest
     static void quoteLineCopiesVerifiedBidIntoDraftOfferSide() {
         Id bidId = idFor(Supplier_Bid__c.SObjectType, 1), quoteRecordId = quoteId(), portRecordId = portId(), supplierRecordId = supplierId(), buyerRecordId = buyerId();
         Supplier_Bid__c bid = new Supplier_Bid__c(Id=bidId,Port__c=portRecordId,Supplier__c=supplierRecordId,

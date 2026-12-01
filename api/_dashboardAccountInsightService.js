@@ -97,8 +97,9 @@ function invoiceValuationSchemaError() {
 
 function selectInvoiceValuationFields(fields, side, enabled) {
   if (!enabled) return [];
-  if (!fields.has(VALUATION_BASIS_FIELD)) throw invoiceValuationSchemaError();
-  return selected(fields, invoiceValuationFields(side));
+  const required = invoiceValuationFields(side);
+  if (!required.every(field => fields.has(field))) throw invoiceValuationSchemaError();
+  return required;
 }
 
 function accountInsightInvoiceValuation(row, side) {

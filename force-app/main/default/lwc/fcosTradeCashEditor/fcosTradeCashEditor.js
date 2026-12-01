@@ -9,6 +9,13 @@ import previewAllocation from '@salesforce/apex/FcosTradeCashService.previewAllo
 import allocate from '@salesforce/apex/FcosTradeCashService.allocate';
 import previewReversal from '@salesforce/apex/FcosTradeCashService.previewReversal';
 import reverseAllocation from '@salesforce/apex/FcosTradeCashService.reverseAllocation';
+import invoiceCashOptions from '@salesforce/apex/FcosTradeCashService.invoiceCashOptions';
+import invoiceCashReport from '@salesforce/apex/FcosTradeCashService.invoiceCashReport';
+import previewV2CashForEditor from '@salesforce/apex/FcosTradeCashService.previewV2CashForEditor';
+import recordV2CashForEditor from '@salesforce/apex/FcosTradeCashService.recordV2CashForEditor';
+import reportedV2CashEvents from '@salesforce/apex/FcosTradeCashService.reportedV2CashEvents';
+import previewV2CompletionForEditor from '@salesforce/apex/FcosTradeCashService.previewV2CompletionForEditor';
+import completeV2CashForEditor from '@salesforce/apex/FcosTradeCashService.completeV2CashForEditor';
 
 const MODE_OPTIONS = [
     { label: 'Record actual cash', value: 'payment' },
@@ -66,6 +73,14 @@ export default class FcosTradeCashEditor extends LightningElement {
     bankEvidence = '';
     reference = '';
     position;
+    v2Events;
+    invoiceReport;
+    invoiceReportEvents;
+    invoiceReportError;
+    invoiceChoices = [];
+    selectedInvoiceId;
+    invoiceReportSequence = 0;
+    completionReview;
     cashReview;
     allocationReview;
     reversalFingerprint;
@@ -78,12 +93,29 @@ export default class FcosTradeCashEditor extends LightningElement {
     isSaving = false;
     contextSequence = 0;
     positionSequence = 0;
+    reportSequence = 0;
+    completionSequence = 0;
 
     @api
     set recordId(value) {
         if (value === this._recordId) return;
+        ++this.contextSequence;
+        ++this.positionSequence;
+        this.clearV2Report();
+        this.context = undefined;
+        this.invoiceReport = undefined;
+        this.invoiceReportEvents = undefined;
+        this.invoiceChoices = [];
+        this.selectedInvoiceId = undefined;
+        this.invoiceReportError = undefined;
+        this.position = undefined;
+        this.selectedSideId = '';
+        this.selectedCashId = '';
+        this.selectedInvoiceId = '';
+        this.resetReviews();
         this._recordId = value;
         if (value) this.loadContext();
+        else this.isLoading = false;
     }
 
     get recordId() {
@@ -95,6 +127,7 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     get bankCurrencyOptions() {
+        if (this.isV2Payment) return [{ label: `${this.selectedSide.currencyCode} bank account`, value: this.selectedSide.currencyCode }];
         return BANK_CURRENCY_OPTIONS;
     }
 
@@ -143,6 +176,32 @@ export default class FcosTradeCashEditor extends LightningElement {
     get showPayment() {
         return this.mode === 'payment';
     }
+
+    get isV2Payment() {
+        return this.showPayment && Boolean(this.selectedSide?.valuationV2);
+    }
+
+    get showReference() { return !this.isV2Payment; }
+    get cashReviewV2Status() { return this.cashReview?.pending ? 'Pending approved payment-date rate' : 'Valued'; }
+
+    get v2ReportRows() {
+        return (this.v2Events || []).map((row) => ({ ...row,
+            nativeDisplay: money(row.nativeAmount, row.currencyCode),
+            usdDisplay: row.valuationStatus === 'Pending' ? 'USD pending' : money(row.cashUsd, 'USD'),
+            canComplete: row.valuationStatus === 'Pending',
+        }));
+    }
+
+    get v2CashTotalIncomplete() {
+        return (this.v2Events || []).some(row => row.valuationStatus === 'Pending');
+    }
+
+    get hasV2ReportRows() { return this.v2ReportRows.length > 0; }
+    get showCompletionReview() { return Boolean(this.completionReview); }
+    get completionNative() { return money(this.completionReview?.nativeAmount, this.completionReview?.currencyCode); }
+    get completionUsd() { return money(this.completionReview?.cashUsd, 'USD'); }
+    get completionDisabled() { return this.controlsDisabled || !this.completionReview?.fingerprint || this.completionReview?.pending; }
+    get completionStatus() { return this.completionReview?.pending ? 'No approved rate covers the payment date.' : 'Approved rate found'; }
 
     get showRefund() {
         return this.mode === 'refund';
@@ -318,17 +377,91 @@ export default class FcosTradeCashEditor extends LightningElement {
         return money(allocationNative(this.selectedAllocation), this.selectedAllocation?.Currency__c);
     }
 
+    get invoiceReportRows() {
+        return (this.invoiceReport?.cashLines || []).map(row => ({
+            ...row,
+            nativeDisplay: money(row.nativeAmount, this.invoiceReport.invoiceCurrencyCode),
+            usdDisplay: row.pending ? 'USD pending' : money(row.cashUsd, 'USD'),
+        }));
+    }
+
+    get invoiceCashUsdDisplay() {
+        return this.invoiceReport?.pending ? 'Incomplete · approved rate pending' : money(this.invoiceReport?.cashUsdTotal, 'USD');
+    }
+
+    get invoiceCarryingUsdDisplay() {
+        return money(this.invoiceReport?.invoiceUsdAmount, 'USD');
+    }
+
+    get hasInvoiceChoices() { return this.invoiceChoices.length > 0; }
+
+    async loadInvoiceChoices(context, sequence) {
+        try {
+            const choices = await invoiceCashOptions({ stemId: context.stemId });
+            if (sequence === this.contextSequence) this.invoiceChoices = choices;
+        } catch (error) {
+            if (sequence === this.contextSequence) this.invoiceReportError = message(error);
+        }
+    }
+
+    selectInvoice(event) {
+        const next = event.detail.value;
+        if (next === this.selectedInvoiceId || !this.invoiceChoices.some(choice => choice.value === next)) return;
+        this.selectedInvoiceId = next;
+        this.invoiceReport = undefined;
+        this.invoiceReportEvents = undefined;
+        this.loadInvoiceReport(this.context, this.contextSequence, next);
+    }
+
+    async loadInvoiceReport(context, sequence, invoiceId = context.versionedInvoiceId) {
+        const reportSequence = ++this.invoiceReportSequence;
+        const isCurrent = () => sequence === this.contextSequence && reportSequence === this.invoiceReportSequence;
+        this.invoiceReportError = undefined;
+        try {
+            const [report, events] = await Promise.all([
+                invoiceCashReport({ stemId: context.stemId, invoiceId }),
+                reportedV2CashEvents({ stemId: context.stemId }),
+            ]);
+            if (isCurrent()) {
+                this.invoiceReport = report;
+                this.invoiceReportEvents = events;
+            }
+        } catch (error) {
+            if (isCurrent()) this.invoiceReportError = message(error);
+        }
+    }
+
+    async handleApplicationSaved() {
+        if (this.selectedInvoiceId) await this.loadInvoiceReport(this.context, this.contextSequence, this.selectedInvoiceId);
+    }
+
     async loadContext() {
         const sequence = ++this.contextSequence;
+        this.clearV2Report();
+        this.invoiceReport = undefined;
+        this.invoiceReportEvents = undefined;
+        this.invoiceChoices = [];
+        this.selectedInvoiceId = undefined;
+        this.invoiceReportError = undefined;
         this.isLoading = true;
         this.error = undefined;
         try {
             const result = await entryContext({ recordId: this.recordId });
             if (sequence !== this.contextSequence) return;
             this.context = result;
+            if (result.versionedInvoiceId) {
+                this.selectedInvoiceId = result.versionedInvoiceId;
+                this.loadInvoiceReport(result, sequence);
+            } else if (result.versionedCashEnabled) {
+                this.loadInvoiceChoices(result, sequence);
+            }
             if (!this.paymentDate) this.paymentDate = result.hongKongDate;
             if (!this.selectedSideId && result.sides?.length === 1 && !result.sides[0].needsConfirmation) {
                 this.selectedSideId = result.sides[0].value;
+            }
+            if (this.isV2Payment) {
+                this.bankCurrencyCode = this.selectedSide.currencyCode;
+                this.loadV2Report();
             }
         } catch (error) {
             if (sequence === this.contextSequence) this.error = message(error);
@@ -391,13 +524,85 @@ export default class FcosTradeCashEditor extends LightningElement {
         this.selectedCashId = '';
         this.selectedInvoiceId = '';
         this.position = undefined;
+        this.clearV2Report();
         this.nativeAmount = '';
         this.resetReviews();
+        if (this.isV2Payment) {
+            this.bankCurrencyCode = this.selectedSide.currencyCode;
+            this.loadV2Report();
+        }
     }
 
     handleSideChange(event) {
         this.selectedSideId = event.detail.value;
+        this.bankCurrencyCode = this.isV2Payment ? this.selectedSide.currencyCode : '';
+        this.clearV2Report();
         this.invalidateCashReview();
+        if (this.isV2Payment) this.loadV2Report();
+    }
+
+    async loadV2Report() {
+        const sequence = ++this.reportSequence;
+        const recordId = this.recordId;
+        const stemId = this.context?.stemId;
+        const sideId = this.selectedSideId;
+        try {
+            const rows = await reportedV2CashEvents({ stemId });
+            if (sequence === this.reportSequence && recordId === this.recordId && stemId === this.context?.stemId && sideId === this.selectedSideId && this.isV2Payment) this.v2Events = rows;
+        } catch (error) {
+            if (sequence === this.reportSequence && recordId === this.recordId && stemId === this.context?.stemId && sideId === this.selectedSideId && this.isV2Payment) this.error = message(error);
+        }
+    }
+
+    clearV2Report() {
+        ++this.reportSequence;
+        ++this.completionSequence;
+        this.v2Events = undefined;
+        this.completionReview = undefined;
+    }
+
+    async handleReviewCompletion(event) {
+        if (this.controlsDisabled) return;
+        const eventId = event.currentTarget.dataset.id;
+        const stemId = this.context?.stemId;
+        const recordId = this.recordId;
+        const sequence = ++this.completionSequence;
+        this.completionReview = undefined;
+        this.error = undefined;
+        this.isLoading = true;
+        try {
+            const review = await previewV2CompletionForEditor({ stemId, eventId });
+            if (sequence === this.completionSequence && recordId === this.recordId && stemId === this.context?.stemId && this.isV2Payment) this.completionReview = review;
+        } catch (error) {
+            if (sequence === this.completionSequence && recordId === this.recordId) this.error = message(error);
+        } finally {
+            if (sequence === this.completionSequence) this.isLoading = false;
+        }
+    }
+
+    async handleCompleteCash() {
+        if (this.completionDisabled) return;
+        const review = this.completionReview;
+        const stemId = this.context.stemId;
+        const recordId = this.recordId;
+        const sequence = this.completionSequence;
+        this.isSaving = true;
+        this.error = undefined;
+        try {
+            await completeV2CashForEditor({ stemId, eventId: review.eventId, reviewedFingerprint: review.fingerprint });
+            if (sequence === this.completionSequence && recordId === this.recordId && stemId === this.context?.stemId) {
+                this.completionReview = undefined;
+                this.toast('Cash valuation completed', 'The original payment-date valuation was recorded.');
+                await this.loadV2Report();
+                if (this.context?.versionedInvoiceId && this.context.stemId === stemId) {
+                    await this.loadInvoiceReport(this.context, this.contextSequence);
+                }
+            }
+        } catch (error) {
+            if (sequence === this.completionSequence && recordId === this.recordId) this.error = `${message(error)} Retry this unchanged review to recover the same completion safely.`;
+        } finally {
+            this.isSaving = false;
+        }
     }
 
     handleCashChange(event) {
@@ -457,6 +662,12 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     cashRequest() {
+        if (this.isV2Payment) return {
+            anchorId: this.selectedSide.tradeRecordId, direction: this.selectedSide.direction,
+            nativeAmount: this.nativeAmount, paymentDate: this.paymentDate, bankName: this.bankName,
+            bankCurrencyCode: this.bankCurrencyCode, bankNativeAmount: this.bankNativeAmount,
+            bankEvidence: this.bankEvidence,
+        };
         const refund = this.showRefund;
         return {
             tradeRecordId: refund ? null : this.selectedSide?.tradeRecordId,
@@ -489,7 +700,7 @@ export default class FcosTradeCashEditor extends LightningElement {
         this.isLoading = true;
         this.error = undefined;
         try {
-            this.cashReview = await previewCash({ requestJson });
+            this.cashReview = this.isV2Payment ? await previewV2CashForEditor({ requestJson }) : await previewCash({ requestJson });
             this.reviewedCashRequestJson = requestJson;
             this.pendingCashOperationId = undefined;
         } catch (error) {
@@ -508,8 +719,9 @@ export default class FcosTradeCashEditor extends LightningElement {
         if (!this.pendingCashOperationId) this.pendingCashOperationId = crypto.randomUUID();
         try {
             const originalCashId = this.showRefund ? this.selectedCashId : null;
-            const eventId = await recordCash({ requestJson: this.reviewedCashRequestJson,
-                reviewedFingerprint: this.cashReview.fingerprint, operationId: this.pendingCashOperationId });
+            const args = { requestJson: this.reviewedCashRequestJson,
+                reviewedFingerprint: this.cashReview.fingerprint, operationId: this.pendingCashOperationId };
+            const eventId = this.isV2Payment ? await recordV2CashForEditor(args) : await recordCash(args);
             this.toast(this.showRefund ? 'Cash refund recorded' : 'Actual cash recorded', `Cash event ${eventId} was recorded.`);
             await this.afterCashMutation(originalCashId);
         } catch (error) {

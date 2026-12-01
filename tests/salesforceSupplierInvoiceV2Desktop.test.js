@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+
+const bundle = new URL('../force-app/main/default/lwc/fcbSupplierInvoices/', import.meta.url);
+const source = readFileSync(new URL('fcbSupplierInvoices.js', bundle), 'utf8');
+const methods = source.slice(source.indexOf('  get isHkdInvoice()'), source.indexOf('  @track productColumns'));
+const event = { type: 'click' };
+
+function form({ versioned = true, review, record } = {}) {
+  const calls = { legacy: [], review: [], record: [], attachments: 0 };
+  const Constructor = runInNewContext(`(class FcbSupplierInvoices { ${methods} })`, {
+    supplierUsesInvoiceDateRates: async () => versioned,
+    previewTradeDocument: async request => {
+      calls.legacy.push(request);
+      return { currencyCode: 'USD', usdTotal: 100 };
+    },
+    reviewSupplierInvoiceV2: async request => {
+      calls.review.push(request);
+      return review ? review(request) : { currencyCode: 'EUR', nativeTotal: 100, usdTotal: 110,
+        invoiceDate: request.invoiceDate, fxFingerprint: 'f'.repeat(64), intentFingerprint: 'a'.repeat(64) };
+    },
+    recordSupplierInvoiceV2: async request => {
+      calls.record.push(request);
+      return record ? record(request, calls.record.length) : 'synthetic-invoice';
+    },
+    crypto: { randomUUID: () => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+  });
+  const instance = Object.assign(new Constructor(), {
+    recordId: 'stem', supplierValue: 'supplier', selectedProducts: ['line'],
+    invoiceDateValue: '2026-12-01', deliveryDateValue: '2026-11-30', invoiceNumber: 'synthetic',
+    bankDetailsValue: 'fixture bank', isSaved: true, currencyReviewRequest: 0,
+  });
+  instance.finishNativeInvoice = async () => { calls.attachments++; };
+  return { instance, calls };
+}
+
+test('native invoice-date terms are reviewed explicitly and kept separate from USD reporting', async () => {
+  const { instance, calls } = form();
+  await instance.refreshCurrencyReview();
+  assert.equal(instance.usesInvoiceDateRates, true);
+  assert.equal(instance.currencyReview, null);
+  assert.equal(calls.review.length, 0);
+  assert.equal(calls.legacy.length, 0);
+  await instance.refreshCurrencyReview(event);
+  assert.equal(instance.invoiceAmountLabel, 'Invoice Amount (EUR)');
+  assert.equal(instance.invoiceAmountDisabled, true);
+  assert.equal(instance.invoiceAmountValue, 100);
+  assert.equal(calls.review[0].invoiceDate, '2026-12-01');
+  assert.equal(calls.review[0].deliveryDate, '2026-11-30');
+  instance.invoiceDateValue = '2026-12-02';
+  await assert.rejects(instance.recordReviewedV2Invoice(), /Review the exact supplier invoice/);
+  assert.equal(calls.record.length, 0);
+});
+
+test('an uncertain invoice response recovers only the original details and operation ID', async () => {
+  const { instance, calls } = form({ record: (_request, attempt) => {
+    if (attempt === 1) throw new Error('fixture acknowledgement lost');
+    return 'synthetic-invoice';
+  } });
+  await instance.refreshCurrencyReview(event);
+  await assert.rejects(instance.recordReviewedV2Invoice(), /acknowledgement lost/);
+  assert.equal(instance.invoiceDetailsLocked, true);
+  assert.equal(instance.createButtonLabel, 'Recover Supplier Invoice');
+  assert.equal(calls.attachments, 0);
+  await instance.recordReviewedV2Invoice();
+  assert.equal(calls.record[0], calls.record[1]);
+  assert.equal(calls.record[1].operationId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  assert.equal(instance.createdNativeInvoiceId, 'synthetic-invoice');
+  assert.equal(calls.attachments, 1);
+  assert.equal(instance.createButtonLabel, 'Retry Invoice File Attachment');
+});
+
+test('the legacy selection keeps its existing review path and an edited V2 review can never arrive late', async () => {
+  const legacy = form({ versioned: false });
+  await legacy.instance.refreshCurrencyReview();
+  assert.equal(legacy.calls.legacy.length, 1);
+  assert.equal(legacy.calls.review.length, 0);
+  let resolution, signalStarted;
+  const started = new Promise(resolve => { signalStarted = resolve; });
+  const v2 = form({ review: () => new Promise(resolve => { resolution = resolve; signalStarted(); }) });
+  const pending = v2.instance.refreshCurrencyReview(event);
+  await started;
+  v2.instance.invalidateV2Review();
+  resolution({ nativeTotal: 100 });
+  await pending;
+  assert.equal(v2.instance.currencyReview, null);
+  assert.equal(v2.instance.reviewedV2Request, null);
+});

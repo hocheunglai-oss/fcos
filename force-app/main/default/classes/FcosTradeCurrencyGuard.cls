@@ -1,6 +1,14 @@
 /** Direct writes prove every snapshot against its side; issued native-currency rows retain their financial evidence. */
 public with sharing class FcosTradeCurrencyGuard {
+    private static final Set<String> SYSTEM_AUDIT_FIELDS = new Set<String>{
+        'LastModifiedDate', 'LastModifiedById', 'SystemModstamp'
+    };
     private static final List<String> INVOICE_FIELDS = new List<String>{'Buyer_Invoice__c','Supplier_Invoice__c'};
+    private static final List<String> V2_NATIVE_FIELDS = new List<String>{'Native_Unit_Price__c','Native_Minimum__c','Native_Lumpsum__c'};
+    private class InheritedAdmission {
+        public Set<String> legacy = new Set<String>();
+        public Map<String,Trade_Currency_Side__c> v2 = new Map<String,Trade_Currency_Side__c>();
+    }
     private static final List<String> FINANCIAL_FIELDS = new List<String>{
         'Quantity','Quantity__c','Quantity_Delivered_Per_BDN__c','Quantity_Max__c','Quantity_Range_Max__c',
         'Is_Quantity_Range__c','Fixed__c','Type__c','Charge_Type__c','Cancelled__c','RecordTypeId','Nomination_Type__c',
@@ -19,6 +27,18 @@ public with sharing class FcosTradeCurrencyGuard {
     public static void beforeSave(List<SObject> rows, Map<Id,SObject> oldRows, List<String> directions) {
         if (rows == null || rows.isEmpty()) return;
         Boolean inserting = oldRows == null || oldRows.isEmpty();
+        if (!inserting) {
+            List<SObject> remaining = new List<SObject>();
+            for (SObject row : rows) {
+                SObject previous = oldRows.get(row.Id);
+                if (!FcosSupplierInvoiceValuationV2.consumeAuthorizedSourceLink(row, previous)
+                    && !FcosBuyerInvoiceValuationV2.consumeAuthorizedSourceLink(row, previous)) {
+                    remaining.add(row);
+                }
+            }
+            if (remaining.isEmpty()) return;
+            rows = remaining;
+        }
         for(SObject row:rows) {
             SObject previous=oldRows==null?null:oldRows.get(row.Id);
             for(String field:new List<String>{'Reissue_Of_Buyer_Invoice__c','Reissue_Of_Supplier_Invoice__c'}) {
@@ -28,15 +48,20 @@ public with sharing class FcosTradeCurrencyGuard {
         Boolean fxEnabled = FcosCompanyFxRateService.enabled();
         Boolean chargePriceWriter=fxEnabled && FeatureManagement.checkPermission('Fcos_Trading_FX_Charge_Price');
         for(SObject row:rows) for(String direction:directions) {
+            SObject previous = oldRows == null ? null : oldRows.get(row.Id);
+            guardV2NativePrices(row, previous, direction);
             if(!FcosTradeCurrencyService.isManagedWriteFor(row.Id,direction))
-                guardPreciseUsdCharge(row,oldRows==null?null:oldRows.get(row.Id),direction,chargePriceWriter);
+                guardPreciseUsdCharge(row,previous,direction,chargePriceWriter);
         }
         manageInitialAgentHkdMarkers(rows, oldRows, fxEnabled);
+        InheritedAdmission admitted = inserting && (fxEnabled || FcosTradeCurrencyService.v2SupportEnabled())
+            ? inheritDraftRows(rows, fxEnabled) : new InheritedAdmission();
         if (!fxEnabled && !hasAnyHkdRows(rows, oldRows, directions)
-            && !hasUsdSideOrReissueEvidence(rows, oldRows, directions)) return;
-        Set<String> admitted = inserting && fxEnabled ? inheritDraftRows(rows) : new Set<String>();
+            && admitted.v2.isEmpty() && !hasUsdSideOrReissueEvidence(rows, oldRows, directions)) return;
         Set<Id> sideIds = new Set<Id>(), stemIds = new Set<Id>(), quoteIds = new Set<Id>(), bidIds = new Set<Id>();
-        for (SObject row : rows) {
+        for (Integer index = 0; index < rows.size(); index++) {
+            SObject row = rows[index];
+            if (row.hasErrors()) continue;
             SObject oldRow = oldRows == null ? null : oldRows.get(row.Id);
             String name = row.getSObjectType().getDescribe().getName();
             if (name.startsWith('STEM_') && row.get('STEM__c') != null) stemIds.add((Id)row.get('STEM__c'));
@@ -44,7 +69,8 @@ public with sharing class FcosTradeCurrencyGuard {
             else if (name == 'Supplier_Bid_Extra_Cost__c' && row.get('Supplier_Bid__c') != null) bidIds.add((Id)row.get('Supplier_Bid__c'));
             for (String direction : directions) {
                 String field = direction+'_FX_Side__c';
-                if (row.get(field) != null) sideIds.add((Id)row.get(field));
+                Trade_Currency_Side__c v2 = admitted.v2.get(index + ':' + direction);
+                if (row.get(field) != null && (v2 == null || row.get(field) != v2.Id)) sideIds.add((Id)row.get(field));
                 if (oldRow != null && oldRow.get(field) != null) sideIds.add((Id)oldRow.get(field));
             }
         }
@@ -59,9 +85,60 @@ public with sharing class FcosTradeCurrencyGuard {
         ]);
         Map<Id,Trade_Currency_Side__c> sides = new Map<Id,Trade_Currency_Side__c>(FcosTradeEvidenceStore.sidesByIds(sideIds));
         for (Integer index = 0; index < rows.size(); index++) {
+            if (rows[index].hasErrors()) continue;
             SObject oldRow = oldRows == null ? null : oldRows.get(rows[index].Id);
             for (String direction : directions) validate(rows[index], oldRow, index, direction, admitted, fxEnabled, sides, stems, quotes, bids);
         }
+    }
+
+    public static Boolean hasUnexpectedInvoiceSourceChange(SObject current, SObject previous, Set<String> allowedFields) {
+        Map<String, Object> observed = current.getPopulatedFieldsAsMap();
+        Map<String, Object> prior = previous.getPopulatedFieldsAsMap();
+        Set<String> keys = new Set<String>(observed.keySet());
+        keys.addAll(prior.keySet());
+        Map<String, Schema.SObjectField> fields = current.getSObjectType().getDescribe().fields.getMap();
+        for (String field : keys) {
+            if (allowedFields.contains(field) || SYSTEM_AUDIT_FIELDS.contains(field)) continue;
+            Schema.SObjectField definition = fields.get(field);
+            if (definition != null && definition.getDescribe().isCalculated()) continue;
+            Object received = observed.get(field);
+            Object original = prior.get(field);
+            if (received instanceof String && original instanceof String) {
+                if (!((String)received).equals((String)original)) return true;
+            } else if (received != original) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static Boolean hasV2NativePrices(SObject row, String direction) {
+        if (row == null) return false;
+        Map<String,Object> values = row.getPopulatedFieldsAsMap();
+        for (String field : V2_NATIVE_FIELDS) {
+            if (values.get(direction + '_' + field) != null) return true;
+        }
+        return false;
+    }
+
+    @TestVisible private static void guardV2NativePrices(SObject row, SObject previous, String direction) {
+        Boolean hasNative = hasV2NativePrices(row, direction);
+        Boolean hadNative = hasV2NativePrices(previous, direction);
+        if (!hasNative && !hadNative) return;
+
+        String prefix = direction + '_';
+        Map<String,Object> values = row.getPopulatedFieldsAsMap();
+        Map<String,Object> prior = previous == null ? new Map<String,Object>() : previous.getPopulatedFieldsAsMap();
+        Boolean termsChanged = values.get(prefix + 'FX_Side__c') != prior.get(prefix + 'FX_Side__c');
+        for (String field : V2_NATIVE_FIELDS) {
+            if (values.get(prefix + field) != prior.get(prefix + field)) termsChanged = true;
+        }
+        if (!termsChanged) return;
+
+        Id sideId = (Id)values.get(prefix + 'FX_Side__c');
+        if (hasNative && FcosTradeCurrencyService.isManagedWriteFor(row.Id, direction)
+            && FcosTradeCurrencyService.isManagedV2SideCheck(sideId)) return;
+        row.addError('Use the scoped v2 confirmation to write native prices or change their trading side.');
     }
 
     // FCOS may explicitly amend an extra-charge price, including a change that
@@ -82,6 +159,11 @@ public with sharing class FcosTradeCurrencyGuard {
     public static void beforeDelete(List<SObject> rows, List<String> directions) {
         if (rows == null) return;
         for (SObject row : rows) for (String direction : directions) {
+            // Confirmed v2 rows each carry at least one native term, including a zero amount.
+            if (hasV2NativePrices(row, direction)) {
+                row.addError('Retain v2 native pricing evidence. Use the reviewed cancellation or credit workflow.');
+                break;
+            }
             String lineage=direction=='Sell'?'Reissue_Of_Buyer_Invoice__c':'Reissue_Of_Supplier_Invoice__c';
             String invoice=direction=='Sell'?'Buyer_Invoice__c':'Supplier_Invoice__c';
             Id sideId = (Id)row.get(direction+'_FX_Side__c');
@@ -178,24 +260,34 @@ public with sharing class FcosTradeCurrencyGuard {
             && !String.isBlank(row.Buy_FX_Revision__c) && row.Buy_FX_Side__c != null;
     }
 
-    private static Set<String> inheritDraftRows(List<SObject> rows) {
-        Set<String> admitted = new Set<String>();
-        FcosTradeCurrencyInheritance.Plan plan = FcosTradeCurrencyInheritance.prepare(rows, true);
-        if (plan.rowsToStamp.isEmpty()) return admitted;
+    private static InheritedAdmission inheritDraftRows(List<SObject> rows, Boolean fxEnabled) {
+        InheritedAdmission admitted = new InheritedAdmission();
+        FcosTradeCurrencyInheritance.Plan plan = FcosTradeCurrencyInheritance.prepare(rows, fxEnabled);
         Map<String,Trade_Currency_Side__c> persisted = FcosTradeCurrencyService.persistInheritedSides(plan.newSides);
         FcosTradeCurrencyInheritance.apply(plan, persisted);
-        for (FcosTradeCurrencyInheritance.RowBinding binding : plan.rowsToStamp) admitted.add(binding.rowIndex+':'+binding.direction);
+        for (FcosTradeCurrencyInheritance.RowBinding binding : plan.rowsToStamp) admitted.legacy.add(binding.rowIndex+':'+binding.direction);
+        admitted.v2 = FcosTradeCurrencyInheritance.persistAndApplyV2(plan);
         return admitted;
     }
 
-    private static void validate(SObject row, SObject oldRow, Integer index, String direction, Set<String> admitted, Boolean fxEnabled,
+    private static void validate(SObject row, SObject oldRow, Integer index, String direction, InheritedAdmission admitted, Boolean fxEnabled,
         Map<Id,Trade_Currency_Side__c> sides, Map<Id,STEM__c> stems, Map<Id,Quote> quotes, Map<Id,Supplier_Bid__c> bids) {
         String p = direction+'_';
+        Trade_Currency_Side__c inherited = admitted.v2.get(index + ':' + direction);
+        if (inherited != null) {
+            if (oldRow != null || row.get(p + 'FX_Side__c') != inherited.Id || !matchesUsdSide(row, direction, inherited)
+                || hasHkdEvidence(row, direction) || !hasV2NativePrices(row, direction)) {
+                row.addError('The inserted v2 pricing evidence does not match the reviewed lineage.');
+            } else {
+                matchesContext(row, direction, inherited, stems, quotes, bids);
+            }
+            return;
+        }
         String currencyCode = (String)row.get(p+'Currency__c');
         if (String.isBlank(currencyCode)) { currencyCode='USD'; row.put(p+'Currency__c', currencyCode); }
         String oldCurrency = oldRow == null ? null : (String)oldRow.get(p+'Currency__c');
         Boolean isHkd = currencyCode == 'HKD', wasHkd = oldCurrency == 'HKD';
-        Boolean trusted = admitted.contains(index+':'+direction) || FcosTradeCurrencyService.isManagedWriteFor(row.Id,direction);
+        Boolean trusted = admitted.legacy.contains(index+':'+direction) || FcosTradeCurrencyService.isManagedWriteFor(row.Id,direction);
         Trade_Currency_Side__c side = sides.get((Id)row.get(p+'FX_Side__c'));
         if (!isHkd && !wasHkd) {
             if (hasHkdEvidence(row, direction)) row.addError('USD records cannot carry HKD currency snapshots.');
@@ -306,6 +398,7 @@ public with sharing class FcosTradeCurrencyGuard {
         if (oldRow == null) return true;
         String p=direction+'_';
         for (String suffix : new List<String>{'Currency__c','USD_Unit_Price_Precise__c','HKD_Unit_Price__c','HKD_Minimum__c','HKD_Lumpsum__c','FX_Rate__c','FX_Revision__c','FX_Confirmed_At__c','FX_Side__c'}) if (changed(row,oldRow,p+suffix)) return true;
+        for (String suffix : V2_NATIVE_FIELDS) if (changed(row,oldRow,p+suffix)) return true;
         for (String kind : new List<String>{'Unit_Price','Minimum','Lumpsum'}) if (changed(row,oldRow,usdField(row,direction,kind))) return true;
         return false;
     }

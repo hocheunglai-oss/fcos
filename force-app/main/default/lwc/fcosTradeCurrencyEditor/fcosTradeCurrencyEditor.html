@@ -103,4 +103,60 @@
             </div>
         </lightning-card>
     </template>
+    <template lwc:if={showV2Panel}>
+        <lightning-card title="Approved-range pricing" icon-name="utility:currency">
+            <div class="slds-p-horizontal_small slds-p-bottom_small">
+                <p class="slds-text-title_caps slds-m-bottom_small">{sideLabel}</p>
+                <template lwc:if={v2Error}>
+                    <p role="alert" class="slds-text-color_error slds-m-bottom_small">{v2Error}</p>
+                </template>
+                <template lwc:if={v2Confirmed}>
+                    <p>Confirmed in {v2Currency} on {v2Scope.valuationDate}</p>
+                    <template for:each={v2DisplayRows} for:item="row">
+                        <dl key={row.rowId} class="slds-list_horizontal slds-wrap slds-m-top_x-small">
+                            <dt class="slds-item_label slds-truncate">{row.label} · Unit price</dt>
+                            <dd class="slds-item_detail">{row.unitPrice}</dd>
+                            <template lwc:if={row.supportsCharges}>
+                                <dt class="slds-item_label">Minimum</dt><dd class="slds-item_detail">{row.minimum}</dd>
+                                <dt class="slds-item_label">Lump sum</dt><dd class="slds-item_detail">{row.lumpSum}</dd>
+                            </template>
+                        </dl>
+                    </template>
+                </template>
+                <template lwc:elseif={v2Open}>
+                    <lightning-combobox label="Trading currency" value={v2Currency} options={v2CurrencyOptions}
+                        disabled={v2ControlsDisabled} onchange={handleV2Currency}></lightning-combobox>
+                    <template for:each={v2DisplayRows} for:item="row">
+                        <div key={row.rowId} class="slds-box slds-box_x-small slds-m-top_small">
+                            <p class="slds-text-title_bold">{row.label}</p>
+                            <lightning-input type="text" label="Native unit price" value={row.unitPrice} data-row-id={row.rowId}
+                                data-term="unitPrice" maxlength="19" disabled={v2ControlsDisabled} onchange={handleV2Price}></lightning-input>
+                            <template lwc:if={row.supportsCharges}>
+                                <lightning-input type="text" label="Native minimum" value={row.minimum} data-row-id={row.rowId}
+                                    data-term="minimum" maxlength="20" disabled={v2ControlsDisabled} onchange={handleV2Price}></lightning-input>
+                                <lightning-input type="text" label="Native lump sum" value={row.lumpSum} data-row-id={row.rowId}
+                                    data-term="lumpSum" maxlength="20" disabled={v2ControlsDisabled} onchange={handleV2Price}></lightning-input>
+                            </template>
+                            <template lwc:if={row.usdReview}>
+                                <p class="slds-m-top_small">USD unit price {row.usdReview.unitPrice}</p>
+                                <template lwc:if={row.supportsCharges}>
+                                    <p>USD minimum {row.usdReview.minimum} · USD lump sum {row.usdReview.lumpSum}</p>
+                                </template>
+                            </template>
+                        </div>
+                    </template>
+                    <template lwc:if={v2Review}>
+                        <p class="slds-m-top_small">{v2Review.valuationDate} Hong Kong · {v2RateLabel}</p>
+                    </template>
+                    <div class="slds-m-top_small slds-button-group" role="group" aria-label="Approved-range pricing actions">
+                        <lightning-button label="Review prices" onclick={handleReviewV2} disabled={v2ReviewDisabled}></lightning-button>
+                        <lightning-button label="Confirm prices" variant="brand" onclick={handleConfirmV2} disabled={v2ConfirmDisabled}></lightning-button>
+                    </div>
+                </template>
+                <template lwc:else>
+                    <lightning-button label="Review approved-range prices" onclick={handleOpenV2} disabled={v2ControlsDisabled}></lightning-button>
+                </template>
+            </div>
+        </lightning-card>
+    </template>
 </template>

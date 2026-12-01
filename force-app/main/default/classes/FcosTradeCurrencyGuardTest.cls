@@ -114,4 +114,48 @@ private class FcosTradeCurrencyGuardTest {
         FcosTradeCurrencyGuard.beforeDelete(new List<SObject>{legacy},new List<String>{'Buy','Sell'});
         System.assertEquals(false,legacy.hasErrors(),'Historical USD deletion behavior is unchanged without managed evidence.');
     }
+
+    @IsTest static void nativePricingNeedsExactV2WriteAndSideLink() {
+        Id lineId = fakeId(STEM_Extra_Cost__c.SObjectType, 15);
+        Id sideId = fakeId(Trade_Currency_Side__c.SObjectType, 15);
+        STEM_Extra_Cost__c legacy = new STEM_Extra_Cost__c(Id=lineId, Sell_Currency__c='USD');
+        STEM_Extra_Cost__c forged = legacy.clone(true, false, false, false);
+        forged.Sell_Native_Minimum__c = 0;
+        forged.Sell_FX_Side__c = sideId;
+        FcosTradeCurrencyService.managedWrite = true;
+        try {
+            FcosTradeCurrencyGuard.guardV2NativePrices(forged, legacy, 'Sell');
+            System.assert(forged.hasErrors(), 'The legacy managed-write flag cannot authorize v2 native evidence.');
+        } finally {
+            FcosTradeCurrencyService.managedWrite = false;
+        }
+
+        STEM_Extra_Cost__c approved = new STEM_Extra_Cost__c(Id=lineId, Sell_Currency__c='USD',
+            Sell_Native_Unit_Price__c=100.12345678, Sell_FX_Side__c=sideId);
+        STEM_Extra_Cost__c moved = approved.clone(true, false, false, false);
+        moved.Sell_FX_Side__c = fakeId(Trade_Currency_Side__c.SObjectType, 16);
+        FcosTradeCurrencyGuard.guardV2NativePrices(moved, approved, 'Sell');
+        System.assert(moved.hasErrors(), 'Retained native prices cannot move to another side.');
+
+        STEM_Extra_Cost__c cleared = approved.clone(true, false, false, false);
+        cleared.Sell_Native_Unit_Price__c = null;
+        cleared.Sell_FX_Side__c = null;
+        FcosTradeCurrencyGuard.guardV2NativePrices(cleared, approved, 'Sell');
+        System.assert(cleared.hasErrors(), 'Clearing both native prices and their link cannot erase v2 evidence.');
+
+        STEM_Extra_Cost__c opposite = approved.clone(true, false, false, false);
+        opposite.Unit_Cost__c = 100;
+        FcosTradeCurrencyGuard.guardV2NativePrices(opposite, approved, 'Sell');
+        System.assertEquals(false, opposite.hasErrors(), 'An untouched Sell price remains independent of its Buy fields.');
+    }
+
+    @IsTest static void zeroNativeLumpSumProtectsLineDeletionWithoutAnInvoice() {
+        Supplier_Bid_Extra_Cost__c nativeLine = new Supplier_Bid_Extra_Cost__c(
+            Buy_Currency__c='USD', Buy_Native_Lumpsum__c=0);
+        Supplier_Bid_Extra_Cost__c legacyLine = new Supplier_Bid_Extra_Cost__c(Buy_Currency__c='USD');
+        FcosTradeCurrencyGuard.beforeDelete(new List<SObject>{nativeLine, legacyLine}, new List<String>{'Buy'});
+        System.assert(nativeLine.hasErrors());
+        System.assert(nativeLine.getErrors()[0].getMessage().contains('Retain v2 native pricing evidence'));
+        System.assertEquals(false, legacyLine.hasErrors());
+    }
 }

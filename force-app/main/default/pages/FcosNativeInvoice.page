@@ -25,8 +25,12 @@
 <thead><tr><th>Description</th><th>Pricing basis</th><th>Quantity</th><th class="number">Unit price ({!currencyCode})</th><th class="number">Amount ({!currencyCode})</th></tr></thead>
 <tbody><apex:repeat value="{!lines}" var="line"><tr><td><apex:outputText value="{!line.description}"/></td><td><apex:outputText value="{!line.pricingBasis}"/></td><td><apex:outputText value="{!line.quantity}"/></td><td class="number"><apex:outputText value="{!line.unitPrice}"/></td><td class="number"><apex:outputText value="{!line.amount}"/></td></tr></apex:repeat></tbody>
 </table>
-<p class="number"><strong>Total {!currencyCode} <apex:outputText value="{!nativeTotal}"/></strong></p>
-<div class="accounting">USD accounting equivalent: USD <apex:outputText value="{!accountingTotal}"/>. <apex:outputPanel rendered="{!isHkd}">Confirmed company rate: <apex:outputText value="{!companyRate}"/> HKD per USD.</apex:outputPanel> Settlement currency: {!currencyCode}.</div>
+<p class="number"><strong><apex:outputText value="Total {0} {1}"><apex:param value="{!currencyCode}"/><apex:param value="{!nativeTotal}"/></apex:outputText></strong></p>
+<div class="accounting">
+    <apex:outputText value="USD accounting equivalent: USD {0}."><apex:param value="{!accountingTotal}"/></apex:outputText><br/>
+    <apex:outputPanel rendered="{!isForeign}"><apex:outputText value="Confirmed company rate: {0} {1}."><apex:param value="{!companyRate}"/><apex:param value="{!rateLabel}"/></apex:outputText><br/></apex:outputPanel>
+    <apex:outputText value="Settlement currency: {0}."><apex:param value="{!currencyCode}"/></apex:outputText>
+</div>
 <apex:outputPanel rendered="{!showDeposit}"><p><strong>Deposit requested: </strong>{!currencyCode} <apex:outputText value="{!depositRequested}"/><apex:outputPanel rendered="{!isHkd}"> (USD accounting equivalent <apex:outputText value="{!depositUsdEquivalent}"/>)</apex:outputPanel>, due <apex:outputText value="{0,date,dd MMM yyyy}"><apex:param value="{!depositDueDate}"/></apex:outputText>.</p><p><apex:outputText value="{!depositDisclosure}"/></p></apex:outputPanel>
 <p><strong>Payment term: </strong><apex:outputText value="{!presentation['paymentTerm']}"/></p>
 <p><apex:outputText value="{!presentation['paymentInstruction']}"/></p>

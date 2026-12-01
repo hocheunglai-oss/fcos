@@ -7,6 +7,13 @@ import saveFixture from '@salesforce/apex/FcosTradeCurrencyController.saveFixtur
 import previewAmendmentRate from '@salesforce/apex/FcosTradeCurrencyController.previewAmendmentRate';
 import amendCurrency from '@salesforce/apex/FcosTradeCurrencyController.amendCurrency';
 import canAmendCurrency from '@salesforce/customPermission/Fcos_Trading_FX_Amend';
+import FORM_FACTOR from '@salesforce/client/formFactor';
+import previewOfferEditor from '@salesforce/apex/FcosTradeCurrencyController.previewOfferEditor';
+import reviewOfferV2 from '@salesforce/apex/FcosTradeCurrencyController.reviewOfferV2';
+import confirmOfferV2 from '@salesforce/apex/FcosTradeCurrencyController.confirmOfferV2';
+import previewBidStemEditor from '@salesforce/apex/FcosTradeCurrencyController.previewBidStemEditor';
+import reviewBidStemV2 from '@salesforce/apex/FcosTradeCurrencyController.reviewBidStemV2';
+import confirmBidStemV2 from '@salesforce/apex/FcosTradeCurrencyController.confirmBidStemV2';
 
 const CURRENCY_OPTIONS = [
     { label: 'USD', value: 'USD' },
@@ -99,6 +106,24 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
     amendmentNativeUnitPrice;
     amendmentReason = '';
     isAmending = false;
+    v2Scope;
+    v2Open = false;
+    v2Currency = 'USD';
+    v2Rows = [];
+    v2Review;
+    v2Error;
+    v2Version = 0;
+    v2Reviewing = false;
+    v2Saving = false;
+
+    @api
+    v2OfferHost = false;
+
+    @api
+    v2TradeHost = false;
+
+    @api
+    legacyBlocked = false;
 
     @api
     get recordId() {
@@ -141,6 +166,7 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
         this.error = undefined;
         this.isLoading = false;
         this.applyReview(undefined);
+        this.applyV2Scope(undefined);
         this.cancelAmendment();
         this.scheduleReview();
     }
@@ -184,7 +210,7 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
     }
 
     get controlsDisabled() {
-        return this.isLoading || this.isSaving;
+        return this.isLoading || this.isSaving || this.legacyBlocked || this.v2Saving;
     }
 
     get currencyDisabled() {
@@ -236,6 +262,172 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
         this.nativeUnitPrice = reviewResult?.nativeUnitPrice == null ? '' : String(reviewResult.nativeUnitPrice);
     }
 
+    get v2Actions() {
+        if ((!this.v2OfferHost && !this.v2TradeHost) || this.fixtureMode || FORM_FACTOR !== 'Large') return undefined;
+        if (this.v2OfferHost === true) return { preview: previewOfferEditor, review: reviewOfferV2, confirm: confirmOfferV2 };
+        if (this.v2TradeHost === true) return { preview: previewBidStemEditor, review: reviewBidStemV2, confirm: confirmBidStemV2 };
+        return undefined;
+    }
+
+    get showV2Panel() {
+        return this.v2Scope?.confirmedV2 === true || this.canStartV2;
+    }
+
+    get canStartV2() {
+        return this.v2Scope?.entryAllowed === true && !this.v2Scope.amendmentRequired;
+    }
+
+    get v2Confirmed() {
+        return this.v2Scope?.confirmedV2 === true;
+    }
+
+    get v2CurrencyOptions() {
+        return (this.v2Scope?.allowedCurrencies || []).map(value => ({ label: value, value }));
+    }
+
+    get v2DisplayRows() {
+        return this.v2Rows.map((row, index) => ({
+            ...row,
+            label: row.rowId === this.recordId ? 'Selected line' : `Related line ${index + 1}`,
+            usdReview: this.v2Review?.usdPricesById?.[row.rowId],
+        }));
+    }
+
+    get v2ControlsDisabled() {
+        return this.isLoading || this.isSaving || this.v2Saving;
+    }
+
+    get v2ReviewDisabled() {
+        return this.v2ControlsDisabled || this.v2Reviewing;
+    }
+
+    get v2ConfirmDisabled() {
+        return this.v2ReviewDisabled || !this.v2Review;
+    }
+
+    get v2RateLabel() {
+        return this.v2Review?.pair ? `${this.v2Review.pair} ${this.v2Review.rate}` : 'USD';
+    }
+
+    applyV2Scope(scope) {
+        this.v2Scope = scope;
+        this.v2Open = false;
+        this.v2Currency = scope?.confirmedV2 ? scope.nativeCurrencyCode : 'USD';
+        this.v2Rows = scope?.rows || [];
+        this.v2Error = undefined;
+        this.invalidateV2Review();
+    }
+
+    invalidateV2Review() {
+        this.v2Version += 1;
+        this.v2Review = undefined;
+        this.v2Reviewing = false;
+    }
+
+    handleOpenV2() {
+        this.v2Open = true;
+    }
+
+    handleV2Currency(event) {
+        event.stopPropagation();
+        this.v2Currency = event.detail.value;
+        const dollars = this.v2Currency === 'USD';
+        this.v2Rows = this.v2Scope.rows.map(row => ({
+            ...row,
+            unitPrice: dollars ? row.usdUnitPrice : null,
+            minimum: dollars ? row.usdMinimum : null,
+            lumpSum: dollars ? row.usdLumpSum : null,
+        }));
+        this.v2Error = undefined;
+        this.invalidateV2Review();
+    }
+
+    handleV2Price(event) {
+        event.stopPropagation();
+        const { rowId, term } = event.target.dataset;
+        this.v2Rows = this.v2Rows.map(row => row.rowId === rowId ? { ...row, [term]: event.target.value } : row);
+        this.v2Error = undefined;
+        this.invalidateV2Review();
+    }
+
+    v2Arguments() {
+        const clean = value => value == null || value.trim() === '' ? null : value.trim();
+        const exactTerms = this.v2Rows.map(({ rowId, unitPrice, minimum, lumpSum }) => ({
+            rowId, unitPrice: clean(unitPrice), minimum: clean(minimum), lumpSum: clean(lumpSum),
+        }));
+        return { recordId: this.recordId, direction: this.direction, currencyCode: this.v2Currency, termsJson: JSON.stringify(exactTerms) };
+    }
+
+    async handleReviewV2() {
+        if (!this.canStartV2 || this.v2ReviewDisabled) return;
+        const version = ++this.v2Version;
+        this.v2Reviewing = true;
+        this.v2Error = undefined;
+        this.v2Review = undefined;
+        try {
+            const result = JSON.parse(await this.v2Actions.review(this.v2Arguments()));
+            if (version === this.v2Version) this.v2Review = result;
+        } catch (error) {
+            if (version === this.v2Version) this.v2Error = errorMessage(error);
+        } finally {
+            if (version === this.v2Version) this.v2Reviewing = false;
+        }
+    }
+
+    emitV2Phase(phase, scope, cancelable = false) {
+        return this.dispatchEvent(new CustomEvent('v2priceconfirmation', {
+            detail: { ...scope, phase }, bubbles: true, composed: true, cancelable,
+        }));
+    }
+
+    async handleConfirmV2() {
+        if (!this.canStartV2 || this.v2ConfirmDisabled) return;
+        const request = this.v2Arguments();
+        const scope = { recordId: request.recordId, direction: request.direction };
+        const version = this.v2Version;
+        if (!this.emitV2Phase('before', scope, true)) {
+            this.v2Error = 'Save or reopen the form before confirming its pricing.';
+            return;
+        }
+        this.v2Saving = true;
+        this.v2Error = undefined;
+        const reviewed = this.v2Review;
+        try {
+            const result = JSON.parse(await this.v2Actions.confirm({ ...request, reviewedFingerprint: reviewed.fingerprint }));
+            if (result.recordId !== scope.recordId || result.direction !== scope.direction || !result.sideId) {
+                throw new Error('The confirmation response did not match this side.');
+            }
+            this.emitV2Phase('committed', scope);
+            if (version === this.v2Version) {
+                this.invalidateV2Review();
+                this.v2Scope = { ...this.v2Scope, confirmedV2: true, entryAllowed: false, nativeCurrencyCode: this.v2Currency,
+                    valuationDate: reviewed.valuationDate };
+            }
+        } catch (error) {
+            if (version === this.v2Version) {
+                this.invalidateV2Review();
+                this.v2Error = errorMessage(error);
+                await this.readV2ConfirmationStatus(scope);
+            }
+        } finally {
+            this.v2Saving = false;
+            this.emitV2Phase('finished', scope);
+        }
+    }
+
+    async readV2ConfirmationStatus(scope) {
+        try {
+            const current = JSON.parse(await this.v2Actions.preview(scope));
+            if (this.recordId !== scope.recordId || this.direction !== scope.direction || !current.v2?.confirmedV2) return;
+            this.applyReview(undefined);
+            this.applyV2Scope(current.v2);
+            this.v2Error = 'The trading side is confirmed. Reopen the form to review the saved prices.';
+            this.emitV2Phase('existing', scope);
+        } catch {
+            // Preserve the original confirmation error and require another review.
+        }
+    }
+
     async refreshReview({ keepError = false } = {}) {
         if (!this.recordId || !this.direction) return;
         const version = ++this.requestVersion;
@@ -243,12 +435,16 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
         if (!keepError) this.error = undefined;
         try {
             const args = { recordId: this.recordId, direction: this.direction };
-            const reviewResult = this.fixtureMode
+            const actions = this.v2Actions;
+            const tradeResult = actions ? JSON.parse(await actions.preview(args)) : undefined;
+            const reviewResult = tradeResult ? tradeResult.legacy : this.fixtureMode
                 ? await previewFixture({ ...args, fixtureId: this.fixtureId, currencyCode: null })
                 : await preview(args);
             if (version === this.requestVersion) {
                 this.applyReview(reviewResult);
-                this.emitCurrencyReview(reviewResult);
+                if (tradeResult) this.applyV2Scope(tradeResult.v2);
+                if (tradeResult?.v2?.confirmedV2) this.emitV2Phase('existing', args);
+                else this.emitCurrencyReview(reviewResult);
             }
         } catch (error) {
             if (version === this.requestVersion) this.error = errorMessage(error);
@@ -318,6 +514,7 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
                 : await saveDraft(args);
             if (this.scopeVersion !== scopeVersion || this.recordId !== recordId || this.direction !== direction) return;
             this.applyReview(reviewResult);
+            if (this.v2Scope) this.applyV2Scope(undefined);
             this.dispatchEvent(new CustomEvent('currencychange', {
                 detail: { recordId, direction, review: reviewResult },
                 bubbles: true,
@@ -420,6 +617,7 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
             });
             if (this.scopeVersion !== scopeVersion) return;
             this.applyReview(reviewResult);
+            if (this.v2Scope) this.applyV2Scope(undefined);
             this.cancelAmendment();
             this.dispatchEvent(new CustomEvent('currencychange', {
                 detail: { recordId, direction, review: reviewResult },

@@ -70,6 +70,27 @@ private class FcosTradePaymentServiceTest {
         FcosTradePaymentService.guardDelete(new List<Payment__c>{nativeRow,usdRow});
         System.assert(nativeRow.hasErrors());System.assertEquals(false,usdRow.hasErrors());
     }
+    @IsTest static void versionedCashEvidenceNeverEntersThroughLegacyPaymentWrites() {
+        Payment__c stamped = new Payment__c(Payment_Currency__c='USD', Payment_Native_Amount__c=80);
+        Payment__c legacy = new Payment__c(Payment_Currency__c='USD', Amount__c=80);
+        FcosTradePaymentService.guard(new List<Payment__c>{stamped,legacy}, null);
+        System.assert(stamped.hasErrors(), 'Even a partial versioned stamp requires an exact new settlement workflow.');
+        System.assertEquals(false, legacy.hasErrors(), 'An unrelated USD payment is unaffected.');
+
+        Payment__c recorded = new Payment__c(Id=fakeId(Payment__c.SObjectType), Amount__c=100,
+            FX_Valuation_Basis__c='cash-date-v2', FX_Native_Currency__c='EUR', Payment_Native_Amount__c=80);
+        Payment__c modified = recorded.clone(true,false,false,false);
+        modified.Amount__c=101;
+        FcosTradePaymentService.managedWrite=true;
+        try {
+            FcosTradePaymentService.guard(new List<Payment__c>{modified}, new Map<Id,Payment__c>{recorded.Id=>recorded});
+        } finally {
+            FcosTradePaymentService.managedWrite=false;
+        }
+        System.assert(modified.hasErrors(), 'The legacy managed writer cannot change a versioned USD value.');
+        FcosTradePaymentService.guardDelete(new List<Payment__c>{recorded});
+        System.assert(recorded.hasErrors(), 'Versioned settlement proof must use reversal.');
+    }
     @IsTest static void settlementRequiresIssuedActiveInvoiceOrCredit() {
         for(Decimal nativeTotal:new List<Decimal>{780,-780}) {
             Invoice__c buyer=new Invoice__c(Document_Currency__c='HKD',Document_HKD_Amount__c=nativeTotal,
