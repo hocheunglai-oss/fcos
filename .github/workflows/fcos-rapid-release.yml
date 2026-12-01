@@ -218,6 +218,7 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.FCOS_RAPID_VERCEL_STAGE_TOKEN || secrets.FCOS_HOSTED_VERCEL_TOKEN }}
           FCOS_RAPID_SALESFORCE_CANDIDATE: ${{ github.workspace }}/salesforce-candidate
           FCOS_RAPID_SALESFORCE_CORRECTION_CANDIDATE: ${{ github.workspace }}/salesforce-correction
+          FCOS_TRADE_FX_REPORTING_ACTOR_ID: ${{ fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-runtime-v1' && vars.FCOS_TRADE_FX_REPORTING_ACTOR_ID || '' }}
           FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
           FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/rapid-database-ca.pem
           FCOS_E2E_VERCEL_BYPASS: ${{ secrets.FCOS_E2E_VERCEL_BYPASS }}
@@ -339,6 +340,7 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.FCOS_RELEASE_VERCEL_TOKEN }}
           FCOS_RAPID_SALESFORCE_CANDIDATE: ${{ github.workspace }}/salesforce-candidate
           FCOS_RAPID_SALESFORCE_CORRECTION_CANDIDATE: ${{ github.workspace }}/salesforce-correction
+          FCOS_TRADE_FX_REPORTING_ACTOR_ID: ${{ fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-runtime-v1' && vars.FCOS_TRADE_FX_REPORTING_ACTOR_ID || '' }}
           FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ fromJSON(inputs.manifest_json).selection.salesforce && secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN || '' }}
           FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ fromJSON(inputs.manifest_json).selection.salesforce && secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY || '' }}
           FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID: ${{ fromJSON(inputs.manifest_json).selection.salesforce && secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID || '' }}

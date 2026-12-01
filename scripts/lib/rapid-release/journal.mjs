@@ -2,8 +2,8 @@ import { canonical, digest, requireCondition, targets } from './contract.mjs';
 
 export const EVENT_TYPES = Object.freeze(['release.prepared', 'quality.passed', 'build.passed', 'stage.intent', 'stage.result',
   'smoke.passed', 'stage.pre_bootstrap_passed', 'approval.accepted', 'approval.reconfirmed', 'prerequisites.intent', 'prerequisites.database_submitting',
-  'prerequisites.result', 'prerequisites.passed', 'prerequisites.smoke_passed', 'promote.intent', 'promote.result', 'production.activated', 'label.publish_requested', 'label.published', 'live.passed',
-  'rollback.intent', 'rollback.result', 'release.complete', 'obstacle.detected', 'repair.attempted', 'repair.verified',
+  'prerequisites.result', 'prerequisites.passed', 'prerequisites.smoke_passed', 'trade_fx.reporting_readiness', 'trade_fx.live_readiness', 'trade_fx.entry_activation.intent', 'trade_fx.entry_activation.result', 'trade_fx.reporting_grant.intent', 'trade_fx.reporting_grant.result', 'promote.intent', 'promote.result', 'production.activated', 'label.publish_requested', 'label.published', 'live.passed',
+  'trade_fx.cash_witness_verified', 'rollback.intent', 'rollback.result', 'release.complete', 'obstacle.detected', 'repair.attempted', 'repair.verified',
   'repair.disabled', 'release.waiting', 'salesforce.checkpoint', 'handover.completed',
   'signing_setup.intent', 'signing_setup.result', 'signing_provider.intent', 'signing_provider.result']);
 const forbiddenKeys = /(?:password|token|secret|cookie|authorizationheader|databaseurl|financialrecords|customeremail)/i;

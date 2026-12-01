@@ -1,3 +1,4 @@
+import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
 import { isReadOnlyHedgeDeskAction } from '../../../api/_deploymentReadActions.js';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -692,7 +693,8 @@ export async function runPreBootstrapSmoke(options, verifiedBootstrapFingerprint
     manifestHash: digest(manifest), bootstrapFingerprint: verifiedBootstrapFingerprint, isolationVerified: true, businessWrites: proof.businessWrites,
     completedChecks: ['runtime_identity', 'authenticated_login', 'authentication_denials', 'request_isolation'],
     completedModules, deferredChecks: deferred, ...(proof.normalRole === true ? { normalRole: true } : {}),
-    ...(proof.tradingFx ? { tradingFx: proof.tradingFx } : {}) };
+    ...(proof.tradingFx ? { tradingFx: proof.tradingFx } : {}),
+    ...(proof.tradeFxStagedDenials ? { tradeFxStagedDenials: proof.tradeFxStagedDenials } : {}) };
 }
 
 // Diagnostics share the request guard and identity checks, but never produce
@@ -774,10 +776,12 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
     supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired });
   const ordinary = normal ? await runRole({ origin, manifest, credentials: normal, normal: true, modules: normalModules, env, browserFactory: launch,
     diagnostic, historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired }) : null;
+  const tradeFxStagedDenials = await collectTradeFxStagedDenials({ manifest, staged, fetchImpl, bypass:env.FCOS_E2E_VERCEL_BYPASS });
   return { passed: true, deploymentId: staged.id, buildId: staged.buildId, login: true, restrictedAccess: true, businessWrites: 0,
     modules: unique([...restricted.modules, ...(ordinary?.modules || [])]), restrictedEvidence: restricted,
     ...(ordinary ? { normalRole: true, normalRoleEvidence: ordinary } : {}),
     ...(browserRecovery ? { browserRecovery } : {}),
+    ...(tradeFxStagedDenials ? { tradeFxStagedDenials } : {}),
     ...(supplierBucketRequired ? { supplierBucket: { restrictedVerified: restricted.supplierBucketVerified === true,
       normalVerified: ordinary?.supplierBucketVerified === true } } : {}),
     ...(groupedPetroleumRequired ? { groupedPetroleum: { restrictedVerified: restricted.groupedPetroleumVerified === true,
