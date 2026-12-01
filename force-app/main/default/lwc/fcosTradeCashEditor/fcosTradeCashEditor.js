@@ -78,7 +78,7 @@ export default class FcosTradeCashEditor extends LightningElement {
     invoiceReportEvents;
     invoiceReportError;
     invoiceChoices = [];
-    selectedInvoiceId;
+    selectedReportInvoiceId;
     invoiceReportSequence = 0;
     completionReview;
     cashReview;
@@ -106,7 +106,7 @@ export default class FcosTradeCashEditor extends LightningElement {
         this.invoiceReport = undefined;
         this.invoiceReportEvents = undefined;
         this.invoiceChoices = [];
-        this.selectedInvoiceId = undefined;
+        this.selectedReportInvoiceId = undefined;
         this.invoiceReportError = undefined;
         this.position = undefined;
         this.selectedSideId = '';
@@ -408,8 +408,8 @@ export default class FcosTradeCashEditor extends LightningElement {
 
     selectInvoice(event) {
         const next = event.detail.value;
-        if (next === this.selectedInvoiceId || !this.invoiceChoices.some(choice => choice.value === next)) return;
-        this.selectedInvoiceId = next;
+        if (next === this.selectedReportInvoiceId || !this.invoiceChoices.some(choice => choice.value === next)) return;
+        this.selectedReportInvoiceId = next;
         this.invoiceReport = undefined;
         this.invoiceReportEvents = undefined;
         this.loadInvoiceReport(this.context, this.contextSequence, next);
@@ -434,7 +434,7 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     async handleApplicationSaved() {
-        if (this.selectedInvoiceId) await this.loadInvoiceReport(this.context, this.contextSequence, this.selectedInvoiceId);
+        if (this.selectedReportInvoiceId) await this.loadInvoiceReport(this.context, this.contextSequence, this.selectedReportInvoiceId);
     }
 
     async loadContext() {
@@ -443,7 +443,7 @@ export default class FcosTradeCashEditor extends LightningElement {
         this.invoiceReport = undefined;
         this.invoiceReportEvents = undefined;
         this.invoiceChoices = [];
-        this.selectedInvoiceId = undefined;
+        this.selectedReportInvoiceId = undefined;
         this.invoiceReportError = undefined;
         this.isLoading = true;
         this.error = undefined;
@@ -453,7 +453,7 @@ export default class FcosTradeCashEditor extends LightningElement {
             this.context = result;
             if (result.legacyCashEnabled === false) this.mode = 'payment';
             if (result.versionedInvoiceId) {
-                this.selectedInvoiceId = result.versionedInvoiceId;
+                this.selectedReportInvoiceId = result.versionedInvoiceId;
                 this.loadInvoiceReport(result, sequence);
             } else if (result.versionedCashEnabled) {
                 this.loadInvoiceChoices(result, sequence);
@@ -597,8 +597,8 @@ export default class FcosTradeCashEditor extends LightningElement {
                 this.completionReview = undefined;
                 this.toast('Cash valuation completed', 'The original payment-date valuation was recorded.');
                 await this.loadV2Report();
-                if (this.context?.versionedInvoiceId && this.context.stemId === stemId) {
-                    await this.loadInvoiceReport(this.context, this.contextSequence);
+                if (sequence === this.completionSequence && recordId === this.recordId && this.context?.stemId === stemId) {
+                    await this.handleApplicationSaved();
                 }
             }
         } catch (error) {

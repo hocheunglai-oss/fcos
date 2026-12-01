@@ -11,7 +11,7 @@
         </template>
 
         <template lwc:if={hasInvoiceChoices}>
-            <lightning-combobox label="Invoice for cash review" value={selectedInvoiceId}
+            <lightning-combobox label="Invoice for cash review" value={selectedReportInvoiceId}
                 options={invoiceChoices} onchange={selectInvoice} disabled={controlsDisabled}>
             </lightning-combobox>
         </template>
@@ -35,7 +35,7 @@
                     </template>
                 </ul>
             </section>
-            <c-fcos-trade-invoice-cash-actions stem-id={context.stemId} invoice-id={selectedInvoiceId}
+            <c-fcos-trade-invoice-cash-actions stem-id={context.stemId} invoice-id={selectedReportInvoiceId}
                 currency-code={invoiceReport.invoiceCurrencyCode} direction={invoiceReport.invoiceDirection}
                 events={invoiceReportEvents} cash-lines={invoiceReport.cashLines} onapplicationsaved={handleApplicationSaved}>
             </c-fcos-trade-invoice-cash-actions>

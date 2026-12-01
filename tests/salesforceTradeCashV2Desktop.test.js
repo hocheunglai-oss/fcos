@@ -7,6 +7,7 @@ const url = new URL('../force-app/main/default/lwc/fcosTradeCashEditor/fcosTrade
 const source = readFileSync(url, 'utf8');
 const reporting = source.slice(source.indexOf('    async loadV2Report('), source.indexOf('    handleCashChange('));
 const request = source.slice(source.indexOf('    cashRequest('), source.indexOf('    async handlePreviewCash('));
+const refreshInvoiceReport = source.slice(source.indexOf('    async handleApplicationSaved('), source.indexOf('    async loadContext('));
 
 test('V2-only cash entry offers the cash form without legacy allocation and refund modes', () => {
     const options = source.slice(source.indexOf('const MODE_OPTIONS'), source.indexOf('const BANK_CURRENCY_OPTIONS'));
@@ -21,7 +22,7 @@ test('V2-only cash entry offers the cash form without legacy allocation and refu
 
 function fixture({ report = async () => [], complete = async () => {} } = {}) {
     const calls = [];
-    const Cash = runInNewContext(`(class Cash { ${reporting} ${request} })`, {
+    const Cash = runInNewContext(`(class Cash { ${reporting} ${request} ${refreshInvoiceReport} })`, {
         reportedV2CashEvents: report,
         previewV2CompletionForEditor: async ({ eventId }) => ({ eventId, fingerprint: 'a'.repeat(64), accountingUsd: 100 }),
         completeV2CashForEditor: async args => { calls.push(JSON.stringify(args)); return complete(calls.length); },
@@ -134,6 +135,50 @@ test('switching invoices on the same STEM ignores the prior invoice response', a
     await new Promise(resolve => setImmediate(resolve));
     pending.get('invoice-a')({ invoiceUsdAmount: 200 });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(cash.selectedInvoiceId, 'invoice-b');
+    assert.equal(cash.selectedReportInvoiceId, 'invoice-b');
     assert.equal(cash.invoiceReport.invoiceUsdAmount, 125);
+});
+
+test('legacy allocation controls cannot change the payment-date report target', async () => {
+    const reportMethods = source.slice(source.indexOf('    selectInvoice('), source.indexOf('    async loadContext('));
+    const legacyMethod = source.slice(source.indexOf('    handleInvoiceChange('), source.indexOf('    handleNativeChange('));
+    const requests = [];
+    const Cash = runInNewContext(`(class Cash { ${reportMethods} ${legacyMethod} })`, {
+        invoiceCashReport: async args => { requests.push(args.invoiceId); return { invoiceId: args.invoiceId }; },
+        reportedV2CashEvents: async () => [],
+    });
+    const cash = Object.assign(new Cash(), {
+        context: { stemId: 'stem-a' },
+        contextSequence: 1,
+        invoiceReportSequence: 0,
+        invoiceChoices: [{ value: 'versioned-invoice' }],
+        invalidateAllocationReview() {},
+    });
+    cash.selectInvoice({ detail: { value: 'versioned-invoice' } });
+    cash.handleInvoiceChange({ detail: { value: 'legacy-invoice' } });
+    assert.equal(cash.selectedInvoiceId, 'legacy-invoice');
+    assert.equal(cash.selectedReportInvoiceId, 'versioned-invoice');
+
+    await cash.handleApplicationSaved();
+
+    assert.deepEqual(requests, ['versioned-invoice', 'versioned-invoice']);
+    assert.equal(cash.invoiceReport.invoiceId, 'versioned-invoice');
+    const template = readFileSync(new URL('fcosTradeCashEditor.html', url), 'utf8');
+    assert.match(template, /<c-fcos-trade-invoice-cash-actions[^>]+invoice-id=\{selectedReportInvoiceId\}/);
+    assert.match(template, /label="Final invoice" value=\{selectedInvoiceId\}/);
+});
+
+test('rate completion refreshes the selected invoice report from a STEM', async () => {
+    const { cash } = fixture();
+    const requests = [];
+    cash.contextSequence = 3;
+    cash.selectedReportInvoiceId = 'selected-versioned-invoice';
+    cash.loadInvoiceReport = async (context, sequence, invoiceId) => {
+        requests.push([context.stemId, sequence, invoiceId]);
+    };
+
+    await cash.handleReviewCompletion({ currentTarget: { dataset: { id: 'cash-event' } } });
+    await cash.handleCompleteCash();
+
+    assert.deepEqual(requests, [['stem-1', 3, 'selected-versioned-invoice']]);
 });
