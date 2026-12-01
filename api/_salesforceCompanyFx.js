@@ -6,6 +6,7 @@ import { loadCompanyFxRateForDate, loadCurrentCompanyFxRate } from './_companyFx
 import { currentDeploymentRequestSafety, deploymentRequestSafety } from './_deploymentReadOnly.js';
 import { deploymentSafeSupabaseFetch } from './_deploymentReadOnlyFetch.js';
 import { serverSupabaseConfig } from './_supabaseConfig.js';
+import { verifyTradeFxApplicationRuntime } from './_tradeFxReleaseReadiness.js';
 
 const MAX_BODY_BYTES = 2 * 1024;
 const MAX_REQUEST_AGE_MS = 5 * 60 * 1000;
@@ -14,6 +15,7 @@ const EVENT_ID = /^[A-Za-z0-9._:-]{1,160}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const RATE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const VALUATION_FIELDS = ['version', 'purpose', 'pair', 'valuationDate'];
+const READINESS_FIELDS = ['version', 'purpose', 'deploymentId', 'buildId', 'actorHash'];
 const SIGNATURE_HEADERS = new Set(['x-salesforce-org-id', 'x-salesforce-event-id', 'x-salesforce-timestamp', 'x-salesforce-signature']);
 
 function companyFxRequestError(message, status = 400, code = 'SALESFORCE_COMPANY_FX_REJECTED', expose = status < 500) {
@@ -153,12 +155,15 @@ function validValuationDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function parseValuationPayload(body, keys, text) {
+function signedKeyCount(text) {
   // JSON.parse retains only the final occurrence of a repeated key. Exact signed valuation
   // requests accept four scalar fields and reject duplicate keys even when their values agree.
   const tokens = text.match(/"(?:[^"\\]|\\[\s\S])*"|:/g) || [];
-  const keyCount = tokens.filter((token, index) => token.startsWith('"') && tokens[index + 1] === ':').length;
-  if (keys.length !== VALUATION_FIELDS.length || keyCount !== VALUATION_FIELDS.length
+  return tokens.filter((token, index) => token.startsWith('"') && tokens[index + 1] === ':').length;
+}
+
+function parseValuationPayload(body, keys, text) {
+  if (keys.length !== VALUATION_FIELDS.length || signedKeyCount(text) !== VALUATION_FIELDS.length
       || keys.some(key => !VALUATION_FIELDS.includes(key))
       || body.purpose !== 'valuation' || !['EUR/USD', 'USD/HKD'].includes(body.pair)
       || !validValuationDate(body.valuationDate)) {
@@ -167,7 +172,7 @@ function parseValuationPayload(body, keys, text) {
   return { version: 2, purpose: body.purpose, pair: body.pair, valuationDate: body.valuationDate };
 }
 
-export function parseSalesforceCompanyFxPayload(rawBody, { allowValuation = false } = {}) {
+export function parseSalesforceCompanyFxPayload(rawBody, { allowValuation = false, allowReadiness = false } = {}) {
   let body;
   let text;
   try {
@@ -180,6 +185,17 @@ export function parseSalesforceCompanyFxPayload(rawBody, { allowValuation = fals
     throw companyFxRequestError('Salesforce company FX request must be a JSON object.', 400, 'SALESFORCE_COMPANY_FX_INVALID_PAYLOAD');
   }
   const keys = Object.keys(body);
+  if (body.version === 3) {
+    if (!allowReadiness) throw companyFxRequestError('Company FX release probe is unavailable.', 404, 'SALESFORCE_COMPANY_FX_RELEASE_PROBE_UNAVAILABLE');
+    if (body.purpose !== 'reporting-readiness' || keys.length !== READINESS_FIELDS.length
+      || signedKeyCount(text) !== READINESS_FIELDS.length || keys.some(key => !READINESS_FIELDS.includes(key))
+      || typeof body.deploymentId !== 'string' || !/^dpl_[A-Za-z0-9]{1,100}$/u.test(body.deploymentId)
+      || typeof body.buildId !== 'string' || !/^[a-zA-Z0-9._:-]{1,160}$/u.test(body.buildId)
+      || typeof body.actorHash !== 'string' || !/^[a-f0-9]{64}$/u.test(body.actorHash)) {
+      throw companyFxRequestError('Company FX release probe scope is invalid.', 400, 'SALESFORCE_COMPANY_FX_RELEASE_PROBE_INVALID');
+    }
+    return body;
+  }
   if (body.version === 2) {
     if (!allowValuation) {
       throw companyFxRequestError('Company FX valuation is unavailable.', 404, 'SALESFORCE_COMPANY_FX_VALUATION_UNAVAILABLE');
@@ -265,6 +281,7 @@ export async function handleSalesforceCompanyFx(req, res, {
   loadCurrentRate = loadCurrentCompanyFxRate,
   loadRateForDate = loadCompanyFxRateForDate,
   loadApprovedRateForDate = loadCompanyFxRateRangeForDate,
+  verifyRuntime = verifyTradeFxApplicationRuntime,
 } = {}) {
   let requestId = null;
   try {
@@ -286,7 +303,18 @@ export async function handleSalesforceCompanyFx(req, res, {
     }
     const rawBody = await readSalesforceCompanyFxRawBody(req);
     const verified = verifySalesforceCompanyFxRequest({ headers: req.headers, rawBody, env, now });
-    const payload = parseSalesforceCompanyFxPayload(rawBody, { allowValuation: env.FCOS_ENABLE_TRADE_FX_RANGES === 'true' });
+    const allowReadiness = env.FCOS_ENABLE_TRADE_FX_RUNTIME_PROOF === 'true' && verified.environment.key === 'production'
+      && Boolean(nonBlank(env.SALESFORCE_COMPANY_FX_SIGNING_PUBLIC_KEY))
+      && /^[a-f0-9]{32}$/u.test(verified.requestId)
+      && Math.abs(currentNow(now) - Date.parse(verified.timestamp)) <= 60_000;
+    const payload = parseSalesforceCompanyFxPayload(rawBody, {
+      allowValuation: env.FCOS_ENABLE_TRADE_FX_RANGES === 'true', allowReadiness,
+    });
+    if (payload.version === 3) {
+      const proof = await verifyRuntime(payload,{ env });
+      res.setHeader('cache-control','no-store');
+      return sendJson(res,{ ok:true, version:3, purpose:'reporting-readiness', requestId:verified.requestId, ...proof });
+    }
     const storage = client || serviceClient(env);
     if (payload.version === 2) {
       const { pair, valuationDate } = payload;

@@ -117,14 +117,23 @@ function isCompleteEventRow(row, { fromDate, toDate, direction }) {
     && (direction === null || row.Direction__c === direction);
 }
 
+function cashEventSelect(includeCompletions) {
+  const fields = [...FIELDS];
+  if (includeCompletions) {
+    fields.push(`(SELECT ${CASH_COMPLETION_FIELDS.join(', ')} FROM ${CASH_COMPLETION_RELATIONSHIP} LIMIT 2)`);
+  }
+  return `SELECT ${fields.join(', ')} FROM ${OBJECT}`;
+}
+
+export function tradeCashReadinessPath() {
+  const query = cashEventSelect(true) + ' WHERE Id = null LIMIT 1';
+  return '/query/?q=' + encodeURIComponent(query);
+}
+
 async function readCashEvents(scope, request, options, apiVersion, includeCompletions) {
   const { fromDate, toDate, direction } = scope;
-  const select = [...FIELDS];
-  if (includeCompletions) {
-    select.push(`(SELECT ${CASH_COMPLETION_FIELDS.join(', ')} FROM ${CASH_COMPLETION_RELATIONSHIP} LIMIT 2)`);
-  }
   const soql = [
-    `SELECT ${select.join(', ')} FROM ${OBJECT}`,
+    cashEventSelect(includeCompletions),
     `WHERE Payment_Date__c >= ${fromDate} AND Payment_Date__c <= ${toDate}`,
     direction === null ? '' : `AND Direction__c = '${direction}'`,
     `ORDER BY Payment_Date__c ASC, Id ASC LIMIT ${TRADE_CASH_REPORT_MAX_EVENTS + 1}`,
