@@ -13,6 +13,7 @@ import recordNativeSupplierInvoice from "@salesforce/apex/FcosTradeDocumentServi
 import supplierUsesInvoiceDateRates from "@salesforce/apex/FcosTradeDocumentService.supplierUsesInvoiceDateRates";
 import reviewSupplierInvoiceV2 from "@salesforce/apex/FcosTradeDocumentService.reviewSupplierInvoiceV2";
 import recordSupplierInvoiceV2 from "@salesforce/apex/FcosTradeDocumentService.recordSupplierInvoiceV2";
+import attachSupplierInvoiceV2File from "@salesforce/apex/FcosTradeDocumentService.attachSupplierInvoiceV2File";
 import getSupplierVariableChargeReadiness from "@salesforce/apex/VariableChargeInvoiceReadinessService.getSupplierReadiness";
 import getSupplierMasterContractReadiness from "@salesforce/apex/MasterContractInvoiceReadinessService.getSupplierReadiness";
 
@@ -170,7 +171,13 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
     const binder = this.template.querySelector('c-fcb-file-upload-binder');
     if (!binder) throw new Error('The invoice was recorded. Refresh and attach its supplier invoice file.');
     binder.relatedTo = this.createdNativeInvoiceId;
-    await binder.bindWithParent();
+    if (this.usesInvoiceDateRates) {
+      const invoiceId = this.createdNativeInvoiceId;
+      const attached = await binder.bindWithParent(({ fileId }) => attachSupplierInvoiceV2File({ invoiceId, fileId }));
+      if (!attached) throw new Error('Choose the supplier invoice PDF or image to complete the invoice.');
+    } else {
+      await binder.bindWithParent();
+    }
     this.createdNativeInvoiceId = null;
     this.handleReset();
     await Promise.all([refreshApex(this.wiredProductSuppliers), refreshApex(this.wiredSupplierInvoices)]);

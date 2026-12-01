@@ -1,4 +1,4 @@
-/** Internal supplier invoice-date recording. Supplier file attachment remains a separate desktop step. */
+/** Internal supplier invoice-date recording and attachment. */
 public with sharing class FcosSupplierInvoiceValuationV2 {
     private static final Set<String> SOURCE_LINK_FIELDS = new Set<String>{
         'Supplier_Invoice__c', 'Supplier_Input__c', 'Supplier_Issued__c'
@@ -114,10 +114,57 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
         }
     }
 
+    /** Complete the exact V2 invoice with an owned Salesforce File uploaded by its issuer. */
+    public static void attachFile(Id invoiceId, Id fileId) {
+        requireEntry();
+        if (invoiceId == null || invoiceId.getSObjectType() != Supplier_Invoice__c.SObjectType
+            || fileId == null || fileId.getSObjectType() != ContentDocument.SObjectType) {
+            throw new SupplierInvoiceException('Choose an uploaded file for the supplier invoice.');
+        }
+        if ([SELECT Id FROM Supplier_Invoice__c WHERE Id=:invoiceId WITH USER_MODE].isEmpty()
+            || [SELECT Id FROM ContentDocument WHERE Id=:fileId WITH USER_MODE].isEmpty()) {
+            throw new SupplierInvoiceException('The supplier invoice or uploaded file is unavailable.');
+        }
+        Supplier_Invoice__c invoice = [
+            SELECT CreatedById, STEM__c, Proforma__c, FX_Valuation_Basis__c, Invoice_File__c
+            FROM Supplier_Invoice__c WHERE Id=:invoiceId WITH SYSTEM_MODE FOR UPDATE
+        ];
+        Id issuerId = UserInfo.getUserId();
+        if (invoice.CreatedById != issuerId || invoice.Proforma__c
+            || !FcosTradeValuation.INVOICE_BASIS.equals(invoice.FX_Valuation_Basis__c)) {
+            throw new SupplierInvoiceException('The supplier invoice is unavailable for this attachment.');
+        }
+        assertStemVisible(invoice.STEM__c);
+        List<ContentDocument> files = [
+            SELECT Id, FileExtension FROM ContentDocument WHERE Id=:fileId AND OwnerId=:issuerId WITH SYSTEM_MODE FOR UPDATE
+        ];
+        if (files.isEmpty() || !new Set<String>{'pdf','jpg','jpeg','png'}.contains(files[0].FileExtension?.toLowerCase())) {
+            throw new SupplierInvoiceException('Choose your uploaded PDF or image for the supplier invoice.');
+        }
+        String url = URL.getOrgDomainURL().toExternalForm() + '/' + fileId;
+        if (invoice.Invoice_File__c != null && invoice.Invoice_File__c != url) {
+            throw new SupplierInvoiceException('The invoice already has a different issued file.');
+        }
+        List<ContentDocumentLink> links = [
+            SELECT LinkedEntityId FROM ContentDocumentLink WHERE ContentDocumentId=:fileId WITH SYSTEM_MODE
+        ];
+        Boolean linked = false;
+        for (ContentDocumentLink link : links) {
+            if (link.LinkedEntityId == invoiceId) linked = true;
+            else if (link.LinkedEntityId != issuerId) {
+                throw new SupplierInvoiceException('Choose a file uploaded for this invoice only.');
+            }
+        }
+        // Let Salesforce apply the linked invoice's supported visibility, as in the native uploader.
+        if (!linked) insert as system new ContentDocumentLink(
+            ContentDocumentId=fileId, LinkedEntityId=invoiceId, ShareType='V');
+        if (invoice.Invoice_File__c == null) {
+            update as system new Supplier_Invoice__c(Id=invoiceId, Invoice_File__c=url);
+        }
+    }
+
     private static void requireEntry() {
-        Fcos_Trading_FX_Setting__c settings = Fcos_Trading_FX_Setting__c.getOrgDefaults();
-        if (settings == null || settings.Enabled__c != true || settings.Valuation_V2_Enabled__c != true
-            || settings.Valuation_V2_Entry_Enabled__c != true || !FeatureManagement.checkPermission('Fcos_Trading_FX_Entry')) {
+        if (!FcosTradeCurrencyService.v2EntryAllowed()) {
             throw new SupplierInvoiceException('Supplier invoice-date valuation is disabled for this user.');
         }
     }

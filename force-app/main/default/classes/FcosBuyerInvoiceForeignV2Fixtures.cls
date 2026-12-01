@@ -1,6 +1,7 @@
 @IsTest
 public class FcosBuyerInvoiceForeignV2Fixtures {
     private static final Date INVOICE_DATE = Date.newInstance(2026, 11, 30);
+    private static final Date PAYMENT_DATE = INVOICE_DATE.addDays(1);
     private static final String RATE_ID = '11111111-1111-4111-8111-111111111111';
 
     private static final String SUPPLIER_RATE_ID = '22222222-2222-4222-8222-222222222222';
@@ -16,18 +17,20 @@ public class FcosBuyerInvoiceForeignV2Fixtures {
             EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US', LocaleSidKey='en_US',
             TimeZoneSidKey='Asia/Hong_Kong', ProfileId=trader.Id);
         insert actor;
+        Set<String> names = new Set<String>{'Fcos_Trading_FX_Access','Fcos_Trading_FX_Amend_Access','FCOS_Variable_Charges_User'};
+        if (mixed) names.addAll(new Set<String>{'Fcos_Trading_FX_Settlement','Fcos_Trading_FX_Data'});
         List<PermissionSetAssignment> grants = new List<PermissionSetAssignment>();
-        for (PermissionSet permission : [SELECT Id FROM PermissionSet WHERE Name IN
-            ('Fcos_Trading_FX_Access','Fcos_Trading_FX_Amend_Access','FCOS_Variable_Charges_User')]) {
+        for (PermissionSet permission : [SELECT Id FROM PermissionSet WHERE Name IN :names]) {
             grants.add(new PermissionSetAssignment(AssigneeId=actor.Id, PermissionSetId=permission.Id));
         }
-        System.assertEquals(3, grants.size());
+        System.assertEquals(names.size(), grants.size());
         insert grants;
         Test.startTest();
         System.runAs(actor) {
             Fcos_Trading_FX_Setting__c setting = Fcos_Trading_FX_Setting__c.getOrgDefaults();
             setting.SetupOwnerId=UserInfo.getOrganizationId();
-            setting.Enabled__c=true;
+            setting.Enabled__c=false;
+            setting.Cash_Enabled__c=false;
             setting.Valuation_V2_Enabled__c=true;
             setting.Valuation_V2_Entry_Enabled__c=true;
             upsert setting;
@@ -94,17 +97,21 @@ public class FcosBuyerInvoiceForeignV2Fixtures {
 
     private class RateResponse implements HttpCalloutMock {
         private String currencyCode;
-        private Boolean invoiceRate;
+        private Date expectedDate;
         private String rateId=RATE_ID;
-        RateResponse(String currencyCode, Boolean invoiceRate) { this.currencyCode=currencyCode; this.invoiceRate=invoiceRate; }
+        private String agreedRate;
+        RateResponse(String currencyCode, Boolean invoiceRate) {
+            this.currencyCode=currencyCode;
+            this.expectedDate=invoiceRate ? INVOICE_DATE : null;
+        }
         public HttpResponse respond(HttpRequest request) {
             Map<String,Object> body=(Map<String,Object>)JSON.deserializeUntyped(request.getBody());
             String pair=(String)body.get('pair');
             if (currencyCode != null) System.assertEquals(currencyCode == 'EUR' ? 'EUR/USD' : 'USD/HKD', pair);
             System.assert(new Set<String>{'EUR/USD','USD/HKD'}.contains(pair));
-            if (invoiceRate) System.assertEquals('2026-11-30', body.get('valuationDate'));
+            if (expectedDate != null) System.assertEquals(String.valueOf(expectedDate), body.get('valuationDate'));
             Map<String,Object> rate=new Map<String,Object>{'rateId'=>rateId,
-                'rate'=>pair == 'EUR/USD' ? '1.25' : '7.8',
+                'rate'=>agreedRate ?? (pair == 'EUR/USD' ? '1.25' : '7.8'),
                 'effectiveFrom'=>body.get('valuationDate'), 'effectiveTo'=>body.get('valuationDate')};
             HttpResponse response=new HttpResponse();
             response.setStatusCode(200);
@@ -209,7 +216,6 @@ public class FcosBuyerInvoiceForeignV2Fixtures {
                 source.STEM__c,source.Original_Supplier__c,lines,INVOICE_DATE,INVOICE_DATE.addDays(-1),
                 'Mixed synthetic supplier invoice','Synthetic supplier bank',null,
                 (String)reviewed.get('fxFingerprint'),(String)reviewed.get('intentFingerprint'),operationId);
-            Test.stopTest();
             Supplier_Invoice__c invoice=[SELECT STEM__c, Supplier__c, FX_Native_Currency__c, FX_Valuation_Date__c,
                 FX_Valuation_Basis__c, Document_Native_Amount__c, Invoice_Amount__c, Document_FX_Revision__c
                 FROM Supplier_Invoice__c WHERE Id=:invoiceId WITH SYSTEM_MODE];
@@ -221,6 +227,86 @@ public class FcosBuyerInvoiceForeignV2Fixtures {
             System.assertEquals(nativeAmount,invoice.Document_Native_Amount__c);
             System.assertEquals(lockedUsd,invoice.Invoice_Amount__c);
             System.assertEquals(SUPPLIER_RATE_ID,invoice.Document_FX_Revision__c);
+
+            ContentVersion file = new ContentVersion(Title='Synthetic supplier invoice',
+                PathOnClient='supplier.pdf', VersionData=Blob.valueOf('Synthetic supplier evidence'));
+            insert file;
+            Id documentId=[SELECT ContentDocumentId FROM ContentVersion WHERE Id=:file.Id].ContentDocumentId;
+            FcosTradeDocumentService.attachSupplierInvoiceV2File(invoiceId, documentId);
+            FcosTradeDocumentService.attachSupplierInvoiceV2File(invoiceId, documentId);
+            Supplier_Invoice__c issued = [SELECT Invoice_File__c FROM Supplier_Invoice__c WHERE Id=:invoiceId WITH SYSTEM_MODE];
+            System.assertEquals(URL.getOrgDomainURL().toExternalForm()+'/'+documentId, issued.Invoice_File__c);
+            System.assertEquals(1, [SELECT count() FROM ContentDocumentLink
+                WHERE LinkedEntityId=:invoiceId AND ContentDocumentId=:documentId WITH SYSTEM_MODE]);
+            System.enqueueJob(new VerifySupplierPaymentDate(source.Id, source.STEM__c, invoiceId, lockedUsd));
+            Test.stopTest();
+        }
+    }
+
+    private class VerifySupplierPaymentDate implements Queueable, Database.AllowsCallouts {
+        private Id anchorId;
+        private Id stemId;
+        private Id invoiceId;
+        private Decimal expectedInvoiceUsd;
+
+        VerifySupplierPaymentDate(Id anchorId, Id stemId, Id invoiceId, Decimal expectedInvoiceUsd) {
+            this.anchorId=anchorId;
+            this.stemId=stemId;
+            this.invoiceId=invoiceId;
+            this.expectedInvoiceUsd=expectedInvoiceUsd;
+        }
+
+        public void execute(QueueableContext context) {
+            FcosTradeCashService.EntryContext entry=FcosTradeCashService.entryContext(stemId);
+            System.assertEquals(false,entry.legacyCashEnabled);
+            System.assertEquals(true,entry.versionedCashEnabled);
+            System.assertEquals(2,entry.sides.size());
+            for (FcosTradeCashService.SideOption side : entry.sides) System.assertEquals(true,side.valuationV2);
+            System.assertEquals(0,entry.events.size());
+            System.assertEquals(0,entry.invoices.size());
+            try {
+                FcosTradeCashService.previewCash('{}');
+                System.assert(false,'V2 activation must not enable legacy cash entry.');
+            } catch (AuraHandledException expected) {
+                System.assertNotEquals(null,expected);
+            }
+            RateResponse rates=new RateResponse('HKD',false);
+            rates.expectedDate=PAYMENT_DATE;
+            rates.rateId='33333333-3333-4333-8333-333333333333';
+            rates.agreedRate='7.5';
+            Test.setMock(HttpCalloutMock.class,rates);
+            FcosTradeCashService.V2CaptureRequest payment=new FcosTradeCashService.V2CaptureRequest();
+            payment.anchorId=anchorId;
+            payment.direction='Buy';
+            payment.paymentDate=PAYMENT_DATE;
+            payment.nativeAmount=7.5;
+            payment.bankCurrencyCode='HKD';
+            payment.bankNativeAmount=payment.nativeAmount;
+            payment.bankEvidence='Synthetic supplier cash paid in HKD';
+            for (Schema.PicklistEntry bank : Payment__c.Bank__c.getDescribe().getPicklistValues()) {
+                if (bank.isActive()) { payment.bankName=bank.getValue(); break; }
+            }
+            FcosTradeCashValuationV2.Capture capture=FcosTradeCashService.previewV2Cash(payment);
+            System.assertEquals(1,capture.valuation.accountingUsd);
+            Id eventId=FcosTradeCashService.recordV2Cash(payment,capture.fingerprint,
+                '00000000-abcd-4123-8123-000000000104');
+            FcosTradeCashAllocationPreviewV2.Preview reviewed=FcosTradeCashService.reviewInvoiceApplication(
+                stemId,eventId,invoiceId,payment.nativeAmount,null);
+            Map<String,Object> recorded=FcosTradeCashService.recordInvoiceApplication(
+                stemId,eventId,invoiceId,payment.nativeAmount,null,reviewed.fingerprint,
+                '00000000-abcd-4123-8123-000000000105');
+            System.assertEquals('recorded', recorded.get('state'));
+            FcosTradePaidInvoiceReportV2.Result report=FcosTradeCashService.invoiceCashReport(stemId,invoiceId);
+            System.assertEquals('Buy',report.invoiceDirection);
+            System.assertEquals('HKD',report.invoiceCurrencyCode);
+            System.assertEquals(INVOICE_DATE,report.invoiceDate);
+            System.assertEquals(expectedInvoiceUsd,report.invoiceUsdAmount);
+            System.assertEquals(false,report.pending);
+            System.assertEquals(1,report.cashLines.size());
+            System.assertEquals(PAYMENT_DATE,report.cashLines[0].cashDate);
+            System.assertEquals(payment.nativeAmount,report.nativeTotal);
+            System.assertEquals(1,report.cashUsdTotal);
+            System.assertEquals(1,report.cashLines[0].cashUsd);
         }
     }
 

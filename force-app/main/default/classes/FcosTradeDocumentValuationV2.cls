@@ -92,9 +92,7 @@ public with sharing class FcosTradeDocumentValuationV2 {
     }
 
     private static void requireEnabled() {
-        Fcos_Trading_FX_Setting__c settings = Fcos_Trading_FX_Setting__c.getOrgDefaults();
-        if (settings == null || settings.Enabled__c != true || settings.Valuation_V2_Enabled__c != true
-            || settings.Valuation_V2_Entry_Enabled__c != true || !FeatureManagement.checkPermission('Fcos_Trading_FX_Entry')) {
+        if (!FcosTradeCurrencyService.v2EntryAllowed()) {
             throw new InvoiceValuationException('Invoice valuation requires v2 valuation and entry enablement with Trading FX Entry access.');
         }
     }

@@ -8,8 +8,8 @@ const source = readFileSync(new URL('fcbSupplierInvoices.js', bundle), 'utf8');
 const methods = source.slice(source.indexOf('  get isHkdInvoice()'), source.indexOf('  @track productColumns'));
 const event = { type: 'click' };
 
-function form({ versioned = true, review, record } = {}) {
-  const calls = { legacy: [], review: [], record: [], attachments: 0 };
+function form({ versioned = true, review, record, attach } = {}) {
+  const calls = { legacy: [], review: [], record: [], attachments: 0, files: [] };
   const Constructor = runInNewContext(`(class FcbSupplierInvoices { ${methods} })`, {
     supplierUsesInvoiceDateRates: async () => versioned,
     previewTradeDocument: async request => {
@@ -25,6 +25,13 @@ function form({ versioned = true, review, record } = {}) {
       calls.record.push(request);
       return record ? record(request, calls.record.length) : 'synthetic-invoice';
     },
+    attachSupplierInvoiceV2File: async request => {
+      calls.files.push(request);
+      if (attach) await attach(request, calls.files.length);
+    },
+    refreshApex: async () => {},
+    ShowToastEvent: class {},
+    fireEvent: () => {},
     crypto: { randomUUID: () => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
   });
   const instance = Object.assign(new Constructor(), {
@@ -32,7 +39,19 @@ function form({ versioned = true, review, record } = {}) {
     invoiceDateValue: '2026-12-01', deliveryDateValue: '2026-11-30', invoiceNumber: 'synthetic',
     bankDetailsValue: 'fixture bank', isSaved: true, currencyReviewRequest: 0,
   });
-  instance.finishNativeInvoice = async () => { calls.attachments++; };
+  if (!attach) {
+    instance.finishNativeInvoice = async () => { calls.attachments++; };
+  } else {
+    instance.template = { querySelector: () => ({
+      async bindWithParent(bind) {
+        if (!instance.uploadedDocumentId) return false;
+        await bind({ fileId: instance.uploadedDocumentId });
+        return true;
+      },
+    }) };
+    instance.handleReset = () => {};
+    instance.dispatchEvent = () => {};
+  }
   return { instance, calls };
 }
 
@@ -87,4 +106,25 @@ test('the legacy selection keeps its existing review path and an edited V2 revie
   await pending;
   assert.equal(v2.instance.currencyReview, null);
   assert.equal(v2.instance.reviewedV2Request, null);
+});
+
+test('V2 keeps the recorded invoice across missing files and ambiguous attachment results', async () => {
+  const { instance, calls } = form({ attach: (_request, attempt) => {
+    if (attempt === 1) throw new Error('attachment acknowledgement lost');
+  } });
+  await instance.refreshCurrencyReview(event);
+  await assert.rejects(instance.recordReviewedV2Invoice(), /Choose the supplier invoice/);
+  assert.equal(instance.createdNativeInvoiceId, 'synthetic-invoice');
+  assert.equal(calls.files.length, 0);
+  instance.uploadedDocumentId = 'document-id';
+  await assert.rejects(instance.finishNativeInvoice(), /acknowledgement lost/);
+  assert.equal(instance.createdNativeInvoiceId, 'synthetic-invoice');
+  await instance.finishNativeInvoice();
+  assert.equal(calls.record.length, 1);
+  assert.equal(calls.files.length, 2);
+  for (const { invoiceId, fileId } of calls.files) {
+    assert.equal(invoiceId, 'synthetic-invoice');
+    assert.equal(fileId, 'document-id');
+  }
+  assert.equal(instance.createdNativeInvoiceId, null);
 });

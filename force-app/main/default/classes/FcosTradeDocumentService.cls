@@ -323,6 +323,11 @@ public with sharing class FcosTradeDocumentService {
             reviewedFx, reviewedIntent, operationId);
     }
 
+    @AuraEnabled
+    public static void attachSupplierInvoiceV2File(Id invoiceId, Id fileId) {
+        FcosSupplierInvoiceValuationV2.attachFile(invoiceId, fileId);
+    }
+
     private static FcosSupplierInvoiceValuationV2.Request supplierV2Request(Id stemId, Id supplierId,
             List<Id> lineIds, Date invoiceDate, Date deliveryDate, String reference, String bankDetails, String fcbsReference) {
         FcosSupplierInvoiceValuationV2.Request request = new FcosSupplierInvoiceValuationV2.Request();

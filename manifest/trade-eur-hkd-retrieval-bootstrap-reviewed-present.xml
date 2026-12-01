@@ -101,6 +101,7 @@
         <members>fcbEditStemLineItemModal</members>
         <members>fcbEditSupplierBidModal</members>
         <members>fcbInvoiceForm</members>
+        <members>fcbFileUploadBinder</members>
         <members>fcbSupplierInvoices</members>
         <members>fcosTradeCashEditor</members>
         <members>fcosTradeCurrencyEditor</members>

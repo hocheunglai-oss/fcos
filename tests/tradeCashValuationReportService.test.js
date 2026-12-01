@@ -16,7 +16,8 @@ const SCOPE = { profile: { active: true }, interoffice: false, env: ENV, apiVers
 const CURSOR = '/services/data/v67.0/query/0r8a00000000000AAA-2000';
 const DESCRIBE = '/sobjects/Trade_Cash_Event__c/describe/';
 const CHILD_DESCRIBE = '/sobjects/Trade_Cash_Valuation__c/describe/';
-const relation = { relationshipName: 'CashValuations__r', childSObject: 'Trade_Cash_Valuation__c', field: 'Cash_Event__c' };
+const relation = { relationshipName: 'CashValuations__r', childSObject: 'Trade_Cash_Valuation__c', field: 'Cash_Event__c',
+  deprecatedAndHidden: false, cascadeDelete: true };
 
 const row = (number, changes = {}) => ({
   Id: `a00${String(number).padStart(12, '0')}`,
@@ -40,7 +41,7 @@ const childSchema = () => ({
   name: 'Trade_Cash_Valuation__c',
   queryable: true,
   fields: [
-    { name: 'Cash_Event__c', type: 'reference', referenceTo: ['Trade_Cash_Event__c'] },
+    { name: 'Cash_Event__c', type: 'reference', referenceTo: ['Trade_Cash_Event__c'], nillable: false, relationshipOrder: 0 },
     { name: 'Event_Key__c', type: 'string', length: 18, unique: true },
     { name: 'Cash_USD_Amount__c', type: 'double', scale: 2 },
     { name: 'Rate__c', type: 'double', scale: 6 },
@@ -241,6 +242,29 @@ test('rejects missing relationship, queryability, and completion shape before re
       return { totalSize: 1, done: true, records: [pending(1)] };
     },
   }), { status: 503, code: 'TRADE_CASH_REPORT_INCOMPLETE' });
+});
+
+test('completion reads stop before the cash query if inheritance is unavailable', async () => {
+  for (const [parentRelationship, childField, expectedCalls] of [
+    [{ ...relation, cascadeDelete: false }, {}, [DESCRIBE]],
+    [relation, { relationshipOrder: null }, [DESCRIBE, CHILD_DESCRIBE]],
+    [relation, { nillable: true }, [DESCRIBE, CHILD_DESCRIBE]],
+  ]) {
+    const calls = [];
+    await assert.rejects(loadTradeCashValuationReport(INPUT, {
+      ...SCOPE, env: COMPLETE_SCOPE, request: async path => {
+        calls.push(path);
+        if (path === DESCRIBE) return { ...schema(), childRelationships: [parentRelationship] };
+        if (path === CHILD_DESCRIBE) {
+          const child = childSchema();
+          return { ...child, fields: child.fields.map(field =>
+            field.name === 'Cash_Event__c' ? { ...field, ...childField } : field) };
+        }
+        assert.fail('Cash rows must stay unread until inheritance is verified');
+      },
+    }), { status: 503, code: 'TRADE_CASH_REPORT_COMPLETION_SCOPE_UNAVAILABLE' });
+    assert.deepEqual(calls, expectedCalls);
+  }
 });
 
 test('reuses one bounded query for legacy, pending and completed originals without another provider call', async () => {

@@ -35,9 +35,9 @@ test('BDN details save only dirty lines and the parent awaits them sequentially'
 
 test('BDN file binding propagates failures to the aggregate save', async () => {
   const source = await readBundleFile('fcbFileUploadBinder', 'fcbFileUploadBinder.js');
-  const bindMethod = source.slice(source.indexOf('async bindWithParent()'), source.indexOf('removeFile()'));
+  const bindMethod = source.slice(source.indexOf('async bindWithParent(bindFile = uploadFile)'), source.indexOf('removeFile()'));
 
-  assert.match(bindMethod, /await uploadFile/);
+  assert.match(bindMethod, /await bindFile/);
   assert.match(bindMethod, /await refreshApex/);
   assert.doesNotMatch(bindMethod, /\.catch\(/);
 });

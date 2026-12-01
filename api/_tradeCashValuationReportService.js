@@ -82,7 +82,8 @@ function verifyCompletionRelationship(eventSchema) {
   const matching = Array.isArray(eventSchema.childRelationships)
     && eventSchema.childRelationships.filter(item => item.relationshipName === CASH_COMPLETION_RELATIONSHIP);
   if (!matching || matching.length !== 1 || matching[0].childSObject !== CASH_COMPLETION_OBJECT
-      || matching[0].field !== 'Cash_Event__c' || matching[0].deprecatedAndHidden === true) {
+      || matching[0].field !== 'Cash_Event__c' || matching[0].deprecatedAndHidden !== false
+      || matching[0].cascadeDelete !== true) {
     throw completionScopeUnavailable();
   }
 }
@@ -102,6 +103,7 @@ async function verifyCompletionSchema(request, options) {
   if (schema?.name !== CASH_COMPLETION_OBJECT || schema.queryable !== true
       || CASH_COMPLETION_FIELDS.some(field => !fields.has(field))
       || cashEvent?.type !== 'reference' || cashEvent.referenceTo?.length !== 1 || cashEvent.referenceTo[0] !== OBJECT
+      || cashEvent.nillable !== false || cashEvent.relationshipOrder !== 0
       || fields.get('Event_Key__c')?.unique !== true || fields.get('Event_Key__c')?.length !== 18
       || fields.get('Effective_From__c')?.type !== 'date' || fields.get('Effective_To__c')?.type !== 'date'
       || amount?.type !== 'double' || amount.scale !== 2 || rate?.type !== 'double' || rate.scale !== 6) {
@@ -168,8 +170,8 @@ export async function loadTradeCashValuationReport(input, {
     const options = { readOnly: true, signal: AbortSignal.timeout(20_000) };
     const schema = await request(`/sobjects/${OBJECT}/describe/`, options);
     verifySchema(schema);
-    // The private child requires complete row access for the pinned report principal.
-    // Enable only after that provider scope is qualified. Describe can verify schema, not sharing.
+    // Require the reviewed master-detail relationship so visibility tracks the cash event.
+    // The pinned report principal's effective access must also be verified before activation.
     const includeCompletions = env.FCOS_ENABLE_TRADE_CASH_COMPLETION_READ === 'true';
     if (includeCompletions) {
       verifyCompletionRelationship(schema);

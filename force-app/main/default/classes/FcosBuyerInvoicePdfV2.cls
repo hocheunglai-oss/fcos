@@ -28,7 +28,7 @@ public with sharing class FcosBuyerInvoicePdfV2 {
     /** Execute as its own request. Rendering precedes both the invoice lock and file DML. */
     public static String attach(Id invoiceId) {
         Fcos_Trading_FX_Setting__c settings = Fcos_Trading_FX_Setting__c.getOrgDefaults();
-        if (settings == null || settings.Enabled__c != true || settings.Valuation_V2_Enabled__c != true
+        if (settings == null || settings.Valuation_V2_Enabled__c != true
             || settings.Valuation_V2_Entry_Enabled__c != true) {
             throw new PdfException('Buyer invoice-date PDF attachment is disabled.');
         }

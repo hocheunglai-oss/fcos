@@ -123,7 +123,9 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     get modeOptions() {
-        return MODE_OPTIONS;
+        return this.context?.legacyCashEnabled === false
+            ? MODE_OPTIONS.filter(option => option.value === 'payment')
+            : MODE_OPTIONS;
     }
 
     get bankCurrencyOptions() {
@@ -449,6 +451,7 @@ export default class FcosTradeCashEditor extends LightningElement {
             const result = await entryContext({ recordId: this.recordId });
             if (sequence !== this.contextSequence) return;
             this.context = result;
+            if (result.legacyCashEnabled === false) this.mode = 'payment';
             if (result.versionedInvoiceId) {
                 this.selectedInvoiceId = result.versionedInvoiceId;
                 this.loadInvoiceReport(result, sequence);

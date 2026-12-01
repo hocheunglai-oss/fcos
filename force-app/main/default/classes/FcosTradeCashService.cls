@@ -134,30 +134,48 @@ public with sharing class FcosTradeCashService {
         @AuraEnabled public Id stemId;
         @AuraEnabled public Id versionedInvoiceId;
         @AuraEnabled public Boolean versionedCashEnabled;
+        @AuraEnabled public Boolean legacyCashEnabled;
         @AuraEnabled public String hongKongDate;
         @AuraEnabled public List<SideOption> sides=new List<SideOption>();
         @AuraEnabled public List<Map<String,String>> banks=new List<Map<String,String>>();
         @AuraEnabled public List<SObject> invoices=new List<SObject>();
-        @AuraEnabled public List<Trade_Cash_Event__c> events;
+        @AuraEnabled public List<Trade_Cash_Event__c> events = new List<Trade_Cash_Event__c>();
     }
     @AuraEnabled
     public static EntryContext entryContext(Id recordId) {
-        requireEntry();
+        Boolean legacy = enabled(), versioned = v2CashEnabled();
+        if (!legacy && !versioned) throw new AuraHandledException('The native cash and proforma workflow is not enabled.');
+        requireAccess();
         if(recordId==null) throw new AuraHandledException('Select a business STEM or its invoice.');
         Id stemId=recordId;
         Id reportInvoiceId;
         String objectName=recordId.getSObjectType().getDescribe().getName();
         if(objectName!='STEM__c') {
             if(!new Set<String>{'STEM_Line_Item__c','STEM_Extra_Cost__c','Invoice__c','Supplier_Invoice__c'}.contains(objectName)) throw new AuraHandledException('Unsupported cash entry context.');
+            if (!legacy) {
+                try {
+                    if (Database.query('SELECT Id FROM ' + objectName + ' WHERE Id=:recordId', AccessLevel.USER_MODE).isEmpty()) {
+                        throw new AuraHandledException('The cash record business STEM is unavailable.');
+                    }
+                } catch (QueryException denied) {
+                    throw new AuraHandledException('The cash record business STEM is unavailable.');
+                }
+            }
             Boolean isInvoice = objectName == 'Invoice__c' || objectName == 'Supplier_Invoice__c';
             SObject source = Database.query('SELECT STEM__c'+(isInvoice ? ',FX_Valuation_Basis__c' : '')
                 +' FROM '+objectName+' WHERE Id=:recordId', AccessLevel.SYSTEM_MODE);
             stemId=(Id)source.get('STEM__c');
             if (isInvoice && FcosTradeValuation.INVOICE_BASIS.equals((String)source.get('FX_Valuation_Basis__c'))) reportInvoiceId=recordId;
         }
-        assertStemAccess(stemId);
+        if (legacy) assertStemAccess(stemId);
+        else assertV2StemReadAccess(stemId);
         STEM__c stem=[SELECT Id,Account__c,Account__r.Name,Port__c FROM STEM__c WHERE Id=:stemId];
-        EntryContext result=new EntryContext();result.stemId=stemId;result.versionedInvoiceId=reportInvoiceId;result.versionedCashEnabled=v2CashEnabled();result.hongKongDate=Datetime.now().format('yyyy-MM-dd','Asia/Hong_Kong');
+        EntryContext result = new EntryContext();
+        result.stemId = stemId;
+        result.versionedInvoiceId = reportInvoiceId;
+        result.versionedCashEnabled = versioned;
+        result.legacyCashEnabled = legacy;
+        result.hongKongDate = Datetime.now().format('yyyy-MM-dd','Asia/Hong_Kong');
         Map<String,SideOption> choices=new Map<String,SideOption>();Set<String> keys=new Set<String>();
         List<SObject> rows=new List<SObject>();
         rows.addAll([SELECT Id,Original_Supplier__c,Original_Supplier__r.Name FROM STEM_Line_Item__c WHERE STEM__c=:stemId AND Cancelled__c=false ORDER BY Id]);
@@ -180,8 +198,14 @@ public with sharing class FcosTradeCashService {
             option.needsConfirmation=side.Confirmed_At__c==null || (option.valuationV2 && (String.isBlank(side.FX_Native_Currency__c) || side.FX_Valuation_Date__c==null));
         }
         List<String> ordered=new List<String>(choices.keySet());ordered.sort();
-        for(String key:ordered) {SideOption option=choices.get(key);option.label+=' ('+option.currencyCode+')';result.sides.add(option);}
+        for (String key : ordered) {
+            SideOption option = choices.get(key);
+            if (!legacy && !option.valuationV2) continue;
+            option.label += ' (' + option.currencyCode + ')';
+            result.sides.add(option);
+        }
         for(Schema.PicklistEntry bank:Payment__c.Bank__c.getDescribe().getPicklistValues()) if(bank.isActive()) result.banks.add(new Map<String,String>{'label'=>bank.getLabel(),'value'=>bank.getValue()});
+        if (!legacy) return result;
         result.invoices.addAll([SELECT Id,Name,STEM__c,Document_Currency__c,Document_HKD_Amount__c,Amount__c,Document_FX_Rate__c,Document_FX_Revision__c
             FROM Invoice__c WHERE STEM__c=:stemId AND Proforma__c=false AND Deprecated__c=false AND Original_Invoice__c=null AND File__c!=null AND Document_FX_Side__c!=null AND FX_Valuation_Basis__c=null ORDER BY Invoice_Date__c,Id]);
         result.invoices.addAll([SELECT Id,Name,STEM__c,Supplier__c,Document_Currency__c,Document_HKD_Amount__c,Invoice_Amount__c,Document_FX_Rate__c,Document_FX_Revision__c
@@ -345,7 +369,7 @@ public with sharing class FcosTradeCashService {
         return event.Id;
     }
     public static void requireV2Access() {
-        requireEntry();
+        requireAccess();
         if (!v2CashEnabled()) throw new AuraHandledException('V2 cash capture and valuation are disabled.');
     }
 

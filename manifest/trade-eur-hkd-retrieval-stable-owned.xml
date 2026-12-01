@@ -677,7 +677,6 @@
         <members>fcbEmailInvoiceModal</members>
         <members>fcbEmailNominationConfirmationModal</members>
         <members>fcbEnquiryProgressBar</members>
-        <members>fcbFileUploadBinder</members>
         <members>fcbNewAccountOverride</members>
         <members>fcbPromoteSupplierBidModal</members>
         <members>fcbPromotedOfferLineItemExtraCosts</members>

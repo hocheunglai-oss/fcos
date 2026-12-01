@@ -54,9 +54,7 @@ public with sharing class FcosBuyerInvoiceValuationV2 {
 
     public static Id record(Request request, String reviewedFx, String reviewedIntent, String operationId) {
         validateRequest(request);
-        Fcos_Trading_FX_Setting__c settings = Fcos_Trading_FX_Setting__c.getOrgDefaults();
-        if (settings == null || settings.Enabled__c != true || settings.Valuation_V2_Enabled__c != true
-            || settings.Valuation_V2_Entry_Enabled__c != true || !FeatureManagement.checkPermission('Fcos_Trading_FX_Entry')) {
+        if (!FcosTradeCurrencyService.v2EntryAllowed()) {
             throw new BuyerInvoiceException('Buyer invoice-date valuation is disabled for this user.');
         }
         if (!validHash(reviewedFx) || !validHash(reviewedIntent) || String.isBlank(operationId)

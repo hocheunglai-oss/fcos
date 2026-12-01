@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "releaseMode": "reviewed-manifest-incremental-v1",
   "baselineMode": "read-only-owned-tree-inventory",
-  "sourceTreeHash": "2c60e2f820321020d8153069bc609d1695d1c73210f57929e3c9dd72f48687cc",
-  "manifestSha256": "847def7c28e7867ceeee943f5143a9e43b39dada61e1512422cacbf34af33337",
+  "sourceTreeHash": "e9efd91524bd3d897539a0fd6c9e1603c5590b010ba4d382f4e22015e0ec2c66",
+  "manifestSha256": "6ef9950f57eee8c85070763efaf7b2455074e620aaa37f4c4605a8fe49463f8e",
   "baselineCommit": "43edd4dedbfbbc09758b1153c036636d9747173b",
   "baselineSourceTreeHash": "e7dc96823c94f68d82c406d559288da17c2de2f34c10c670747395474f3e8d7d",
   "baselineInventoryHash": "c06eed637f8ff7e2698776eed5f396b0d4245e9574c09103aa22a7f9c5508771",
@@ -26,8 +26,12 @@
       ],
       "dependsOn": [
         "ApexClass:FcosBuyerInvoiceValuationV2",
+        "ApexClass:FcosTradeCashAllocationPreviewV2",
+        "ApexClass:FcosTradeCashService",
+        "ApexClass:FcosTradeCashValuationV2",
         "ApexClass:FcosTradeCurrencyService",
         "ApexClass:FcosTradeDocumentService",
+        "ApexClass:FcosTradePaidInvoiceReportV2",
         "ApexClass:FcosTradeSideValuation",
         "CustomField:Fcos_Trading_FX_Setting__c.Valuation_V2_Enabled__c",
         "CustomField:Fcos_Trading_FX_Setting__c.Valuation_V2_Entry_Enabled__c",
@@ -137,6 +141,7 @@
       "dependsOn": [
         "ApexClass:FcosNativeInvoiceController",
         "ApexClass:FcosTradeCurrencyGuard",
+        "ApexClass:FcosTradeCurrencyService",
         "ApexClass:FcosTradeDocumentLineService",
         "ApexClass:FcosTradeDocumentService",
         "ApexClass:FcosTradeDocumentValuationV2",
@@ -285,6 +290,7 @@
       ],
       "dependsOn": [
         "ApexClass:FcosTradeCurrencyGuard",
+        "ApexClass:FcosTradeCurrencyService",
         "ApexClass:FcosTradeDocumentLineService",
         "ApexClass:FcosTradeDocumentValuationV2",
         "ApexClass:FcosTradeValuation",
@@ -1951,6 +1957,15 @@
       ]
     },
     {
+      "id": "LightningComponentBundle:fcbFileUploadBinder",
+      "files": [
+        "lwc/fcbFileUploadBinder/fcbFileUploadBinder.html",
+        "lwc/fcbFileUploadBinder/fcbFileUploadBinder.js",
+        "lwc/fcbFileUploadBinder/fcbFileUploadBinder.js-meta.xml"
+      ],
+      "dependsOn": []
+    },
+    {
       "id": "LightningComponentBundle:fcbInvoiceForm",
       "files": [
         "lwc/fcbInvoiceForm/fcbInvoiceForm.html",
@@ -1972,7 +1987,8 @@
         "lwc/fcbSupplierInvoices/fcbSupplierInvoices.js-meta.xml"
       ],
       "dependsOn": [
-        "ApexClass:FcosTradeDocumentService"
+        "ApexClass:FcosTradeDocumentService",
+        "LightningComponentBundle:fcbFileUploadBinder"
       ]
     },
     {
@@ -2036,7 +2052,7 @@
   "dependencyReview": {
     "complete": true,
     "reviewer": "FCOS release preparation",
-    "evidence": "Exact DEVEE check-only 0AfHF000007LqZ40AK passed the 124-component dependency package and 228 Apex tests. Bootstrap 0AfHF000007Lqdt0AC passed 59 components. Component references, Visualforce and Lightning entrypoints, field ownership, grant prerequisites and native present/absent catalogs were reviewed against the exact source."
+    "evidence": "Exact DEVEE check-only 0AfHF000007LrQH0A0 passed the 125-component dependency package and 228 Apex tests. Bootstrap 0AfHF000007Lqdt0AC passed 59 components. The EUR buyer and HKD supplier used independent invoice-date valuation; the exact synthetic supplier file was issued once across retry, and payment reporting retained invoice-date USD and actual paid-date USD. Component references, native bundle and Apex access, field ownership, and native present/absent catalogs were reviewed."
   },
   "testPlan": {
     "level": "RunLocalTests",
@@ -3088,6 +3104,7 @@
         "LightningComponentBundle:fcbEditOfferLineItemModal",
         "LightningComponentBundle:fcbEditStemLineItemModal",
         "LightningComponentBundle:fcbEditSupplierBidModal",
+        "LightningComponentBundle:fcbFileUploadBinder",
         "LightningComponentBundle:fcbInvoiceForm",
         "LightningComponentBundle:fcbSupplierInvoices",
         "LightningComponentBundle:fcosTradeCashEditor",
@@ -14947,18 +14964,6 @@
             "sha256": "154ea15daed7a29027808456df921ef3d09aafecde9d73c2223ced05b27eb533",
             "size": 309
           },
-          "lwc/fcbFileUploadBinder/fcbFileUploadBinder.html": {
-            "sha256": "f6dafcf14dde2e85085ca76c4cab3c8e58dc53778276297477038f8f086d50a1",
-            "size": 1816
-          },
-          "lwc/fcbFileUploadBinder/fcbFileUploadBinder.js": {
-            "sha256": "a68736b5a23db7b110fce0d0c44950847ca8ef66b4e2b1fd246d32d5a55b5a73",
-            "size": 2001
-          },
-          "lwc/fcbFileUploadBinder/fcbFileUploadBinder.js-meta.xml": {
-            "sha256": "631b7bd5290f9ef3f10658b0a78f5c6b8a796ea5cad3c270f6e95bad3312f47e",
-            "size": 309
-          },
           "lwc/fcbNewAccountOverride/fcbNewAccountOverride.html": {
             "sha256": "5fa4d9a97984eb057a15292e79a54e176bea746468cf964450ed7ad3a87a992a",
             "size": 16598
@@ -18808,7 +18813,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "c1ccc9b98e63fd2ad6b23c152b539b9bd84a546aa44d7d8dee912437eae3f7af"
+        "inventoryHash": "f3758b245954528a4e0ab81e6a0e01e31c61dc3070b66eea7b33296150a30579"
       }
     },
     "qat": {
@@ -18841,6 +18846,7 @@
         "LightningComponentBundle:fcbEditOfferLineItemModal",
         "LightningComponentBundle:fcbEditStemLineItemModal",
         "LightningComponentBundle:fcbEditSupplierBidModal",
+        "LightningComponentBundle:fcbFileUploadBinder",
         "LightningComponentBundle:fcbInvoiceForm",
         "LightningComponentBundle:fcbSupplierInvoices",
         "LightningComponentBundle:fcosTradeCashEditor",
@@ -30692,18 +30698,6 @@
             "sha256": "154ea15daed7a29027808456df921ef3d09aafecde9d73c2223ced05b27eb533",
             "size": 309
           },
-          "lwc/fcbFileUploadBinder/fcbFileUploadBinder.html": {
-            "sha256": "f6dafcf14dde2e85085ca76c4cab3c8e58dc53778276297477038f8f086d50a1",
-            "size": 1816
-          },
-          "lwc/fcbFileUploadBinder/fcbFileUploadBinder.js": {
-            "sha256": "a68736b5a23db7b110fce0d0c44950847ca8ef66b4e2b1fd246d32d5a55b5a73",
-            "size": 2001
-          },
-          "lwc/fcbFileUploadBinder/fcbFileUploadBinder.js-meta.xml": {
-            "sha256": "631b7bd5290f9ef3f10658b0a78f5c6b8a796ea5cad3c270f6e95bad3312f47e",
-            "size": 309
-          },
           "lwc/fcbNewAccountOverride/fcbNewAccountOverride.html": {
             "sha256": "5fa4d9a97984eb057a15292e79a54e176bea746468cf964450ed7ad3a87a992a",
             "size": 16598
@@ -34549,7 +34543,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "47d6c9bf2228349b052e67f6b4ddca6556ad1d8c16f79d5d7dae94991aa7e3ea"
+        "inventoryHash": "4db5866d7da884a9cfdbd52a2b176d0bfe94e7474cd2254ba85bde6455babac7"
       }
     },
     "production": {
@@ -34582,6 +34576,7 @@
         "LightningComponentBundle:fcbEditOfferLineItemModal",
         "LightningComponentBundle:fcbEditStemLineItemModal",
         "LightningComponentBundle:fcbEditSupplierBidModal",
+        "LightningComponentBundle:fcbFileUploadBinder",
         "LightningComponentBundle:fcbInvoiceForm",
         "LightningComponentBundle:fcbSupplierInvoices",
         "LightningComponentBundle:fcosTradeCashEditor",
@@ -46449,18 +46444,6 @@
             "sha256": "154ea15daed7a29027808456df921ef3d09aafecde9d73c2223ced05b27eb533",
             "size": 309
           },
-          "lwc/fcbFileUploadBinder/fcbFileUploadBinder.html": {
-            "sha256": "f6dafcf14dde2e85085ca76c4cab3c8e58dc53778276297477038f8f086d50a1",
-            "size": 1816
-          },
-          "lwc/fcbFileUploadBinder/fcbFileUploadBinder.js": {
-            "sha256": "a68736b5a23db7b110fce0d0c44950847ca8ef66b4e2b1fd246d32d5a55b5a73",
-            "size": 2001
-          },
-          "lwc/fcbFileUploadBinder/fcbFileUploadBinder.js-meta.xml": {
-            "sha256": "631b7bd5290f9ef3f10658b0a78f5c6b8a796ea5cad3c270f6e95bad3312f47e",
-            "size": 309
-          },
           "lwc/fcbNewAccountOverride/fcbNewAccountOverride.html": {
             "sha256": "5fa4d9a97984eb057a15292e79a54e176bea746468cf964450ed7ad3a87a992a",
             "size": 16598
@@ -50314,81 +50297,81 @@
             "size": 178
           }
         },
-        "inventoryHash": "a47e338f4192b87827ac3eca1156ec987b8cf28b487a68e567063656d1c45ea0"
+        "inventoryHash": "35232dd4559622d9299961a5d9d9197b4257388d2710edeb4c840fdc1cd3aa7d"
       }
     }
   },
   "inventoryManifests": {
     "6661cdd484e9969d275f9e27903ed35744fbe15fade250a4635475b568008c0d": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "377124a4eafc719c75772785870121f2a35e555a6e61e090ccf73c1a1101fcb5",
+      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-baseline-reviewed-present.xml",
-        "sha256": "db4233f7e97a2f41770d58f02e1788f1571f14e29f63712c0a50d1a4cdb91386"
+        "sha256": "d548227a21993c744cd8ab27b139afa15f13fc813c58305207fdb85d5872d64d"
       }
     },
     "c0b47e735243f9cf9c770e11ede82d76f013b09b56811f8a04b90aca5119196b": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "377124a4eafc719c75772785870121f2a35e555a6e61e090ccf73c1a1101fcb5",
+      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-bootstrap-reviewed-present.xml",
-        "sha256": "29eb94d59e8a59e2d6f0e85427688d0164bd9a9f7be669442c0be9e2d05d4b33"
+        "sha256": "ebbbe26bc14cd0ad902c12bc548f0e9608c0c2fbd9f7cd965c59793eb5b4e7af"
       }
     },
-    "c1ccc9b98e63fd2ad6b23c152b539b9bd84a546aa44d7d8dee912437eae3f7af": {
+    "f3758b245954528a4e0ab81e6a0e01e31c61dc3070b66eea7b33296150a30579": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "377124a4eafc719c75772785870121f2a35e555a6e61e090ccf73c1a1101fcb5",
+      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-final-reviewed-present.xml",
-        "sha256": "f290c343fda0bf4c19f1458b90140ec07f5ae07171b54824f4378a85126e7a62"
+        "sha256": "22d0902ee66f4afdce026ef961e7b398fbf401e2ab7ead8cb86ff938da4b3c46"
       }
     },
     "393177ac56e2904324d1c9bb716fc303d59ee9f01d5d2e037fe464f3afd9da9a": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "377124a4eafc719c75772785870121f2a35e555a6e61e090ccf73c1a1101fcb5",
+      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-baseline-reviewed-present.xml",
-        "sha256": "db4233f7e97a2f41770d58f02e1788f1571f14e29f63712c0a50d1a4cdb91386"
+        "sha256": "d548227a21993c744cd8ab27b139afa15f13fc813c58305207fdb85d5872d64d"
       }
     },
     "3cf91f303f1c163d2fc4ead1c24a29fdae9d061997714bc497cba5b06d86ee01": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "377124a4eafc719c75772785870121f2a35e555a6e61e090ccf73c1a1101fcb5",
+      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-bootstrap-reviewed-present.xml",
-        "sha256": "29eb94d59e8a59e2d6f0e85427688d0164bd9a9f7be669442c0be9e2d05d4b33"
+        "sha256": "ebbbe26bc14cd0ad902c12bc548f0e9608c0c2fbd9f7cd965c59793eb5b4e7af"
       }
     },
-    "47d6c9bf2228349b052e67f6b4ddca6556ad1d8c16f79d5d7dae94991aa7e3ea": {
+    "4db5866d7da884a9cfdbd52a2b176d0bfe94e7474cd2254ba85bde6455babac7": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "377124a4eafc719c75772785870121f2a35e555a6e61e090ccf73c1a1101fcb5",
+      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-final-reviewed-present.xml",
-        "sha256": "f290c343fda0bf4c19f1458b90140ec07f5ae07171b54824f4378a85126e7a62"
+        "sha256": "22d0902ee66f4afdce026ef961e7b398fbf401e2ab7ead8cb86ff938da4b3c46"
       }
     },
     "e0d716316bfefe6104daa308b142a826dfbcf65731ff011d9de7e4f5fb3c9aac": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "377124a4eafc719c75772785870121f2a35e555a6e61e090ccf73c1a1101fcb5",
+      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-baseline-reviewed-present.xml",
-        "sha256": "db4233f7e97a2f41770d58f02e1788f1571f14e29f63712c0a50d1a4cdb91386"
+        "sha256": "d548227a21993c744cd8ab27b139afa15f13fc813c58305207fdb85d5872d64d"
       }
     },
     "42606a44036315eb052f1bfa9b7e280ce568ae479b47ebfb7a46532adf999f0c": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "377124a4eafc719c75772785870121f2a35e555a6e61e090ccf73c1a1101fcb5",
+      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-bootstrap-reviewed-present.xml",
-        "sha256": "29eb94d59e8a59e2d6f0e85427688d0164bd9a9f7be669442c0be9e2d05d4b33"
+        "sha256": "ebbbe26bc14cd0ad902c12bc548f0e9608c0c2fbd9f7cd965c59793eb5b4e7af"
       }
     },
-    "a47e338f4192b87827ac3eca1156ec987b8cf28b487a68e567063656d1c45ea0": {
+    "35232dd4559622d9299961a5d9d9197b4257388d2710edeb4c840fdc1cd3aa7d": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "377124a4eafc719c75772785870121f2a35e555a6e61e090ccf73c1a1101fcb5",
+      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-final-reviewed-present.xml",
-        "sha256": "f290c343fda0bf4c19f1458b90140ec07f5ae07171b54824f4378a85126e7a62"
+        "sha256": "22d0902ee66f4afdce026ef961e7b398fbf401e2ab7ead8cb86ff938da4b3c46"
       }
     }
   },

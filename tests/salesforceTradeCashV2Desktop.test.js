@@ -8,6 +8,17 @@ const source = readFileSync(url, 'utf8');
 const reporting = source.slice(source.indexOf('    async loadV2Report('), source.indexOf('    handleCashChange('));
 const request = source.slice(source.indexOf('    cashRequest('), source.indexOf('    async handlePreviewCash('));
 
+test('V2-only cash entry offers the cash form without legacy allocation and refund modes', () => {
+    const options = source.slice(source.indexOf('const MODE_OPTIONS'), source.indexOf('const BANK_CURRENCY_OPTIONS'));
+    const getter = source.slice(source.indexOf('    get modeOptions('), source.indexOf('    get bankCurrencyOptions('));
+    const Cash = runInNewContext(options + '(class Cash {' + getter + '})');
+    const cash = new Cash();
+    cash.context = { legacyCashEnabled: false, versionedCashEnabled: true };
+    assert.deepEqual(Array.from(cash.modeOptions, option => option.value), ['payment']);
+    cash.context = { legacyCashEnabled: true, versionedCashEnabled: false };
+    assert.deepEqual(Array.from(cash.modeOptions, option => option.value), ['payment', 'refund', 'allocation']);
+});
+
 function fixture({ report = async () => [], complete = async () => {} } = {}) {
     const calls = [];
     const Cash = runInNewContext(`(class Cash { ${reporting} ${request} })`, {
