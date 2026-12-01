@@ -11,7 +11,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createManifest, digest, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
-import { stageRelease, promoteRelease, ensureTradeFxReportingGrant, ensureTradeFxStaffGrants, recordTradeFxLiveReadiness, ensureTradeFxEntryActivation, completeTradeFxCashWitness } from '../scripts/lib/rapid-release/engine.mjs';
+import { stageRelease, promoteRelease, ensureTradeFxReportingGrant, ensureTradeFxStaffGrants, recordTradeFxLiveReadiness, recordTradeFxFinanceWait, reuseTradeFxFinanceObservation, ensureTradeFxEntryActivation, completeTradeFxCashWitness } from '../scripts/lib/rapid-release/engine.mjs';
 import { MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
 import { vercelProvider } from '../scripts/lib/rapid-release/providers.mjs';
 import {
@@ -573,6 +573,32 @@ test('records verified empty cash readiness once without declaring the release c
   await assert.rejects(recordTradeFxLiveReadiness({...args,live:{...live,tradeFxCanonicalReadback:{}}}),/LIVE_READINESS_UNVERIFIED/);
   await assert.rejects(recordTradeFxLiveReadiness({...args,provider:{async currentProduction(){return {...staged,id:'dpl_other'};}}}),
     /LIVE_READINESS_ALIAS_CHANGED/);
+});
+
+test('Finance bootstrap preserves one closed-entry live observation and resumes only with both approved rates',async()=>{
+  const savedManifest=manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE);
+  const m={...savedManifest,reviewedRateCases:bindReviewedTradeFxRates(canonicalFixture().expected.cases.map(item=>
+    item.approvedRate ? {...item,approvedRate:{...item.approvedRate,rateId:null}} : item))};
+  const manifestHash=validateManifest(m);
+  const staged={id:'dpl_finance_wait',sha:m.candidate.sha,buildId:m.build.buildId,...tradeFxRuntimeProfileBinding(m)};
+  const live={passed:true,deploymentId:staged.id,buildId:staged.buildId,observationMs:300001,businessWrites:0};
+  const runtimeReadiness={completeEmptyProjection:true,cashWitnessAbsent:true,entryClosedDuringProbe:true,businessWrites:0};
+  const rates={manifestHash,deploymentId:staged.id,buildId:staged.buildId,approvedRangeCases:0,pendingRangeCases:2,verifiedGapCases:1,businessWrites:0};
+  const journal=new MemoryJournal();
+  const provider={async currentProduction(){return staged;}};
+  const args={manifest:m,staged,live,runtimeReadiness,rates,journal,provider};
+  const first=await recordTradeFxFinanceWait(args);
+  assert.equal(first.code,'TRADE_FX_FINANCE_APPROVAL_PENDING');
+  assert.equal(first.entryEnabled,false);
+  const checkpoint=journal.records[0].payload.data;
+  assert.deepEqual(reuseTradeFxFinanceObservation({manifest:m,staged,checkpoint}),live);
+  assert.throws(()=>reuseTradeFxFinanceObservation({manifest:m,staged,checkpoint:{...checkpoint,deploymentId:'dpl_moved'}}),/FINANCE_WAIT_UNVERIFIED/u);
+  await recordTradeFxFinanceWait({...args,saved:checkpoint,rates:{...rates,approvedRangeCases:1,pendingRangeCases:1}});
+  assert.equal(journal.records.length,1);
+  await assert.rejects(recordTradeFxLiveReadiness(args),/LIVE_READINESS_UNVERIFIED/u);
+  await assert.rejects(recordTradeFxFinanceWait({...args,runtimeReadiness:{...runtimeReadiness,entryClosedDuringProbe:false}}),/LIVE_READINESS_UNVERIFIED/u);
+  await recordTradeFxLiveReadiness({...args,rates:{...rates,approvedRangeCases:2,pendingRangeCases:0}});
+  assert.deepEqual(journal.records.map(r=>r.payload.event),['trade_fx.finance_wait','trade_fx.live_readiness']);
 });
 
 async function entryFixture(before={recordId:null,legacyFx:false,legacyCash:false,valuation:false,entry:false}) {

@@ -11,7 +11,7 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, targets, validateManifest } from './contract.mjs';
 import { assertTradeFxRuntimeDeployment, usesTradeFxSignedRuntime, TRADE_FX_RUNTIME_PROFILE } from './trade-fx-runtime-profile.mjs';
 
-import { assertReviewedTradeFxObservedRates } from './trade-fx-reviewed-rates.mjs';
+import { checkReviewedTradeFxObservedRates } from './trade-fx-reviewed-rates.mjs';
 
 const orgId = fcosSalesforceEnvironment('production').orgId;
 const origin = targets().origin;
@@ -101,12 +101,13 @@ export async function collectCanonicalValuation({ manifest, staged, provider, ca
   const reviewed=signed ? manifest.reviewedRateCases : cases;
   const apex = buildCanonicalValuationApex(reviewed);
   const liveBefore = await assertLiveAlias();
-  let valuation;
+  let valuation, pending=0;
   try {
     valuation = readCanonicalValuationReceipt(await runCanonicalSalesforceProbe({ apex, env, execute, makeSalesforce, authenticate }));
     if (signed) {
-      assertReviewedTradeFxObservedRates(reviewed,valuation);
+      ({pending}=checkReviewedTradeFxObservedRates(reviewed,valuation,{allowPending:true}));
       verifyCanonicalValuation({ orgId, observations:valuation,
+        allowMissingApprovals:pending>0,
         cases:reviewed.map(({pair,date},index)=>({pair,date,approvedRate:valuation[index].body.rate})) });
     } else verifyCanonicalValuation({ orgId, cases, observations:valuation });
   } catch {
@@ -115,7 +116,8 @@ export async function collectCanonicalValuation({ manifest, staged, provider, ca
   const liveAfter = await assertLiveAlias();
   return signed
     ? { manifestHash:digest(manifest), deploymentId:staged.id, buildId:manifest.build.buildId,
-      approvedRangeCases:2, verifiedGapCases:1, businessWrites:0 }
+      approvedRangeCases:2-pending, verifiedGapCases:1, businessWrites:0,
+      ...(pending ? {pendingRangeCases:pending} : {}) }
     : { liveBefore, liveAfter, valuation };
 }
 

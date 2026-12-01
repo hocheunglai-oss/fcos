@@ -332,6 +332,8 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     const ready = events(await journal.read()).some(event => event.event === 'trade_fx.live_readiness');
     if (ready) return activateTradeFxEntry();
   }
+  const financeCheckpoint = usesTradeFxSignedRuntime(manifest)
+    ? events(await journal.read()).findLast(event=>event.event==='trade_fx.finance_wait')?.data : undefined;
   let tradeFxCanActivateEntry=false;
   try {
     const runtimeReadiness = await requireSignedTradeFxLiveReadiness({ manifest, staged, manifestHash:digest(manifest),
@@ -339,14 +341,21 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     let rates;
     if (usesTradeFxSignedRuntime(manifest)) {
       rates = await verifyApprovedTradeFxRates({ manifest, staged });
+      const pending=rates?.pendingRangeCases??0;
       requireCondition(rates?.manifestHash === digest(manifest) && rates.deploymentId === staged.id
-        && rates.buildId === manifest.build.buildId && rates.approvedRangeCases === 2 && rates.verifiedGapCases === 1
+        && rates.buildId === manifest.build.buildId && Number.isInteger(pending) && pending>=0
+        && pending<=manifest.reviewedRateCases.filter(item=>item.binding==='terms').length
+        && rates.approvedRangeCases === 2-pending && rates.verifiedGapCases === 1
         && rates.businessWrites === 0,'TRADE_FX_APPROVED_RATE_VERIFICATION_REQUIRED');
     }
-    const live = await observe({ manifest, staged, durationMs: 300000, ...(signingRateDigest ? { signingRateDigest } : {}) });
+    const live=financeCheckpoint ? reuseTradeFxFinanceObservation({manifest,staged,checkpoint:financeCheckpoint})
+      : await observe({ manifest, staged, durationMs: 300000, ...(signingRateDigest ? { signingRateDigest } : {}) });
     requireCondition(live?.passed === true && live.deploymentId === staged.id && live.buildId === manifest.build.buildId
       && live.observationMs >= 300000, 'LIVE_VERIFICATION_FAILED');
     if (usesTradeFxSignedRuntime(manifest)) {
+      if (rates.pendingRangeCases>0) {
+        return await recordTradeFxFinanceWait({manifest,staged,live,runtimeReadiness,rates,journal,provider,saved:financeCheckpoint});
+      }
       await recordTradeFxLiveReadiness({ manifest, staged, live, runtimeReadiness, rates, journal, provider });
       tradeFxCanActivateEntry=true;
     } else {
@@ -358,6 +367,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   } catch {
     const stillCurrent = await provider.currentProduction();
     if (stillCurrent.id !== staged.id) return { state: 'intervention_required', code: 'NEWER_PRODUCTION_PRESERVED' };
+    if (financeCheckpoint) return {state:'intervention_required', code:'TRADE_FX_FINANCE_RECHECK_REQUIRED', deploymentId:staged.id};
     const compatibility = await provider.rollbackCompatibility({ manifest, previous: manifest.previous });
     if (compatibility?.compatible !== true || compatibility.deploymentId !== manifest.previous.deploymentId)
       return { state: 'intervention_required', code: 'ROLLBACK_COMPATIBILITY_UNPROVEN' };
@@ -457,9 +467,8 @@ export async function ensureTradeFxReportingGrant({ manifest, approval, staged, 
 }
 
 
-// A verified empty valuation ledger is a different state from a failed
-// authenticated report. Never claim completion or publish the release label.
-export async function recordTradeFxLiveReadiness({ manifest, staged, live, runtimeReadiness, rates, journal, provider }) {
+// Both the Finance wait and completed readiness require the same verified, closed ledger.
+async function verifiedTradeFxObservation({manifest,staged,live,runtimeReadiness,rates,provider}) {
   const manifestHash = validateManifest(manifest);
   requireCondition(usesTradeFxSignedRuntime(manifest) && runtimeReadiness?.completeEmptyProjection === true
     && runtimeReadiness.cashWitnessAbsent === true && runtimeReadiness.entryClosedDuringProbe === true
@@ -467,19 +476,45 @@ export async function recordTradeFxLiveReadiness({ manifest, staged, live, runti
     && live.buildId === manifest.build.buildId && live.observationMs >= 300000 && live.businessWrites === 0
     && live.tradeFxCanonicalReadback === undefined
     && rates?.manifestHash === manifestHash && rates.deploymentId === staged.id && rates.buildId === manifest.build.buildId
-    && rates.approvedRangeCases === 2 && rates.verifiedGapCases === 1 && rates.businessWrites === 0,
+    && rates.verifiedGapCases === 1 && rates.businessWrites === 0,
   'TRADE_FX_LIVE_READINESS_UNVERIFIED');
   const current = await provider.currentProduction();
   requireCondition(current.id === staged.id && current.buildId === manifest.build.buildId
     && current.sha === manifest.candidate.sha,'TRADE_FX_LIVE_READINESS_ALIAS_CHANGED');
   assertTradeFxRuntimeDeployment(manifest,current);
+  return {manifestHash,deploymentId:staged.id,buildId:manifest.build.buildId,observationMs:live.observationMs,
+    signedRuntimeVerified:true,confirmedGapCases:1,cashWitnessAbsent:true,entryClosedDuringProbe:true,businessWrites:0};
+}
+
+export function reuseTradeFxFinanceObservation({manifest,staged,checkpoint}) {
+  requireCondition(checkpoint?.manifestHash===validateManifest(manifest) && checkpoint.deploymentId===staged.id
+    && checkpoint.buildId===manifest.build.buildId && Number.isFinite(checkpoint.observationMs) && checkpoint.observationMs>=300000
+    && checkpoint.signedRuntimeVerified===true && checkpoint.confirmedGapCases===1 && checkpoint.cashWitnessAbsent===true
+    && checkpoint.entryClosedDuringProbe===true && checkpoint.businessWrites===0 &&
+    Number.isInteger(checkpoint.pendingRangeCases) && checkpoint.pendingRangeCases>0
+    && checkpoint.pendingRangeCases<=manifest.reviewedRateCases.filter(item=>item.binding==='terms').length,
+  'TRADE_FX_FINANCE_WAIT_UNVERIFIED');
+  return {passed:true,deploymentId:staged.id,buildId:manifest.build.buildId,observationMs:checkpoint.observationMs,businessWrites:0};
+}
+
+export async function recordTradeFxFinanceWait({manifest,staged,live,runtimeReadiness,rates,journal,provider,saved}) {
+  const pending=rates.pendingRangeCases;
+  const proof={...await verifiedTradeFxObservation({manifest,staged,live,runtimeReadiness,rates,provider}),pendingRangeCases:pending};
+  requireCondition(rates.approvedRangeCases===2-pending,'TRADE_FX_FINANCE_WAIT_UNVERIFIED');
+  reuseTradeFxFinanceObservation({manifest,staged,checkpoint:proof});
+  if (saved) reuseTradeFxFinanceObservation({manifest,staged,checkpoint:saved});
+  else await journal.append('trade_fx.finance_wait',proof);
+  return {waiting:true,state:'awaiting_trade_fx_finance_approval',code:'TRADE_FX_FINANCE_APPROVAL_PENDING',
+    deploymentId:staged.id,pendingRangeCases:pending,entryEnabled:false};
+}
+
+export async function recordTradeFxLiveReadiness({ manifest, staged, live, runtimeReadiness, rates, journal, provider }) {
+  requireCondition(rates?.approvedRangeCases===2 && (rates.pendingRangeCases??0)===0,'TRADE_FX_LIVE_READINESS_UNVERIFIED');
+  const proof={...await verifiedTradeFxObservation({manifest,staged,live,runtimeReadiness,rates,provider}),approvedRateCases:2};
   const previous = events(await journal.read()).findLast(event => event.event === 'trade_fx.live_readiness'
-    && event.data.manifestHash === manifestHash && event.data.deploymentId === staged.id
+    && event.data.manifestHash === proof.manifestHash && event.data.deploymentId === staged.id
     && event.data.buildId === manifest.build.buildId)?.data;
   if (previous) return previous;
-  const proof = { manifestHash, deploymentId:staged.id, buildId:manifest.build.buildId, observationMs:live.observationMs,
-    signedRuntimeVerified:true, approvedRateCases:2, confirmedGapCases:1, cashWitnessAbsent:true,
-    entryClosedDuringProbe:true, businessWrites:0 };
   await journal.append('trade_fx.live_readiness',proof);
   return proof;
 }

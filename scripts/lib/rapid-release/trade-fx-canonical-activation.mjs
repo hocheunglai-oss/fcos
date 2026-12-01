@@ -26,11 +26,13 @@ function rateEvidence(evidence, date) {
   assert.ok(evidence.effectiveFrom <= date && date <= evidence.effectiveTo);
 }
 
-export function verifyCanonicalValuation({ orgId, cases, observations }) {
+export function verifyCanonicalValuation({ orgId, cases, observations, allowMissingApprovals = false }) {
   assert.equal(orgId, fcosSalesforceEnvironment('production').orgId);
   assert.equal(cases.length, 3);
   assert.equal(observations.length, cases.length);
-  assert.deepEqual(cases.filter(({ approvedRate }) => approvedRate !== null).map(({ pair }) => pair).sort(), approvedPairs);
+  if (!allowMissingApprovals) {
+    assert.deepEqual(cases.filter(({ approvedRate }) => approvedRate !== null).map(({ pair }) => pair).sort(), approvedPairs);
+  }
   const keys = new Set();
   const requestIds = new Set();
   for (const [index, { pair, date, approvedRate }] of cases.entries()) {

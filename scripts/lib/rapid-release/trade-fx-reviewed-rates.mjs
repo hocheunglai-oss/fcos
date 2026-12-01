@@ -14,7 +14,12 @@ function checkCases(cases, rateField) {
   assert.ok(Array.isArray(cases)&&cases.length===3);
   const positive=[], keys=new Set();
   for (const entry of cases) {
-    assert.deepEqual(Object.keys(entry).sort(),[rateField,'date','pair'].sort());
+    const fields=[rateField,'date','pair'];
+    if (rateField==='approvedRateDigest' && entry.binding==='terms') {
+      fields.push('binding');
+      assert.notEqual(entry[rateField],null);
+    }
+    assert.deepEqual(Object.keys(entry).sort(),fields.sort());
     assert.ok(pairs.includes(entry.pair));
     calendarDate(entry.date);
     const key=entry.pair+':'+entry.date;
@@ -25,10 +30,11 @@ function checkCases(cases, rateField) {
   assert.deepEqual(positive.sort(),pairs);
 }
 
-function rateDigest(rate, date) {
+function rateDigest(rate, date, { termsOnly=false, planned=false } = {}) {
   if (rate === null) return null;
   assert.deepEqual(Object.keys(rate).sort(),['effectiveFrom','effectiveTo','rate','rateId']);
-  assert.match(rate.rateId,idPattern);
+  if (termsOnly && planned) assert.equal(rate.rateId,null);
+  else assert.match(rate.rateId,idPattern);
   assert.match(rate.rate,/^[0-9]{1,3}(?:\.[0-9]{1,6})?$/u);
   assert.ok(Number(rate.rate)>0&&Number(rate.rate)<=100);
   calendarDate(rate.effectiveFrom);
@@ -38,12 +44,17 @@ function rateDigest(rate, date) {
   const [whole,fraction='']=rate.rate.split('.');
   const digits=fraction.replace(/0+$/u,'');
   const canonicalRate=digits?String(Number(whole))+'.'+digits:String(Number(whole));
-  return createHash('sha256').update(JSON.stringify([rate.rateId,canonicalRate,rate.effectiveFrom,rate.effectiveTo])).digest('hex');
+  const identity=termsOnly ? 'fcos-finance-approved-terms/v1' : rate.rateId;
+  return createHash('sha256').update(JSON.stringify([identity,canonicalRate,rate.effectiveFrom,rate.effectiveTo])).digest('hex');
 }
 
 export function bindReviewedTradeFxRates(cases) {
   checkCases(cases,'approvedRate');
-  return cases.map(({pair,date,approvedRate})=>({pair,date,approvedRateDigest:rateDigest(approvedRate,date)}));
+  return cases.map(({pair,date,approvedRate})=>{
+    const termsOnly=approvedRate?.rateId===null;
+    return {pair,date,approvedRateDigest:rateDigest(approvedRate,date,{termsOnly,planned:true}),
+      ...(termsOnly ? {binding:'terms'} : {})};
+  });
 }
 
 export function validateReviewedTradeFxRateDigests(cases) {
@@ -52,9 +63,22 @@ export function validateReviewedTradeFxRateDigests(cases) {
 }
 
 export function assertReviewedTradeFxObservedRates(cases, observations) {
+  assert.equal(checkReviewedTradeFxObservedRates(cases,observations).pending,0);
+}
+
+/** A missing planned Finance approval may wait. Conflicting evidence always fails. */
+export function checkReviewedTradeFxObservedRates(cases, observations, {allowPending=false} = {}) {
   validateReviewedTradeFxRateDigests(cases);
   assert.equal(observations.length,cases.length);
-  for (const [index,{date,approvedRateDigest}] of cases.entries()) {
-    assert.equal(rateDigest(observations[index].body.rate,date),approvedRateDigest);
+  let pending=0;
+  for (const [index,{date,approvedRateDigest,binding}] of cases.entries()) {
+    const observed=observations[index].body.rate;
+    const termsOnly=binding==='terms';
+    if (allowPending && termsOnly && observed===null) {
+      pending++;
+      continue;
+    }
+    assert.equal(rateDigest(observed,date,{termsOnly}),approvedRateDigest);
   }
+  return {pending};
 }

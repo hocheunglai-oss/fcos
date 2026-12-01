@@ -269,7 +269,8 @@ export async function rapidReleaseMain(argv, env = process.env) {
   };
   try {
     const result = await rapidReleaseCommand(argv, env, runtime);
-    if (result.waiting && result.code !== 'TRADE_FX_FIRST_CASH_WITNESS_PENDING' && runtime.manifest) result.improvement = await recordObstacle(
+    if (result.waiting && !['TRADE_FX_FIRST_CASH_WITNESS_PENDING','TRADE_FX_FINANCE_APPROVAL_PENDING'].includes(result.code)
+      && runtime.manifest) result.improvement = await recordObstacle(
       result.operationId?.endsWith('-stage') ? 'stage' : runtime.phase, { code: result.code });
     if (['quality', 'stage'].includes(runtime.phase) && Date.now() - started > 900000 && runtime.manifest)
       result.performanceReview = await recordObstacle(runtime.phase, { code: 'PHASE_PERFORMANCE_BUDGET_EXCEEDED' });
