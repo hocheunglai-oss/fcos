@@ -9,6 +9,8 @@ import { assertAuthorization, digest, isSha, requireCondition, targets } from '.
 import { hasTradingFxSigningLocator, verifyTradingFxReleaseSigningConfig } from './trading-fx-signing-config.mjs';
 import { requiresDeveeDesktopCheckpoint } from './salesforce-devee-desktop-checkpoint.mjs';
 
+export const RAPID_VERCEL_CLI_VERSION = '68.2.0';
+
 export const nativeWorkflowPath = run => String(run?.path || '').split('@')[0];
 export async function assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path = '.github/workflows/fcos-rapid-release.yml' }) {
   requireCondition(isSha(controllerSha) && isSha(dispatcherSha) && ['.github/workflows/fcos-rapid-release.yml','.github/workflows/fcos-rapid-handover.yml','.github/workflows/fcos-rapid-trading-fx-signing-setup.yml'].includes(path), 'FROZEN_WORKFLOW_IDENTITY_REQUIRED');
@@ -152,7 +154,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       ...(d.meta?.fcosRapidTradeFxRuntimeDigest === undefined ? {} : { tradeFxRuntimeDigest: d.meta.fcosRapidTradeFxRuntimeDigest }) };
   };
   async function identity() {
-    requireCondition(run(['--version']).replace(/^Vercel CLI /, '') === '54.20.1' && run(['whoami']) === pins.vercelAccount, 'VERCEL_ACCOUNT_OR_VERSION_MISMATCH');
+    requireCondition(run(['--version']).replace(/^Vercel CLI /, '') === RAPID_VERCEL_CLI_VERSION && run(['whoami']) === pins.vercelAccount, 'VERCEL_ACCOUNT_OR_VERSION_MISMATCH');
     const p = get(`/v9/projects/${pins.projectId}`);
     requireCondition(p.id === pins.projectId && p.accountId === pins.teamId && p.autoAssignCustomDomains === false, 'VERCEL_PROJECT_OR_AUTO_ASSIGNMENT_MISMATCH');
     return p;

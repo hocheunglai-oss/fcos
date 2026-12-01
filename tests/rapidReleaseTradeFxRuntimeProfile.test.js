@@ -149,7 +149,7 @@ test('submits only one unaliased runtime-scoped build and checks adoption metada
     const execute=(cmd,args)=>{
       assert.equal(cmd,'vercel');
       assert.ok(args.includes('--scope')&&args.includes(pins.team));
-      if(args[0]==='--version') return 'Vercel CLI 54.20.1';
+      if(args[0]==='--version') return 'Vercel CLI 68.2.0';
       if(args[0]==='whoami') return pins.vercelAccount;
       if(args[0]==='deploy') {writes.push(args);return 'https://exact-wire-fixture.vercel.app';}
       assert.equal(args[0],'api');
