@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildNomBWeeklySnapshot, nomBWeeklyDeadline, renderNomBWeeklyMail, runNomBWeeklyReport, getNomBWeeklySnapshot } from '../api/_missingNomBWeekly.js';
+import { relayLiveNomBWeeklyCron, deploymentHeader } from '../api/_marketCronIngress.js';
+import { deploymentRequestSafety, runWithDeploymentRequestSafety } from '../api/_deploymentReadOnly.js';
+
+const A = '00000000-0000-4000-8000-000000000001';
+const B = '00000000-0000-4000-8000-000000000002';
+const roster = [
+  { user_id:A, email:'a@example.invalid', name:'Trader A <desk>' },
+  { user_id:B, email:'b@example.invalid', name:'Trader B' },
+];
+const week = '2026-11-09';
+const asOf = '2026-11-09T03:00:15.000Z';
+const env = { VERCEL_ENV:'production', FCOS_ENABLE_MISSING_NOM_B_WEEKLY:'true', VERCEL_DEPLOYMENT_ID:'dpl_fixture', CRON_SECRET:'fixture-secret' };
+const fact = (id, createdAt, extra = {}) => ({
+  stem:{ Id:id, CreatedDate:createdAt, RefCode__c:id, Delivery_Date__c:'2026-11-05' },
+  assignment:{ status:'resolved', profile:{ id:B, full_name:'Trader B' } },
+  nomination:{ Id:'confirmation' }, documents:[], deadlineOwner:{ id:A, full_name:'Trader A <desk>' },
+  ...extra,
+});
+const snapshot = () => buildNomBWeeklySnapshot({ week,asOf,roster,prior:[],scanThrough:'2026-11-08T16:00:00.000Z', facts:[
+  fact('delivered','2026-11-02T02:00:00.000Z'),
+  fact('expected','2026-11-03T02:00:00.000Z',{stem:{Id:'expected',CreatedDate:'2026-11-03T02:00:00.000Z',Expected_Delivery_Date__c:'2026-11-04'}}),
+  fact('filed','2026-11-02T03:00:00.000Z',{documents:[{}],filedAt:'2026-11-04T03:00:00.000Z'}),
+  fact('unknown','2026-11-02T03:00:00.000Z',{documents:[{}],deadlineOwner:null}),
+  fact('too-old','2026-10-31T15:59:59.999Z'),
+], reminders:[
+  {status:'Sent',stem_id:'delivered',recipient_user_id:A,sent_at:'2026-11-04T03:00:00.000Z'},
+  {status:'Sent',stem_id:'too-old',recipient_user_id:B,sent_at:'2026-11-04T03:00:00.000Z'},
+  {status:'Uncertain',stem_id:'expected',recipient_user_id:B,sent_at:'2026-11-04T03:00:00.000Z'},
+]});
+
+test('HK deadline excludes weekends and the gazetted Christmas and New Year holidays', () => {
+  assert.equal(nomBWeeklyDeadline('2026-12-24T03:00:00.000Z'),'2026-12-30T15:59:59.999Z');
+  assert.equal(nomBWeeklyDeadline('2026-12-31T03:00:00.000Z'),'2027-01-06T15:59:59.999Z');
+});
+
+test('November cohort, red subset, reassignment and accepted sends reconcile to the email', () => {
+  const report = snapshot(), [a,b] = report.traders;
+  assert.deepEqual([report.totals.missing,report.totals.overdue,report.totals.overdueDelivered,report.totals.filed],[2,2,1,1]);
+  assert.deepEqual([a.due,a.onTime,a.remindersWeek,a.remindersTotal,b.missing,b.remindersWeek],[3,1,1,1,2,0]);
+  assert.equal(report.unverified,1);
+  assert.equal(report.cases[0].stemId,'delivered');
+  assert.equal(report.cases[0].trader.traderId,B);
+  assert.deepEqual(report.trend.map(p=>[p.week,p.missing,p.remindersWeek]),[['2026-11-02',null,0],[week,2,1]]);
+  const mail = renderNomBWeeklyMail(report,roster[0].email);
+  assert.equal(mail.to,roster[0].email);
+  assert.match(mail.html,/Trader A &lt;desk&gt;/);
+  assert.match(mail.html,/1 Overdue \(Delivered\)/);
+  assert.match(mail.html,/Overall weekly trend/);
+  assert.match(mail.html,/missing-nom-b\/weekly\?week=2026-11-09/);
+  assert.doesNotMatch(mail.html,/<desk>|too-old/);
+});
+
+const runLiveFixture = (client,deps) => runWithDeploymentRequestSafety({headers:{host:"fcos.fcuno.com"}},()=>runNomBWeeklyReport(client,deps),deps.env);
+
+function deliveryFixture({ transportFailure = false } = {}) {
+  let row;
+  const deliveries = new Map(), sent = [];
+  const profiles = new Map(roster.map(r => [r.user_id,{id:r.user_id,email:r.email,active:true}]));
+  const client = {
+    from(table) {
+      const filters = {};
+      const q = {
+        select() { return q; }, eq(key,value) { filters[key] = value; return q; },
+        neq() { return q; }, in(key,values) { filters.statuses = values; return q; }, order() { return q; }, limit() { return q; },
+        async maybeSingle() {
+          if (table.endsWith('_snapshots')) return {data:row};
+          if (table === 'user_profiles') return {data:profiles.get(filters.id)};
+          if (table.endsWith('_deliveries')) return {data:filters.statuses ? [...deliveries.values()].find(row => filters.statuses.includes(row.status)) : deliveries.get(filters.user_id)};
+          throw Error(table);
+        },
+      };
+      return q;
+    },
+    async rpc(name,p) {
+      if (name.endsWith('_publish')) {
+        if (row) return {data:false};
+        row = { week:p.p_week, snapshot:p.p_snapshot };
+        for (const rec of p.p_recipients) deliveries.set(rec.user_id, {user_id:rec.user_id,recipient_email:rec.email,status:'Pending'});
+        return {data:true};
+      }
+      if (name.endsWith('_claim')) {
+        const pending = [...deliveries.values()].filter(r=>r.status==='Pending');
+        for (const rec of pending) Object.assign(rec,{status:'Sending',token:p.p_token});
+        return {data:pending.map(r=>({...r}))};
+      }
+      if (name.endsWith('_finish')) {
+        const rec=deliveries.get(p.p_user_id);
+        if (rec.status !== 'Sending' || rec.token !== p.p_token) return {data:false};
+        rec.status=p.p_status;
+        return {data:true};
+      }
+      throw Error(name);
+    },
+  };
+  const deps = {
+    env, now:()=>new Date(asOf),
+    gateway:{ verify:async()=>'fixture-org' }, sender:async()=>({mailboxId:'fixture',emailAddress:'sender@example.invalid'}),
+    loadProfiles:async()=>[...profiles.values()], rosterFor:async()=>({roster,unresolved:0}), collect:async()=>snapshot(),
+    sendMail:async mail=>{sent.push(mail); if(transportFailure && mail.to===roster[0].email) throw Error('unknown outcome');},
+  };
+  return {client,deps,sent,deliveries,profiles};
+}
+
+test('concurrent sends and a later retry cannot resend either sent or uncertain copies', async () => {
+  const {client,deps,sent,deliveries} = deliveryFixture({transportFailure:true});
+  await Promise.all([runLiveFixture(client,deps),runLiveFixture(client,deps)]);
+  await runLiveFixture(client,deps);
+  assert.deepEqual(sent.map(m=>m.to).sort(),roster.map(r=>r.email));
+  assert.equal(deliveries.get(A).status,'Uncertain');
+  assert.equal(deliveries.get(B).status,'Sent');
+  assert.equal(sent[0].html,sent[1].html);
+});
+
+test('snapshot matches the email week and denies an inactive or unauthorized reader', async () => {
+  const {client,deps,profiles} = deliveryFixture();
+  await runLiveFixture(client,deps);
+  assert.deepEqual(await getNomBWeeklySnapshot({week},{client,profile:{id:A}}),{snapshot:snapshot()});
+  await assert.rejects(getNomBWeeklySnapshot({week},{client,profile:{id:'not-in-roster'}}),{status:403});
+  profiles.get(A).active=false;
+  await assert.rejects(getNomBWeeklySnapshot({week},{client,profile:{id:A}}),{status:403});
+});
+
+test('unpromoted staged deployment cannot forward the weekly Nom B cron', async () => {
+  const req = { method:'GET',url:'/api/functions/missingNomBWeeklyCron',headers:{host:'fcos-fixture.vercel.app',authorization:'Bearer fixture-secret'} };
+  const called = [];
+  const actual = await relayLiveNomBWeeklyCron(req,{env,safety:deploymentRequestSafety(req,env),report:()=>{},fetchImpl:async (url,options)=>{
+    called.push([url.pathname,options.headers]);
+    return new Response('{}',{headers:{[deploymentHeader]:'dpl_previous'}});
+  }});
+  assert.equal(actual,null);
+  assert.deepEqual(called,[['/api/release-identity',undefined]]);
+  env.FCOS_ENABLE_MISSING_NOM_B_WEEKLY = 'false';
+  assert.deepEqual(await runNomBWeeklyReport(null,{env}),{status:'disabled'});
+  env.FCOS_ENABLE_MISSING_NOM_B_WEEKLY = 'true';
+});

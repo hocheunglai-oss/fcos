@@ -221,6 +221,8 @@ export default function MyCommitments() {
 
       {isNomBFiling ? canViewNomB ? (
         <Suspense fallback={<StateBlock icon={RefreshCw} title="Loading Nom B Filing" description="Preparing your filing requirements." />}>
+          <>
+          <div className="mb-3"><Button variant="outline" onClick={() => navigate("/missing-nom-b/weekly")}>Weekly Nom B report</Button></div>
           <MissingNomBPanel
             documentFiling
             defaultExpanded
@@ -228,6 +230,7 @@ export default function MyCommitments() {
             description="Your buyer nomination filing requirements · delivery from 1 September 2026"
             onOpenStem={setSelectedStemId}
           />
+          </>
         </Suspense>
       ) : (
         <StateBlock icon={AlertCircle} title="Nom B Filing is unavailable" description="Dashboard access is required to view Nom B filing requirements." />

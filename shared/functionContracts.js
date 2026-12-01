@@ -75,6 +75,9 @@ const CONTRACTS = Object.freeze({
     if (payload.search != null && typeof payload.search !== 'string') issues.push('search must be a string');
     return issues;
   },
+  missingNomBWeeklySnapshot(payload) {
+    return payload.week == null || (typeof payload.week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(payload.week)) ? [] : ['week must be a date'];
+  },
   missingNomBUpload(payload) {
     return ['nominationId', 'operationId', 'filename', 'contentBase64'].filter((key) => !stringValue(payload[key])).map((key) => `${key} is required`);
   },

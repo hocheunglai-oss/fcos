@@ -3,7 +3,8 @@ import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { currentDeploymentRequestSafety } from './_deploymentReadOnly.js';
 
 const canonicalOrigin = new URL(FCOS_CONNECTION_POLICY.attestation.endpoint).origin;
-const cronPath = '/api/functions/marketReportDriveSyncCron';
+const marketCronPath = '/api/functions/marketReportDriveSyncCron';
+const weeklyNomBPath = '/api/functions/missingNomBWeeklyCron';
 const vercelHostSuffix = '.vercel.app';
 export const deploymentHeader = 'x-fcos-market-cron-deployment';
 
@@ -11,9 +12,17 @@ export function marketCronDeploymentId(env = process.env) {
   return /^dpl_[A-Za-z0-9]+$/.test(env.VERCEL_DEPLOYMENT_ID || '') ? env.VERCEL_DEPLOYMENT_ID : null;
 }
 
-export async function relayLiveMarketCron(req, {
+export function relayLiveMarketCron(req, options) {
+  return relayLiveScheduledRequest(req, marketCronPath, 'fcos.market_cron.ingress_denied', options);
+}
+
+export function relayLiveNomBWeeklyCron(req, options) {
+  return relayLiveScheduledRequest(req, weeklyNomBPath, 'fcos.nom_b_weekly.ingress_denied', options);
+}
+
+async function relayLiveScheduledRequest(req, cronPath, event, {
   env = process.env, safety = currentDeploymentRequestSafety(), fetchImpl = fetch,
-  report = (reason) => console.info(JSON.stringify({ event: 'fcos.market_cron.ingress_denied', reason })),
+  report = (reason) => console.info(JSON.stringify({ event, reason })),
 } = {}) {
   const id = marketCronDeploymentId(env);
   if (req.method !== 'GET' || req.headers[deploymentHeader]

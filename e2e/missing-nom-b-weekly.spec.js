@@ -1,0 +1,50 @@
+import { test, expect } from '@playwright/test';
+
+const snapshot = {
+  week: '2026-11-23', periodStart: '2026-11-23', periodEnd: '2026-11-29', asOf: '2026-11-30T00:00:00Z',
+  totals: { missing: 7, overdue: 4, overdueDelivered: 2, filed: 3, onTime: 1, due: 5, remindersWeek: 6, remindersTotal: 9 },
+  traders: [{ traderId: 'a', name: 'Ada', missing: 4, overdue: 3, overdueDelivered: 2, filed: 1, onTime: 1, due: 2, remindersWeek: 4, remindersTotal: 5 }, { traderId: 'b', name: 'Ben', missing: 3, overdue: 1, overdueDelivered: 0 }],
+  cases: [{ stemId: '1', reference: 'STEM-001', trader: 'Ada', buyer: 'Buyer A', overdue: true, overdueDelivered: true }, { stemId: '2', reference: 'STEM-002', trader: 'Ben', buyer: 'Buyer B', overdue: true, overdueDelivered: false }],
+  trend: [{ week: '2026-11-09', missing: 3, overdue: 2, overdueDelivered: 1, remindersWeek: 1 }, { week: '2026-11-16', missing: null, overdue: null, overdueDelivered: null, remindersWeek: null }, { week: '2026-11-23', missing: 7, overdue: 4, overdueDelivered: 2, remindersWeek: 6 }],
+  unverified: 2, remindersCoverageIncomplete: true,
+};
+test.beforeEach(async ({ page, baseURL }) => {
+  page.requestsSeen = [];
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== new URL(baseURL).origin) return route.abort();
+    if (url.pathname === '/fixture-api/missingNomBWeeklySnapshot') {
+      page.requestsSeen.push({ method: route.request().method(), body: route.request().postDataJSON() });
+      return route.fulfill({ json: page.denied ? { error: 'Access denied' } : { snapshot } });
+    }
+    if (url.pathname.startsWith('/api/')) return route.abort();
+    return route.continue();
+  });
+});
+test('renders snapshot, chart gaps and case filters', async ({ page }) => {
+  await page.goto('/e2e/fixtures/missing-nom-b-weekly.html?week=2026-11-23');
+  await expect(page.getByRole('heading', { name: 'Weekly Missing Nom B report' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Overall', exact: true }).locator('..')).toContainText('Missing7');
+  expect(page.requestsSeen).toEqual([{ method: 'POST', body: { week: '2026-11-23' } }]);
+  await expect(page.getByRole('alert')).toContainText('Reminder coverage is incomplete');
+  const chart = page.getByRole('img', { name: /Weekly trend chart/ });
+  await expect(chart).toBeVisible();
+  for (const series of ['Missing', 'Overdue', 'Overdue (Delivered)', 'Reminders this week']) await expect(chart.getByText(series, { exact: true })).toBeVisible();
+  const paths = await chart.locator('.recharts-line-curve').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('d')));
+  expect(paths).toHaveLength(4);
+  for (const path of paths) expect(path).not.toMatch(/[LC]/); // Isolated points must not be connected across a missing week.
+  await expect(page.getByRole('row').filter({ hasText: '2026-11-16' })).toContainText('—');
+  await page.getByLabel('Trader', { exact: true }).selectOption('a');
+  await expect(page.getByText('STEM-001')).toBeVisible();
+  await expect(page.getByText('STEM-002')).toHaveCount(0);
+  await page.getByLabel('Status', { exact: true }).selectOption('delivered');
+  await expect(page.getByText('STEM-001')).toBeVisible();
+  await page.getByLabel('Trader', { exact: true }).selectOption('b');
+  await expect(page.getByText('No cases match these filters.')).toBeVisible();
+});
+test('displays access denial without report', async ({ page }) => {
+  page.denied = true;
+  await page.goto('/e2e/fixtures/missing-nom-b-weekly.html?week=2026-11-23');
+  await expect(page.getByRole('alert')).toHaveText('Access denied');
+  await expect(page.getByRole('heading', { name: 'Overall', exact: true })).toHaveCount(0);
+});
