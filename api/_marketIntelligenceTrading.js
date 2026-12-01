@@ -818,7 +818,10 @@ export async function saveMarketForwardFallback(client, profile, payload = {}) {
   const session = productKey === 'vlsfo' ? 'asia_moc' : 'london_moc';
   const nextPublicationDate = nextMarketPublicationDate(asOfDate, session);
   const nextContractRollDate = nextMarketPublicationDate(asOfDate, session, { afterMonthBoundary: true });
-  if (!nextPublicationDate || !nextContractRollDate) throw intelligenceError('No approved publication calendar is configured for this fallback date.', 409, 'MARKET_PUBLICATION_CALENDAR_UNAVAILABLE');
+  // A known next publication within this month expires the mark before any next-month roll.
+  // Do not infer a publication or roll when the next session is outside known coverage.
+  const expiresBeforeRoll = nextPublicationDate?.slice(0, 7) === asOfDate.slice(0, 7);
+  if (!nextPublicationDate || (!nextContractRollDate && !expiresBeforeRoll)) throw intelligenceError('No approved publication calendar is configured for this fallback date.', 409, 'MARKET_PUBLICATION_CALENDAR_UNAVAILABLE');
   const expiry = manualFallbackExpiry({ asOfDate, contractMonth }, { nextPublicationDate, nextContractRollDate, today: asOfDate });
   if (!expiry.expiresOn) throw intelligenceError('The fallback expiry could not be resolved.', 409, 'MARKET_FALLBACK_EXPIRY_UNAVAILABLE');
   const currentCurve = await loadMarketIntelligenceCurve(client, { asOfDate, products: [productKey], range: '1m' });
