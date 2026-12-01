@@ -227,17 +227,20 @@ function uninvoicedChildForecast(child, estimate, cashflows, stem, today) {
 
 export function buildIssuedSupplierRow({ invoice = {}, identity, stem = {}, payments = [], cashflows = [], accountName = null, today } = {}) {
   const invoiceAmount = amount(invoice.Invoice_Amount__c ?? invoice.invoiceAmount);
-  const rawPayable = amount(invoice.Payable_Balance__c ?? invoice.payableBalance);
+  const versioned = invoice.FX_Valuation_Basis__c != null;
+  const currency = versioned ? text(invoice.FX_Native_Currency__c) : text(invoice.CurrencyIsoCode || invoice.currency) || 'USD';
+  const rawPayable = versioned ? null : amount(invoice.Payable_Balance__c ?? invoice.payableBalance);
   const payableBalance = rawPayable == null ? null : Math.max(0, rawPayable);
   const warnings = [];
+  if (versioned) warnings.push('Verify the current payable and payment dates in Salesforce Native Cash.');
   if (rawPayable != null && rawPayable < -MONEY_TOLERANCE) warnings.push('Supplier Invoice payable balance is negative; forecast exposure is floored at zero.');
   if (invoiceAmount != null && rawPayable != null && rawPayable > invoiceAmount + MONEY_TOLERANCE) warnings.push('Supplier Invoice payable balance exceeds the invoice amount.');
   const forecast = payableBalance == null
     ? { events: [], undatedAmount: null }
     : invoiceForecastEvents(invoice, cashflows, payableBalance, today);
   const dueDate = dateOnly(invoice.Invoice_Due_Date__c || invoice.dueDate);
-  const partialDueDate = dateOnly(invoice.Partial_Invoice_Due_Date__c || invoice.partialDueDate);
-  const partialAmount = number(invoice.Partial_Amount__c ?? invoice.partialAmount);
+  const partialDueDate = versioned ? null : dateOnly(invoice.Partial_Invoice_Due_Date__c || invoice.partialDueDate);
+  const partialAmount = versioned ? null : number(invoice.Partial_Amount__c ?? invoice.partialAmount);
   const nextForecastDate = forecast.events.map((event) => event.date).filter(Boolean).sort()[0] || null;
   const overdueAmount = payableBalance > MONEY_TOLERANCE
     ? dueDate && dueDate < today
@@ -255,8 +258,9 @@ export function buildIssuedSupplierRow({ invoice = {}, identity, stem = {}, paym
     supplierName: accountName || invoice.Supplier__r?.Name || invoice.supplierName || null,
     stemId: text(invoice.STEM__c || invoice.stemId),
     stemName: stem.Name || invoice.stemName || null,
-    currency: text(invoice.CurrencyIsoCode || invoice.currency) || 'USD',
-    invoiceAmount,
+    currency: currency || 'Unknown currency',
+    invoiceAmount: versioned ? amount(invoice.Document_Native_Amount__c) : invoiceAmount,
+    ...(versioned ? { invoiceDateUsdAmount: invoiceAmount, settlementEvidenceComplete: false } : {}),
     payableBalance,
     currentExposure: payableBalance,
     exposureComplete: payableBalance != null,
@@ -269,7 +273,7 @@ export function buildIssuedSupplierRow({ invoice = {}, identity, stem = {}, paym
     overdueAmount: amount(overdueAmount),
     forecastEvents: forecast.events,
     undatedAmount: forecast.undatedAmount,
-    payments: [...payments].map((payment) => ({
+    payments: (versioned ? [] : payments).map((payment) => ({
       paymentId: payment.Id || payment.paymentId || null,
       date: dateOnly(payment.Date__c || payment.paymentDate || payment.CreatedDate),
       amount: amount(payment.Amount__c ?? payment.amount),
@@ -385,9 +389,11 @@ function currencyKpis(rows, today) {
     const estimates = currencyRows.filter((row) => row.rowType === 'uninvoiced');
     const openEstimates = estimates.filter((row) => number(row.currentExposure) > MONEY_TOLERANCE);
     const estimateComplete = estimates.every((row) => row.exposureComplete);
-    const issuedPayable = sumRows(open.filter((row) => row.rowType === 'issued'), (row) => row.currentExposure);
+    const incompleteSettlementCount = currencyRows.filter((row) => row.settlementEvidenceComplete === false).length;
+    const settlementComplete = incompleteSettlementCount === 0;
+    const issuedPayable = settlementComplete ? sumRows(open.filter((row) => row.rowType === 'issued'), (row) => row.currentExposure) : null;
     const uninvoicedEstimate = estimateComplete ? sumRows(openEstimates, (row) => row.currentExposure) : null;
-    const totalExposure = estimateComplete ? amount(issuedPayable + uninvoicedEstimate) : null;
+    const totalExposure = estimateComplete && settlementComplete ? amount(issuedPayable + uninvoicedEstimate) : null;
     const sevenDays = daysAfter(today, 7);
     const thirtyDays = daysAfter(today, 30);
     const recentStart = addDays(today, -365);
@@ -396,11 +402,12 @@ function currencyKpis(rows, today) {
       issuedPayable,
       uninvoicedEstimate,
       totalExposure,
-      complete: estimateComplete,
-      overdue: sumRows(open, (row) => row.overdueAmount ?? (row.dueDate && row.dueDate < today ? row.currentExposure : 0)),
-      dueWithin7Days: sumRows(open.flatMap((row) => row.forecastEvents || []).filter((event) => event.date >= today && event.date <= sevenDays), (event) => event.amount),
-      dueWithin30Days: sumRows(open.flatMap((row) => row.forecastEvents || []).filter((event) => event.date >= today && event.date <= thirtyDays), (event) => event.amount),
-      recentlyPaid: sumRows(currencyRows.flatMap((row) => row.payments || []).filter((payment) => payment.date >= recentStart && payment.date <= today), (payment) => payment.amount),
+      complete: estimateComplete && settlementComplete,
+      incompleteSettlementCount,
+      overdue: settlementComplete ? sumRows(open, (row) => row.overdueAmount ?? (row.dueDate && row.dueDate < today ? row.currentExposure : 0)) : null,
+      dueWithin7Days: settlementComplete ? sumRows(open.flatMap((row) => row.forecastEvents || []).filter((event) => event.date >= today && event.date <= sevenDays), (event) => event.amount) : null,
+      dueWithin30Days: settlementComplete ? sumRows(open.flatMap((row) => row.forecastEvents || []).filter((event) => event.date >= today && event.date <= thirtyDays), (event) => event.amount) : null,
+      recentlyPaid: settlementComplete ? sumRows(currencyRows.flatMap((row) => row.payments || []).filter((payment) => payment.date >= recentStart && payment.date <= today), (payment) => payment.amount) : null,
       rowCount: currencyRows.length,
       openRowCount: open.length,
       incompleteEstimateCount: estimates.filter((row) => !row.exposureComplete).length,

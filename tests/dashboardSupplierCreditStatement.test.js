@@ -229,3 +229,35 @@ test('Supplier Credit Statement wiring preserves buyer compatibility, access sco
   assert.match(ui, /numeric\(row\.currentExposure\) > 0\.005/);
   assert.match(methodology, /Supplier Credit Statement/);
 });
+
+test('versioned supplier invoice shows native and invoice-date amounts while legacy payable and payment history remain unverified', () => {
+  const today = '2026-11-30';
+  const identity = { supplierAccountId: accountId, source: 'actual_supplier' };
+  const row = buildIssuedSupplierRow({
+    today, identity,
+    invoice: {
+      Id: 'a02000000000001AAA', STEM__c: stemId, CurrencyIsoCode: 'USD', FX_Valuation_Basis__c: 'invoice-date-v2',
+      FX_Native_Currency__c: 'HKD', Document_Native_Amount__c: 7800, Invoice_Amount__c: 1000, Payable_Balance__c: 1000,
+      Invoice_Due_Date__c: '2026-12-10',
+    },
+    payments: [{ Id: 'synthetic-payment', Date__c: '2026-11-21', Amount__c: 1000 }],
+  });
+  assert.equal(row.currency, 'HKD');
+  assert.equal(row.invoiceAmount, 7800);
+  assert.equal(row.invoiceDateUsdAmount, 1000);
+  assert.equal(row.currentExposure, null);
+  assert.equal(row.exposureComplete, false);
+  assert.deepEqual(row.payments, []);
+  assert.deepEqual(row.forecastEvents, []);
+  const legacy = buildIssuedSupplierRow({
+    today, identity,
+    invoice: { Id: 'a02000000000002AAA', STEM__c: stemId, CurrencyIsoCode: 'USD', Invoice_Amount__c: 50, Payable_Balance__c: 30 },
+  });
+  const report = buildSupplierCreditStatement({ today, account: { Id: accountId }, issuedRows: [row, legacy] });
+  const hkd = report.kpis.account.find(line => line.currency === 'HKD');
+  assert.equal(hkd.complete, false);
+  assert.equal(hkd.totalExposure, null);
+  assert.equal(hkd.recentlyPaid, null);
+  assert.equal(report.chart.currencies.find(line => line.currency === 'HKD').account, null);
+  assert.equal(report.kpis.account.find(line => line.currency === 'USD').totalExposure, 30);
+});

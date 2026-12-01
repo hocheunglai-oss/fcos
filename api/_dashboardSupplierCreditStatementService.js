@@ -398,6 +398,7 @@ async function querySupplierChildren({ accountIds, filters, locationPortIds, lin
 function invoiceSelect(fields, schema) {
   const values = ['Id', 'Name', 'STEM__c', ...selected(fields, [
     'CreatedDate', 'LastModifiedDate', 'CurrencyIsoCode', 'Supplier__c', 'Partial_Amount__c', 'Partial_Invoice_Due_Date__c',
+    'FX_Valuation_Basis__c', 'FX_Native_Currency__c', 'Document_Native_Amount__c',
     schema.invoiceAmountField, schema.invoicePayableField, ...schema.invoiceDueDateFields, ...schema.invoiceDateFields, ...schema.invoiceStatusFields,
   ].filter(Boolean))];
   const supplier = fields.get('Supplier__c');
@@ -426,6 +427,9 @@ async function querySupplierInvoices({ accountIds, invoiceIds, invoiceFields, sc
     for (const row of result.records.slice(0, MAX_ROWS)) rows.set(idKey(row.Id), row);
   }
   complete = complete && rows.size <= MAX_ROWS;
+  if (select.includes('FX_Valuation_Basis__c') && [...rows.values()].some(row => !Object.hasOwn(row, 'FX_Valuation_Basis__c'))) {
+    throw serviceError('Salesforce returned incomplete supplier invoice valuation evidence.', 503, 'SUPPLIER_CREDIT_INVOICE_VALUATION_INCOMPLETE');
+  }
   return { rows: [...rows.values()].slice(0, MAX_ROWS).filter((row) => !voidedInvoice(row, schema.invoiceStatusFields)), complete };
 }
 
@@ -606,7 +610,7 @@ async function loadSupplierCreditStatementUncached({ body, accessContext, force 
   stage = Date.now();
   const invoiceIds = scopedInvoices.map((invoice) => invoice.Id);
   const [paymentsResult, cashflowsResult] = await Promise.all([
-    querySupplierPayments(invoiceIds, paymentMap, settlement),
+    querySupplierPayments(scopedInvoices.filter(invoice => invoice.FX_Valuation_Basis__c == null).map(invoice => invoice.Id), paymentMap, settlement),
     queryCashflows({ invoiceIds, children: scopedChildren, cashflowFields: cashflowMap }),
   ]);
   const issuedRows = scopedInvoices.map((invoice) => {
@@ -642,7 +646,7 @@ async function loadSupplierCreditStatementUncached({ body, accessContext, force 
 
   const recentStart = oneYearBefore(today);
   const openUninvoicedRows = supplierOpenUninvoicedRows(uninvoicedRows);
-  const openRows = [...issuedRows.filter((row) => number(row.currentExposure) > 0.005), ...openUninvoicedRows];
+  const openRows = [...issuedRows.filter((row) => row.settlementEvidenceComplete === false || number(row.currentExposure) > 0.005), ...openUninvoicedRows];
   const recentSettled = issuedRows.filter((row) => number(row.currentExposure) <= 0.005 && row.payments.some((payment) => payment.date >= recentStart));
   const scopedIssued = scope === 'all' ? issuedRows : scope === 'open_recent' ? [...openRows.filter((row) => row.rowType === 'issued'), ...recentSettled] : openRows.filter((row) => row.rowType === 'issued');
   const scopedUninvoiced = scope === 'all' ? uninvoicedRows : openUninvoicedRows;
@@ -692,7 +696,7 @@ export async function loadDashboardSupplierCreditStatement({ body = {}, accessCo
   const interoffice = accessContext?.profile?.user_type === 'interoffice';
   const cache = await getOrLoadRuntimeCache({
     namespace: 'salesforce-dashboard-supplier-credit-statement',
-    version: '3-payment-reliability',
+    version: '4-versioned-invoice-evidence',
     accessScope: interoffice ? 'interoffice' : 'standard',
     apiVersion: `${getApiVersion()}@${getInstanceUrl()}`,
     payload: { accountId: idKey(accountId), entityType, includedAccountIds: includedAccountIds?.map(idKey).sort() || null, scope, includeGroup, cursor: body.cursor || null, limit, filters },
