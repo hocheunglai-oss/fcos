@@ -147,7 +147,7 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
     ...(staffAccessDigest === undefined ? {} : { staffAccessDigest }),
     ...(reviewedRateCases === undefined ? {} : { reviewedRateCases }), build: { buildId, node: process.version, publicEnvironment: buildEnvironment },
     authorization: { actions: ['prerequisites', 'promote', 'verify', 'compatible_rollback',
-      ...(usesTradeFxSignedRuntime({runtimeProfile}) ? ['enable_trade_fx_v2_entry'] : [])], lifetimeSeconds: 86400, financialAuthority: false } };
+      ...(usesTradeFxSignedRuntime({runtimeProfile}) ? ['assign_reviewed_trade_fx_staff','enable_trade_fx_v2_entry'] : [])], lifetimeSeconds: 86400, financialAuthority: false } };
 }
 export function validateManifest(manifest, options) {
   requireCondition(manifest?.contract === 'fcos-rapid-release/v1' && manifest.schemaVersion === 1 && canonical(manifest.targets) === canonical(targets()), 'MANIFEST_TARGET_INVALID');

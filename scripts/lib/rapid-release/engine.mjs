@@ -226,7 +226,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     return { state: 'complete', deploymentId: staged.id, reused: true };
   }
   if (usesTradeFxSignedRuntime(manifest) && !all.some(event => event.event === 'prerequisites.intent')) {
-    await withTradeFxEntrySettings(({readStaffAccess}) => requireTradeFxStaffAccess(manifest,readStaffAccess));
+    await withTradeFxEntrySettings(({readStaffGrantPlan}) => readStaffGrantPlan(manifest));
   }
   if (requiresDeveeDesktopCheckpoint(manifest)) await recordDeveeDesktopApproval({ journal, approval });
   else if (!all.some(event => event.event === 'approval.accepted')) await journal.append('approval.accepted', approval);
@@ -288,6 +288,10 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     await reverifyPrerequisites();
   }
   if (usesTradeFxSignedRuntime(manifest) && current.id === manifest.previous.deploymentId) {
+    const staff = await withTradeFxEntrySettings(native => ensureTradeFxStaffGrants({
+      manifest, approval, staged, journal, provider, ...native,
+    }));
+    if (staff.waiting) return staff;
     const grant = await withTradeFxReportingGrant(native => ensureTradeFxReportingGrant({
       manifest, approval, staged, journal, provider, ...native,
     }));
@@ -486,6 +490,56 @@ async function requireTradeFxStaffAccess(manifest, readStaffAccess) {
   const proof=await readStaffAccess(manifest.staffAccessDigest);
   requireCondition(proof?.staffAccessDigest===manifest.staffAccessDigest && proof.businessWrites===0
     && Number.isSafeInteger(proof.activeDirectGrants) && proof.activeDirectGrants>=2,'TRADE_FX_STAFF_ACCESS_UNVERIFIED');
+}
+
+export async function ensureTradeFxStaffGrants({manifest,approval,staged,journal,provider,readStaffGrantPlan,submitStaffGrants,readEntry}) {
+  const manifestHash=validateManifest(manifest);
+  assertAuthorization(approval,manifest,staged);
+  requireCondition(usesTradeFxSignedRuntime(manifest) && manifest.authorization.actions.includes('assign_reviewed_trade_fx_staff'),
+    'TRADE_FX_STAFF_GRANT_NOT_APPROVED');
+  const chain=events(await journal.read());
+  const prerequisite=chain.find(event=>event.event==='prerequisites.passed')?.data;
+  requireCondition(prerequisite?.passed===true && prerequisite.manifestHash===manifestHash
+    && prerequisite.salesforce?.order==='devee-mirror-qat-production' && prerequisite.salesforce.mirrorVerified===true,
+  'TRADE_FX_STAFF_GRANT_PREREQUISITES_UNVERIFIED');
+  const phase='trade_fx.staff_grants';
+  const saved=chain.find(event=>event.event===phase+'.intent')?.data;
+  const first=await readStaffGrantPlan(manifest);
+  if (first.missingCount===0 && !saved) return { assigned:true,reused:true,businessWrites:0 };
+  requireCondition(first.missingCount===0 || !chain.some(event=>event.event===phase+'.result'),'TRADE_FX_STAFF_GRANT_NO_LONGER_PRESENT');
+  const plan=saved?.request.plan??first;
+  requireCondition(isDigest(plan.setDigest) && isDigest(plan.missingDigest) && Number.isSafeInteger(plan.missingCount)
+    && plan.missingCount>0 && plan.missingCount<=200 && first.setDigest===plan.setDigest,'TRADE_FX_STAFF_GRANT_NATIVE_SCOPE_CHANGED');
+  const request={deploymentId:staged.id,previousDeploymentId:manifest.previous.deploymentId,staffAccessDigest:manifest.staffAccessDigest,plan};
+  const result={assigned:true,grantsSubmitted:plan.missingCount,businessWrites:0};
+  return executeOperation({phase,manifest,journal,request,provider:{
+    async assertOwnership() {
+      await provider.verifyApproval(approval,{manifest,staged});
+      await provider.assertOwnership({phase:'prerequisites',manifest,manifestHash});
+      await checkSafeAssignmentBoundary();
+    },
+    async discover() {
+      return first.missingCount===0 ? {outcome:'applied',result} : {outcome:'unknown'};
+    },
+  },async submit(){
+    await checkSafeAssignmentBoundary();
+    const checked=await readStaffGrantPlan(manifest);
+    requireCondition(digest(checked)===digest(plan),'TRADE_FX_STAFF_GRANT_PLAN_CHANGED');
+    await submitStaffGrants(checked);
+    const observed=await readStaffGrantPlan(manifest);
+    requireCondition(observed.setDigest===plan.setDigest && observed.missingCount===0,'TRADE_FX_STAFF_GRANT_READBACK_REQUIRED');
+    return result;
+  }});
+
+  async function checkSafeAssignmentBoundary() {
+    const current=await provider.currentProduction();
+    requireCondition(current.id===manifest.previous.deploymentId && current.sha===manifest.previous.sha,
+      'TRADE_FX_STAFF_GRANT_ALIAS_CHANGED');
+    const flags=await readEntry();
+    requireCondition(flags.valuation===false && flags.entry===false && flags.legacyFx===false && flags.legacyCash===false,
+      'TRADE_FX_STAFF_GRANT_ENTRY_MUST_BE_CLOSED');
+    assertAuthorization(approval,manifest,staged);
+  }
 }
 
 export async function ensureTradeFxEntryActivation({manifest,approval,staged,journal,provider,readEntry,activateEntry,readStaffAccess}) {

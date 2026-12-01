@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindTradeFxStaffAccess, verifyTradeFxStaffAccess, tradeFxStaffAccessQuery } from '../scripts/lib/rapid-release/trade-fx-staff-access.mjs';
+import { readFileSync } from 'node:fs';
+import { bindTradeFxStaffAccess, planTradeFxStaffGrants, verifyTradeFxStaffAccess, tradeFxStaffAccessQuery } from '../scripts/lib/rapid-release/trade-fx-staff-access.mjs';
 
 const entry='005000000000001AAA', settlement='005000000000002AAA';
 const roster=[{actorId:entry,role:'entry'},{actorId:settlement,role:'settlement'}];
@@ -24,4 +25,37 @@ test('verified receipt redacts identities and refuses missing, extra, mismatched
     result([entryRow,{...settlementRow,AssigneeId:entry}]),{...result([entryRow,settlementRow]),done:false}]) {
     assert.throws(()=>verifyTradeFxStaffAccess(bad,expected),/TRADE_FX_STAFF_ACCESS_UNVERIFIED/u);
   }
+});
+
+test('plans only missing direct assignments for the exact active staff and native sets',()=>{
+  const entryId='0PS000000000001AAA', settlementId='0PS000000000002AAA';
+  const nativeSet=(Id,Name)=>({Id,Name,IsOwnedByProfile:false,PermissionsViewAllData:false,PermissionsModifyAllData:false});
+  const scripts={
+    'FROM User':[{Id:entry},{Id:settlement}],
+    'FROM PermissionSet WHERE':[nativeSet(entryId,'Fcos_Trading_FX_Access'),nativeSet(settlementId,'Fcos_Trading_FX_Settlement')],
+    'FROM PermissionSetAssignment':[{AssigneeId:entry,PermissionSetId:entryId,IsActive:true}],
+  };
+  const argumentsFor=overrides=>({roster,manifest:{staffAccessDigest:expected,reportingActorHash:'0'.repeat(64)},
+    query:sql=>result(Object.entries({...scripts,...overrides}).find(([fragment])=>sql.includes(fragment))[1])});
+  const plan=planTradeFxStaffGrants(argumentsFor());
+  assert.deepEqual(plan.missing,[{AssigneeId:settlement,PermissionSetId:settlementId}]);
+  assert.equal(plan.scope.missingCount,1);
+  assert.ok(!JSON.stringify(plan.scope).includes(settlement));
+  const rejected=[
+    {'FROM User':[{Id:entry}]},
+    {'FROM PermissionSet WHERE':scripts['FROM PermissionSet WHERE'].map(row=>({...row,PermissionsModifyAllData:true}))},
+    {'FROM PermissionSetAssignment':[{AssigneeId:entry,PermissionSetId:entryId,IsActive:false}]},
+    {'FROM PermissionSetAssignment':[{AssigneeId:settlement,PermissionSetId:entryId,IsActive:true}]},
+  ];
+  for(const changed of rejected) assert.throws(()=>planTradeFxStaffGrants(argumentsFor(changed)),/STAFF_GRANT_PLAN_UNVERIFIED/u);
+});
+
+test('only the protected signed go-live receives the reviewed private roster',()=>{
+  const workflow=readFileSync(new URL('../.github/workflows/fcos-rapid-release.yml',import.meta.url),'utf8');
+  const name='FCOS_TRADE_FX_REVIEWED_STAFF_JSON';
+  const [before,goLive]=workflow.split('\n  go-live:\n');
+  assert.ok(!before.includes(name));
+  assert.equal(goLive.match(new RegExp('^ +'+name+':','gm')).length,1);
+  assert.match(goLive,/name: fcos-production-release/u);
+  assert.match(goLive,/FCOS_TRADE_FX_REVIEWED_STAFF_JSON:.*runtimeProfile == 'eur-hkd-signed-runtime-v1'.*secrets\.FCOS_TRADE_FX_REVIEWED_STAFF_JSON/u);
 });

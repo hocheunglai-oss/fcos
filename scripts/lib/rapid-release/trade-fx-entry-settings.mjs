@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { cliSalesforceProvider } from '../../deploy-salesforce-reviewed-manifest.mjs';
 import { authenticateHostedSalesforce } from './salesforce-hosted-auth.mjs';
-import { tradeFxStaffAccessQuery, verifyTradeFxStaffAccess } from './trade-fx-staff-access.mjs';
+import { buildTradeFxStaffGrantApex, planTradeFxStaffGrants, tradeFxStaffAccessQuery, verifyTradeFxStaffAccess } from './trade-fx-staff-access.mjs';
 
 const org=fcosSalesforceEnvironment('production');
 const id=/^[a-zA-Z0-9]{18}$/u;
@@ -26,6 +26,29 @@ export async function withTradeFxNativeEntrySettings({ env = process.env, cwd=pr
       assert.equal(response.status,0);
       return response.result;
     }
+    let staffPlan;
+    const readStaffGrantPlan = manifest => {
+      staffPlan=undefined;
+      let roster;
+      try { roster=JSON.parse(env.FCOS_TRADE_FX_REVIEWED_STAFF_JSON || 'null'); }
+      catch { throw Object.assign(new Error('TRADE_FX_STAFF_GRANT_PLAN_UNVERIFIED'),{code:'TRADE_FX_STAFF_GRANT_PLAN_UNVERIFIED'}); }
+      staffPlan=planTradeFxStaffGrants({ roster,manifest,query:sql=>run(['data','query','--query',sql]) });
+      return { ...staffPlan.scope };
+    };
+    const submitStaffGrants = async scope => {
+      const plan=staffPlan;
+      staffPlan=undefined;
+      assert.deepEqual(scope,plan?.scope);
+      assert.ok(plan.missing.length>0);
+      const file=join(directory,'assign-reviewed-staff.apex');
+      writeFileSync(file,buildTradeFxStaffGrantApex(org.orgId,plan.missing),{flag:'wx',mode:0o600});
+      const result=run(['apex','run','--file',file]);
+      assert.ok(result.compiled===true&&result.success===true);
+      const markers=String(result.logs).split(/\r?\n/u)
+        .filter(line=>/\|USER_DEBUG\|\[\d+\]\|ERROR\|FCOS_TRADE_FX_STAFF_GRANTS_APPLIED=/u.test(line));
+      assert.equal(markers.length,1);
+      assert.ok(markers[0].endsWith('='+plan.missing.length));
+    };
     let verifiedBefore;
     async function readEntry() {
       const result=run(['data','query','--query',
@@ -64,9 +87,9 @@ export async function withTradeFxNativeEntrySettings({ env = process.env, cwd=pr
       }
     }
     const readStaffAccess = digest => verifyTradeFxStaffAccess(run(['data','query','--query',tradeFxStaffAccessQuery]),digest);
-    return await work({ readEntry, activateEntry, readStaffAccess });
+    return await work({ readEntry, activateEntry, readStaffAccess, readStaffGrantPlan, submitStaffGrants });
   } catch (error) {
-    if (error?.code === 'TRADE_FX_STAFF_ACCESS_UNVERIFIED') throw error;
+    if (['TRADE_FX_STAFF_ACCESS_UNVERIFIED','TRADE_FX_STAFF_GRANT_PLAN_UNVERIFIED'].includes(error?.code)) throw error;
     throw new Error('TRADE_FX_NATIVE_ENTRY_SETTINGS_UNVERIFIED');
   } finally {
     rmSync(directory,{ recursive:true,force:true });

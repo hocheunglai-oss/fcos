@@ -11,7 +11,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createManifest, digest, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
-import { stageRelease, promoteRelease, ensureTradeFxReportingGrant, recordTradeFxLiveReadiness, ensureTradeFxEntryActivation, completeTradeFxCashWitness } from '../scripts/lib/rapid-release/engine.mjs';
+import { stageRelease, promoteRelease, ensureTradeFxReportingGrant, ensureTradeFxStaffGrants, recordTradeFxLiveReadiness, ensureTradeFxEntryActivation, completeTradeFxCashWitness } from '../scripts/lib/rapid-release/engine.mjs';
 import { MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
 import { vercelProvider } from '../scripts/lib/rapid-release/providers.mjs';
 import {
@@ -455,6 +455,38 @@ async function grantFixture() {
   };
   return {args,journal,calls,state};
 }
+
+test('reviewed staff assignments submit once after durable intent and recover a lost acknowledgement',async()=>{
+  const x=await grantFixture(), scope={setDigest:'e'.repeat(64),missingDigest:'f'.repeat(64),missingCount:2};
+  let granted=false, writes=0;
+  const args={...x.args,
+    async readStaffGrantPlan(){return granted ? {...scope,missingCount:0} : scope;},
+    async readEntry(){return {valuation:false,entry:false,legacyFx:false,legacyCash:false};},
+    async submitStaffGrants(input){
+      assert.deepEqual(input,scope);
+      assert.equal(x.journal.records.at(-1).payload.event,'trade_fx.staff_grants.intent');
+      writes++;
+      throw new Error('lost acknowledgement');
+    },
+  };
+  assert.equal((await ensureTradeFxStaffGrants(args)).waiting,true);
+  assert.equal((await ensureTradeFxStaffGrants(args)).waiting,true);
+  granted=true;
+  assert.deepEqual(await ensureTradeFxStaffGrants(args),{assigned:true,grantsSubmitted:2,businessWrites:0});
+  assert.equal(writes,1);
+  assert.equal(x.journal.records.filter(r=>r.payload.event==='trade_fx.staff_grants.result').length,1);
+  granted=false;
+  await assert.rejects(ensureTradeFxStaffGrants(args),/TRADE_FX_STAFF_GRANT_NO_LONGER_PRESENT/u);
+});
+
+test('staff assignment checks exact approval and refuses disabled-boundary drift before intent',async()=>{
+  const x=await grantFixture(), scope={setDigest:'e'.repeat(64),missingDigest:'f'.repeat(64),missingCount:2};
+  const args={...x.args,async readStaffGrantPlan(){return scope;}, async readEntry(){return {valuation:false,entry:false,legacyFx:true,legacyCash:false};},
+    async submitStaffGrants(){assert.fail('grant reached without safe entry boundary');}};
+  await assert.rejects(ensureTradeFxStaffGrants({...args,approval:{}}),/EXACT_PRODUCTION_AUTHORIZATION_REQUIRED/u);
+  await assert.rejects(ensureTradeFxStaffGrants(args),/TRADE_FX_STAFF_GRANT_ENTRY_MUST_BE_CLOSED/u);
+  assert.ok(!x.journal.records.some(r=>r.payload.event==='trade_fx.staff_grants.intent'));
+});
 
 test('signed reporting grant persists a narrow intent before the one native assignment',async()=>{
   const x=await grantFixture();

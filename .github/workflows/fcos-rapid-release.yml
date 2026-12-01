@@ -338,6 +338,7 @@ jobs:
           FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
           FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ steps.admit-controller.outputs.handover_id }}
           VERCEL_TOKEN: ${{ secrets.FCOS_RELEASE_VERCEL_TOKEN }}
+          FCOS_TRADE_FX_REVIEWED_STAFF_JSON: ${{ fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-runtime-v1' && secrets.FCOS_TRADE_FX_REVIEWED_STAFF_JSON || '' }}
           FCOS_RAPID_SALESFORCE_CANDIDATE: ${{ github.workspace }}/salesforce-candidate
           FCOS_RAPID_SALESFORCE_CORRECTION_CANDIDATE: ${{ github.workspace }}/salesforce-correction
           FCOS_TRADE_FX_REPORTING_ACTOR_ID: ${{ fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-runtime-v1' && vars.FCOS_TRADE_FX_REPORTING_ACTOR_ID || '' }}
