@@ -108,12 +108,47 @@ export function proveSalesforceInventoryAbsence({ expectedAbsentComponents, pres
   const objects = unique(requested.flatMap(({ type, names, positive }) =>
     [positive, ...names].map(name => type === 'CustomObject' ? name : name.split('.')[0])));
   const parentByName = new Map(objects.filter(name => !custom(name)).map(name => [name, name]));
+  const absentObjects = new Set(absent.get('CustomObject') || []);
+  let metadataParents;
   batches(objects.filter(custom).map(name => name.slice(0, -3)), batch => {
     const rows = read(`SELECT Id, DeveloperName FROM CustomObject WHERE NamespacePrefix = null AND DeveloperName IN (${inList(batch)})`);
+    const parents = new Map();
+    const locators = new Set();
     for (const row of rows) {
       const name = `${row.DeveloperName}__c`;
-      if (!batch.includes(row.DeveloperName) || !OBJECT_ID.test(row.Id) || parentByName.has(name)) throw new Error('Unexpected Salesforce catalog parent.');
-      parentByName.set(name, row.Id);
+      const locator = normalizedLocator(row.Id);
+      if (!batch.includes(row.DeveloperName) || !OBJECT_ID.test(row.Id) || locators.has(locator)) throw new Error('Unexpected Salesforce catalog parent.');
+      locators.add(locator);
+      const matches = parents.get(name) || [];
+      matches.push(row.Id);
+      parents.set(name, matches);
+    }
+    const reconcile = [...parents].some(([name, matches]) => matches.length > 1 || absentObjects.has(name));
+    // Tooling CustomObject can still contain deleted rows. Only reconcile a conflicting
+    // batch when both active catalogs agree and independently confirm its present parents.
+    if (reconcile) {
+      const names = batch.map(name => `${name}__c`);
+      const active = new Map();
+      for (const row of read(`SELECT DurableId, QualifiedApiName, NamespacePrefix FROM EntityDefinition WHERE QualifiedApiName IN (${inList(names)})`)) {
+        const name = row.QualifiedApiName, locator = normalizedLocator(row.DurableId);
+        if (!names.includes(name) || row.NamespacePrefix !== null || !OBJECT_ID.test(row.DurableId) || active.has(name)
+          || !parents.get(name)?.some(id => normalizedLocator(id) === locator)) throw new Error('Salesforce active catalog parent could not be verified.');
+        active.set(name, locator);
+      }
+      metadataParents ??= readMetadata('CustomObject');
+      const metadata = metadataParents.filter(row => !row.namespacePrefix && names.some(name => name.toLowerCase() === row.fullName.toLowerCase()));
+      if (metadata.length !== active.size || new Set(metadata.map(row => row.fullName)).size !== metadata.length
+        || metadata.some(row => !OBJECT_ID.test(row.id) || active.get(row.fullName) !== normalizedLocator(row.id))
+        || names.some(name => !absentObjects.has(name) && !active.has(name))) throw new Error('Salesforce active catalog parent could not be verified.');
+      queries.push(salesforcePromotionHash({ type: 'CustomObject', names, active: metadata.map(row => [row.fullName, row.id]).sort() }));
+      for (const [name, matches] of parents) {
+        const id = matches.find(id => normalizedLocator(id) === active.get(name));
+        if (id) parents.set(name, [id]);
+        else parents.delete(name);
+      }
+    }
+    for (const [name, [id]] of parents) {
+      parentByName.set(name, id);
       listed.add(`CustomObject:${name}`);
     }
   });

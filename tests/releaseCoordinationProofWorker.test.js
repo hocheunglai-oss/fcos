@@ -91,16 +91,21 @@ const absentLateEffects = async directory => {
     .map(name => Number(readFileSync(join(directory, name), 'utf8')));
   const alive = pid => {
     try { process.kill(pid, 0); } catch (error) { if (error.code === 'ESRCH') return false; throw error; }
-    // A killed Linux orphan may await init reaping; it cannot execute any late work.
+    // A killed Linux process may still be a zombie or in the final reaping state.
     if (process.platform === 'linux') {
-      try { if (/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8'))) return false; }
+      try { if (/^State:\s+[ZXx]\b/m.test(readFileSync(`/proc/${pid}/status`, 'utf8'))) return false; }
       catch (error) { if (error.code === 'ENOENT' || error.code === 'ESRCH') return false; throw error; }
     }
     return true;
   };
-  const until = Date.now() + 3000;
-  while (pids.some(alive) && Date.now() < until) await pause(20);
-  assert.equal(pids.some(alive), false, 'owned controller, worker and descendant cannot survive completion');
+  const until = performance.now() + 3000;
+  let remaining = pids.filter(alive);
+  while (remaining.length && performance.now() < until) {
+    await pause(20);
+    // A PID already observed terminal no longer belongs to this fixture.
+    remaining = remaining.filter(alive);
+  }
+  assert.deepEqual(remaining, [], 'owned controller, worker and descendant cannot survive completion');
   await pause(1200);
   assert.equal(existsSync(join(directory, 'late')), false);
   assert.equal(existsSync(join(directory, 'descendant-late')), false);

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { artifactDigest, assertBuildArtifact, credentialFreeBuildEnvironment } from '../scripts/lib/rapid-release/build.mjs';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
-import { githubClient, verifyExecution, nativeApproval, vercelProvider, assertNativeQualityProducer, assertFrozenWorkflow } from '../scripts/lib/rapid-release/providers.mjs';
+import { githubClient, verifyExecution, nativeApproval, vercelProvider, assertNativeQualityProducer, assertFrozenWorkflow, RAPID_VERCEL_CLI_VERSION } from '../scripts/lib/rapid-release/providers.mjs';
 import { editorDesktopCaseSetDigest } from '../scripts/lib/rapid-release/salesforce-devee-desktop-checkpoint.mjs';
 const h = 'b'.repeat(64), sha = 'a'.repeat(40);
 function manifest(desktop = false) { return createManifest({candidate:{sha,sourceDigest:h,lockDigest:h},controllerSha:'c'.repeat(40),
@@ -120,7 +120,7 @@ test('Vercel target pins default only for absent or empty overrides; explicit mi
   let calls=0;
   const provider=vercelProvider({manifest:manifest(),env:{VERCEL_TOKEN:'fixture-only',...overrides},execute:(_command,args,options)=>{
    calls++;assert.equal(options.env.VERCEL_ORG_ID,p.teamId);assert.equal(options.env.VERCEL_PROJECT_ID,p.projectId);
-   if(args[0]==='--version')return '54.20.1';if(args[0]==='whoami')return p.vercelAccount;
+   if(args[0]==='--version')return '68.2.0';if(args[0]==='whoami')return p.vercelAccount;
    return JSON.stringify({id:p.projectId,accountId:p.teamId,autoAssignCustomDomains:false});
   }});
   assert.equal((await provider.project()).id,p.projectId);assert.equal(calls,3);
@@ -252,4 +252,19 @@ test('fresh-run recovery binds the original archive, deployment and retained che
   f.records.pop();
   f.records.push({ payload: { event: 'approval.accepted', data: { runId: 88 } } });
   await assert.rejects(planReleaseRecovery(f.args), /ORIGINAL_APPROVED_EXECUTION_REQUIRED/);
+});
+
+test('rapid release and successor workflows install the exact provider CLI pin', async () => {
+  for (const [path, count] of [['release', 3], ['handover', 1], ['handover-recovery', 1]]) {
+    const workflow = readFileSync(new URL('../.github/workflows/fcos-rapid-' + path + '.yml', import.meta.url), 'utf8');
+    assert.deepEqual([...workflow.matchAll(/npm install --global vercel@(\S+)/g)].map(match => match[1]),
+      Array(count).fill(RAPID_VERCEL_CLI_VERSION));
+  }
+  const attempted = [];
+  const provider = vercelProvider({ env: { VERCEL_TOKEN: 'fixture-only' }, execute: (_command, args) => {
+    attempted.push(args[0]);
+    return '54.20.1';
+  } });
+  await assert.rejects(provider.project(), /VERCEL_ACCOUNT_OR_VERSION_MISMATCH/);
+  assert.deepEqual(attempted, ['--version']);
 });

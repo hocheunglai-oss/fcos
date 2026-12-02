@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { assertTradeFxRuntimeDeployment, tradeFxRuntimeProfileArgs } from './trade-fx-runtime-profile.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { handoverDigest } from './handover.mjs';
@@ -7,6 +8,8 @@ import { DeploymentJournal } from './journal.mjs';
 import { assertAuthorization, digest, isSha, requireCondition, targets } from './contract.mjs';
 import { hasTradingFxSigningLocator, verifyTradingFxReleaseSigningConfig } from './trading-fx-signing-config.mjs';
 import { requiresDeveeDesktopCheckpoint } from './salesforce-devee-desktop-checkpoint.mjs';
+
+export const RAPID_VERCEL_CLI_VERSION = '68.2.0';
 
 export const nativeWorkflowPath = run => String(run?.path || '').split('@')[0];
 export async function assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path = '.github/workflows/fcos-rapid-release.yml' }) {
@@ -147,10 +150,11 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     requireCondition(d.projectId === pins.projectId && d.ownerId === pins.teamId && d.target === 'production', 'DEPLOYMENT_TARGET_MISMATCH');
     return { id: d.id, url: `https://${d.url}`, state: d.readyState, target: d.target,
       sha: d.meta?.githubCommitSha, buildId: d.meta?.fcosRapidBuildId, artifactDigest: d.meta?.fcosRapidArtifactDigest,
-      operationId: d.meta?.fcosRapidOperationId, manifestHash: d.meta?.fcosRapidManifestHash };
+      operationId: d.meta?.fcosRapidOperationId, manifestHash: d.meta?.fcosRapidManifestHash,
+      ...(d.meta?.fcosRapidTradeFxRuntimeDigest === undefined ? {} : { tradeFxRuntimeDigest: d.meta.fcosRapidTradeFxRuntimeDigest }) };
   };
   async function identity() {
-    requireCondition(run(['--version']).replace(/^Vercel CLI /, '') === '54.20.1' && run(['whoami']) === pins.vercelAccount, 'VERCEL_ACCOUNT_OR_VERSION_MISMATCH');
+    requireCondition(run(['--version']).replace(/^Vercel CLI /, '') === RAPID_VERCEL_CLI_VERSION && run(['whoami']) === pins.vercelAccount, 'VERCEL_ACCOUNT_OR_VERSION_MISMATCH');
     const p = get(`/v9/projects/${pins.projectId}`);
     requireCondition(p.id === pins.projectId && p.accountId === pins.teamId && p.autoAssignCustomDomains === false, 'VERCEL_PROJECT_OR_AUTO_ASSIGNMENT_MISMATCH');
     return p;
@@ -238,11 +242,22 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       const url = run(['deploy', '--prebuilt', '--prod', '--skip-domain', '--yes', '--no-wait', '--cwd', outputDirectory,
         '--meta', `githubCommitSha=${manifest.candidate.sha}`, '--meta', `fcosRapidBuildId=${build.buildId}`,
         '--meta', `fcosRapidArtifactDigest=${build.artifactDigest}`, '--meta', `fcosRapidOperationId=${operationId}`, '--meta', `fcosRapidManifestHash=${manifestHash}`,
-        ...(handoverPlanHash ? ['--meta', `fcosHandoverPlanHash=${handoverPlanHash}`] : [])]);
+        ...(handoverPlanHash ? ['--meta', `fcosHandoverPlanHash=${handoverPlanHash}`] : []), ...tradeFxRuntimeProfileArgs(manifest)]);
       requireCondition(/^https:\/\/[a-z0-9.-]+\.vercel\.app$/.test(url), 'DEPLOYMENT_ACK_UNCERTAIN');
       const list = get(`/v6/deployments?projectId=${pins.projectId}&limit=100`);
       const matches = list.deployments?.filter(d => d.meta?.fcosRapidOperationId === operationId && d.meta?.fcosRapidManifestHash === manifestHash) || [];
-      requireCondition(matches.length === 1, 'DEPLOYMENT_ACK_UNCERTAIN'); return inspect(matches[0].uid || matches[0].id);
+      requireCondition(matches.length === 1, 'DEPLOYMENT_ACK_UNCERTAIN');
+      const result = inspect(matches[0].uid || matches[0].id);
+      assertTradeFxRuntimeDeployment(manifest, result);
+      return result;
+    },
+    async assertStageOperationAbsent(operationId) {
+      assertAdmitted('stage');
+      const query = new URLSearchParams({ projectId: pins.projectId, includeIncomplete: 'true', limit: '100',
+        'meta-fcosRapidOperationId': operationId });
+      const list = get('/v6/deployments?' + query);
+      requireCondition(Array.isArray(list.deployments) && list.deployments.length === 0 && list.pagination?.next === null,
+        'REPLACEMENT_STAGE_OPERATION_ABSENCE_NOT_VERIFIED');
     },
     async discover({ phase, operationId, manifestHash, request, requireAbsentHandoverPlanHash }) {
       if (phase !== 'stage') {
@@ -264,7 +279,9 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       }
       if (matches.length !== 1) return { outcome: 'unknown' };
       const d = inspect(matches[0].uid || matches[0].id);
-      requireCondition(d.buildId === request.buildId && d.sha === request.candidateSha, 'DISCOVERED_BUILD_MISMATCH'); return { outcome: 'applied', result: d };
+      requireCondition(d.buildId === request.buildId && d.sha === request.candidateSha, 'DISCOVERED_BUILD_MISMATCH');
+      assertTradeFxRuntimeDeployment(manifest, d);
+      return { outcome: 'applied', result: d };
     },
     async ready(id) {
       for (let attempt = 0; attempt < 120; attempt += 1) {
@@ -285,6 +302,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     },
     async promote({ staged }) {
       assertAdmitted('promote'); requireCondition(staged.sha === manifest.candidate.sha && staged.buildId === manifest.build.buildId, 'PROMOTION_SOURCE_MISMATCH');
+      if (manifest.runtimeProfile !== undefined) assertTradeFxRuntimeDeployment(manifest, inspect(staged.id));
       run(['promote', staged.id, '--yes']);
       const result = await provider.currentProduction(); requireCondition(result.id === staged.id, 'PROMOTION_ACK_UNCERTAIN'); return result;
     },
