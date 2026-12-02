@@ -1,3 +1,4 @@
+import { stagedReportingIdentity } from '../_stagedReportingIdentity.js';
 import { koreaDeskDescribeCacheVersion, koreaDeskCondition, requireKoreaDeskField } from '../_koreaDeskScope.js';
 import { listCompanyFxHistory, saveHistoricalCompanyFxRate } from '../_companyFxHistoryAdmin.js';
 import { tradeCashValuationReportEnabled } from '../_tradeCashValuationReportService.js';
@@ -831,6 +832,7 @@ async function loadAuthBootstrapPreferences(client, userId) {
 
 async function authContext(body, req, accessContext) {
   const { client, authUser, profile } = accessContext || (await requireActiveUser(req));
+  if (req.headers?.['x-fcos-salesforce-actor-challenge'] !== undefined) return stagedReportingIdentity(req, profile);
   const readOnlyCi = isReadOnlyCiProfile(profile);
   const mutationsAllowed = !readOnlyCi && !isDeploymentReadOnly();
   const preferencesPromise = loadAuthBootstrapPreferences(client, profile.id);

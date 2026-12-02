@@ -45,6 +45,10 @@ export function readOnlyCiProfile(profile) {
   return restricted;
 }
 
+export function isVerifiedReadOnlyCiProfile(profile) {
+  return Boolean(profile && validatedProfiles.has(profile));
+}
+
 export function isReadOnlyCiProfile(profile) {
   return Boolean(profile && (validatedProfiles.has(profile) || normalizedEmail(profile.email) === FCOS_READ_ONLY_CI.email));
 }
