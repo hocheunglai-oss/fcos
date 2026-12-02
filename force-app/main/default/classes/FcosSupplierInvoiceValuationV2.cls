@@ -114,6 +114,20 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
         }
     }
 
+    /** Find recorded V2 invoices the current issuer can finish on this STEM. */
+    public static List<Supplier_Invoice__c> pendingAttachments(Id stemId) {
+        assertStemVisible(stemId);
+        Id issuerId = UserInfo.getUserId();
+        String invoiceBasis = FcosTradeValuation.INVOICE_BASIS;
+        Set<Id> pendingIds = new Map<Id, Supplier_Invoice__c>([
+            SELECT Id FROM Supplier_Invoice__c
+            WHERE STEM__c=:stemId AND CreatedById=:issuerId AND Proforma__c=false
+            AND FX_Valuation_Basis__c=:invoiceBasis AND Invoice_File__c=null WITH SYSTEM_MODE
+        ]).keySet();
+        if (pendingIds.isEmpty()) return new List<Supplier_Invoice__c>();
+        return [SELECT Id, Name FROM Supplier_Invoice__c WHERE Id IN :pendingIds WITH USER_MODE ORDER BY Name, Id];
+    }
+
     /** Complete the exact V2 invoice with an owned Salesforce File uploaded by its issuer. */
     public static void attachFile(Id invoiceId, Id fileId) {
         requireEntry();

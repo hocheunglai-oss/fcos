@@ -15,6 +15,7 @@ import recordNativeSupplierInvoice from "@salesforce/apex/FcosTradeDocumentServi
 import supplierUsesInvoiceDateRates from "@salesforce/apex/FcosTradeDocumentService.supplierUsesInvoiceDateRates";
 import reviewSupplierInvoiceV2 from "@salesforce/apex/FcosTradeDocumentService.reviewSupplierInvoiceV2";
 import recordSupplierInvoiceV2 from "@salesforce/apex/FcosTradeDocumentService.recordSupplierInvoiceV2";
+import pendingSupplierInvoiceV2Attachments from "@salesforce/apex/FcosTradeDocumentService.pendingSupplierInvoiceV2Attachments";
 import attachSupplierInvoiceV2File from "@salesforce/apex/FcosTradeDocumentService.attachSupplierInvoiceV2File";
 import getSupplierVariableChargeReadiness from "@salesforce/apex/VariableChargeInvoiceReadinessService.getSupplierReadiness";
 import getSupplierMasterContractReadiness from "@salesforce/apex/MasterContractInvoiceReadinessService.getSupplierReadiness";
@@ -44,7 +45,21 @@ const KOREA_PORT = 'KOREA';
 export default class FcbSupplierInvoices extends  NavigationMixin (
     LightningElement
 ){
-  @api recordId;
+  _recordId;
+  @api get recordId() { return this._recordId; }
+  set recordId(value) {
+    if (value === this._recordId) return;
+    this._recordId = value;
+    if (this.resumingPendingAttachment) {
+      this.createdNativeInvoiceId = null;
+      this.resumingPendingAttachment = false;
+      this.usesInvoiceDateRates = false;
+      this.invoiceNumber = null;
+    }
+    this.pendingAttachments = [];
+    this.attachmentLookupError = '';
+    if (this.isConnected) this.loadPendingAttachments();
+  }
   @api stem;
   @track error;
   @track productSuppliers;
@@ -71,6 +86,10 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   usesInvoiceDateRates = false;
   reviewedV2Request = null;
   pendingV2Invoice = null;
+  pendingAttachments = [];
+  resumingPendingAttachment = false;
+  attachmentLookupError = '';
+  attachmentLookupSequence = 0;
   draftBusy = false;
   draftError = '';
   draftMessage = '';
@@ -107,6 +126,35 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   }
   get showLegacyHkdReview() { return !this.usesInvoiceDateRates && this.isHkdInvoice; }
   get currencyConfirmedAt() { return this.currencyReview?.confirmedAt || ''; }
+
+  get showPendingAttachments() {
+    return !this.invoiceDetailsLocked && this.pendingAttachments.length > 0;
+  }
+
+  async loadPendingAttachments() {
+    const stemId = this.recordId;
+    const sequence = ++this.attachmentLookupSequence;
+    if (!stemId) return;
+    this.attachmentLookupError = '';
+    try {
+      const invoices = await pendingSupplierInvoiceV2Attachments({ stemId });
+      if (sequence !== this.attachmentLookupSequence || stemId !== this.recordId) return;
+      this.pendingAttachments = invoices.map(({ Name, Id }) => ({ label: Name, value: Id }));
+    } catch {
+      if (sequence !== this.attachmentLookupSequence || stemId !== this.recordId) return;
+      this.attachmentLookupError = 'Pending invoice attachments could not be loaded.';
+    }
+  }
+
+  handleResumeAttachment(event) {
+    const invoice = this.pendingAttachments.find(({ value }) => value === event.detail.value);
+    if (!invoice || this.invoiceDetailsLocked) return;
+    this.resumingPendingAttachment = true;
+    this.invoiceNumber = invoice.label;
+    this.createdNativeInvoiceId = invoice.value;
+    this.usesInvoiceDateRates = true;
+    this.currencyReviewError = '';
+  }
 
   get draftSaveDisabled() {
     return this.invoiceDetailsLocked || this.currencyReviewLoading || this.draftLoadFailed || !this.usesInvoiceDateRates
@@ -258,7 +306,10 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
   }
 
   async finishNativeInvoice() {
-    const binder = this.template.querySelector('c-fcb-file-upload-binder');
+    const stemId = this.recordId;
+    const recovering = this.resumingPendingAttachment;
+    const binder = recovering ? this.template.querySelector('[data-supplier-recovery-upload]')
+      : this.template.querySelector('c-fcb-file-upload-binder');
     if (!binder) throw new Error('The invoice was recorded. Refresh and attach its supplier invoice file.');
     binder.relatedTo = this.createdNativeInvoiceId;
     if (this.usesInvoiceDateRates) {
@@ -268,8 +319,14 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
     } else {
       await binder.bindWithParent();
     }
+    if (this.recordId !== stemId) return;
+    const wasVersioned = this.usesInvoiceDateRates;
+    const completedId = this.createdNativeInvoiceId;
+    this.pendingAttachments = this.pendingAttachments?.filter(({ value }) => value !== completedId) || [];
     this.createdNativeInvoiceId = null;
+    this.resumingPendingAttachment = false;
     this.handleReset();
+    if (wasVersioned) await this.loadPendingAttachments();
     await Promise.all([refreshApex(this.wiredProductSuppliers), refreshApex(this.wiredSupplierInvoices)]);
     this.isSaved = true;
     this.dispatchEvent(new ShowToastEvent({ title: 'Supplier Invoice Saved', variant: 'success' }));
@@ -295,6 +352,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
 
   connectedCallback(){
     this.invoiceDateValue = this._convertDate(new Date());
+    this.loadPendingAttachments();
   }
 
   get supplierInvoiceCreateDisabled() {

@@ -99,6 +99,7 @@ private class FcosSupplierInvoiceValuationV2Test {
     }
 
     @IsTest static void recordsExactReviewedHeaderAndLinesAndRecoversTheOriginalOperation() {
+        Id originalTestUser = UserInfo.getUserId();
         User actor = [SELECT Id FROM User WHERE LastName=:ACTOR_NAME LIMIT 1];
         STEM_Line_Item__c source = [SELECT Id, STEM__c, Original_Supplier__c FROM STEM_Line_Item__c
             WHERE Cancelled__c=false AND Master_Contract_Source__c=false WITH SYSTEM_MODE ORDER BY Id LIMIT 1];
@@ -139,6 +140,32 @@ private class FcosSupplierInvoiceValuationV2Test {
             System.assertEquals(details.supplierId, invoice.Supplier__c);
             System.assertEquals(details.invoiceDate, invoice.FX_Valuation_Date__c);
             System.assertEquals(null, invoice.Invoice_File__c);
+
+            Integer beforeReadback = Limits.getDmlStatements();
+            List<Supplier_Invoice__c> pending = FcosTradeDocumentService.pendingSupplierInvoiceV2Attachments(details.stemId);
+            System.assertEquals(1, pending.size());
+            System.assertEquals(invoiceId, pending[0].Id);
+            System.assertEquals('Supplier invoice native test 01', pending[0].Name);
+            System.assertEquals(beforeReadback, Limits.getDmlStatements(), 'Refreshing attachments must not write.');
+            try {
+                FcosTradeDocumentService.pendingSupplierInvoiceV2Attachments(fakeId(STEM__c.SObjectType, '000000000001'));
+                System.assert(false, 'An unavailable STEM must not return attachment candidates.');
+            } catch (FcosSupplierInvoiceValuationV2.SupplierInvoiceException expected) {
+                System.assert(expected.getMessage().contains('STEM is unavailable'));
+            }
+
+            System.runAs(new User(Id=originalTestUser)) {
+                System.assertEquals(0, FcosTradeDocumentService.pendingSupplierInvoiceV2Attachments(details.stemId).size(),
+                    'Another issuer must not recover a pending supplier invoice.');
+            }
+
+            ContentVersion file = new ContentVersion(Title='Supplier attachment test', PathOnClient='supplier.pdf',
+                VersionData=Blob.valueOf('Synthetic test PDF'));
+            insert file;
+            Id fileId = [SELECT ContentDocumentId FROM ContentVersion WHERE Id=:file.Id].ContentDocumentId;
+            FcosTradeDocumentService.attachSupplierInvoiceV2File(invoiceId, fileId);
+            System.assertEquals(0, FcosTradeDocumentService.pendingSupplierInvoiceV2Attachments(details.stemId).size(),
+                'A completed invoice must disappear from the pending attachment list.');
 
             List<Trade_Document_Line__c> lines = [SELECT Source_Record_Id__c, FX_Valuation_Basis__c,
                 Native_Amount__c, Accounting_USD__c, FX_Valuation_Date__c

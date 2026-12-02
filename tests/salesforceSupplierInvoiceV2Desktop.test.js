@@ -8,12 +8,13 @@ const source = readFileSync(new URL('fcbSupplierInvoices.js', bundle), 'utf8');
 const methods = source.slice(source.indexOf('  get isHkdInvoice()'), source.indexOf('  @track productColumns'));
 const event = { type: 'click' };
 
-function form({ versioned = true, review, record, attach, load, save } = {}) {
+function form({ versioned = true, review, record, attach, load, save, pendingAttachments } = {}) {
   const calls = { legacy: [], review: [], record: [], attachments: 0, files: [] };
   const Constructor = runInNewContext(`(class FcbSupplierInvoices { ${methods} })`, {
     loadDraft: async scope => load ? load(scope) : null,
     saveDraft: async request => save ? save(request) : { revision: 1 },
     supplierUsesInvoiceDateRates: async () => versioned,
+    pendingSupplierInvoiceV2Attachments: async input => pendingAttachments ? pendingAttachments(input) : [],
     previewTradeDocument: async request => {
       calls.legacy.push(request);
       return { currencyCode: 'USD', usdTotal: 100 };
@@ -39,7 +40,7 @@ function form({ versioned = true, review, record, attach, load, save } = {}) {
   const instance = Object.assign(new Constructor(), {
     recordId: 'stem', supplierValue: 'supplier', selectedProducts: ['line'],
     invoiceDateValue: '2026-12-01', deliveryDateValue: '2026-11-30', invoiceNumber: 'synthetic',
-    bankDetailsValue: 'fixture bank', isSaved: true, currencyReviewRequest: 0, draftRequest: 0,
+    bankDetailsValue: 'fixture bank', isSaved: true, currencyReviewRequest: 0, draftRequest: 0, pendingAttachments: [], attachmentLookupSequence: 0,
   });
   if (!attach) {
     instance.finishNativeInvoice = async () => { calls.attachments++; };
@@ -176,5 +177,60 @@ test('a supplier review with no Finance rate never records an invoice', async ()
   assert.match(instance.currencyReviewSummary, /Pending Finance rate approval/);
   await assert.rejects(instance.recordReviewedV2Invoice(), /Finance must approve an exchange rate/);
   assert.equal(instance.pendingV2Invoice, undefined);
+  assert.equal(calls.record.length, 0);
+});
+
+test('a reopened supplier form finishes an existing invoice without reissuing or reusing the draft uploader', async () => {
+  const { instance, calls } = form({
+    pendingAttachments: async ({ stemId }) => {
+      assert.equal(stemId, 'stem');
+      return [{ Id: 'original-invoice', Name: 'Reviewed supplier invoice' }];
+    },
+    attach: async () => {},
+  });
+  await instance.loadPendingAttachments();
+  assert.equal(instance.showPendingAttachments, true);
+  instance.handleResumeAttachment({ detail: { value: 'other-invoice' } });
+  assert.equal(instance.nativeInvoiceRecorded, false);
+  instance.handleResumeAttachment({ detail: { value: 'original-invoice' } });
+  assert.equal(instance.createButtonLabel, 'Retry Invoice File Attachment');
+  assert.equal(instance.invoiceDetailsLocked, true);
+  let fileAttached = false;
+  instance.template.querySelector = selector => {
+    assert.equal(selector, '[data-supplier-recovery-upload]');
+    return { bindWithParent: async bind => {
+      await bind({fileId: 'recovery-file'});
+      fileAttached = true;
+      return true;
+    } };
+  };
+  await instance.finishNativeInvoice();
+  assert.equal(fileAttached, true);
+  assert.equal(calls.record.length, 0);
+  assert.equal(calls.files.length, 1);
+  assert.equal(calls.files[0].invoiceId, 'original-invoice');
+});
+
+test('an earlier STEM lookup cannot populate a changed or newer recovery view', async () => {
+  let resolve;
+  const { instance } = form({ pendingAttachments: () => new Promise(r => { resolve = r; }) });
+  const old = instance.loadPendingAttachments();
+  instance.recordId = 'other-stem';
+  resolve([{ Id: 'out-of-scope', Name: 'Old view' }]);
+  await old;
+  assert.equal(instance.pendingAttachments.length, 0);
+});
+
+test('a failed attachment lookup does not interrupt the legacy USD review', async () => {
+  const { instance, calls } = form({
+    versioned: false,
+    pendingAttachments: async () => { throw new Error('Read unavailable'); },
+  });
+  await instance.loadPendingAttachments();
+  assert.match(instance.attachmentLookupError, /could not be loaded/);
+  assert.equal(instance.showPendingAttachments, false);
+  await instance.refreshCurrencyReview();
+  assert.equal(instance.usesInvoiceDateRates, false);
+  assert.equal(calls.legacy.length, 1);
   assert.equal(calls.record.length, 0);
 });

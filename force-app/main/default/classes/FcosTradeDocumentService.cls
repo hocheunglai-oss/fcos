@@ -324,6 +324,11 @@ public with sharing class FcosTradeDocumentService {
     }
 
     @AuraEnabled
+    public static List<Supplier_Invoice__c> pendingSupplierInvoiceV2Attachments(Id stemId) {
+        return FcosSupplierInvoiceValuationV2.pendingAttachments(stemId);
+    }
+
+    @AuraEnabled
     public static void attachSupplierInvoiceV2File(Id invoiceId, Id fileId) {
         FcosSupplierInvoiceValuationV2.attachFile(invoiceId, fileId);
     }

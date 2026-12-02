@@ -11,6 +11,15 @@
     </div>
   
     <div>
+      <template if:true={showPendingAttachments}>
+        <lightning-combobox label="Resume a supplier invoice attachment" options={pendingAttachments}
+          placeholder="Choose a recorded invoice" onchange={handleResumeAttachment}>
+        </lightning-combobox>
+      </template>
+      <template if:true={attachmentLookupError}>
+        <p role="status">{attachmentLookupError}</p>
+        <lightning-button label="Retry loading pending attachments" onclick={loadPendingAttachments}></lightning-button>
+      </template>
       <template if:false={isSaved}>
         <lightning-spinner alternative-text="Loading"></lightning-spinner>
       </template>
@@ -80,7 +89,13 @@
            onrowselection={handleProductChange} selected-rows={selectedProducts} hide-checkbox-column={invoiceDetailsLocked}></lightning-datatable>
         </template>
         <div class="slds-grid">
-          <c-fcb-file-upload-binder uploader-label="Invoice" uploader-value={invoiceNumber}></c-fcb-file-upload-binder>
+          <template if:true={resumingPendingAttachment}>
+            <c-fcb-file-upload-binder data-supplier-recovery-upload uploader-label="Invoice"
+              uploader-value={invoiceNumber}></c-fcb-file-upload-binder>
+          </template>
+          <template if:false={resumingPendingAttachment}>
+            <c-fcb-file-upload-binder uploader-label="Invoice" uploader-value={invoiceNumber}></c-fcb-file-upload-binder>
+          </template>
         </div>
         <template if:true={usesInvoiceDateRates}>
           <lightning-button class="slds-m-top_small" label="Save Draft" onclick={handleSaveDraft} disabled={draftSaveDisabled}></lightning-button>
