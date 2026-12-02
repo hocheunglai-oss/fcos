@@ -101,7 +101,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FCOS_RAPID_BUILD_RUN_ID: ${{ inputs.resume_build_run_id }}
-        run: node controller/scripts/rapid-release.mjs reuse-quality --manifest resume-artifact/manifest.json --build resume-artifact/build.json --artifact-directory resume-artifact/candidate --controller controller --output build.json
+        run: node controller/scripts/rapid-release.mjs reuse-quality --manifest manifest.json --build resume-artifact/build.json --artifact-directory resume-artifact/candidate --controller controller --output build.json
       - name: Retain bounded artifact and receipt; never upload browser state or environment files
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

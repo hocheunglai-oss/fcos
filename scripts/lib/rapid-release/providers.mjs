@@ -251,6 +251,14 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       assertTradeFxRuntimeDeployment(manifest, result);
       return result;
     },
+    async assertStageOperationAbsent(operationId) {
+      assertAdmitted('stage');
+      const query = new URLSearchParams({ projectId: pins.projectId, includeIncomplete: 'true', limit: '100',
+        'meta-fcosRapidOperationId': operationId });
+      const list = get('/v6/deployments?' + query);
+      requireCondition(Array.isArray(list.deployments) && list.deployments.length === 0 && list.pagination?.next === null,
+        'REPLACEMENT_STAGE_OPERATION_ABSENCE_NOT_VERIFIED');
+    },
     async discover({ phase, operationId, manifestHash, request, requireAbsentHandoverPlanHash }) {
       if (phase !== 'stage') {
         const d = await provider.currentProduction();
