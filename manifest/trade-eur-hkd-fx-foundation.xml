@@ -54,6 +54,7 @@
     <members>FcosTradePaidInvoiceReportV2Reader</members>
     <members>FcosTradePaidInvoiceReportV2Test</members>
     <members>FcosTradeInvoiceDraftController</members>
+    <members>FcosNativeInvoiceControllerTest</members>
     <name>ApexClass</name>
   </types>
   <types>

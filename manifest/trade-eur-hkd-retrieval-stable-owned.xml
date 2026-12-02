@@ -28,7 +28,6 @@
         <members>FcosNativeCreditController</members>
         <members>FcosNativeCreditControllerTest</members>
         <members>FcosNativeEntryIntegrationTest</members>
-        <members>FcosNativeInvoiceControllerTest</members>
         <members>FcosSupplierTermScopeProofTest</members>
         <members>FcosTradeCashIntegrationTest</members>
         <members>FcosTradeCreditService</members>

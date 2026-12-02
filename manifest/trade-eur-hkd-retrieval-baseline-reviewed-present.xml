@@ -20,6 +20,7 @@
         <members>FcosTradePaymentServiceTest</members>
         <members>InvoiceController</members>
         <members>InvoiceControllerTest</members>
+        <members>FcosNativeInvoiceControllerTest</members>
         <name>ApexClass</name>
     </types>
     <types>

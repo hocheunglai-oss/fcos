@@ -54,6 +54,7 @@
         <members>InvoiceController</members>
         <members>InvoiceControllerTest</members>
         <members>FcosTradeInvoiceDraftController</members>
+        <members>FcosNativeInvoiceControllerTest</members>
         <name>ApexClass</name>
     </types>
     <types>

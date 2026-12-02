@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "releaseMode": "reviewed-manifest-incremental-v1",
   "baselineMode": "read-only-owned-tree-inventory",
-  "sourceTreeHash": "c02c56b4d8190ed9682d3c6ee6942742d7c0e09d310a95675661f8b037050958",
-  "manifestSha256": "23441079888978401830621a5861096b59c610288ae0009905e99f39b635990b",
+  "sourceTreeHash": "21a28e107a473a4ea6d0ef6e3deb01c12011127aeeea5a8d879ed2c7793ae11e",
+  "manifestSha256": "ac9fc948d98a75ab8343425fcf1a48161daff042defc3ffd6f99444559187380",
   "baselineCommit": "43edd4dedbfbbc09758b1153c036636d9747173b",
   "baselineSourceTreeHash": "e7dc96823c94f68d82c406d559288da17c2de2f34c10c670747395474f3e8d7d",
   "baselineInventoryHash": "c06eed637f8ff7e2698776eed5f396b0d4245e9574c09103aa22a7f9c5508771",
@@ -246,6 +246,18 @@
         "CustomField:Trade_Document_Line__c.FX_Native_Currency__c",
         "CustomField:Trade_Document_Line__c.FX_Valuation_Basis__c",
         "CustomField:Trade_Document_Line__c.FX_Valuation_Date__c"
+      ]
+    },
+    {
+      "id": "ApexClass:FcosNativeInvoiceControllerTest",
+      "files": [
+        "classes/FcosNativeInvoiceControllerTest.cls",
+        "classes/FcosNativeInvoiceControllerTest.cls-meta.xml"
+      ],
+      "dependsOn": [
+        "ApexClass:FcosNativeInvoiceController",
+        "ApexClass:FcosTradeDocumentLineService",
+        "ApexClass:FcosTradeDocumentService"
       ]
     },
     {
@@ -2103,7 +2115,7 @@
   "dependencyReview": {
     "complete": true,
     "reviewer": "FCOS release preparation",
-    "evidence": "Exact DEVEE check-only compilation 0AfHF000007Lse60AC passed all 130 reviewed components. DEVEE check-only 0AfHF000007LrdC0AS passed 232 Apex tests against byte-identical Apex and schema, with only the final Lightning report refresh added afterward. The exact 63-component schema bootstrap passed DEVEE check-only 0AfHF000007LsUQ0A0. The native draft projection rehearsal rejected sharing and reporting drift. The rollout remains dormant pending protected qualification."
+    "evidence": "Exact DEVEE check-only compilation 0AfHF000007Lse60AC passed all 130 reviewed components. DEVEE check-only 0AfHF000007LrdC0AS passed 232 Apex tests against byte-identical Apex and schema, with only the final Lightning report refresh added afterward. The exact 63-component schema bootstrap passed DEVEE check-only 0AfHF000007LsUQ0A0. The native draft projection rehearsal rejected sharing and reporting drift. The rollout remains dormant pending protected qualification. The native invoice PDF correction defaults absent optional presentation fields at rendering only. Its existing Apex regression test now participates in the main package and is retrieved with reviewed Apex in all three environments."
   },
   "testPlan": {
     "level": "RunLocalTests",
@@ -3135,6 +3147,7 @@
         "ApexClass:FcosCompanyFxRateService",
         "ApexClass:FcosCompanyFxRateServiceTest",
         "ApexClass:FcosNativeInvoiceController",
+        "ApexClass:FcosNativeInvoiceControllerTest",
         "ApexClass:FcosTradeCashService",
         "ApexClass:FcosTradeCashStore",
         "ApexClass:FcosTradeCurrencyController",
@@ -14109,14 +14122,6 @@
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
             "size": 174
           },
-          "classes/FcosNativeInvoiceControllerTest.cls": {
-            "sha256": "15eb561d9a753e90d8037916aa7b6feb8c3655865974a1d0bba18380213d6ab5",
-            "size": 11897
-          },
-          "classes/FcosNativeInvoiceControllerTest.cls-meta.xml": {
-            "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
-            "size": 174
-          },
           "classes/FcosSupplierTermScopeProofTest.cls": {
             "sha256": "5383e1d542065faf39310fd01295923618f6962e319848ad0e95bdbcc5039bf1",
             "size": 2801
@@ -18878,7 +18883,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "ca9743a707f307418c7db2a7c6b9552cec404b4f0b156354b1e7982abed651ab"
+        "inventoryHash": "9a3f24ec2fd6596aa6b4503da6f4ae39f7202ab5e8efe8a5eefe78efe3689348"
       }
     },
     "qat": {
@@ -18887,6 +18892,7 @@
         "ApexClass:FcosCompanyFxRateService",
         "ApexClass:FcosCompanyFxRateServiceTest",
         "ApexClass:FcosNativeInvoiceController",
+        "ApexClass:FcosNativeInvoiceControllerTest",
         "ApexClass:FcosTradeCashService",
         "ApexClass:FcosTradeCashStore",
         "ApexClass:FcosTradeCurrencyController",
@@ -29843,14 +29849,6 @@
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
             "size": 174
           },
-          "classes/FcosNativeInvoiceControllerTest.cls": {
-            "sha256": "15eb561d9a753e90d8037916aa7b6feb8c3655865974a1d0bba18380213d6ab5",
-            "size": 11897
-          },
-          "classes/FcosNativeInvoiceControllerTest.cls-meta.xml": {
-            "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
-            "size": 174
-          },
           "classes/FcosSupplierTermScopeProofTest.cls": {
             "sha256": "5383e1d542065faf39310fd01295923618f6962e319848ad0e95bdbcc5039bf1",
             "size": 2801
@@ -34608,7 +34606,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "f623afc566744daf3755f2593d3674152bf394a07692421fcf960a43c100a870"
+        "inventoryHash": "392425dc8b87161cbac291b6d089f3fc74ebd5fdc63221ee380689121f3a076d"
       }
     },
     "production": {
@@ -34617,6 +34615,7 @@
         "ApexClass:FcosCompanyFxRateService",
         "ApexClass:FcosCompanyFxRateServiceTest",
         "ApexClass:FcosNativeInvoiceController",
+        "ApexClass:FcosNativeInvoiceControllerTest",
         "ApexClass:FcosTradeCashService",
         "ApexClass:FcosTradeCashStore",
         "ApexClass:FcosTradeCurrencyController",
@@ -45589,14 +45588,6 @@
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
             "size": 174
           },
-          "classes/FcosNativeInvoiceControllerTest.cls": {
-            "sha256": "15eb561d9a753e90d8037916aa7b6feb8c3655865974a1d0bba18380213d6ab5",
-            "size": 11897
-          },
-          "classes/FcosNativeInvoiceControllerTest.cls-meta.xml": {
-            "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
-            "size": 174
-          },
           "classes/FcosSupplierTermScopeProofTest.cls": {
             "sha256": "5383e1d542065faf39310fd01295923618f6962e319848ad0e95bdbcc5039bf1",
             "size": 2801
@@ -50362,81 +50353,81 @@
             "size": 178
           }
         },
-        "inventoryHash": "a54d117028ca1bc365e70e816aab6d95363196d9d80d3774091f979b012c1710"
+        "inventoryHash": "5f1b28db2ab089709f943b0186c88af2e503ac1f367aadbac7d9c5f78cf68ee0"
       }
     }
   },
   "inventoryManifests": {
     "6217e0e51232787f81cd659350e49f26e30c8741fddc44d8382172781539d080": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
+      "sha256": "8b81a3026fa1f101c2770a4312f756d04a1cd3e7556266644f576ed4ab3b2a28",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-devee-baseline-reviewed-present.xml",
-        "sha256": "a553f613deadb2eb9ebc13c3315228c703b4e953948effbc6f51505b0599250c"
+        "sha256": "f4943b9378a8c2e09a696ca8e5c956188a15b298a101c665fb3443050f5e962f"
       }
     },
     "c5b270b43199f7eae9388897123051886d790219e1a2c9bcd290bf2b57393ddc": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
+      "sha256": "8b81a3026fa1f101c2770a4312f756d04a1cd3e7556266644f576ed4ab3b2a28",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-bootstrap-reviewed-present.xml",
-        "sha256": "f773c166719f547434fce7fc46a7755f64f6f424f2b1c8b09b33faec68f7f41f"
+        "sha256": "42b52e1bc3200dfbfeee5991e12dbc2f5da7862311103d263aff22baa11b51b3"
       }
     },
-    "ca9743a707f307418c7db2a7c6b9552cec404b4f0b156354b1e7982abed651ab": {
+    "9a3f24ec2fd6596aa6b4503da6f4ae39f7202ab5e8efe8a5eefe78efe3689348": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
+      "sha256": "8b81a3026fa1f101c2770a4312f756d04a1cd3e7556266644f576ed4ab3b2a28",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-final-reviewed-present.xml",
-        "sha256": "08b679001666006dcc97ebd09cd03727b9de7d7cd5773ee37f6840f9631cd80c"
+        "sha256": "a7180410f0433449a7a89a7d7ee5435035cc39bc6a26c82709f37c9f92b0b218"
       }
     },
     "393177ac56e2904324d1c9bb716fc303d59ee9f01d5d2e037fe464f3afd9da9a": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
+      "sha256": "8b81a3026fa1f101c2770a4312f756d04a1cd3e7556266644f576ed4ab3b2a28",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-baseline-reviewed-present.xml",
-        "sha256": "d548227a21993c744cd8ab27b139afa15f13fc813c58305207fdb85d5872d64d"
+        "sha256": "28f374877954bfedc6058b4bce2ebcdf1c652f6813f95fb68388eed0b710f71d"
       }
     },
     "0dd355f12a6434215548b8ccddd431ff23c8fac52a9bb4a678f3f0281128639a": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
+      "sha256": "8b81a3026fa1f101c2770a4312f756d04a1cd3e7556266644f576ed4ab3b2a28",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-bootstrap-reviewed-present.xml",
-        "sha256": "f773c166719f547434fce7fc46a7755f64f6f424f2b1c8b09b33faec68f7f41f"
+        "sha256": "42b52e1bc3200dfbfeee5991e12dbc2f5da7862311103d263aff22baa11b51b3"
       }
     },
-    "f623afc566744daf3755f2593d3674152bf394a07692421fcf960a43c100a870": {
+    "392425dc8b87161cbac291b6d089f3fc74ebd5fdc63221ee380689121f3a076d": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
+      "sha256": "8b81a3026fa1f101c2770a4312f756d04a1cd3e7556266644f576ed4ab3b2a28",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-final-reviewed-present.xml",
-        "sha256": "08b679001666006dcc97ebd09cd03727b9de7d7cd5773ee37f6840f9631cd80c"
+        "sha256": "a7180410f0433449a7a89a7d7ee5435035cc39bc6a26c82709f37c9f92b0b218"
       }
     },
     "e0d716316bfefe6104daa308b142a826dfbcf65731ff011d9de7e4f5fb3c9aac": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
+      "sha256": "8b81a3026fa1f101c2770a4312f756d04a1cd3e7556266644f576ed4ab3b2a28",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-baseline-reviewed-present.xml",
-        "sha256": "d548227a21993c744cd8ab27b139afa15f13fc813c58305207fdb85d5872d64d"
+        "sha256": "28f374877954bfedc6058b4bce2ebcdf1c652f6813f95fb68388eed0b710f71d"
       }
     },
     "77b18803a414fcef44337d8b272f9c29586a7194728b37d222d4057dd9989670": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
+      "sha256": "8b81a3026fa1f101c2770a4312f756d04a1cd3e7556266644f576ed4ab3b2a28",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-bootstrap-reviewed-present.xml",
-        "sha256": "f773c166719f547434fce7fc46a7755f64f6f424f2b1c8b09b33faec68f7f41f"
+        "sha256": "42b52e1bc3200dfbfeee5991e12dbc2f5da7862311103d263aff22baa11b51b3"
       }
     },
-    "a54d117028ca1bc365e70e816aab6d95363196d9d80d3774091f979b012c1710": {
+    "5f1b28db2ab089709f943b0186c88af2e503ac1f367aadbac7d9c5f78cf68ee0": {
       "path": "manifest/trade-eur-hkd-retrieval-stable-owned.xml",
-      "sha256": "994fe96cc5baede60aa7fe51709dfa47db50d481c4489a12fb411b9bf3eab7ce",
+      "sha256": "8b81a3026fa1f101c2770a4312f756d04a1cd3e7556266644f576ed4ab3b2a28",
       "metadata": {
         "path": "manifest/trade-eur-hkd-retrieval-final-reviewed-present.xml",
-        "sha256": "08b679001666006dcc97ebd09cd03727b9de7d7cd5773ee37f6840f9631cd80c"
+        "sha256": "a7180410f0433449a7a89a7d7ee5435035cc39bc6a26c82709f37c9f92b0b218"
       }
     }
   },
