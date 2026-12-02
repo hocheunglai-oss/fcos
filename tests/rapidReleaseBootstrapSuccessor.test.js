@@ -229,7 +229,9 @@ test('owner-attested failed dispatch is labelled separately, linked to original 
 
 test('real PostgreSQL control lock serializes handover preparation against a new successor claim', {skip:!existsSync('/opt/homebrew/bin/initdb')}, async()=>{
   const {Client}=createRequire(import.meta.url)('pg');
-  const out=join(process.cwd(),'outputs');mkdirSync(out,{recursive:true});const root=mkdtempSync(join(out,'p-')),data=join(root,'d'),socket=join(out,'s');mkdirSync(socket,{mode:0o700});
+  const root=mkdtempSync(join(tmpdir(),'fcos-pg-'));
+  const data=join(root,'d'),socket=join(root,'s');
+  mkdirSync(socket,{mode:0o700});
   const port=55449,pgEnvironment={...process.env,LC_ALL:'C',LANG:'C'};let started=false,a,b,f;
   try{
     execFileSync('/opt/homebrew/bin/initdb',['-D',data,'--no-locale','-A','trust','-U','postgres'],{stdio:'pipe',env:pgEnvironment});
@@ -271,7 +273,7 @@ test('real PostgreSQL control lock serializes handover preparation against a new
         catch(error){if(error.status!==3)throw error;running=false;}
         if(running)execFileSync('/opt/homebrew/bin/pg_ctl',['-D',data,'-m','immediate','-w','stop'],{stdio:'pipe',env:pgEnvironment});
       }
-      rmSync(root,{recursive:true,force:true});rmSync(socket,{recursive:true,force:true});
+      rmSync(root,{recursive:true,force:true});
     }
   }
 });

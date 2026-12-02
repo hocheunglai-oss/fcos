@@ -1,3 +1,6 @@
+import { isFxBuildAdoption, sameRecoveredFxBuild } from './fx-verified-build-adoption.mjs';
+import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
+import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -24,6 +27,7 @@ export async function executeOperation({ phase, manifest, journal, provider, req
   await journal.assertNoUnresolvedOtherRelease();
   // These checks run immediately before the durable intent and callback. Never retry inside the callback.
   await provider.assertOwnership({ phase, manifest, manifestHash });
+  if (phase === 'stage' && isFxBuildAdoption(manifest)) await provider.assertStageOperationAbsent(operationId);
   await journal.append(`${phase}.intent`, { operationId, requestHash, request });
   let applied;
   try { applied = await submit({ operationId, manifestHash, request }); }
@@ -38,7 +42,8 @@ export function assertBuildReceipt(receipt, manifest) {
   requireCondition(receipt?.schemaVersion === 1 && receipt.buildId === manifest.build.buildId
     && receipt.candidateSha === manifest.candidate.sha && receipt.sourceDigest === manifest.candidate.sourceDigest
     && receipt.lockDigest === manifest.candidate.lockDigest && /^[a-f0-9]{64}$/.test(receipt.artifactDigest || '')
-    && receipt.controllerSha === manifest.controllerSha && receipt.qualityPassed === true
+    && (isFxBuildAdoption(manifest) ? sameRecoveredFxBuild(receipt, manifest) : receipt.controllerSha === manifest.controllerSha)
+    && receipt.qualityPassed === true
     && receipt.performancePassed === true && receipt.node === manifest.build.node, 'BUILD_RECEIPT_MISMATCH');
 }
 function supplierBucketSmokeVerified(proof, manifest) {
@@ -61,6 +66,7 @@ function existingDraftSmokeVerified(proof, manifest) {
       && proof.existingDraft.normalVerified === true && proof.existingDraft.restrictedVerified === true;
 }
 export function assertSmokeProof(proof, manifest, staged) {
+  requireTradeFxStageDenials(manifest, proof);
   requireCondition(proof?.passed === true && proof.deploymentId === staged.id && proof.buildId === manifest.build.buildId
     && proof.login === true && proof.restrictedAccess === true && proof.businessWrites === 0
     && manifest.selection.modules.every(module => proof.modules?.includes(module))
@@ -71,6 +77,7 @@ export function assertSmokeProof(proof, manifest, staged) {
   requireCondition(existingDraftSmokeVerified(proof, manifest), 'SMOKE_EXISTING_DRAFT_BOUNDARY_REQUIRED');
 }
 export function assertPreBootstrapProof(proof, manifest, staged) {
+  requireTradeFxStageDenials(manifest, proof);
   const plan = manifest.prerequisites?.plan;
   const selected = manifest.selection.modules;
   const deferred = plan?.deferredModules;
@@ -90,8 +97,9 @@ export function assertPreBootstrapProof(proof, manifest, staged) {
       .every(check => proof.completedChecks.includes(check)), 'PREBOOTSTRAP_STAGE_PROOF_REQUIRED');
   requireCondition(tradingFxSmokeVerified(proof, manifest), 'SMOKE_TRADING_FX_BOUNDARY_REQUIRED');
 }
-export async function stageRelease({ manifest, journal, provider, build, smoke, beforeBootstrap, verifyStageBaseline, withStageOwnership = work => work() }) {
+export async function stageRelease({ manifest, journal, provider, build, smoke, beforeBootstrap, verifyStageBaseline, withStageOwnership = work => work(), verifyTradeFxRuntimeAdmission }) {
   validateManifest(manifest); assertBuildReceipt(build, manifest);
+  await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'stage', verify:verifyTradeFxRuntimeAdmission });
   requireCondition(typeof verifyStageBaseline === 'function', 'STAGE_BASELINE_VERIFIER_REQUIRED');
   const staged = await withStageOwnership(async () => {
     await provider.assertOwnership({ phase: 'stage', manifest, manifestHash: digest(manifest) });
@@ -99,18 +107,20 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
     if (!events(records).some(event => event.event === 'release.prepared')) await journal.append('release.prepared', { manifest });
     if (!events(records).some(event => event.event === 'build.passed')) await journal.append('build.passed', build);
     const request = { buildId: build.buildId, artifactDigest: build.artifactDigest, candidateSha: manifest.candidate.sha,
-      previousDeploymentId: manifest.previous.deploymentId, target: 'production', skipDomain: true };
+      previousDeploymentId: manifest.previous.deploymentId, target: 'production', skipDomain: true, ...tradeFxRuntimeProfileBinding(manifest) };
     return executeOperation({ phase: 'stage', manifest, journal, provider, request,
       submit: context => provider.stage({ manifest, build, ...context }) });
   });
   if (staged.waiting) return staged;
   const ready = await provider.ready(staged.id);
+  assertTradeFxRuntimeDeployment(manifest, ready);
   requireCondition(ready.id === staged.id && ready.state === 'READY' && ready.buildId === build.buildId
     && ready.artifactDigest === build.artifactDigest && ready.sha === manifest.candidate.sha && ready.target === 'production', 'STAGED_BUILD_NOT_READY');
   const records = await journal.read();
   const deferred = (manifest.selection.salesforce || manifest.selection.database) && manifest.prerequisites?.plan?.deferSchemaDependentSmoke === true;
   const acceptanceEvent = deferred ? 'stage.pre_bootstrap_passed' : 'smoke.passed';
   const existing = events(records).find(event => event.event === acceptanceEvent && event.data.deploymentId === ready.id);
+  if (existing) requireTradeFxStageDenials(manifest, existing.data);
   if (existing && deferred) assertPreBootstrapProof(existing.data, manifest, ready);
   if (existing && (requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest))) assertSmokeProof(existing.data, manifest, ready);
@@ -178,29 +188,49 @@ async function recordProductionActivation({ manifest, journal, provider, staged 
     if (saved.length !== 1 || digest(saved[0].data) !== digest(stamp)) throw error;
   }
 }
-export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe, publishReleaseLabel }) {
+export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe, publishReleaseLabel, verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness }) {
   validateManifest(manifest);
+  await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'promote', verify:verifyTradeFxRuntimeAdmission });
+  if (usesTradeFxSignedRuntime(manifest)) requireCondition(typeof verifySignedTradeFxLiveReadiness === 'function'
+    && typeof withTradeFxReportingGrant === 'function' && typeof verifyApprovedTradeFxRates === 'function'
+    && typeof withTradeFxEntrySettings === 'function' && typeof verifyTradeFxCashWitness === 'function',
+  'TRADE_FX_SIGNED_RUNTIME_READINESS_UNVERIFIED');
   const records = await journal.read(), all = events(records), stagedReference = phaseResult(records, 'stage')?.result;
   const preBootstrap = all.find(event => event.event === 'stage.pre_bootstrap_passed' && event.data.deploymentId === stagedReference?.id)?.data;
   const build = all.find(event => event.event === 'build.passed')?.data;
   const fullStage = all.find(event => event.event === 'smoke.passed' && event.data.deploymentId === stagedReference?.id);
   const deferred = manifest.prerequisites?.plan?.deferSchemaDependentSmoke === true;
   requireCondition(stagedReference && (deferred ? preBootstrap : fullStage), 'STAGED_ACCEPTANCE_REQUIRED');
+  const acceptance = deferred ? preBootstrap : fullStage?.data;
+  requireTradeFxStageDenials(manifest, acceptance);
   if (deferred) assertPreBootstrapProof(preBootstrap, manifest, stagedReference);
   if (requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest)) assertSmokeProof(fullStage?.data, manifest, stagedReference);
   assertBuildReceipt(build, manifest);
-  if (all.some(event => event.event === 'release.complete') && publishReleaseLabel) {
+  if (!usesTradeFxSignedRuntime(manifest) && all.some(event => event.event === 'release.complete') && publishReleaseLabel) {
     const label = await publishCompletedLabel({ manifest, journal, staged: stagedReference, publishReleaseLabel });
     return { state: 'complete', deploymentId: stagedReference.id, reused: true, label };
   }
   const staged = await provider.ready(stagedReference.id);
+  assertTradeFxRuntimeDeployment(manifest, staged);
   requireCondition(staged.id === stagedReference.id && staged.state === 'READY' && staged.buildId === manifest.build.buildId
     && staged.sha === manifest.candidate.sha && staged.target === 'production' && staged.artifactDigest === build.artifactDigest,
   'STAGED_ACCEPTANCE_CHANGED');
   assertAuthorization(approval, manifest, staged);
   await provider.verifyApproval(approval, { manifest, staged });
-  if (all.some(event => event.event === 'release.complete')) return { state: 'complete', deploymentId: staged.id, reused: true };
+  const completeTradeFx = () => completeTradeFxCashWitness({
+    manifest, approval, staged, journal, provider, verifyTradeFxCashWitness, publishReleaseLabel,
+  });
+  if (usesTradeFxSignedRuntime(manifest) && all.some(event => event.event === 'trade_fx.entry_activation.result')) {
+    return completeTradeFx();
+  }
+  if (all.some(event => event.event === 'release.complete')) {
+    requireCondition(!usesTradeFxSignedRuntime(manifest), 'TRADE_FX_CASH_ENTRY_RECEIPT_UNVERIFIED');
+    return { state: 'complete', deploymentId: staged.id, reused: true };
+  }
+  if (usesTradeFxSignedRuntime(manifest) && !all.some(event => event.event === 'prerequisites.intent')) {
+    await withTradeFxEntrySettings(({readStaffGrantPlan}) => readStaffGrantPlan(manifest));
+  }
   if (requiresDeveeDesktopCheckpoint(manifest)) await recordDeveeDesktopApproval({ journal, approval });
   else if (!all.some(event => event.event === 'approval.accepted')) await journal.append('approval.accepted', approval);
   let signingRateDigest, reusedPrerequisites;
@@ -260,20 +290,87 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     requireCondition(typeof reverifyPrerequisites === 'function', 'TRADING_FX_SALES_SUPPORT_READBACK_REQUIRED');
     await reverifyPrerequisites();
   }
+  if (usesTradeFxSignedRuntime(manifest) && current.id === manifest.previous.deploymentId) {
+    const staff = await withTradeFxEntrySettings(native => ensureTradeFxStaffGrants({
+      manifest, approval, staged, journal, provider, ...native,
+    }));
+    if (staff.waiting) return staff;
+    const grant = await withTradeFxReportingGrant(native => ensureTradeFxReportingGrant({
+      manifest, approval, staged, journal, provider, ...native,
+    }));
+    if (grant.waiting) return grant;
+  }
+  let reportingReadiness;
+  if (manifest.runtimeProfile !== undefined) {
+    const chain = events(await journal.read());
+    const firstSubmission = !chain.some(event => event.event === 'promote.intent');
+    if (firstSubmission) {
+      reportingReadiness = await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest),
+        phase:'reporting-readiness', verify:verifyTradeFxRuntimeAdmission, staged });
+      await journal.append('trade_fx.reporting_readiness', reportingReadiness);
+    } else {
+      const intentIndex = chain.findIndex(event => event.event === 'promote.intent');
+      reportingReadiness = chain.slice(0,intentIndex).findLast(event => event.event === 'trade_fx.reporting_readiness'
+        && event.data.deploymentId === staged.id && event.data.buildId === manifest.build.buildId
+        && event.data.manifestHash === digest(manifest) && (usesTradeFxSignedRuntime(manifest)
+          ? isDigest(event.data.reportingActorHash) : event.data.queryable === true)
+        && event.data.businessEntryClosed === true && event.data.reportingGrantVerified === true && event.data.businessWrites === 0)?.data;
+      requireCondition(reportingReadiness,'TRADE_FX_REPORTING_READINESS_UNVERIFIED');
+    }
+  }
   const promoted = await executeOperation({ phase: 'promote', manifest, journal, provider,
     request: { deploymentId: staged.id, previousDeploymentId: manifest.previous.deploymentId, buildId: manifest.build.buildId },
     submit: context => provider.promote({ manifest, staged, approval, ...context }) });
   if (promoted.waiting) return promoted;
   requireCondition(promoted.id === staged.id, 'PROMOTED_DEPLOYMENT_MISMATCH');
   if (publishReleaseLabel) await recordProductionActivation({ manifest, journal, provider, staged });
+  const activateTradeFxEntry = async () => {
+    const activation = await withTradeFxEntrySettings(native => ensureTradeFxEntryActivation({
+      manifest,approval,staged,journal,provider,...native,
+    }));
+    if (activation.waiting) return activation;
+    return completeTradeFx();
+  };
+  if (usesTradeFxSignedRuntime(manifest)) {
+    const ready = events(await journal.read()).some(event => event.event === 'trade_fx.live_readiness');
+    if (ready) return activateTradeFxEntry();
+  }
+  const financeCheckpoint = usesTradeFxSignedRuntime(manifest)
+    ? events(await journal.read()).findLast(event=>event.event==='trade_fx.finance_wait')?.data : undefined;
+  let tradeFxCanActivateEntry=false;
   try {
-    const live = await observe({ manifest, staged, durationMs: 300000, ...(signingRateDigest ? { signingRateDigest } : {}) });
+    const runtimeReadiness = await requireSignedTradeFxLiveReadiness({ manifest, staged, manifestHash:digest(manifest),
+      reportingActorHash:reportingReadiness?.reportingActorHash, collect:verifySignedTradeFxLiveReadiness });
+    let rates;
+    if (usesTradeFxSignedRuntime(manifest)) {
+      rates = await verifyApprovedTradeFxRates({ manifest, staged });
+      const pending=rates?.pendingRangeCases??0;
+      requireCondition(rates?.manifestHash === digest(manifest) && rates.deploymentId === staged.id
+        && rates.buildId === manifest.build.buildId && Number.isInteger(pending) && pending>=0
+        && pending<=manifest.reviewedRateCases.filter(item=>item.binding==='terms').length
+        && rates.approvedRangeCases === 2-pending && rates.verifiedGapCases === 1
+        && rates.businessWrites === 0,'TRADE_FX_APPROVED_RATE_VERIFICATION_REQUIRED');
+    }
+    const live=financeCheckpoint ? reuseTradeFxFinanceObservation({manifest,staged,checkpoint:financeCheckpoint})
+      : await observe({ manifest, staged, durationMs: 300000, ...(signingRateDigest ? { signingRateDigest } : {}) });
     requireCondition(live?.passed === true && live.deploymentId === staged.id && live.buildId === manifest.build.buildId
       && live.observationMs >= 300000, 'LIVE_VERIFICATION_FAILED');
-    await journal.append('live.passed', live); await journal.append('release.complete', { deploymentId: staged.id });
+    if (usesTradeFxSignedRuntime(manifest)) {
+      if (rates.pendingRangeCases>0) {
+        return await recordTradeFxFinanceWait({manifest,staged,live,runtimeReadiness,rates,journal,provider,saved:financeCheckpoint});
+      }
+      await recordTradeFxLiveReadiness({ manifest, staged, live, runtimeReadiness, rates, journal, provider });
+      tradeFxCanActivateEntry=true;
+    } else {
+      const safeObservation = verifyTradeFxCanonicalActivation(manifest, live, staged, digest(manifest), acceptance.tradeFxStagedDenials);
+      await journal.append('live.passed', {
+        ...safeObservation, ...(runtimeReadiness ? { tradeFxSignedRuntimeReadiness:runtimeReadiness } : {}),
+      }); await journal.append('release.complete', { deploymentId: staged.id });
+    }
   } catch {
     const stillCurrent = await provider.currentProduction();
     if (stillCurrent.id !== staged.id) return { state: 'intervention_required', code: 'NEWER_PRODUCTION_PRESERVED' };
+    if (financeCheckpoint) return {state:'intervention_required', code:'TRADE_FX_FINANCE_RECHECK_REQUIRED', deploymentId:staged.id};
     const compatibility = await provider.rollbackCompatibility({ manifest, previous: manifest.previous });
     if (compatibility?.compatible !== true || compatibility.deploymentId !== manifest.previous.deploymentId)
       return { state: 'intervention_required', code: 'ROLLBACK_COMPATIBILITY_UNPROVEN' };
@@ -284,6 +381,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     await provider.verifyRollback({ manifest, previous: manifest.previous });
     return { state: 'rolled_back', deploymentId: manifest.previous.deploymentId };
   }
+  if (tradeFxCanActivateEntry) return activateTradeFxEntry();
   if (publishReleaseLabel) {
     const label = await publishCompletedLabel({ manifest, journal, staged, publishReleaseLabel });
     return { state: 'complete', deploymentId: staged.id, label };
@@ -318,4 +416,297 @@ async function recordDeveeDesktopApproval({ journal, approval }) {
   }
   requireCondition(saved && trusted(saved) && saved.payload.event === event && saved.payload.sequence === chain.length
     && saved.payload.previousHash === previousHash && digest(saved.payload.data) === digest(approval), 'DEVEE_DESKTOP_APPROVAL_JOURNAL_CONFLICT');
+}
+
+
+// Salesforce does not provide an idempotency key for PermissionSetAssignment.
+// An uncertain native create is always resolved by exact assignment readback.
+export async function ensureTradeFxReportingGrant({ manifest, approval, staged, journal, provider, readGrant, assign }) {
+  assertAuthorization(approval, manifest, staged);
+  requireCondition(usesTradeFxSignedRuntime(manifest),'TRADE_FX_REPORTING_GRANT_NOT_IN_SCOPE');
+  const chain = events(await journal.read());
+  const prerequisite = chain.find(event => event.event === 'prerequisites.passed')?.data;
+  requireCondition(prerequisite?.passed === true && prerequisite.manifestHash === digest(manifest)
+    && prerequisite.salesforce?.order === 'devee-mirror-qat-production' && prerequisite.salesforce.mirrorVerified === true,
+  'TRADE_FX_REPORTING_GRANT_PREREQUISITES_UNVERIFIED');
+  const first = await readGrant();
+  requireCondition(/^0PS[a-zA-Z0-9]{15}$/u.test(first.permissionSetId),'TRADE_FX_REPORTING_GRANT_NATIVE_SET_INVALID');
+  const phase = 'trade_fx.reporting_grant';
+  const saved = chain.find(event => event.event === phase+'.intent');
+  if (first.assigned && !saved) return { assigned:true, reused:true };
+  requireCondition(first.assigned || !chain.some(event => event.event === phase+'.result'),
+    'TRADE_FX_REPORTING_GRANT_NO_LONGER_PRESENT');
+  const request = { actorHash:manifest.reportingActorHash, permissionSet:TRADE_FX_REPORTING_PERMISSION,
+    permissionSetId:first.permissionSetId, deploymentId:staged.id, previousDeploymentId:manifest.previous.deploymentId };
+  if (saved) requireCondition(saved.data.requestHash === digest(request),'TRADE_FX_REPORTING_GRANT_NATIVE_SET_CHANGED');
+  const same = state => state.permissionSetId === first.permissionSetId;
+  return executeOperation({ phase, manifest, journal, request, provider:{
+    async assertOwnership() {
+      await provider.verifyApproval(approval,{ manifest, staged });
+      await provider.assertOwnership({ phase:'prerequisites' });
+      const current = await provider.currentProduction();
+      requireCondition(current.id === manifest.previous.deploymentId && current.sha === manifest.previous.sha,
+        'TRADE_FX_REPORTING_GRANT_BASELINE_CHANGED');
+      assertAuthorization(approval,manifest,staged);
+    },
+    async discover() {
+      const actual = await readGrant();
+      return same(actual) && actual.assigned ? { outcome:'applied', result:{ assigned:true } } : { outcome:'unknown' };
+    },
+  }, async submit() {
+    const before = await readGrant();
+    requireCondition(same(before),'TRADE_FX_REPORTING_GRANT_NATIVE_SET_CHANGED');
+    if (!before.assigned) {
+      const current = await provider.currentProduction();
+      requireCondition(current.id === manifest.previous.deploymentId && current.sha === manifest.previous.sha,
+        'TRADE_FX_REPORTING_GRANT_BASELINE_CHANGED');
+      assertAuthorization(approval,manifest,staged);
+      await assign(before.permissionSetId);
+    }
+    const actual = await readGrant();
+    requireCondition(same(actual) && actual.assigned,'TRADE_FX_REPORTING_GRANT_READBACK_REQUIRED');
+    return { assigned:true };
+  }});
+}
+
+
+// Both the Finance wait and completed readiness require the same verified, closed ledger.
+async function verifiedTradeFxObservation({manifest,staged,live,runtimeReadiness,rates,provider}) {
+  const manifestHash = validateManifest(manifest);
+  requireCondition(usesTradeFxSignedRuntime(manifest) && runtimeReadiness?.completeEmptyProjection === true
+    && runtimeReadiness.cashWitnessAbsent === true && runtimeReadiness.entryClosedDuringProbe === true
+    && runtimeReadiness.businessWrites === 0 && live?.passed === true && live.deploymentId === staged.id
+    && live.buildId === manifest.build.buildId && live.observationMs >= 300000 && live.businessWrites === 0
+    && live.tradeFxCanonicalReadback === undefined
+    && rates?.manifestHash === manifestHash && rates.deploymentId === staged.id && rates.buildId === manifest.build.buildId
+    && rates.verifiedGapCases === 1 && rates.businessWrites === 0,
+  'TRADE_FX_LIVE_READINESS_UNVERIFIED');
+  const current = await provider.currentProduction();
+  requireCondition(current.id === staged.id && current.buildId === manifest.build.buildId
+    && current.sha === manifest.candidate.sha,'TRADE_FX_LIVE_READINESS_ALIAS_CHANGED');
+  assertTradeFxRuntimeDeployment(manifest,current);
+  return {manifestHash,deploymentId:staged.id,buildId:manifest.build.buildId,observationMs:live.observationMs,
+    signedRuntimeVerified:true,confirmedGapCases:1,cashWitnessAbsent:true,entryClosedDuringProbe:true,businessWrites:0};
+}
+
+export function reuseTradeFxFinanceObservation({manifest,staged,checkpoint}) {
+  requireCondition(checkpoint?.manifestHash===validateManifest(manifest) && checkpoint.deploymentId===staged.id
+    && checkpoint.buildId===manifest.build.buildId && Number.isFinite(checkpoint.observationMs) && checkpoint.observationMs>=300000
+    && checkpoint.signedRuntimeVerified===true && checkpoint.confirmedGapCases===1 && checkpoint.cashWitnessAbsent===true
+    && checkpoint.entryClosedDuringProbe===true && checkpoint.businessWrites===0 &&
+    Number.isInteger(checkpoint.pendingRangeCases) && checkpoint.pendingRangeCases>0
+    && checkpoint.pendingRangeCases<=manifest.reviewedRateCases.filter(item=>item.binding==='terms').length,
+  'TRADE_FX_FINANCE_WAIT_UNVERIFIED');
+  return {passed:true,deploymentId:staged.id,buildId:manifest.build.buildId,observationMs:checkpoint.observationMs,businessWrites:0};
+}
+
+export async function recordTradeFxFinanceWait({manifest,staged,live,runtimeReadiness,rates,journal,provider,saved}) {
+  const pending=rates.pendingRangeCases;
+  const proof={...await verifiedTradeFxObservation({manifest,staged,live,runtimeReadiness,rates,provider}),pendingRangeCases:pending};
+  requireCondition(rates.approvedRangeCases===2-pending,'TRADE_FX_FINANCE_WAIT_UNVERIFIED');
+  reuseTradeFxFinanceObservation({manifest,staged,checkpoint:proof});
+  if (saved) reuseTradeFxFinanceObservation({manifest,staged,checkpoint:saved});
+  else await journal.append('trade_fx.finance_wait',proof);
+  return {waiting:true,state:'awaiting_trade_fx_finance_approval',code:'TRADE_FX_FINANCE_APPROVAL_PENDING',
+    deploymentId:staged.id,pendingRangeCases:pending,entryEnabled:false};
+}
+
+export async function recordTradeFxLiveReadiness({ manifest, staged, live, runtimeReadiness, rates, journal, provider }) {
+  requireCondition(rates?.approvedRangeCases===2 && (rates.pendingRangeCases??0)===0,'TRADE_FX_LIVE_READINESS_UNVERIFIED');
+  const proof={...await verifiedTradeFxObservation({manifest,staged,live,runtimeReadiness,rates,provider}),approvedRateCases:2};
+  const previous = events(await journal.read()).findLast(event => event.event === 'trade_fx.live_readiness'
+    && event.data.manifestHash === proof.manifestHash && event.data.deploymentId === staged.id
+    && event.data.buildId === manifest.build.buildId)?.data;
+  if (previous) return previous;
+  await journal.append('trade_fx.live_readiness',proof);
+  return proof;
+}
+
+
+async function requireTradeFxStaffAccess(manifest, readStaffAccess) {
+  requireCondition(typeof readStaffAccess === 'function','TRADE_FX_STAFF_ACCESS_UNVERIFIED');
+  const proof=await readStaffAccess(manifest.staffAccessDigest);
+  requireCondition(proof?.staffAccessDigest===manifest.staffAccessDigest && proof.businessWrites===0
+    && Number.isSafeInteger(proof.activeDirectGrants) && proof.activeDirectGrants>=2,'TRADE_FX_STAFF_ACCESS_UNVERIFIED');
+}
+
+export async function ensureTradeFxStaffGrants({manifest,approval,staged,journal,provider,readStaffGrantPlan,submitStaffGrants,readEntry}) {
+  const manifestHash=validateManifest(manifest);
+  assertAuthorization(approval,manifest,staged);
+  requireCondition(usesTradeFxSignedRuntime(manifest) && manifest.authorization.actions.includes('assign_reviewed_trade_fx_staff'),
+    'TRADE_FX_STAFF_GRANT_NOT_APPROVED');
+  const chain=events(await journal.read());
+  const prerequisite=chain.find(event=>event.event==='prerequisites.passed')?.data;
+  requireCondition(prerequisite?.passed===true && prerequisite.manifestHash===manifestHash
+    && prerequisite.salesforce?.order==='devee-mirror-qat-production' && prerequisite.salesforce.mirrorVerified===true,
+  'TRADE_FX_STAFF_GRANT_PREREQUISITES_UNVERIFIED');
+  const phase='trade_fx.staff_grants';
+  const saved=chain.find(event=>event.event===phase+'.intent')?.data;
+  const first=await readStaffGrantPlan(manifest);
+  if (first.missingCount===0 && !saved) return { assigned:true,reused:true,businessWrites:0 };
+  requireCondition(first.missingCount===0 || !chain.some(event=>event.event===phase+'.result'),'TRADE_FX_STAFF_GRANT_NO_LONGER_PRESENT');
+  const plan=saved?.request.plan??first;
+  requireCondition(isDigest(plan.setDigest) && isDigest(plan.missingDigest) && Number.isSafeInteger(plan.missingCount)
+    && plan.missingCount>0 && plan.missingCount<=200 && first.setDigest===plan.setDigest,'TRADE_FX_STAFF_GRANT_NATIVE_SCOPE_CHANGED');
+  const request={deploymentId:staged.id,previousDeploymentId:manifest.previous.deploymentId,staffAccessDigest:manifest.staffAccessDigest,plan};
+  const result={assigned:true,grantsSubmitted:plan.missingCount,businessWrites:0};
+  return executeOperation({phase,manifest,journal,request,provider:{
+    async assertOwnership() {
+      await provider.verifyApproval(approval,{manifest,staged});
+      await provider.assertOwnership({phase:'prerequisites',manifest,manifestHash});
+      await checkSafeAssignmentBoundary();
+    },
+    async discover() {
+      return first.missingCount===0 ? {outcome:'applied',result} : {outcome:'unknown'};
+    },
+  },async submit(){
+    await checkSafeAssignmentBoundary();
+    const checked=await readStaffGrantPlan(manifest);
+    requireCondition(digest(checked)===digest(plan),'TRADE_FX_STAFF_GRANT_PLAN_CHANGED');
+    await submitStaffGrants(checked);
+    const observed=await readStaffGrantPlan(manifest);
+    requireCondition(observed.setDigest===plan.setDigest && observed.missingCount===0,'TRADE_FX_STAFF_GRANT_READBACK_REQUIRED');
+    return result;
+  }});
+
+  async function checkSafeAssignmentBoundary() {
+    const current=await provider.currentProduction();
+    requireCondition(current.id===manifest.previous.deploymentId && current.sha===manifest.previous.sha,
+      'TRADE_FX_STAFF_GRANT_ALIAS_CHANGED');
+    const flags=await readEntry();
+    requireCondition(flags.valuation===false && flags.entry===false && flags.legacyFx===false && flags.legacyCash===false,
+      'TRADE_FX_STAFF_GRANT_ENTRY_MUST_BE_CLOSED');
+    assertAuthorization(approval,manifest,staged);
+  }
+}
+
+export async function ensureTradeFxEntryActivation({manifest,approval,staged,journal,provider,readEntry,activateEntry,readStaffAccess}) {
+  const manifestHash=validateManifest(manifest);
+  assertAuthorization(approval,manifest,staged);
+  requireCondition(usesTradeFxSignedRuntime(manifest) && manifest.authorization.actions.includes('enable_trade_fx_v2_entry'),
+    'TRADE_FX_ENTRY_ACTIVATION_NOT_APPROVED');
+  const chain=events(await journal.read());
+  const readiness=chain.findLast(event=>event.event==='trade_fx.live_readiness')?.data;
+  requireCondition(readiness?.manifestHash===manifestHash && readiness.deploymentId===staged.id
+    && readiness.buildId===manifest.build.buildId && readiness.observationMs>=300000
+    && readiness.signedRuntimeVerified===true && readiness.approvedRateCases===2 && readiness.confirmedGapCases===1
+    && readiness.cashWitnessAbsent===true && readiness.entryClosedDuringProbe===true && readiness.businessWrites===0,
+  'TRADE_FX_LIVE_READINESS_UNVERIFIED');
+  const checkAlias=async()=>{
+    const current=await provider.currentProduction();
+    requireCondition(current.id===staged.id&&current.sha===manifest.candidate.sha&&current.buildId===manifest.build.buildId,
+      'TRADE_FX_ENTRY_ACTIVATION_ALIAS_CHANGED');
+    assertTradeFxRuntimeDeployment(manifest,current);
+  };
+  await checkAlias();
+  const phase='trade_fx.entry_activation';
+  const saved=chain.find(event=>event.event===phase+'.intent');
+  const observed=await readEntry();
+  const before=saved?.data.request.before??observed;
+  requireCondition(before.valuation===false&&before.entry===false
+    && typeof before.legacyFx==='boolean' && typeof before.legacyCash==='boolean'
+    && (before.recordId===null || /^[a-zA-Z0-9]{18}$/u.test(before.recordId)),'TRADE_FX_ENTRY_PREIMAGE_UNVERIFIED');
+  const openedAt=saved?.data.request.openedAt??new Date().toISOString();
+  const request={deploymentId:staged.id,buildId:manifest.build.buildId,readinessDigest:digest(readiness),
+    staffAccessDigest:manifest.staffAccessDigest,before,openedAt};
+  if (saved) requireCondition(saved.data.requestHash===digest(request),'TRADE_FX_ENTRY_ACTIVATION_INTENT_CHANGED');
+  function active(value) {
+    return value.valuation===true&&value.entry===true&&value.legacyFx===before.legacyFx&&value.legacyCash===before.legacyCash
+      && /^[a-zA-Z0-9]{18}$/u.test(value.recordId)&&(before.recordId===null||value.recordId===before.recordId);
+  }
+  const result={entryEnabled:true,legacySettingsPreserved:true,businessWrites:0};
+  if (chain.some(event=>event.event===phase+'.result'))
+    requireCondition(active(observed),'TRADE_FX_ENTRY_ACTIVATION_READBACK_REQUIRED');
+  return executeOperation({ phase,manifest,journal,request,provider:{
+    async assertOwnership() {
+      await provider.verifyApproval(approval,{manifest,staged});
+      await provider.assertOwnership({phase:'prerequisites'});
+      await checkAlias();
+      assertAuthorization(approval,manifest,staged);
+      await requireTradeFxStaffAccess(manifest,readStaffAccess);
+    },
+    async discover() {
+      return active(observed)?{outcome:'applied',result}:{outcome:'unknown'};
+    },
+  }, async submit(){
+    const current=await readEntry();
+    requireCondition(digest(current)===digest(before),'TRADE_FX_ENTRY_PREIMAGE_CHANGED');
+    await checkAlias();
+    assertAuthorization(approval,manifest,staged);
+    await activateEntry(before);
+    requireCondition(active(await readEntry()),'TRADE_FX_ENTRY_ACTIVATION_READBACK_REQUIRED');
+    return result;
+  }});
+}
+
+export async function completeTradeFxCashWitness({ manifest, approval, staged, journal, provider, verifyTradeFxCashWitness, publishReleaseLabel }) {
+  const manifestHash=validateManifest(manifest);
+  assertAuthorization(approval,manifest,staged);
+  requireCondition(usesTradeFxSignedRuntime(manifest), 'TRADE_FX_CASH_WITNESS_OUT_OF_SCOPE');
+  const chain=events(await journal.read());
+  const readiness=chain.findLast(event => event.event==='trade_fx.live_readiness')?.data;
+  const intent=chain.findLast(event => event.event==='trade_fx.entry_activation.intent');
+  const applied=chain.findLast(event => event.event==='trade_fx.entry_activation.result');
+  const isExact=value=>value?.manifestHash===manifestHash && value?.deploymentId===staged.id
+    && value?.buildId===manifest.build.buildId;
+  const request=intent?.data.request;
+  const openedAt=request?.openedAt;
+  requireCondition(chain.some(event => event.event==='approval.accepted' && digest(event.data)===digest(approval))
+    && isExact(readiness) && readiness.observationMs>=300000 && readiness.businessWrites===0
+    && readiness.signedRuntimeVerified===true && readiness.entryClosedDuringProbe===true
+    && readiness.cashWitnessAbsent===true && readiness.approvedRateCases===2 && readiness.confirmedGapCases===1
+    && request?.deploymentId===staged.id && request.buildId===manifest.build.buildId && request.readinessDigest===digest(readiness)
+    && request.staffAccessDigest===manifest.staffAccessDigest
+    && typeof openedAt==='string' && Number.isFinite(Date.parse(openedAt)) && new Date(openedAt).toISOString()===openedAt
+    && applied?.data.outcome==='applied' && applied.data.operationId===intent.data.operationId
+    && digest(request)===intent.data.requestHash && chain.indexOf(intent)<chain.indexOf(applied)
+    && applied.data.result?.entryEnabled===true && applied.data.result.legacySettingsPreserved===true
+    && applied.data.result.businessWrites===0, 'TRADE_FX_CASH_ENTRY_RECEIPT_UNVERIFIED');
+  const verifyAlias=async()=>{
+    const live=await provider.currentProduction();
+    requireCondition(live.id===staged.id && live.buildId===manifest.build.buildId && live.sha===manifest.candidate.sha,
+      'TRADE_FX_CASH_WITNESS_ALIAS_CHANGED');
+    assertTradeFxRuntimeDeployment(manifest,live);
+  };
+  const verifyProof=proof=>requireCondition(isExact(proof) && proof.actorHash===manifest.reportingActorHash
+    && isDigest(proof.witnessDigest) && proof.cashReportVerified===true && proof.businessWrites===0,
+  'TRADE_FX_CASH_WITNESS_UNVERIFIED');
+  await verifyAlias();
+  const saved=chain.find(event => event.event==='trade_fx.cash_witness_verified');
+  const entryReceiptHash=digest(applied.data);
+  const existing=chain.find(event => event.event==='live.passed');
+  const completion=chain.find(event => event.event==='release.complete');
+  requireCondition((!existing || saved && chain.indexOf(saved)<chain.indexOf(existing))
+    && (!completion || existing && chain.indexOf(existing)<chain.indexOf(completion) && completion.data.deploymentId===staged.id),
+  'TRADE_FX_CASH_WITNESS_UNVERIFIED');
+  let proof=saved?.data;
+  if (saved) {
+    requireCondition(chain.indexOf(saved)>chain.indexOf(applied) && proof.entryReceiptHash===entryReceiptHash,
+      'TRADE_FX_CASH_WITNESS_UNVERIFIED');
+    verifyProof(proof);
+  } else {
+    const result=await verifyTradeFxCashWitness({ manifest,staged,openedAt });
+    if (result?.pending===true) {
+      return { waiting:true,state:'awaiting_trade_fx_cash_witness',code:'TRADE_FX_FIRST_CASH_WITNESS_PENDING',
+        deploymentId:staged.id,entryEnabled:true };
+    }
+    verifyProof(result);
+    await verifyAlias();
+    proof={manifestHash,deploymentId:staged.id,buildId:manifest.build.buildId,actorHash:result.actorHash,
+      entryReceiptHash,witnessDigest:result.witnessDigest,cashReportVerified:true,businessWrites:0};
+    await journal.append('trade_fx.cash_witness_verified',proof);
+  }
+  if (existing) {
+    requireCondition(existing.data.passed===true && existing.data.deploymentId===staged.id
+      && existing.data.buildId===manifest.build.buildId && existing.data.observationMs===readiness.observationMs
+      && existing.data.businessWrites===0 && existing.data.tradeFxCashWitness
+      && digest(existing.data.tradeFxCashWitness)===digest(proof),
+      'TRADE_FX_CASH_WITNESS_UNVERIFIED');
+  } else {
+    await journal.append('live.passed',{ passed:true,deploymentId:staged.id,buildId:manifest.build.buildId,
+      observationMs:readiness.observationMs,businessWrites:0,tradeFxCashWitness:proof });
+  }
+  if (!completion) await journal.append('release.complete',{ deploymentId:staged.id });
+  const label=publishReleaseLabel ? await publishCompletedLabel({ manifest,journal,staged,publishReleaseLabel }) : undefined;
+  return { state:'complete',deploymentId:staged.id,...(label ? {label} : {}) };
 }

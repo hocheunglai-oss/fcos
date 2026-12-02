@@ -8,7 +8,7 @@ function fixture({ wrongAccount = false, wrongProject = false } = {}) {
   const execute = (binary, args) => {
     calls.push(args);
     assert.equal(binary, 'vercel');
-    if (args[0] === '--version') return '54.20.1';
+    if (args[0] === '--version') return '68.2.0';
     if (args[0] === 'whoami') return wrongAccount ? 'OTHER_ACCOUNT' : pins.vercelAccount;
     assert.equal(args[0], 'api');
     assert.equal(args[args.indexOf('--method') + 1], 'GET');
