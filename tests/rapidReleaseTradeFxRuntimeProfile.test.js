@@ -1,3 +1,4 @@
+import { rapidReleaseMain } from '../scripts/rapid-release.mjs';
 import { bindReviewedTradeFxRates } from '../scripts/lib/rapid-release/trade-fx-reviewed-rates.mjs';
 import { collectCashWitness } from '../scripts/lib/rapid-release/trade-fx-cash-witness.mjs';
 import { collectSignedRuntimeReadiness, readSignedRuntimeReadiness, buildSignedRuntimeReadinessApex, tradeFxRuntimeActorHash } from '../scripts/lib/rapid-release/trade-fx-signed-runtime-readiness.mjs';
@@ -708,4 +709,12 @@ test('cash completion refuses a missing activation, changed actor and moved prod
   x.args.provider.currentProduction=async()=>({...staged,id:'dpl_different'});
   await assert.rejects(completeTradeFxCashWitness(args),/CASH_WITNESS_ALIAS_CHANGED/u);
   assert.ok(!x.journal.records.some(record=>record.payload.event==='release.complete'));
+});
+
+test('release preparation rejects the retired runtime profile while historical manifests remain valid', async () => {
+  const historical = manifest(TRADE_FX_RUNTIME_PROFILE);
+  assert.equal(validateManifest(historical), digest(historical));
+  await assert.rejects(rapidReleaseMain(['prepare', '--candidate', 'unopened-candidate', '--baseline', 'unopened-baseline',
+    '--public-environment', 'unopened-public-environment', '--output', 'unwritten-output',
+    '--runtime-profile', TRADE_FX_RUNTIME_PROFILE]), { code: 'TRADE_FX_NEW_RELEASE_PROFILE_UNSUPPORTED' });
 });

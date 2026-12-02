@@ -22,7 +22,7 @@ import { checkApprovalReadiness, planReleaseRecovery } from './lib/rapid-release
 import { isSafeSmokeBrowserDiagnostic } from './lib/rapid-release/smoke-policy.mjs';
 import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-rates.mjs';
 import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
-import { usesTradeFxSignedRuntime, tradeFxRuntimeProfileBinding } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { TRADE_FX_SIGNED_RUNTIME_PROFILE, usesTradeFxSignedRuntime, tradeFxRuntimeProfileBinding } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
 import { tradeFxReportingReadinessVerifier, collectTradeFxProductionEntrySettings } from './lib/rapid-release/trade-fx-reporting-readiness.mjs';
@@ -65,6 +65,8 @@ async function rapidReleaseCommand(argv, env, runtime) {
   }
   if (command === 'prepare') {
     requireCondition(opts.candidate && opts.baseline && opts['public-environment'] && opts.output, 'PREPARE_ARGUMENTS_REQUIRED');
+    requireCondition(opts['runtime-profile'] === undefined || opts['runtime-profile'] === TRADE_FX_SIGNED_RUNTIME_PROFILE,
+      'TRADE_FX_NEW_RELEASE_PROFILE_UNSUPPORTED');
     const candidate = resolve(opts.candidate), baseline = read(opts.baseline), snapshot = sourceSnapshot(candidate);
     const manifest = createManifest({ candidate: snapshot, controllerSha: git(controller, ['rev-parse', 'HEAD']), previous: baseline,
       paths: changedPaths(candidate, baseline.sha), moduleInventory: readCandidateModuleInventory(candidate), publicEnvironment: read(opts['public-environment']), prerequisites: opts.prerequisites ? read(opts.prerequisites) : null,
