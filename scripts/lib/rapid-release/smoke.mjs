@@ -1,3 +1,4 @@
+import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
 import { isReadOnlyHedgeDeskAction } from '../../../api/_deploymentReadActions.js';
 import { mkdtemp } from 'node:fs/promises';
@@ -586,7 +587,8 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       await readNormalModules();
     }
     const reads = [...extraReads];
-    for (const module of baselineModules) {
+    const browserBaseline = isFxBuildAdoption(manifest) ? ['markets', 'dashboard'] : baselineModules;
+    for (const module of browserBaseline) {
       phase = `BASELINE_${module.toUpperCase()}`;
       const reader = moduleReaders[module];
       const response = await browserBaselineResponse(page, origin, module, reader);

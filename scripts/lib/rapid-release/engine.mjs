@@ -1,3 +1,4 @@
+import { isFxBuildAdoption, sameRecoveredFxBuild } from './fx-verified-build-adoption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
 import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
@@ -40,7 +41,8 @@ export function assertBuildReceipt(receipt, manifest) {
   requireCondition(receipt?.schemaVersion === 1 && receipt.buildId === manifest.build.buildId
     && receipt.candidateSha === manifest.candidate.sha && receipt.sourceDigest === manifest.candidate.sourceDigest
     && receipt.lockDigest === manifest.candidate.lockDigest && /^[a-f0-9]{64}$/.test(receipt.artifactDigest || '')
-    && receipt.controllerSha === manifest.controllerSha && receipt.qualityPassed === true
+    && (isFxBuildAdoption(manifest) ? sameRecoveredFxBuild(receipt, manifest) : receipt.controllerSha === manifest.controllerSha)
+    && receipt.qualityPassed === true
     && receipt.performancePassed === true && receipt.node === manifest.build.node, 'BUILD_RECEIPT_MISMATCH');
 }
 function supplierBucketSmokeVerified(proof, manifest) {

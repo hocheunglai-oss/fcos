@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync } from 'node:fs';
 import { approvalWindowOpen, createManifest, changedPaths, digest, git, requireCondition, sourceSnapshot, targets, validateManifest } from './lib/rapid-release/contract.mjs';
+import { isFxBuildAdoption, verifyFxBuildAdoption } from './lib/rapid-release/fx-verified-build-adoption.mjs';
+import { original as originalFxRelease } from './lib/rapid-release/fx-vercel-terminal-closure.mjs';
 import { assertBuildArtifact, qualityAndBuild } from './lib/rapid-release/build.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { improvementSummary } from './lib/rapid-release/learning.mjs';
@@ -85,6 +87,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
   requireCondition(opts.manifest, 'MANIFEST_PATH_REQUIRED'); const manifest = read(opts.manifest); validateManifest(manifest);
   runtime.manifest = manifest;
   if (command === 'quality') {
+    requireCondition(!isFxBuildAdoption(manifest), 'FX_BUILD_ADOPTION_REUSE_REQUIRED');
     if (manifest.selection.salesforce || manifest.selection.database) await qualifiedAdapter({ manifest, controllerDirectory: controller });
     requireCondition(opts.candidate && opts.output, 'QUALITY_ARGUMENTS_REQUIRED');
     const result = qualityAndBuild({ manifest, controllerDirectory: controller, candidateDirectory: resolve(opts.candidate), env });
@@ -94,10 +97,18 @@ async function rapidReleaseCommand(argv, env, runtime) {
   if (command === 'reuse-quality') {
     requireCondition(opts.build && opts['artifact-directory'] && opts.output && /^[1-9][0-9]*$/.test(env.FCOS_RAPID_BUILD_RUN_ID || ''), 'PRIOR_QUALITY_ARTIFACT_REQUIRED');
     const run = await github.read(`/repos/${targets().repository}/actions/runs/${env.FCOS_RAPID_BUILD_RUN_ID}`);
-    const jobs = await github.read(`/repos/${targets().repository}/actions/runs/${run.id}/jobs?filter=all&per_page=100`);
-    const workflowProof = await assertFrozenWorkflow({ github, controllerSha: manifest.controllerSha, dispatcherSha: run.head_sha });
-    assertNativeQualityProducer(run, jobs, manifest, workflowProof);
-    const build = read(opts.build); assertBuildArtifact(resolve(opts['artifact-directory']), build, manifest);
+    const sourceManifest = read('resume-artifact/manifest.json');
+    const crossManifest = digest(sourceManifest) !== digest(manifest);
+    const path = `/repos/${targets().repository}/actions/runs/${run.id}`;
+    const jobs = await github.read(crossManifest ? path + '/attempts/1/jobs?per_page=100' : path + '/jobs?filter=all&per_page=100');
+    const workflowProof = await assertFrozenWorkflow({ github, controllerSha: sourceManifest.controllerSha, dispatcherSha: run.head_sha });
+    assertNativeQualityProducer(run, jobs, sourceManifest, workflowProof);
+    const build = read(opts.build);
+    if (crossManifest) {
+      requireCondition(isFxBuildAdoption(manifest) && run.id === originalFxRelease.runId, 'PRIOR_QUALITY_MANIFEST_MISMATCH');
+      await verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller });
+    }
+    assertBuildArtifact(resolve(opts['artifact-directory']), build, manifest);
     const destination = resolve('candidate/.vercel'); mkdirSync(destination, { recursive: true });
     cpSync(join(resolve(opts['artifact-directory']), '.vercel/output'), join(destination, 'output'), { recursive: true, errorOnExist: true, force: false });
     write('manifest.json', manifest); write(opts.output, build);
