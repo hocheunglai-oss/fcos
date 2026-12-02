@@ -8,6 +8,21 @@ private class FcosNativeInvoiceControllerTest {
         return new Trade_Document_Line__c(Pricing_Mode__c='Unit',Description__c='Fuel',Unit__c='MT',Quantity__c=10,
             Native_Unit_Price__c=78.01234567,Native_Amount__c=780.1234567,Currency__c='HKD',FX_Rate__c=7.8,FX_Revision__c='r1');
     }
+    @IsTest static void optionalPresentationDetailsRemainRenderable() {
+        Map<String,String> saved=new Map<String,String>{
+            'version'=>'1', 'legalEntity'=>'Synthetic seller', 'buyerName'=>'Synthetic buyer',
+            'beneficiaryBank'=>'Synthetic bank', 'accountNumber'=>'00000000', 'buyerAddress'=>null,
+            'attention'=>'Accounts'
+        };
+        Map<String,String> rendered=FcosNativeInvoiceController.readPresentation(JSON.serialize(saved));
+        for (String detail : new List<String>{'buyerAddress','vessel','imo','port','customerPo','intermediaryBank'}) {
+            System.assert(rendered.containsKey(detail), detail);
+            System.assertEquals('', rendered.get(detail), detail);
+        }
+        System.assertEquals('Accounts', rendered.get('attention'));
+        System.assertEquals('00000000', rendered.get('accountNumber'));
+    }
+
     @IsTest static void immutableProjectionPreservesEightDecimalPrice() {
         List<FcosNativeInvoiceController.DisplayLine> rows=FcosNativeInvoiceController.project(document(),new List<Trade_Document_Line__c>{line()});
         System.assertEquals('78.01234567',rows[0].unitPrice);

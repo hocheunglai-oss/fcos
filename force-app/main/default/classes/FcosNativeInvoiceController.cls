@@ -120,6 +120,11 @@ public with sharing class FcosNativeInvoiceController {
         if(result==null || result.get('version')!='1' || String.isBlank(result.get('legalEntity')) || String.isBlank(result.get('buyerName'))
             || String.isBlank(result.get('beneficiaryBank')) || String.isBlank(result.get('accountNumber')))
             throw new NativeInvoiceException('The immutable invoice presentation snapshot is incomplete.');
+        // Visualforce map bindings reject absent or null keys. Render optional
+        // details as blank without rewriting the saved invoice snapshot.
+        for (String field : new List<String>{'buyerAddress','attention','vessel','imo','port','customerPo','intermediaryBank'}) {
+            if (result.get(field) == null) result.put(field, '');
+        }
         return result;
     }
     @TestVisible private static String decimalText(Decimal value,Integer scale) {
