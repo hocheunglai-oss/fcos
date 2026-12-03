@@ -49,12 +49,14 @@ export function verifyInvoiceProfileClosure({ run, jobs, approvals, records, mir
   const own = records.filter(row => row.payload?.releaseId === original.releaseId);
   const chain = validateChain(own, original.manifestHash, original.releaseId);
   const checkpoint = chain[7]?.payload.data;
+  const noRestorationRequired = digest({ status: 'review-required', fingerprint: original.fingerprint,
+    reverseOrder: [], recordedAt: '2026-12-03T08:38:50.800Z' });
   check(chain.length === own.length && [originalRecords.length, originalRecords.length + 1].includes(chain.length)
     && originalRecords.every((id, index) => chain[index]?.id === id && chain[index]?.sha === original.candidate
       && chain[index]?.creator?.id === actionsId && chain[index]?.creator?.login === 'github-actions[bot]')
     && chain[8]?.payload.recordHash === original.journalHead && chain[6]?.payload.data.operationId === operationId
-    && checkpoint?.operation === 'restoration-checkpoint' && checkpoint.outcome === 'evidence'
-    && checkpoint.fingerprint === original.fingerprint
+    && checkpoint?.stage === 'production' && checkpoint.operation === 'restoration-checkpoint' && checkpoint.outcome === 'evidence'
+    && checkpoint.fingerprint === original.fingerprint && checkpoint.evidenceDigest === noRestorationRequired
     && !mirrorRequests.some(row => row.payload?.manifestHash === original.manifestHash),
   'INVOICE_PROFILE_CLOSURE_JOURNAL_CHANGED');
   const manifest = chain[0].payload.data.manifest;
