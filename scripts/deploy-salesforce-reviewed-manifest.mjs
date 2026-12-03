@@ -16,6 +16,25 @@ import { supportsTradingFxFormulaWitness, verifyTradingFxFormulaWitnesses } from
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const POLICY = FCOS_CONNECTION_POLICY.providers.find(({ id }) => id === 'salesforce');
+const invoiceTestProfileFingerprint = '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa';
+const invoiceTestClass = 'FcosNativeInvoiceControllerTest';
+const disabledInvoiceTestAccess = '    <classAccesses>\n        <apexClass>FcosNativeInvoiceControllerTest</apexClass>\n        <enabled>false</enabled>\n    </classAccesses>\n';
+
+export function reconstructInvoiceTestProfile(bytes, expected) {
+  const previousEntry = '    <classAccesses>\n        <apexClass>FcosNativeEntryIntegrationTest</apexClass>\n        <enabled>false</enabled>\n    </classAccesses>\n';
+  const xml = bytes.toString('utf8');
+  if (!xml.includes(previousEntry) || xml.includes(`<apexClass>${invoiceTestClass}</apexClass>`)) return null;
+  const reconstructed = Buffer.from(xml.replace(previousEntry, previousEntry + disabledInvoiceTestAccess));
+  return reconstructed.length === expected?.size && salesforcePromotionHash(reconstructed) === expected.sha256
+    ? reconstructed : null;
+}
+
+export function hasDisabledInvoiceTestProfileWitness(bytes) {
+  const entries = [...bytes.toString('utf8').matchAll(
+    /<classAccesses>\s*<apexClass>FcosNativeInvoiceControllerTest<\/apexClass>\s*<enabled>(true|false)<\/enabled>\s*<\/classAccesses>/gu,
+  )];
+  return entries.length === 1 && entries[0][1] === 'false';
+}
 
 export function reviewedSalesforceOptions(argv) {
   const [mode, ...args] = argv;
@@ -733,7 +752,35 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         const observed = readReviewedInventory(root, { nativeExport, supplementalRoot, matchingSupplementalPaths });
         let inventoryFiles = observed.files;
         let rawProfileEvidence;
-        if (projectedNativeInventory && tradingFxProductionInventoryScope(environment.key, plan.fingerprint, profileRecovery)) {
+        if (nativeExport && nativeBootstrap && !expectedSourceTreeHash && plan.fingerprint === invoiceTestProfileFingerprint
+          && presentComponents.includes(`ApexClass:${invoiceTestClass}`) && observed.files[tradingFxSalesSupportPath]) {
+          const found = observed.files[tradingFxSalesSupportPath];
+          const known = expectedInventory[tradingFxSalesSupportPath];
+          const restored = found.sha256 !== known?.sha256
+            && reconstructInvoiceTestProfile(readFileSync(safeProjectFile(root, tradingFxSalesSupportPath)), known);
+          if (restored) {
+            // The profile and reviewed Apex are retrieved separately. Confirm the omitted denial in a joint retrieve.
+            const version = bytes.toString('utf8').match(/<version>\s*(\d+\.0)\s*<\/version>/u)?.[1];
+            if (!version) throw new Error('Invoice profile witness requires the reviewed metadata API version.');
+            const witnessManifest = Buffer.from(
+              '<?xml version="1.0" encoding="UTF-8"?>\n'
+              + '<Package xmlns="http://soap.sforce.com/2006/04/metadata">'
+              + `<types><members>${invoiceTestClass}</members><name>ApexClass</name></types>`
+              + '<types><members>Sales Support</members><name>Profile</name></types>'
+              + `<version>${version}</version></Package>\n`,
+            );
+            const witnessJobId = retrieve(witnessManifest, 'invoice-test-profile.xml', 'invoice-test-profile');
+            const witness = readFileSync(safeProjectFile(path.join(project, 'invoice-test-profile'), tradingFxSalesSupportPath));
+            if (!hasDisabledInvoiceTestProfileWitness(witness)) {
+              throw new Error('Invoice test class access is not explicitly denied in its native profile witness.');
+            }
+            rawProfileEvidence = { rawProfileDigest: found.sha256, rawInventoryDigest: observed.inventoryHash,
+              profileWitness: { jobId: witnessJobId, manifestSha256: salesforcePromotionHash(witnessManifest),
+                profileSha256: salesforcePromotionHash(witness) } };
+            inventoryFiles = { ...observed.files, [tradingFxSalesSupportPath]: known };
+          }
+        }
+        if (!rawProfileEvidence && projectedNativeInventory && tradingFxProductionInventoryScope(environment.key, plan.fingerprint, profileRecovery)) {
           const known = expectedInventory[tradingFxSalesSupportPath];
           const found = observed.files[tradingFxSalesSupportPath];
           if (known && found && found.sha256 !== known.sha256) {
@@ -751,7 +798,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
               environmentKey: environment.key, fingerprint: plan.fingerprint, profileRecovery,
             })
             && projectedNativeInventoryHash(expectedInventory, projectionPaths) === expectedInventoryHash
-          : observed.inventoryHash === expectedInventoryHash;
+          : observedNativeInventoryHash === expectedInventoryHash;
         if (!inventoryMatches || (expectedSourceTreeHash && observed.sourceTreeHash !== expectedSourceTreeHash)) {
           const error = new Error('Native Salesforce retrieval differs from the exact reviewed inventory.');
           if (tradingFxProductionInventoryScope(environment.key, plan.fingerprint, profileRecovery)) {
@@ -777,7 +824,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         const sourceTreeHash = expectedSourceTreeHash ? observed.sourceTreeHash : null;
         const evidenceSha256 = salesforcePromotionHash({ jobId, manifestSha256: manifest.sha256,
           identity, verifiedAt, inventoryHash: expectedInventoryHash, sourceTreeHash,
-          ...(projectedNativeInventory ? { observedNativeInventoryHash, ...rawProfileEvidence } : {}),
+          ...(projectedNativeInventory ? { observedNativeInventoryHash } : {}), ...rawProfileEvidence,
           ...(supplementalJobId ? (nativeBootstrap ? { metadataJobId: supplementalJobId, metadataManifestSha256: supplementalManifest.sha256 }
             : { apexJobId: supplementalJobId, apexManifestSha256: supplementalManifest.sha256 }) : {}),
           ...(nativeBootstrap ? { verifiedProjectionPaths: projectionPaths, supplementalObjectShells, ...(Object.keys(stableObjectShells).length ? { stableObjectShells } : {}), supplementalDuplicates: observed.supplementalDuplicates } : {}),
@@ -785,7 +832,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
           ...metadataEvidence,
           ...(nativeExport ? { nativeSourceTreeHash: observed.sourceTreeHash, apexProjectionVerified: verifyApexProjection } : {}), ...absence });
         return { orgId: identity.orgId, identity, verifiedAt, sourceTreeHash, inventoryHash: expectedInventoryHash,
-          ...(projectedNativeInventory ? { observedNativeInventoryHash, ...rawProfileEvidence } : {}),
+          ...(projectedNativeInventory ? { observedNativeInventoryHash } : {}), ...rawProfileEvidence,
           evidenceSha256, observedInventory: inventoryFiles,
           ...(nativeExport ? { nativeSourceTreeHash: observed.sourceTreeHash, apexProjectionVerified: verifyApexProjection } : {}),
           ...(nativeBootstrap ? { verifiedProjectionPaths: projectionPaths, supplementalObjectShells, ...(Object.keys(stableObjectShells).length ? { stableObjectShells } : {}), supplementalDuplicates: observed.supplementalDuplicates } : {}),
