@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { cliSalesforceProvider, loadReviewedSalesforcePlan } from './deploy-salesforce-reviewed-manifest.mjs';
 import { reviewedCheckpointInventory, verifyReviewedOrgInventory } from './lib/salesforce-reviewed-release.mjs';
@@ -92,31 +93,46 @@ export async function readInvoiceFinalDeveeClosure(github) {
   return verifyInvoiceFinalDeveeClosure({ run, jobs, approvals, records, mirrorRequests });
 }
 
-async function verifyExecution(env, github) {
+export async function verifyInvoiceFinalDeveeExecution(env, github, { readHead = () => git(process.cwd(), ['rev-parse', 'HEAD']), wait = delay } = {}) {
   check(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
     && env.GITHUB_REPOSITORY === targets().repository && /^[1-9][0-9]*$/u.test(env.GITHUB_RUN_ID || '')
     && env.GITHUB_RUN_ATTEMPT === '1', 'INVOICE_FINAL_DEVEE_CLOSURE_HOSTED_OWNER_REQUIRED');
   const { user, repo } = await github.identity();
-  const path = `${repository}/actions/runs/${env.GITHUB_RUN_ID}`;
-  const [run, reviews, gate, branch, handover, enabled, activeWork] = await Promise.all([
-    github.read(path), github.read(path + '/approvals'), github.read(`${repository}/environments/${environment}`),
+  check(owner(user) && repo.id === repositoryId && repo.default_branch === 'main' && repo.permissions?.admin === true,
+    'INVOICE_FINAL_DEVEE_CLOSURE_GITHUB_OWNER_MISMATCH');
+  const runId = Number(env.GITHUB_RUN_ID);
+  const path = `${repository}/actions/runs/${runId}`;
+  const statuses = ['queued', 'in_progress', 'waiting', 'requested', 'pending'];
+  for (let sample = 0; sample < 4; sample += 1) {
+    const [run, ...activeWork] = await Promise.all([github.read(path), ...statuses.map(status =>
+      github.read(`${repository}/actions/runs?status=${status}&per_page=100`))]);
+    check(run.id === runId && run.run_attempt === 1 && run.event === 'workflow_dispatch'
+      && owner(run.actor) && owner(run.triggering_actor) && run.repository?.id === repositoryId
+      && nativeWorkflowPath(run) === workflow && run.display_title === title && run.head_branch === 'main'
+      && run.head_sha === env.GITHUB_SHA, 'INVOICE_FINAL_DEVEE_CLOSURE_NATIVE_RUN_MISMATCH');
+    check(activeWork.every(page => Number.isSafeInteger(page.total_count) && Array.isArray(page.workflow_runs)
+      && page.total_count === page.workflow_runs.length && page.total_count < 100),
+    'INVOICE_FINAL_DEVEE_CLOSURE_QUEUE_INCOMPLETE');
+    const exclusive = activeWork.every(page => page.workflow_runs.every(row => row.id === runId));
+    if (run.status === 'in_progress' && run.conclusion == null && exclusive) break;
+    check(run.conclusion == null && statuses.includes(run.status), 'INVOICE_FINAL_DEVEE_CLOSURE_NATIVE_RUN_STOPPED');
+    if (sample === 3) {
+      check(exclusive, 'INVOICE_FINAL_DEVEE_CLOSURE_COMPETING_WORKFLOW');
+      check(false, 'INVOICE_FINAL_DEVEE_CLOSURE_NATIVE_RUN_NOT_LIVE');
+    }
+    await wait(5000);
+  }
+  const [reviews, gate, branch, handover, enabled] = await Promise.all([
+    github.read(path + '/approvals'), github.read(`${repository}/environments/${environment}`),
     github.read(repository + '/branches/main'), github.read(repository + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
     github.read(repository + '/actions/variables/FCOS_RAPID_RELEASE_ENABLED'),
-    Promise.all(['queued', 'in_progress', 'waiting', 'requested', 'pending'].map(status =>
-      github.read(`${repository}/actions/runs?status=${status}&per_page=100`))),
   ]);
-  check(owner(user) && repo.id === repositoryId && repo.default_branch === 'main' && repo.permissions?.admin
-    && run.id === Number(env.GITHUB_RUN_ID) && run.status === 'in_progress' && run.run_attempt === 1
-    && run.event === 'workflow_dispatch' && owner(run.actor) && owner(run.triggering_actor) && run.repository?.id === repositoryId
-    && nativeWorkflowPath(run) === workflow && run.display_title === title && run.head_branch === 'main'
-    && run.head_sha === env.GITHUB_SHA && branch.protected && branch.commit.sha === run.head_sha
-    && git(process.cwd(), ['rev-parse', 'HEAD']) === run.head_sha
-    && handover.value === String(original.handoverId) && enabled.value === 'true'
-    && gate.id === environmentId && gate.name === environment && gate.can_admins_bypass === false
+  check(gate.id === environmentId && gate.name === environment && gate.can_admins_bypass === false
     && gate.protection_rules?.find(rule => rule.type === 'required_reviewers')?.reviewers?.some(row => owner(row.reviewer))
-    && approved(reviews) && activeWork.every(page => page.total_count === page.workflow_runs.length
-      && page.total_count < 100 && page.workflow_runs.every(row => row.id === run.id)),
-  'INVOICE_FINAL_DEVEE_CLOSURE_EXECUTION_NOT_APPROVED');
+    && approved(reviews), 'INVOICE_FINAL_DEVEE_CLOSURE_REVIEW_MISMATCH');
+  check(branch.protected && branch.commit.sha === env.GITHUB_SHA && readHead() === env.GITHUB_SHA
+    && handover.value === String(original.handoverId) && enabled.value === 'true',
+  'INVOICE_FINAL_DEVEE_CLOSURE_PROTECTED_SOURCE_MISMATCH');
 }
 
 export function verifyInvoiceClosureBaseline(live, previous) {
@@ -166,12 +182,17 @@ async function preimage({ env, github, manifest, completed }) {
 }
 
 async function main(env) {
-  const github = githubClient({ token: env.FCOS_RAPID_CLOSURE_GITHUB_TOKEN, candidateSha: original.candidate, actions: false });
-  await verifyExecution(env, github);
+  const github = githubClient({
+    token: env.FCOS_RAPID_CLOSURE_GITHUB_TOKEN, candidateSha: original.candidate, actions: false,
+    fetchImpl: (url, options) => options.method === 'GET'
+      ? fetch(url, { ...options, cache: 'no-store' })
+      : fetch(url, options),
+  });
+  await verifyInvoiceFinalDeveeExecution(env, github);
   const before = await readInvoiceFinalDeveeClosure(github);
   if (before.receipt) return { originalRunId: original.id, receiptId: before.receipt.id, providerWrites: 0 };
   const proof = await preimage({ env, github, manifest: before.manifest, completed: before.completed });
-  await verifyExecution(env, github);
+  await verifyInvoiceFinalDeveeExecution(env, github);
   const checked = await readInvoiceFinalDeveeClosure(github);
   if (checked.receipt) return { originalRunId: original.id, receiptId: checked.receipt.id, providerWrites: 0 };
   const journal = new DeploymentJournal({ github, releaseId: original.releaseId, manifestHash: original.manifestHash,
