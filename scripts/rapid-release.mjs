@@ -109,6 +109,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
       requireCondition(run.id === fxBuildAdoptionRunId(manifest), 'PRIOR_QUALITY_MANIFEST_MISMATCH');
       await verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller });
     }
+    if (manifest.selection.salesforce || manifest.selection.database) await qualifiedAdapter({ manifest, controllerDirectory: controller });
     assertBuildArtifact(resolve(opts['artifact-directory']), build, manifest);
     const destination = resolve('candidate/.vercel'); mkdirSync(destination, { recursive: true });
     cpSync(join(resolve(opts['artifact-directory']), '.vercel/output'), join(destination, 'output'), { recursive: true, errorOnExist: true, force: false });
