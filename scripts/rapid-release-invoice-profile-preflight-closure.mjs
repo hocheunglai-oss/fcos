@@ -24,7 +24,8 @@ const original = invoiceProfileOriginal;
 const originalRecords = [8245720237, 8245720453, 8245724426, 8245726177, 8245800587, 8250750584, 8250755723, 8250771384, 8250771729];
 const checkout = 'original-application';
 const workflow = '.github/workflows/fcos-rapid-invoice-profile-preflight-closure.yml';
-const title = 'Close FCOS invoice profile preflight 47028426266';
+const title = 'Recover FCOS invoice profile preflight 47028426266';
+const failedClosureRunId = 47074825852;
 const repository = '/repos/' + targets().repository;
 const environment = 'fcos-production-release';
 const environmentId = 23178773471;
@@ -92,10 +93,11 @@ async function verifyExecution(env, github) {
     && env.GITHUB_RUN_ATTEMPT === '1', 'INVOICE_PROFILE_CLOSURE_HOSTED_OWNER_REQUIRED');
   const { user, repo } = await github.identity();
   const path = `${repository}/actions/runs/${env.GITHUB_RUN_ID}`;
-  const [run, reviews, gate, branch, handover, enabled, activeWork] = await Promise.all([
+  const [run, reviews, gate, branch, handover, enabled, failedClosure, activeWork] = await Promise.all([
     github.read(path), github.read(path + '/approvals'), github.read(`${repository}/environments/${environment}`),
     github.read(repository + '/branches/main'), github.read(repository + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
     github.read(repository + '/actions/variables/FCOS_RAPID_RELEASE_ENABLED'),
+    github.read(`${repository}/actions/runs/${failedClosureRunId}`),
     Promise.all(['queued', 'in_progress', 'waiting', 'requested', 'pending'].map(status =>
       github.read(`${repository}/actions/runs?status=${status}&per_page=100`))),
   ]);
@@ -105,12 +107,25 @@ async function verifyExecution(env, github) {
     && nativeWorkflowPath(run) === workflow && run.display_title === title && run.head_branch === 'main'
     && run.head_sha === env.GITHUB_SHA && branch.protected && branch.commit.sha === run.head_sha
     && git(process.cwd(), ['rev-parse', 'HEAD']) === run.head_sha
+    && failedClosure.id === failedClosureRunId && failedClosure.run_attempt === 1
+    && failedClosure.status === 'completed' && failedClosure.conclusion === 'failure'
+    && failedClosure.display_title === 'Close FCOS invoice profile preflight 47028426266'
+    && nativeWorkflowPath(failedClosure) === workflow && failedClosure.head_sha === '271a2b2613e1df7b677d19be0316932a4dbfe011'
     && handover.value === String(original.handoverId) && enabled.value === 'true'
     && gate.id === environmentId && gate.name === environment && gate.can_admins_bypass === false
     && gate.protection_rules?.find(rule => rule.type === 'required_reviewers')?.reviewers?.some(row => owner(row.reviewer))
     && approved(reviews) && activeWork.every(page => page.total_count === page.workflow_runs.length
       && page.total_count < 100 && page.workflow_runs.every(row => row.id === run.id)),
   'INVOICE_PROFILE_CLOSURE_EXECUTION_NOT_APPROVED');
+}
+
+export function verifyInvoiceClosureBaseline(live, previous) {
+  const baseline = { sha: live.sha, deploymentId: live.currentDeploymentId,
+    configurationDigest: live.configurationDigest, schemaDigest: live.schemaDigest };
+  check(baseline.sha === previous.sha && baseline.deploymentId === previous.deploymentId
+    && baseline.configurationDigest === previous.configurationDigest && baseline.schemaDigest === previous.schemaDigest,
+  'INVOICE_PROFILE_CLOSURE_LIVE_BASELINE_CHANGED');
+  return baseline;
 }
 
 async function preimage({ env, github, manifest }) {
@@ -121,9 +136,7 @@ async function preimage({ env, github, manifest }) {
     assertNativeHandoverState({ handover, env }),
     assertFrozenWorkflow({ github, controllerSha: original.controller, dispatcherSha: original.dispatcher }),
   ]);
-  const baseline = { sha: live.sha, deploymentId: live.currentDeploymentId,
-    configurationDigest: live.configurationDigest, schemaDigest: live.schemaDigest };
-  check(digest(baseline) === digest(manifest.previous), 'INVOICE_PROFILE_CLOSURE_LIVE_BASELINE_CHANGED');
+  const baseline = verifyInvoiceClosureBaseline(live, manifest.previous);
   const cwd = join(process.cwd(), checkout);
   check(git(cwd, ['rev-parse', 'HEAD']) === original.candidate && !git(cwd, ['status', '--porcelain']),
     'INVOICE_PROFILE_CLOSURE_APPLICATION_SOURCE_CHANGED');

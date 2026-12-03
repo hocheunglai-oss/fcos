@@ -1,5 +1,5 @@
 name: FCOS invoice profile inventory preflight closure
-run-name: Close FCOS invoice profile preflight 47028426266
+run-name: Recover FCOS invoice profile preflight 47028426266
 on:
   workflow_dispatch:
 
