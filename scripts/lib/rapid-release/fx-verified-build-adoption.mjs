@@ -10,6 +10,10 @@ const receiptDigest = 'b126af9b47f16095d79a31a0b70410839963385197db9dd8ae3570685
 const successorReleaseId = original.releaseId + '-replacement';
 const invoiceProfileSuccessorReleaseId = invoiceProfileOriginal.releaseId + '-replacement';
 export const invoiceBootstrapSuccessorReleaseId = invoiceBootstrapOriginal.releaseId + '-bootstrap-recovery';
+const invoiceBootstrapAdapter = Object.freeze({
+  archived: 'fbf177ca025a366b6a700f8b989ad80af2ad7bfbc70cfcddf919484d6b7f6c62',
+  successor: '23be2c6876616ace329245e3b1c472534ca1677292632b96c049a14b1e6861fa',
+});
 const invoiceProfileBuild = {
   runId: 47024306828,
   dispatcher: '1cb9685630df36c413be36bda415f74fd4a6bfbc',
@@ -33,15 +37,16 @@ export function sameRecoveredFxBuild(receipt, manifest) {
   const invoice = bootstrapRecovery || manifest.releaseId === invoiceProfileSuccessorReleaseId;
   const source = invoice ? invoiceProfileOriginal : original;
   if (manifest.controllerSha === source.controller) return false;
-  // This projection may change only the new release's identity, time and controller.
-  // The archived production baseline, source, scope and authorization are included.
+  // Preserve all archived application and authorization inputs. The bootstrap
+  // successor may also bind the exact recovery adapter and its original job receipt.
   const before = { ...manifest, releaseId: source.releaseId, controllerSha: source.controller,
     createdAt: invoice ? invoiceProfileBuild.createdAt : '2026-11-30T15:51:38.543Z' };
   if (bootstrapRecovery) {
+    if (before.prerequisites?.adapterDigest !== invoiceBootstrapAdapter.successor) return false;
     const { deveeBootstrapAdoption, ...plan } = before.prerequisites.plan;
     if (deveeBootstrapAdoption?.jobId !== invoiceBootstrapReference.id || !Number.isSafeInteger(deveeBootstrapAdoption.receiptId)
       || deveeBootstrapAdoption.receiptId <= 0 || Object.keys(deveeBootstrapAdoption).length !== 2) return false;
-    before.prerequisites = { ...before.prerequisites, plan };
+    before.prerequisites = { ...before.prerequisites, adapterDigest: invoiceBootstrapAdapter.archived, plan };
   }
   return digest(before) === source.manifestHash && digest(receipt) === (invoice ? invoiceProfileBuild.receiptDigest : receiptDigest);
 }
