@@ -140,6 +140,32 @@ test('admits the corrected buyer PDF only with the exact successor Salesforce re
   }
 });
 
+test('binds the QAT fixture successor to its exact source and a recovery locator', () => {
+  const previousSigned = manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE);
+  const source = inputs();
+  const recoveryPlan = {
+    salesforceFingerprint: '82c1f8002d39c35a9af353b0e79318bfbd17ea91d772e38c7d65a5574f1195d8',
+    salesforceSourceTreeHash: '9f9bae5b0a61da268f2f5cd8b5d111873a5877c2b67ae4858823be1dca73028f',
+    invoiceQatFixtureRecoveryReceiptId: 123,
+  };
+  const successor = {
+    ...source,
+    candidate: {...source.candidate,sha:'16c0857eef558febed8b5db9b8b6dfb121e30cb2'},
+    runtimeProfile: TRADE_FX_SIGNED_RUNTIME_PROFILE,
+    reportingActorHash: previousSigned.reportingActorHash,
+    staffAccessDigest: previousSigned.staffAccessDigest,
+    reviewedRateCases: previousSigned.reviewedRateCases,
+    prerequisites: {...source.prerequisites,plan:recoveryPlan},
+  };
+  assert.deepEqual(tradeFxRuntimeProfileBinding(createManifest(successor)), tradeFxRuntimeProfileBinding(previousSigned));
+  for (const plan of [
+    {...recoveryPlan,invoiceQatFixtureRecoveryReceiptId:0},
+    {...recoveryPlan,salesforceFingerprint:'c'.repeat(64)},
+    {...recoveryPlan,salesforceSourceTreeHash:'c'.repeat(64)},
+  ]) assert.throws(() => createManifest({...successor,prerequisites:{...successor.prerequisites,plan}}),
+    /TRADE_FX_RUNTIME_PROFILE_SCOPE_INVALID/u);
+});
+
 test('does not start protected staging or promotion without an admitted runtime verifier', async () => {
   const m=manifest();
   const journal=new MemoryJournal();

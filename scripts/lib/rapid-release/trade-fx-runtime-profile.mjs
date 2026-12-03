@@ -12,11 +12,17 @@ const nativePdfSuccessor = Object.freeze({
   salesforceFingerprint: '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa',
   salesforceSourceTreeHash: '21a28e107a473a4ea6d0ef6e3deb01c12011127aeeea5a8d879ed2c7793ae11e',
 });
+const qatFixtureSuccessor = Object.freeze({
+  sha: '16c0857eef558febed8b5db9b8b6dfb121e30cb2',
+  salesforceFingerprint: '82c1f8002d39c35a9af353b0e79318bfbd17ea91d772e38c7d65a5574f1195d8',
+  salesforceSourceTreeHash: '9f9bae5b0a61da268f2f5cd8b5d111873a5877c2b67ae4858823be1dca73028f',
+});
 const candidateShas = Object.freeze({
   [TRADE_FX_RUNTIME_PROFILE]: Object.freeze(['8fc6311930ecab74dd700fe11055a808901cdf7c']),
   [TRADE_FX_SIGNED_RUNTIME_PROFILE]: Object.freeze([
     '4648286713f1b5fa1631dfe8c53ba73766737372',
     nativePdfSuccessor.sha,
+    qatFixtureSuccessor.sha,
   ]),
 });
 const adapter = 'salesforce-reviewed-manifest';
@@ -56,9 +62,12 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   enforce(Object.hasOwn(candidateShas,profile) && candidateShas[profile].includes(candidate.sha) && previous.sha === foundationSha
     && selection.salesforce && !selection.database && selection.normalRole && selection.modules.includes('markets')
     && prerequisites?.adapter === adapter, 'TRADE_FX_RUNTIME_PROFILE_SCOPE_INVALID');
-  if (candidate.sha === nativePdfSuccessor.sha) {
-    enforce(prerequisites.plan?.salesforceFingerprint === nativePdfSuccessor.salesforceFingerprint
-      && prerequisites.plan?.salesforceSourceTreeHash === nativePdfSuccessor.salesforceSourceTreeHash,
+  const exact = [nativePdfSuccessor, qatFixtureSuccessor].find(pin => pin.sha === candidate.sha);
+  if (exact) {
+    enforce(prerequisites.plan?.salesforceFingerprint === exact.salesforceFingerprint
+      && prerequisites.plan?.salesforceSourceTreeHash === exact.salesforceSourceTreeHash
+      && (exact !== qatFixtureSuccessor || Number.isSafeInteger(prerequisites.plan.invoiceQatFixtureRecoveryReceiptId)
+        && prerequisites.plan.invoiceQatFixtureRecoveryReceiptId > 0),
     'TRADE_FX_RUNTIME_PROFILE_SCOPE_INVALID');
   }
 }
