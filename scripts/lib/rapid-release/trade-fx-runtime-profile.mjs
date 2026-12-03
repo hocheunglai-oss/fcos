@@ -7,9 +7,17 @@ import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
 export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
 const foundationSha = 'bd667b5bedad905101f31a7e2152ee15d1dd26a8';
+const nativePdfSuccessor = Object.freeze({
+  sha: '20e5035ca645e20eeffb08614baa32de7c004aaf',
+  salesforceFingerprint: '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa',
+  salesforceSourceTreeHash: '21a28e107a473a4ea6d0ef6e3deb01c12011127aeeea5a8d879ed2c7793ae11e',
+});
 const candidateShas = Object.freeze({
-  [TRADE_FX_RUNTIME_PROFILE]:'8fc6311930ecab74dd700fe11055a808901cdf7c',
-  [TRADE_FX_SIGNED_RUNTIME_PROFILE]:'4648286713f1b5fa1631dfe8c53ba73766737372',
+  [TRADE_FX_RUNTIME_PROFILE]: Object.freeze(['8fc6311930ecab74dd700fe11055a808901cdf7c']),
+  [TRADE_FX_SIGNED_RUNTIME_PROFILE]: Object.freeze([
+    '4648286713f1b5fa1631dfe8c53ba73766737372',
+    nativePdfSuccessor.sha,
+  ]),
 });
 const adapter = 'salesforce-reviewed-manifest';
 const runtimeEnvironment = Object.freeze({
@@ -45,9 +53,14 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   if (profile === TRADE_FX_SIGNED_RUNTIME_PROFILE) validateReviewedTradeFxRateDigests(reviewedRateCases);
   else enforce(reviewedRateCases === undefined,'TRADE_FX_REVIEWED_RATE_CASES_OUT_OF_SCOPE');
   if (profile === undefined) return;
-  enforce(Object.hasOwn(candidateShas,profile) && candidate.sha === candidateShas[profile] && previous.sha === foundationSha
+  enforce(Object.hasOwn(candidateShas,profile) && candidateShas[profile].includes(candidate.sha) && previous.sha === foundationSha
     && selection.salesforce && !selection.database && selection.normalRole && selection.modules.includes('markets')
     && prerequisites?.adapter === adapter, 'TRADE_FX_RUNTIME_PROFILE_SCOPE_INVALID');
+  if (candidate.sha === nativePdfSuccessor.sha) {
+    enforce(prerequisites.plan?.salesforceFingerprint === nativePdfSuccessor.salesforceFingerprint
+      && prerequisites.plan?.salesforceSourceTreeHash === nativePdfSuccessor.salesforceSourceTreeHash,
+    'TRADE_FX_RUNTIME_PROFILE_SCOPE_INVALID');
+  }
 }
 
 /** These values belong to the staged deployment. No project environment write is required. */

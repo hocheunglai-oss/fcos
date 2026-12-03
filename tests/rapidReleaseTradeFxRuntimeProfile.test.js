@@ -112,6 +112,34 @@ test('blocks arbitrary settings and the original or unreviewed candidate path', 
   assert.throws(()=>validateManifest({...manifest(),runtimeEnvironment:{FCOS_ENABLE_TRADE_FX_RANGES:'false'}}),/MANIFEST_CHANGED/);
 });
 
+test('admits the corrected buyer PDF only with the exact successor Salesforce review', () => {
+  const previousSigned = manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE);
+  const corrected = {
+    ...inputs(),
+    candidate: {
+      ...inputs().candidate,
+      sha: '20e5035ca645e20eeffb08614baa32de7c004aaf',
+    },
+    runtimeProfile: TRADE_FX_SIGNED_RUNTIME_PROFILE,
+    reportingActorHash: previousSigned.reportingActorHash,
+    staffAccessDigest: previousSigned.staffAccessDigest,
+    reviewedRateCases: previousSigned.reviewedRateCases,
+  };
+  const plan = {
+    salesforceFingerprint: '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa',
+    salesforceSourceTreeHash: '21a28e107a473a4ea6d0ef6e3deb01c12011127aeeea5a8d879ed2c7793ae11e',
+  };
+  corrected.prerequisites.plan = plan;
+  const verified = createManifest(corrected);
+  assert.equal(verified.candidate.sha, corrected.candidate.sha);
+  assert.deepEqual(tradeFxRuntimeProfileBinding(verified), tradeFxRuntimeProfileBinding(previousSigned));
+  assert.notEqual(verified.build.buildId, previousSigned.build.buildId);
+  for (const key of Object.keys(plan)) {
+    const changed = { ...corrected, prerequisites: { ...corrected.prerequisites, plan: { ...plan, [key]: 'c'.repeat(64) } } };
+    assert.throws(() => createManifest(changed), /TRADE_FX_RUNTIME_PROFILE_SCOPE_INVALID/u);
+  }
+});
+
 test('does not start protected staging or promotion without an admitted runtime verifier', async () => {
   const m=manifest();
   const journal=new MemoryJournal();
