@@ -4,8 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync } from 'node:fs';
 import { approvalWindowOpen, createManifest, changedPaths, digest, git, requireCondition, sourceSnapshot, targets, validateManifest } from './lib/rapid-release/contract.mjs';
-import { isFxBuildAdoption, verifyFxBuildAdoption } from './lib/rapid-release/fx-verified-build-adoption.mjs';
-import { original as originalFxRelease } from './lib/rapid-release/fx-vercel-terminal-closure.mjs';
+import { fxBuildAdoptionRunId, isFxBuildAdoption, verifyFxBuildAdoption } from './lib/rapid-release/fx-verified-build-adoption.mjs';
 import { assertBuildArtifact, qualityAndBuild } from './lib/rapid-release/build.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { improvementSummary } from './lib/rapid-release/learning.mjs';
@@ -107,7 +106,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
     assertNativeQualityProducer(run, jobs, sourceManifest, workflowProof);
     const build = read(opts.build);
     if (crossManifest) {
-      requireCondition(isFxBuildAdoption(manifest) && run.id === originalFxRelease.runId, 'PRIOR_QUALITY_MANIFEST_MISMATCH');
+      requireCondition(run.id === fxBuildAdoptionRunId(manifest), 'PRIOR_QUALITY_MANIFEST_MISMATCH');
       await verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller });
     }
     assertBuildArtifact(resolve(opts['artifact-directory']), build, manifest);

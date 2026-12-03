@@ -10,7 +10,7 @@ import { DeploymentJournal, pendingOperations, validateChain } from './lib/rapid
 import { assertFrozenWorkflow, assertPermanentHandover, githubClient, nativeWorkflowPath, vercelProvider } from './lib/rapid-release/providers.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 
-const original = {
+export const invoiceProfileOriginal = Object.freeze({
   id: 47028426266, jobId: 143990130101, handoverId: 8245651381,
   dispatcher: '9bf8657c1ef4ce9f527e338dea27c822cc683dde',
   controller: 'd9a2abce2b72b4e86e3429a2bd423bff7e29f3e6',
@@ -19,7 +19,8 @@ const original = {
   releaseId: 'rapid-20e5035c-fx-uat-native-invoice',
   journalHead: 'a6210fd79b4f40143845e5b40e7f8fb0bddf2e2aff0907da918d66364aa53d1e',
   fingerprint: '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa',
-};
+});
+const original = invoiceProfileOriginal;
 const originalRecords = [8245720237, 8245720453, 8245724426, 8245726177, 8245800587, 8250750584, 8250755723, 8250771384, 8250771729];
 const checkout = 'original-application';
 const workflow = '.github/workflows/fcos-rapid-invoice-profile-preflight-closure.yml';
@@ -73,7 +74,7 @@ export function verifyInvoiceProfileClosure({ run, jobs, approvals, records, mir
   return { manifest, receipt };
 }
 
-async function readOriginal(github) {
+export async function readInvoiceProfileClosure(github) {
   const path = `${repository}/actions/runs/${original.id}`;
   const [run, jobs, approvals, records, mirrorRequests] = await Promise.all([
     github.read(path), github.read(path + '/attempts/1/jobs?per_page=100'), github.read(path + '/approvals'),
@@ -148,18 +149,18 @@ async function preimage({ env, github, manifest }) {
 async function main(env) {
   const github = githubClient({ token: env.FCOS_RAPID_CLOSURE_GITHUB_TOKEN, candidateSha: original.candidate, actions: false });
   await verifyExecution(env, github);
-  const before = await readOriginal(github);
+  const before = await readInvoiceProfileClosure(github);
   if (before.receipt) return { originalRunId: original.id, receiptId: before.receipt.id, providerWrites: 0 };
   const proof = await preimage({ env, github, manifest: before.manifest });
   await verifyExecution(env, github);
-  const checked = await readOriginal(github);
+  const checked = await readInvoiceProfileClosure(github);
   if (checked.receipt) return { originalRunId: original.id, receiptId: checked.receipt.id, providerWrites: 0 };
   const journal = new DeploymentJournal({ github, releaseId: original.releaseId, manifestHash: original.manifestHash,
     actorIds: [ownerId, actionsId] });
   const closure = result(digest(proof));
   try { await journal.append('prerequisites.result', closure, { expectedPreviousHash: original.journalHead }); }
   catch { /* Reconcile the original append by readback only. */ }
-  const { receipt } = await readOriginal(github);
+  const { receipt } = await readInvoiceProfileClosure(github);
   check(receipt && digest(receipt.payload.data) === digest(closure), 'INVOICE_PROFILE_CLOSURE_APPEND_UNCERTAIN');
   return { originalRunId: original.id, receiptId: receipt.id, providerWrites: 0 };
 }
