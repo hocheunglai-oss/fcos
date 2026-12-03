@@ -327,7 +327,9 @@ private class FcosTradeCurrencyV2InheritanceTest {
     }
 
     @IsTest static void linkedChargeAndBdnRetainConfirmedFx() {
-        System.runAs(actor()) {
+        User salesSupport = actor();
+        grantBundleReadAccess(salesSupport.Id);
+        System.runAs(salesSupport) {
             ConfirmedGroup fixture = storedGroup(CHARGE_STEM);
             Id stemId=fixture.stemId;
             STEM_Line_Item__c target=[SELECT Id,Sell_FX_Side__c FROM STEM_Line_Item__c WHERE STEM__c=:stemId LIMIT 1];
@@ -353,6 +355,30 @@ private class FcosTradeCurrencyV2InheritanceTest {
             System.assertEquals(rolled.Total_Cost__c + savedCharge.Line_Total_Buy__c, rolled.Subtotal_Buy_At__c);
             new VerifyBdnOnGroupedLine(chargedFuelId, charge.Id, initialTargetSide).verify();
             Test.stopTest();
+        }
+    }
+
+    private static void grantBundleReadAccess(Id actorId) {
+        // Give this synthetic user the existing Production reads used by the charge bundle queueable.
+        System.runAs(new User(Id = UserInfo.getUserId())) {
+            PermissionSet bundleReads = new PermissionSet(
+                Name = 'TradingFxInheritanceTestBundleReads',
+                Label = 'Trading FX Inheritance Test Bundle Reads');
+            insert bundleReads;
+            insert new ObjectPermissions(ParentId = bundleReads.Id,
+                SobjectType = 'Account', PermissionsRead = true);
+            insert new ObjectPermissions(ParentId = bundleReads.Id,
+                SobjectType = 'STEM__c', PermissionsRead = true);
+            insert new ObjectPermissions(ParentId = bundleReads.Id,
+                SobjectType = 'STEM_Extra_Cost__c', PermissionsRead = true);
+            List<FieldPermissions> fields = new List<FieldPermissions>();
+            for (String field : new List<String>{'Buyer_Invoice__c', 'Supplier_Invoice__c', 'Unit_of_Measure__c'}) {
+                fields.add(new FieldPermissions(ParentId = bundleReads.Id,
+                    SobjectType = 'STEM_Extra_Cost__c', Field = 'STEM_Extra_Cost__c.' + field,
+                    PermissionsRead = true, PermissionsEdit = false));
+            }
+            insert fields;
+            insert new PermissionSetAssignment(AssigneeId = actorId, PermissionSetId = bundleReads.Id);
         }
     }
 

@@ -195,17 +195,40 @@ private class FcosTradeCurrencyV2Test {
 
     @IsTest
     static void fxEntryWithReadOnlyBuyerAccountCannotReviewOrConfirm() {
-        Id profileId = [SELECT Id FROM Profile WHERE Name='Read Only1' AND PermissionsModifyAllData=false LIMIT 1].Id;
+        List<ObjectPermissions> readOnlyProfiles = [
+            SELECT Parent.ProfileId FROM ObjectPermissions
+            WHERE SObjectType = 'Account' AND Parent.IsOwnedByProfile = true
+                AND Parent.Profile.Name IN ('Read Only', 'Read Only1')
+                AND Parent.Profile.UserLicense.LicenseDefinitionKey = 'SFDC'
+                AND Parent.Profile.PermissionsModifyAllData = false
+                AND PermissionsRead = true AND PermissionsEdit = false AND PermissionsModifyAllRecords = false
+            ORDER BY Parent.Profile.Name LIMIT 1
+        ];
+        System.assertEquals(1, readOnlyProfiles.size(), 'The fixture requires a profile with Account read access and no Account edit access.');
         User readonlyActor = new User(Alias='fxv2ro', LastName='FX v2 read-only anchor', Email='fxv2ro@example.invalid',
             Username='fxv2ro.'+UserInfo.getOrganizationId()+'.'+System.now().getTime()+'@example.invalid',
             EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US', LocaleSidKey='en_US',
-            TimeZoneSidKey='Asia/Hong_Kong', ProfileId=profileId);
+            TimeZoneSidKey='Asia/Hong_Kong', ProfileId=readOnlyProfiles[0].Parent.ProfileId);
         insert readonlyActor;
         insert new PermissionSetAssignment(AssigneeId=readonlyActor.Id,
             PermissionSetId=[SELECT Id FROM PermissionSet WHERE Name='Fcos_Trading_FX_Access' LIMIT 1].Id);
 
         STEM_Line_Item__c selected = anchor();
-        Id accountId = [SELECT Account__c FROM STEM__c WHERE Id=:selected.STEM__c].Account__c;
+        Account buyerAccount = [SELECT Account__r.Id, Account__r.OwnerId FROM STEM__c WHERE Id = :selected.STEM__c].Account__r;
+        Id accountId = buyerAccount.Id;
+        Boolean accountReadable;
+        System.runAs(readonlyActor) {
+            accountReadable = [SELECT COUNT() FROM Account WHERE Id = :accountId WITH USER_MODE] == 1;
+        }
+        if (!accountReadable) {
+            User accountOwner = new User(Id = buyerAccount.OwnerId);
+            System.runAs(accountOwner) {
+                insert new AccountShare(
+                    AccountId = accountId, UserOrGroupId = readonlyActor.Id, RowCause = Schema.AccountShare.RowCause.Manual,
+                    AccountAccessLevel = 'Read', OpportunityAccessLevel = 'None', CaseAccessLevel = 'None'
+                );
+            }
+        }
         FcosTradeCurrencyService.V2PricingRequest request = pricing(selected, 'Buy');
         settings(true, true);
         System.runAs(readonlyActor) {
