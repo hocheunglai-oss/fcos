@@ -3,6 +3,7 @@ import { original, verifyOriginal } from './fx-vercel-terminal-closure.mjs';
 import { DeploymentJournal } from './journal.mjs';
 import { invoiceProfileOriginal, readInvoiceProfileClosure } from '../../rapid-release-invoice-profile-preflight-closure.mjs';
 import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
+import { invoiceFinalDeveeOriginal, invoiceFinalDeveeSuccessorReleaseId, readInvoiceFinalDeveeClosure } from '../../rapid-release-invoice-final-devee-closure.mjs';
 
 const archiveId = 15395613871;
 const archiveDigest = 'sha256:fb541075162345b9b419e37a1f72e1e4b4ca60de81f1cd9bccc62085fbb948a5';
@@ -13,6 +14,7 @@ export const invoiceBootstrapSuccessorReleaseId = invoiceBootstrapOriginal.relea
 const invoiceBootstrapAdapter = Object.freeze({
   archived: 'fbf177ca025a366b6a700f8b989ad80af2ad7bfbc70cfcddf919484d6b7f6c62',
   successor: '23be2c6876616ace329245e3b1c472534ca1677292632b96c049a14b1e6861fa',
+  finalDevee: '9e3067ebf90831ec3497df4820d8abb529c8f0814efb110160b9fdc63f801158',
 });
 const invoiceProfileBuild = {
   runId: 47024306828,
@@ -26,7 +28,7 @@ const invoiceProfileBuild = {
 
 export function fxBuildAdoptionRunId(manifest) {
   if (manifest.releaseId === successorReleaseId) return original.runId;
-  if ([invoiceProfileSuccessorReleaseId, invoiceBootstrapSuccessorReleaseId].includes(manifest.releaseId)) return invoiceProfileBuild.runId;
+  if ([invoiceProfileSuccessorReleaseId, invoiceBootstrapSuccessorReleaseId, invoiceFinalDeveeSuccessorReleaseId].includes(manifest.releaseId)) return invoiceProfileBuild.runId;
   return null;
 }
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
@@ -34,7 +36,8 @@ export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== 
 export function sameRecoveredFxBuild(receipt, manifest) {
   if (!isFxBuildAdoption(manifest)) return false;
   const bootstrapRecovery = manifest.releaseId === invoiceBootstrapSuccessorReleaseId;
-  const invoice = bootstrapRecovery || manifest.releaseId === invoiceProfileSuccessorReleaseId;
+  const finalDeveeRecovery = manifest.releaseId === invoiceFinalDeveeSuccessorReleaseId;
+  const invoice = bootstrapRecovery || finalDeveeRecovery || manifest.releaseId === invoiceProfileSuccessorReleaseId;
   const source = invoice ? invoiceProfileOriginal : original;
   if (manifest.controllerSha === source.controller) return false;
   // Preserve all archived application and authorization inputs. The bootstrap
@@ -48,11 +51,17 @@ export function sameRecoveredFxBuild(receipt, manifest) {
       || deveeBootstrapAdoption.receiptId <= 0 || Object.keys(deveeBootstrapAdoption).length !== 2) return false;
     before.prerequisites = { ...before.prerequisites, adapterDigest: invoiceBootstrapAdapter.archived, plan };
   }
+  if (finalDeveeRecovery) {
+    if (before.prerequisites?.adapterDigest !== invoiceBootstrapAdapter.finalDevee) return false;
+    const { deveePromotionAdoptionReceiptId, ...plan } = before.prerequisites.plan;
+    if (!Number.isSafeInteger(deveePromotionAdoptionReceiptId) || deveePromotionAdoptionReceiptId <= 0) return false;
+    before.prerequisites = { ...before.prerequisites, adapterDigest: invoiceBootstrapAdapter.archived, plan };
+  }
   return digest(before) === source.manifestHash && digest(receipt) === (invoice ? invoiceProfileBuild.receiptDigest : receiptDigest);
 }
 
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
-  if ([invoiceProfileSuccessorReleaseId, invoiceBootstrapSuccessorReleaseId].includes(manifest.releaseId)) {
+  if ([invoiceProfileSuccessorReleaseId, invoiceBootstrapSuccessorReleaseId, invoiceFinalDeveeSuccessorReleaseId].includes(manifest.releaseId)) {
     const pinned = invoiceProfileBuild;
     check(validateManifest(sourceManifest) === invoiceProfileOriginal.manifestHash && validateManifest(manifest)
       && sameRecoveredFxBuild(build, manifest) && git(controller, ['rev-parse', 'HEAD']) === manifest.controllerSha
@@ -66,6 +75,11 @@ export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, 
       const preserved = await readInvoiceBootstrapClosure(github);
       check(preserved.receipt?.id === manifest.prerequisites.plan.deveeBootstrapAdoption.receiptId
         && digest(preserved.manifest) === invoiceBootstrapOriginal.manifestHash, 'FX_BUILD_ADOPTION_DEVEE_BOOTSTRAP_CLOSURE_REQUIRED');
+    }
+    if (manifest.releaseId === invoiceFinalDeveeSuccessorReleaseId) {
+      const preserved = await readInvoiceFinalDeveeClosure(github);
+      check(preserved.receipt?.id === manifest.prerequisites.plan.deveePromotionAdoptionReceiptId
+        && digest(preserved.manifest) === invoiceFinalDeveeOriginal.manifestHash, 'FX_BUILD_ADOPTION_FINAL_DEVEE_CLOSURE_REQUIRED');
     }
     check(archive.id === pinned.archiveId && archive.digest === pinned.archiveDigest && archive.name === `rapid-build-${pinned.runId}`
       && archive.workflow_run?.id === pinned.runId && archive.workflow_run.head_sha === pinned.dispatcher
