@@ -16,7 +16,10 @@ import { supportsTradingFxFormulaWitness, verifyTradingFxFormulaWitnesses } from
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const POLICY = FCOS_CONNECTION_POLICY.providers.find(({ id }) => id === 'salesforce');
-const invoiceTestProfileFingerprint = '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa';
+const invoiceTestProfileFingerprints = new Set([
+  '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa',
+  '82c1f8002d39c35a9af353b0e79318bfbd17ea91d772e38c7d65a5574f1195d8',
+]);
 // Native Metadata API materializes disabled tracking flags and orders CustomField
 // elements differently for these four reviewed bootstrap fields.
 const invoiceBootstrapFieldSerializations = new Map([
@@ -39,7 +42,7 @@ const invoiceBootstrapFieldSerializations = new Map([
 ]);
 export function equivalentInvoiceBootstrapField(fingerprint, name, source, native) {
   const pin = invoiceBootstrapFieldSerializations.get(name);
-  return fingerprint === invoiceTestProfileFingerprint && !!pin
+  return invoiceTestProfileFingerprints.has(fingerprint) && !!pin
     && salesforcePromotionHash(source) === pin[0] && salesforcePromotionHash(native) === pin[1];
 }
 const invoiceTestClass = 'FcosNativeInvoiceControllerTest';
@@ -315,7 +318,7 @@ function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPath
       throw new Error(`Native metadata projection differs from the exact reviewed source: ${name}`);
     }
     if (permission) {
-      const invoiceReportingExport = plan.fingerprint === invoiceTestProfileFingerprint
+      const invoiceReportingExport = invoiceTestProfileFingerprints.has(plan.fingerprint)
         && permission[1] === 'Fcos_Trading_FX_Reporting_Read'
         && salesforcePromotionHash(source) === '257bcd9199ff9a692acdbeafd24c213dbf5ee6b083082847bd889340d981d20d'
         && salesforcePromotionHash(native) === '5d3a93b8053dd992921c447c9d7307eb1349b451ab0ad5cceda6dd0ff84074c5';
@@ -372,7 +375,7 @@ function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPath
     }
     if (/^layouts\/[^/]+\.layout-meta\.xml$/u.test(name)
       && equivalentNativeSerialization(local, observed, 'Layout', [['platformActionList', 'empty-record-action-list']])) continue;
-    if (plan.fingerprint === invoiceTestProfileFingerprint) {
+    if (invoiceTestProfileFingerprints.has(plan.fingerprint)) {
       // The Metadata API's final readback serializes Apex API versions as decimals.
       if (/^classes\/[^/]+\.cls-meta\.xml$/u.test(name) && equivalentNativeApexApiVersion(local, observed)) continue;
       // The exact reviewed binder template has a terminal blank line in source.
@@ -814,7 +817,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         const observed = readReviewedInventory(root, { nativeExport, supplementalRoot, matchingSupplementalPaths });
         let inventoryFiles = observed.files;
         let rawProfileEvidence;
-        if (nativeExport && nativeBootstrap && !expectedSourceTreeHash && plan.fingerprint === invoiceTestProfileFingerprint
+        if (nativeExport && nativeBootstrap && !expectedSourceTreeHash && invoiceTestProfileFingerprints.has(plan.fingerprint)
           && presentComponents.includes(`ApexClass:${invoiceTestClass}`) && observed.files[tradingFxSalesSupportPath]) {
           const found = observed.files[tradingFxSalesSupportPath];
           const known = expectedInventory[tradingFxSalesSupportPath];
