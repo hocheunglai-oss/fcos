@@ -17,16 +17,61 @@ import { supportsTradingFxFormulaWitness, verifyTradingFxFormulaWitnesses } from
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const POLICY = FCOS_CONNECTION_POLICY.providers.find(({ id }) => id === 'salesforce');
 const invoiceTestProfileFingerprint = '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa';
+// Native Metadata API materializes disabled tracking flags and orders CustomField
+// elements differently for these four reviewed bootstrap fields.
+const invoiceBootstrapFieldSerializations = new Map([
+  ['objects/Fcos_Trade_Invoice_Draft__c/fields/Payload__c.field-meta.xml', [
+    'c181dd5ba774cc43dbbb2a8265425ba8dddc33fcdc2b93d203833526b0b16a9d',
+    'a5d75709926c18fe0cd05f13a5a8a37e97637d0776d5228ee40380a03dcb5269',
+  ]],
+  ['objects/Fcos_Trading_FX_Setting__c/fields/Valuation_V2_Enabled__c.field-meta.xml', [
+    '753023f005237a8731890cd3e639bd49fc43fb1a76f101ced73428a40ddb57a2',
+    'f297cdfe4455a0aae961a996ddde84c2c68aa17b6c0c7375de62c19cbdd46af7',
+  ]],
+  ['objects/Trade_Cash_Valuation__c/fields/Cash_Event__c.field-meta.xml', [
+    '8b8ab789707339301a5f0e1a1af688dc84006e0824e157196281b2d81c975fee',
+    '4f205b4ef39d5804d46d743696bdbfe1611b14177a5990fb50dd8b7c26660799',
+  ]],
+  ['objects/Trade_Cash_Valuation__c/fields/Event_Key__c.field-meta.xml', [
+    '2df804673e7b0c1fca09f89968d611237e11c3c31b821cf59640014c2957255b',
+    '919df0b1d7cc250eb540536e53df37cf6b05b0aa13e8bd18b7c23a589e3e0db4',
+  ]],
+]);
+export function equivalentInvoiceBootstrapField(fingerprint, name, source, native) {
+  const pin = invoiceBootstrapFieldSerializations.get(name);
+  return fingerprint === invoiceTestProfileFingerprint && !!pin
+    && salesforcePromotionHash(source) === pin[0] && salesforcePromotionHash(native) === pin[1];
+}
 const invoiceTestClass = 'FcosNativeInvoiceControllerTest';
 const disabledInvoiceTestAccess = '    <classAccesses>\n        <apexClass>FcosNativeInvoiceControllerTest</apexClass>\n        <enabled>false</enabled>\n    </classAccesses>\n';
 
-export function reconstructInvoiceTestProfile(bytes, expected) {
+export function reconstructInvoiceTestProfile(bytes, expected, projectionPaths = []) {
   const previousEntry = '    <classAccesses>\n        <apexClass>FcosNativeEntryIntegrationTest</apexClass>\n        <enabled>false</enabled>\n    </classAccesses>\n';
   const xml = bytes.toString('utf8');
   if (!xml.includes(previousEntry) || xml.includes(`<apexClass>${invoiceTestClass}</apexClass>`)) return null;
-  const reconstructed = Buffer.from(xml.replace(previousEntry, previousEntry + disabledInvoiceTestAccess));
-  return reconstructed.length === expected?.size && salesforcePromotionHash(reconstructed) === expected.sha256
-    ? reconstructed : null;
+  const restoreClassDenial = profile => Buffer.from(profile.replace(previousEntry, previousEntry + disabledInvoiceTestAccess));
+  const matches = profile => profile.length === expected?.size && salesforcePromotionHash(profile) === expected.sha256;
+  const reconstructed = restoreClassDenial(xml);
+  if (matches(reconstructed)) return reconstructed;
+
+  // Bootstrap adds explicit denials for newly projected fields to native Profile output.
+  // Keep out-of-scope entries and positive grants so exact byte comparison rejects them.
+  const projectedFields = new Set(projectionPaths.flatMap(name => {
+    const field = /^objects\/([A-Za-z0-9_]+)\/fields\/([A-Za-z0-9_]+)\.field-meta\.xml$/u.exec(name);
+    return field ? [field[1] + '.' + field[2]] : [];
+  }));
+  const seen = new Set();
+  const withoutProjectedDenials = xml.replace(
+    /^    <fieldPermissions>\n        <editable>false<\/editable>\n        <field>([A-Za-z0-9_]+\.[A-Za-z0-9_]+)<\/field>\n        <readable>false<\/readable>\n    <\/fieldPermissions>\n/gmu,
+    (entry, field) => {
+      // This projected field already has a denial in all three pinned profiles.
+      if (field === 'Trade_Cash_Event__c.Currency__c' || !projectedFields.has(field) || seen.has(field)) return entry;
+      seen.add(field);
+      return '';
+    },
+  );
+  const normalized = restoreClassDenial(withoutProjectedDenials);
+  return matches(normalized) ? normalized : null;
 }
 
 export function hasDisabledInvoiceTestProfileWitness(bytes) {
@@ -270,7 +315,15 @@ function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPath
       throw new Error(`Native metadata projection differs from the exact reviewed source: ${name}`);
     }
     if (permission) {
-      permissionSets.push(comparePermissionSetDefinition({ name: permission[1], source: local, native: observed, normalize: normalizedMetadataDefinition }));
+      const invoiceReportingExport = plan.fingerprint === invoiceTestProfileFingerprint
+        && permission[1] === 'Fcos_Trading_FX_Reporting_Read'
+        && salesforcePromotionHash(source) === '257bcd9199ff9a692acdbeafd24c213dbf5ee6b083082847bd889340d981d20d'
+        && salesforcePromotionHash(native) === '5d3a93b8053dd992921c447c9d7307eb1349b451ab0ad5cceda6dd0ff84074c5';
+      // The native export adds six explicit View All Fields denials; catalog grants still must match.
+      const definition = invoiceReportingExport ? observed
+        .replace('<?xml version="1.0" encoding="UTF-8"?>', "<?xml version='1.0' encoding='utf-8'?>")
+        .replace(/^        <viewAllFields>false<\/viewAllFields>\n/gmu, '') : observed;
+      permissionSets.push(comparePermissionSetDefinition({ name: permission[1], source: local, native: definition, normalize: normalizedMetadataDefinition }));
       continue;
     }
     const field = /^objects\/(\w+)\/fields\/(\w+)\.field-meta\.xml$/u.exec(name);
@@ -298,6 +351,7 @@ function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPath
         continue;
       }
     }
+    if (equivalentInvoiceBootstrapField(plan.fingerprint, name, source, native)) continue;
     if (falseFlags) {
       if (equivalentNativeSerialization(local, observed, 'CustomField', falseFlags.map(flag => [flag, 'false']))) continue;
       throw new Error(`Native CustomField serialization differs from the exact reviewed source: ${name}`);
@@ -757,7 +811,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
           const found = observed.files[tradingFxSalesSupportPath];
           const known = expectedInventory[tradingFxSalesSupportPath];
           const restored = found.sha256 !== known?.sha256
-            && reconstructInvoiceTestProfile(readFileSync(safeProjectFile(root, tradingFxSalesSupportPath)), known);
+            && reconstructInvoiceTestProfile(readFileSync(safeProjectFile(root, tradingFxSalesSupportPath)), known, projectionPaths);
           if (restored) {
             // The profile and reviewed Apex are retrieved separately. Confirm the omitted denial in a joint retrieve.
             const version = bytes.toString('utf8').match(/<version>\s*(\d+\.0)\s*<\/version>/u)?.[1];

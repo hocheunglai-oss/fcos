@@ -8,7 +8,7 @@ import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { createSalesforceWorkflowState, updateSalesforceEnvironmentState, SALESFORCE_RELEASE_MODE } from '../scripts/salesforce-workflow-state.mjs';
 import { openSalesforcePromotionJournal, salesforcePromotionHash as hash } from '../scripts/lib/salesforce-promotion-journal.mjs';
 import { INVENTORY_BASELINE_MODE, REVIEWED_SALESFORCE_MODE, assertNativeSupplementalContext, createReviewedSalesforcePlan, inventoryFromFiles, matchesProjectedNativeInventory, matchesSalesforceCheckpoint, parseReviewedPackage, projectedNativeInventoryHash, reviewedCheckpointInventory, verifyReviewedOrgInventory, runReviewedSalesforceRelease, assertReviewedJobReport, assertProductionAuthorization } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertSalesforceProductionSettingCompatibility, assertReviewedInputsUnchanged, baselineGitInventory, cliSalesforceProvider, equivalentNativeApexApiVersion, equivalentNativeSerialization, hasDisabledInvoiceTestProfileWitness, isKoreaDeskHistoryCheckpoint, loadReviewedSalesforcePlan, normalizeKoreaDeskHistoryReadback, reconstructInvoiceTestProfile, removeVerifiedStemSupplementalContext, reviewedSalesforceOptions } from '../scripts/deploy-salesforce-reviewed-manifest.mjs';
+import { assertSalesforceProductionSettingCompatibility, assertReviewedInputsUnchanged, baselineGitInventory, cliSalesforceProvider, equivalentInvoiceBootstrapField, equivalentNativeApexApiVersion, equivalentNativeSerialization, hasDisabledInvoiceTestProfileWitness, isKoreaDeskHistoryCheckpoint, loadReviewedSalesforcePlan, normalizeKoreaDeskHistoryReadback, reconstructInvoiceTestProfile, removeVerifiedStemSupplementalContext, reviewedSalesforceOptions } from '../scripts/deploy-salesforce-reviewed-manifest.mjs';
 import { reviewedDeveePublicationProof } from '../scripts/sync-salesforce-reviewed-repository.mjs';
 import { applyReviewedPrerequisites, verifyPreBootstrapStage } from '../scripts/lib/rapid-release/salesforce-reviewed-adapter.mjs';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
@@ -2718,8 +2718,38 @@ test('invoice test profile reconciliation requires exact bytes and an explicit n
   assert.equal(reconstructInvoiceTestProfile(profile(anchor + granted), expected), null);
   assert.equal(reconstructInvoiceTestProfile(profile(anchor + access('UnrelatedClass', true)), expected), null);
   assert.equal(reconstructInvoiceTestProfile(profile(anchor), { ...expected, size: expected.size + 1 }), null);
+  const fieldPermission = (field, readable, editable = false) => `    <fieldPermissions>\n        <editable>${editable}</editable>\n        <field>${field}</field>\n        <readable>${readable}</readable>\n    </fieldPermissions>\n`;
+  const projectedField = 'Trade_Cash_Event__c.FX_Native_Currency__c';
+  const paths = ['objects/Trade_Cash_Event__c/fields/FX_Native_Currency__c.field-meta.xml'];
+  const projectedDenial = fieldPermission(projectedField, false);
+  assert.deepEqual(reconstructInvoiceTestProfile(profile(anchor + projectedDenial), expected, paths), reviewed);
+  for (const unexpected of [projectedDenial + projectedDenial, fieldPermission(projectedField, true),
+    fieldPermission(projectedField, false, true), fieldPermission('Trade_Cash_Event__c.Unrelated__c', false)]) {
+    assert.equal(reconstructInvoiceTestProfile(profile(anchor + unexpected), expected, paths), null);
+  }
+  const retainedDenial = fieldPermission('Trade_Cash_Event__c.Currency__c', false);
+  const retainedReview = profile(anchor + denied + retainedDenial);
+  const retainedPaths = [...paths, 'objects/Trade_Cash_Event__c/fields/Currency__c.field-meta.xml'];
+  const retainedExpected = { sha256: hash(retainedReview), size: retainedReview.length };
+  assert.deepEqual(reconstructInvoiceTestProfile(profile(anchor + projectedDenial + retainedDenial), retainedExpected, retainedPaths), retainedReview);
+  assert.equal(reconstructInvoiceTestProfile(profile(anchor + projectedDenial), retainedExpected, retainedPaths), null);
+  assert.equal(reconstructInvoiceTestProfile(profile(anchor + projectedDenial), expected), null);
   assert.equal(hasDisabledInvoiceTestProfileWitness(profile(denied)), true);
   assert.equal(hasDisabledInvoiceTestProfileWitness(profile(granted)), false);
   assert.equal(hasDisabledInvoiceTestProfileWitness(profile(denied + granted)), false);
   assert.equal(hasDisabledInvoiceTestProfileWitness(profile(anchor)), false);
+});
+
+test('invoice bootstrap admits only the exact scoped Payload field serialization', () => {
+  const candidate = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">\n'
+    + '    <fullName>Payload__c</fullName>\n    <label>Payload</label>\n    <length>131072</length>\n'
+    + '    <type>LongTextArea</type>\n    <visibleLines>4</visibleLines>\n</CustomField>\n';
+  const native = candidate.replace('    <type>', '    <trackHistory>false</trackHistory>\n    <trackTrending>false</trackTrending>\n    <type>');
+  const fingerprint = '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa';
+  const path = 'objects/Fcos_Trade_Invoice_Draft__c/fields/Payload__c.field-meta.xml';
+  assert.equal(equivalentInvoiceBootstrapField(fingerprint, path, candidate, native), true);
+  assert.equal(equivalentInvoiceBootstrapField('0'.repeat(64), path, candidate, native), false);
+  assert.equal(equivalentInvoiceBootstrapField(fingerprint, 'objects/Unreviewed__c/fields/Payload__c.field-meta.xml', candidate, native), false);
+  assert.equal(equivalentInvoiceBootstrapField(fingerprint, path, candidate, native.replace('false', 'true')), false);
 });
