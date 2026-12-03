@@ -345,18 +345,18 @@ async function main(env) {
   });
   await phase('protected_execution', () => verifyExecution(env, github));
   const history = await phase('original_journal', () => readInvoiceQatFixtureClosure(github));
-  if (history.receipt) return { originalRunId: original.id, receiptId: history.receipt.id, providerWrites: 0 };
+  if (history.receipt) return { originalRunId: original.id, receiptId: history.receipt.id, journalWrites: 0, providerWrites: 0 };
   const proof = await verifyPreimage({ env, github, history });
   await phase('protected_recheck', () => verifyExecution(env, github));
   const checked = await phase('journal_recheck', () => readInvoiceQatFixtureClosure(github));
-  if (checked.receipt) return { originalRunId: original.id, receiptId: checked.receipt.id, providerWrites: 0 };
+  if (checked.receipt) return { originalRunId: original.id, receiptId: checked.receipt.id, journalWrites: 0, providerWrites: 0 };
   const journal = new DeploymentJournal({ github, releaseId: original.releaseId, manifestHash: original.manifestHash, actorIds: [ownerId, actionsId] });
   const result = closureResult(digest(proof));
   try { await journal.append('prerequisites.result', result, { expectedPreviousHash: original.journalHead }); }
   catch { /* A lost append acknowledgement is reconciled by readback only. */ }
   const { receipt } = await phase('closure_receipt', () => readInvoiceQatFixtureClosure(github));
   check(receipt && same(receipt.payload.data, result), 'INVOICE_QAT_FIXTURE_CLOSURE_APPEND_UNCERTAIN');
-  return { originalRunId: original.id, receiptId: receipt.id, providerWrites: 0 };
+  return { originalRunId: original.id, receiptId: receipt.id, journalWrites: 1, providerWrites: 0 };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
