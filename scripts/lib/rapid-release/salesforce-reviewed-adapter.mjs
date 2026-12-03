@@ -1,4 +1,5 @@
 import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure, verifyExistingInvoiceBootstrap } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
+import { readInvoiceQatFixtureClosure } from '../../rapid-release-invoice-qat-fixture-closure.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -493,6 +494,14 @@ export function prepareReviewedSalesforcePrerequisites({
     && (schemaBootstrap || reviewed.invoiceAppPlacement) && (localMirror || invoiceFinalDeveeRecovery)
     && reviewed.nativeInventories?.devee?.final && Number.isSafeInteger(promotionReceiptId) && promotionReceiptId > 0),
   'SALESFORCE_DEVEE_PROMOTION_ADOPTION_INVALID');
+  const invoiceQatFixtureRecoveryReceiptId = plan.invoiceQatFixtureRecoveryReceiptId;
+  requireCondition(invoiceQatFixtureRecoveryReceiptId === undefined || (
+    Number.isSafeInteger(invoiceQatFixtureRecoveryReceiptId) && invoiceQatFixtureRecoveryReceiptId > 0
+    && manifest.candidate.sha === '16c0857eef558febed8b5db9b8b6dfb121e30cb2'
+    && reviewed.fingerprint === '82c1f8002d39c35a9af353b0e79318bfbd17ea91d772e38c7d65a5574f1195d8'
+    && schemaBootstrap && !withDatabase && !localMirror && !adoption && !promotionReceiptId
+    && !tradingFxRecovery && !tradingFxQatRecovery && !tradingFxPostQatRecovery && !tradingFxProductionBootstrapRecovery),
+  'SALESFORCE_INVOICE_QAT_FIXTURE_ADOPTION_INVALID');
   const editorsAdoption = plan.editorsProductionValidationAdoptionReceiptId;
   requireCondition(editorsAdoption === undefined || (!withDatabase && !schemaBootstrap && localMirror && editorPreflight
     && desktopCaseSet !== undefined && adoption === undefined && promotionReceiptId === undefined
@@ -524,7 +533,7 @@ export function prepareReviewedSalesforcePrerequisites({
   'KOREA_BUYER_HISTORY_RECOVERY_SCOPE_INVALID');
   return () => applyPreparedSalesforce({ manifest, manifestHash, approval, salesforce, cwd, correctionDirectory, env, reviewed, schemaBootstrap,
     localMirror, adoption, promotionReceiptId, tradingFxRecovery, tradingFxQatRecovery, tradingFxPostQatRecovery,
-    tradingFxProductionBootstrapRecovery, editorPreflight, editorsAdoption, koreaDeskBuyerHistory });
+    tradingFxProductionBootstrapRecovery, editorPreflight, editorsAdoption, koreaDeskBuyerHistory, invoiceQatFixtureRecoveryReceiptId });
 }
 
 export async function hostedLocalMirrorTransport({ manifest, approval, env, reviewed, salesforce }) {
@@ -765,10 +774,46 @@ export async function repairKoreaDeskBuyerHistory({ reviewed, provider, cwd, com
   return [deveeResult, qatResult, productionResult];
 }
 
+async function recoverInvoiceQatFixtureBoundary({ manifest, env, receiptId }) {
+  const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha, actions: true });
+  const { manifest: prior, receipt, deveeBootstrap, qatBootstrap, failedQatValidation } =
+    await readInvoiceQatFixtureClosure(github);
+  requireCondition(receipt?.id === receiptId && receipt.sha === prior.candidate.sha
+    && receipt.payload.data.outcome === 'invoice_fx_qat_fixture_validation_failed'
+    && prior.controllerSha !== manifest.controllerSha && prior.releaseId !== manifest.releaseId
+    && digest(prior.previous) === digest(manifest.previous)
+    && digest(prior.candidate.lockDigest) === digest(manifest.candidate.lockDigest)
+    && digest(prior.build.publicEnvironment) === digest(manifest.build.publicEnvironment)
+    && digest(prior.moduleInventory) === digest(manifest.moduleInventory)
+    && prior.runtimeProfile === manifest.runtimeProfile
+    && prior.reportingActorHash === manifest.reportingActorHash
+    && prior.staffAccessDigest === manifest.staffAccessDigest
+    && digest(prior.reviewedRateCases) === digest(manifest.reviewedRateCases),
+  'INVOICE_QAT_FIXTURE_RECOVERY_BINDING_CHANGED');
+  const oldPlan = prior.prerequisites.plan;
+  const nextPlan = manifest.prerequisites.plan;
+  requireCondition(oldPlan.salesforceManifestPath === nextPlan.salesforceManifestPath
+    && oldPlan.salesforceReviewPath === nextPlan.salesforceReviewPath
+    && oldPlan.deferSchemaDependentSmoke === nextPlan.deferSchemaDependentSmoke
+    && isDigest(oldPlan.bootstrapFingerprint) && isDigest(nextPlan.bootstrapFingerprint),
+  'INVOICE_QAT_FIXTURE_BOOTSTRAP_CHANGED');
+  const base = '/repos/' + targets().repository;
+  const comparison = await github.read(base + '/compare/' + prior.candidate.sha + '...' + manifest.candidate.sha);
+  const reviewedPaths = ['force-app/main/default/classes/FcosTradeCurrencyV2InheritanceTest.cls',
+    'force-app/main/default/classes/FcosTradeCurrencyV2Test.cls', 'manifest/trade-eur-hkd-fx-reviewed-release.json'];
+  requireCondition(comparison?.status === 'ahead' && comparison.merge_base_commit?.sha === prior.candidate.sha
+    && Array.isArray(comparison.files) && comparison.files.every(file => file.status === 'modified')
+    && digest(comparison.files.map(file => file.filename).sort()) === digest(reviewedPaths.sort()),
+  'INVOICE_QAT_FIXTURE_RECOVERY_FILES_CHANGED');
+  return { receipt, prior, bootstrap: [deveeBootstrap, qatBootstrap], failedQatValidation, permissions: [] };
+}
+
 async function applyPreparedSalesforce({ manifest, manifestHash, approval, salesforce, cwd, correctionDirectory, env, reviewed, schemaBootstrap, localMirror,
   adoption, promotionReceiptId, tradingFxRecovery, tradingFxQatRecovery, tradingFxPostQatRecovery, tradingFxProductionBootstrapRecovery,
-  editorPreflight, editorsAdoption, koreaDeskBuyerHistory }) {
+  editorPreflight, editorsAdoption, koreaDeskBuyerHistory, invoiceQatFixtureRecoveryReceiptId }) {
   const saved = await salesforce.journal.readCheckpoints();
+  const sandboxRecovery = invoiceQatFixtureRecoveryReceiptId === undefined ? tradingFxQatRecovery
+    : await recoverInvoiceQatFixtureBoundary({ manifest, env, receiptId: invoiceQatFixtureRecoveryReceiptId });
   let editorsRecovery;
   if (editorsAdoption) {
     const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha, actions: true });
@@ -841,15 +886,15 @@ async function applyPreparedSalesforce({ manifest, manifestHash, approval, sales
         }
       }
       let retainedDeveeInventory;
-      if (tradingFxQatRecovery) {
+      if (sandboxRecovery) {
         const priorDirectory = join(directory, 'prior-source');
         const gitWorktree = args => execFileSync('git', args, { cwd, stdio: ['ignore', 'ignore', 'ignore'], timeout: 30000 });
         try {
-          gitWorktree(['worktree', 'add', '--detach', priorDirectory, tradingFxQatRecovery.prior.candidate.sha]);
-          const priorReviewed = hostedReviewedPlan(priorDirectory, tradingFxQatRecovery.prior.prerequisites.plan);
+          gitWorktree(['worktree', 'add', '--detach', priorDirectory, sandboxRecovery.prior.candidate.sha]);
+          const priorReviewed = hostedReviewedPlan(priorDirectory, sandboxRecovery.prior.prerequisites.plan);
           const priorProvider = cliSalesforceProvider({ cwd: priorDirectory, policy, commandEnvironment });
           const completeDevee = saved.some(item => item.stage === 'devee' && item.operation === 'deployment');
-          const adopted = await recoverTradingFxSandboxBootstraps({ recovery: tradingFxQatRecovery, reviewed, priorReviewed,
+          const adopted = await recoverTradingFxSandboxBootstraps({ recovery: sandboxRecovery, reviewed, priorReviewed,
             provider, priorProvider, saved });
           if (!completeDevee) retainedDeveeInventory = {
             expected: priorReviewed.nativeInventories.devee.final, provider: priorProvider, plan: priorReviewed,
@@ -1032,7 +1077,7 @@ async function applyPreparedSalesforce({ manifest, manifestHash, approval, sales
             order: 'devee-mirror-qat-production',
           } } : {}) } };
     } finally {
-      if (tradingFxQatRecovery) {
+      if (sandboxRecovery) {
         try {
           execFileSync('git', ['worktree', 'remove', join(directory, 'prior-source')],
             { cwd, stdio: ['ignore', 'ignore', 'ignore'], timeout: 30000 });
