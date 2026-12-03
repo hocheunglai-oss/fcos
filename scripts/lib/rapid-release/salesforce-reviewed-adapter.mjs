@@ -1,3 +1,4 @@
+import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure, verifyExistingInvoiceBootstrap } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -62,6 +63,16 @@ export async function reconcileHostedSalesforceJob({ environment, jobId, reviewe
 }
 
 export async function recoverReviewedDeveeBootstrap({ adoption, manifest, reviewed, provider, github, now = () => new Date() }) {
+  if (adoption.jobId === invoiceBootstrapReference.id) {
+    const original = await readInvoiceBootstrapClosure(github);
+    requireCondition(original.receipt?.id === adoption.receiptId && digest(original.manifest) === invoiceBootstrapOriginal.manifestHash
+      && manifest.candidate.sha === original.manifest.candidate.sha
+      && manifest.previous.sha === original.manifest.previous.sha
+      && manifest.previous.deploymentId === original.manifest.previous.deploymentId
+      && manifest.prerequisites.plan.salesforceFingerprint === original.manifest.prerequisites.plan.salesforceFingerprint,
+    'INVOICE_BOOTSTRAP_ADOPTION_CLOSURE_REQUIRED');
+    return verifyExistingInvoiceBootstrap({ provider, plan: reviewed, environment: policy.environments[0], now });
+  }
   if (adoption.jobId === koreaDeskBootstrap.jobId) {
     return recoverKoreaDeskDeveeBootstrap({ adoption, manifest, reviewed, provider, github, now });
   }
