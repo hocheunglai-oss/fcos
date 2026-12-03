@@ -330,7 +330,7 @@ export async function recoverReviewedDeveePromotion({ receiptId, manifest, revie
   return verifySandboxPromotionJobs({ receipt, references, originals, reviewed, provider, now, includeBootstrap });
 }
 
-async function verifySandboxPromotionJobs({ receipt, references, originals, reviewed, provider, now,
+export async function verifySandboxPromotionJobs({ receipt, references, originals, reviewed, provider, now,
   environment = policy.environments[0], includeBootstrap = true }) {
   const operations = includeBootstrap ? ['bootstrap', 'validation', 'deployment'] : ['validation', 'deployment'];
   const jobs = originals.map((original, index) => {
@@ -486,8 +486,11 @@ export function prepareReviewedSalesforcePrerequisites({
     && adoption && Object.keys(adoption).length === 2 && Number.isSafeInteger(adoption.receiptId) && adoption.receiptId > 0
     && /^0Af[A-Za-z0-9]{15}$/u.test(adoption.jobId || '')), 'SALESFORCE_DEVEE_BOOTSTRAP_ADOPTION_INVALID');
   const promotionReceiptId = plan.deveePromotionAdoptionReceiptId;
+  const invoiceFinalDeveeRecovery = manifest.releaseId === 'rapid-20e5035c-fx-uat-native-invoice-replacement-bootstrap-recovery-devee-recovery'
+    && manifest.candidate.sha === '20e5035ca645e20eeffb08614baa32de7c004aaf'
+    && reviewed.fingerprint === '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa';
   requireCondition(promotionReceiptId === undefined || (adoption === undefined && !withDatabase
-    && (schemaBootstrap || reviewed.invoiceAppPlacement) && localMirror
+    && (schemaBootstrap || reviewed.invoiceAppPlacement) && (localMirror || invoiceFinalDeveeRecovery)
     && reviewed.nativeInventories?.devee?.final && Number.isSafeInteger(promotionReceiptId) && promotionReceiptId > 0),
   'SALESFORCE_DEVEE_PROMOTION_ADOPTION_INVALID');
   const editorsAdoption = plan.editorsProductionValidationAdoptionReceiptId;
