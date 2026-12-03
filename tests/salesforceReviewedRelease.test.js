@@ -8,7 +8,7 @@ import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { createSalesforceWorkflowState, updateSalesforceEnvironmentState, SALESFORCE_RELEASE_MODE } from '../scripts/salesforce-workflow-state.mjs';
 import { openSalesforcePromotionJournal, salesforcePromotionHash as hash } from '../scripts/lib/salesforce-promotion-journal.mjs';
 import { INVENTORY_BASELINE_MODE, REVIEWED_SALESFORCE_MODE, assertNativeSupplementalContext, createReviewedSalesforcePlan, inventoryFromFiles, matchesProjectedNativeInventory, matchesSalesforceCheckpoint, parseReviewedPackage, projectedNativeInventoryHash, reviewedCheckpointInventory, verifyReviewedOrgInventory, runReviewedSalesforceRelease, assertReviewedJobReport, assertProductionAuthorization } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertSalesforceProductionSettingCompatibility, assertReviewedInputsUnchanged, baselineGitInventory, cliSalesforceProvider, equivalentNativeApexApiVersion, equivalentNativeSerialization, isKoreaDeskHistoryCheckpoint, loadReviewedSalesforcePlan, normalizeKoreaDeskHistoryReadback, removeVerifiedStemSupplementalContext, reviewedSalesforceOptions } from '../scripts/deploy-salesforce-reviewed-manifest.mjs';
+import { assertSalesforceProductionSettingCompatibility, assertReviewedInputsUnchanged, baselineGitInventory, cliSalesforceProvider, equivalentNativeApexApiVersion, equivalentNativeSerialization, hasDisabledInvoiceTestProfileWitness, isKoreaDeskHistoryCheckpoint, loadReviewedSalesforcePlan, normalizeKoreaDeskHistoryReadback, reconstructInvoiceTestProfile, removeVerifiedStemSupplementalContext, reviewedSalesforceOptions } from '../scripts/deploy-salesforce-reviewed-manifest.mjs';
 import { reviewedDeveePublicationProof } from '../scripts/sync-salesforce-reviewed-repository.mjs';
 import { applyReviewedPrerequisites, verifyPreBootstrapStage } from '../scripts/lib/rapid-release/salesforce-reviewed-adapter.mjs';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
@@ -2705,4 +2705,21 @@ test('Korea Desk maintenance admits the exact atomic install or restoration pack
     missingDependency.components[2].dependsOn = [];
     assert.throws(() => create(missingDependency), /both guard components/u);
   }
+});
+test('invoice test profile reconciliation requires exact bytes and an explicit native denial', () => {
+  const access = (apexClass, enabled) => `    <classAccesses>\n        <apexClass>${apexClass}</apexClass>\n        <enabled>${enabled}</enabled>\n    </classAccesses>\n`;
+  const anchor = access('FcosNativeEntryIntegrationTest', false);
+  const denied = access('FcosNativeInvoiceControllerTest', false);
+  const granted = access('FcosNativeInvoiceControllerTest', true);
+  const profile = text => Buffer.from(`<Profile>\n${text}</Profile>\n`);
+  const reviewed = profile(anchor + denied);
+  const expected = { sha256: hash(reviewed), size: reviewed.length };
+  assert.deepEqual(reconstructInvoiceTestProfile(profile(anchor), expected), reviewed);
+  assert.equal(reconstructInvoiceTestProfile(profile(anchor + granted), expected), null);
+  assert.equal(reconstructInvoiceTestProfile(profile(anchor + access('UnrelatedClass', true)), expected), null);
+  assert.equal(reconstructInvoiceTestProfile(profile(anchor), { ...expected, size: expected.size + 1 }), null);
+  assert.equal(hasDisabledInvoiceTestProfileWitness(profile(denied)), true);
+  assert.equal(hasDisabledInvoiceTestProfileWitness(profile(granted)), false);
+  assert.equal(hasDisabledInvoiceTestProfileWitness(profile(denied + granted)), false);
+  assert.equal(hasDisabledInvoiceTestProfileWitness(profile(anchor)), false);
 });
