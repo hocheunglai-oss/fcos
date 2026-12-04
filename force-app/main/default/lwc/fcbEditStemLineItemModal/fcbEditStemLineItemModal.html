@@ -80,7 +80,7 @@
                                                 disabled={transportationEditingDisabled} variant="label-stacked">
                                             </lightning-input-field>
                                             <c-fcb-stem-transportation-side lwc:if={showBuyTransportationCost} direction="Buy"
-                                                row={transportationCosts.buy} ready={transportationCosts.ready} allow-hkd={transportationCosts.buy.allowHkd}
+                                                row={transportationCosts.buy} ready={transportationCosts.ready} allow-hkd={buyTransportationAllowsHkd}
                                                 disabled={transportationEditingDisabled} ontransportedit={handleTransportationCostEdit}>
                                             </c-fcb-stem-transportation-side>
                                         </div>
@@ -139,7 +139,7 @@
                                                 disabled={transportationEditingDisabled} variant="label-stacked">
                                             </lightning-input-field>
                                             <c-fcb-stem-transportation-side lwc:if={showSellTransportationCost} direction="Sell"
-                                                row={transportationCosts.sell} ready={transportationCosts.ready} allow-hkd={transportationCosts.sell.allowHkd}
+                                                row={transportationCosts.sell} ready={transportationCosts.ready} allow-hkd={sellTransportationAllowsHkd}
                                                 disabled={transportationEditingDisabled} ontransportedit={handleTransportationCostEdit}>
                                             </c-fcb-stem-transportation-side>
                                         </div>

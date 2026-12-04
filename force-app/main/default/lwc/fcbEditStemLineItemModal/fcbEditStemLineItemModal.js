@@ -246,6 +246,14 @@ export default class FcbEditStemLineItemModal extends LightningElement {
       return !this.transportationCosts.ready || this.v2LegacySaveBlocked || this.actionExecuting;
     }
 
+    get buyTransportationAllowsHkd() {
+      return this.transportationCosts.buy?.allowHkd === true;
+    }
+
+    get sellTransportationAllowsHkd() {
+      return this.transportationCosts.sell?.allowHkd === true;
+    }
+
     get showBuyTransportationCost() {
       return ['Barge (Excluded)', 'Truck (Excluded)'].includes(this.currentStemLineItem?.Transportation_Type_Buy__c);
     }

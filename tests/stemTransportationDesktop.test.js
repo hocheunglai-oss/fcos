@@ -64,6 +64,26 @@ test('each side is displayed by its own selector and only the existing owner sav
   assert.doesNotMatch(source(panelBundle, 'js'), /@salesforce\/apex|lightning\/uiRecordApi/u);
 });
 
+test('excluded transportation can render before either side has a charge snapshot', () => {
+  const Modal = load('fcbEditStemLineItemModal', { FORM_FACTOR: 'Large' });
+  const modal = new Modal();
+  modal.currentStemLineItem = {
+    ...line, Transportation_Type_Buy__c: 'Barge (Excluded)', Transportation_Type_Sell__c: 'Truck (Excluded)',
+  };
+
+  assert.equal(modal.showBuyTransportationCost, true);
+  assert.equal(modal.showSellTransportationCost, true);
+  assert.equal(modal.buyTransportationAllowsHkd, false);
+  assert.equal(modal.sellTransportationAllowsHkd, false);
+
+  modal.handleTransportationSnapshot({ detail: { recordId: line.Id, ready: true, buy: { allowHkd: true }, sell: null } });
+  assert.equal(modal.buyTransportationAllowsHkd, true);
+  assert.equal(modal.sellTransportationAllowsHkd, false);
+  const template = source('fcbEditStemLineItemModal', 'html');
+  assert.match(template, /allow-hkd=\{buyTransportationAllowsHkd\}/u);
+  assert.match(template, /allow-hkd=\{sellTransportationAllowsHkd\}/u);
+});
+
 for (const side of ['Buy', 'Sell']) {
   test(`a lone ${side} draft uses a new charge ID and saves the correct fixed amount`, async () => {
     const { owner, upserts } = await getOwner({ [types[side]]: 'Barge (Excluded)' });
