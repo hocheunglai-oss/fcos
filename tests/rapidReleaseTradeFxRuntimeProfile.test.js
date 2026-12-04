@@ -15,9 +15,11 @@ import { createManifest, digest, targets, validateManifest } from '../scripts/li
 import { stageRelease, promoteRelease, ensureTradeFxReportingGrant, ensureTradeFxStaffGrants, recordTradeFxLiveReadiness, recordTradeFxFinanceWait, reuseTradeFxFinanceObservation, ensureTradeFxEntryActivation, completeTradeFxCashWitness } from '../scripts/lib/rapid-release/engine.mjs';
 import { MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
 import { vercelProvider } from '../scripts/lib/rapid-release/providers.mjs';
+import { assertTradeFxSignedPredecessorClosure, requireTradeFxSignedPredecessorClosure } from '../scripts/lib/rapid-release/trade-fx-successor-closure.mjs';
 import {
   collectTradeFxStagedDenials, requireTradeFxStageDenials, verifyTradeFxCanonicalActivation, requireTradeFxRuntimeAdmission, TRADE_FX_RUNTIME_PROFILE, tradeFxRuntimeProfileArgs,
   tradeFxRuntimeProfileBinding, TRADE_FX_SIGNED_RUNTIME_PROFILE, requireSignedTradeFxLiveReadiness,
+  TRADE_FX_STEM_SUCCESSOR_RUNTIME_PROFILE, tradeFxSignedPredecessor,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const sha='8fc6311930ecab74dd700fe11055a808901cdf7c';
@@ -52,6 +54,155 @@ function build(m) {
   return {schemaVersion:1,buildId:m.build.buildId,candidateSha:sha,sourceDigest:sha256,lockDigest:sha256,
     artifactDigest:sha256,controllerSha:m.controllerSha,qualityPassed:true,performancePassed:true,node:process.version};
 }
+
+function stemSuccessorInputs() {
+  const input = inputs();
+  const paths = [
+    ...['fcbEditStemLineItemModal', 'fcosTradeCurrencyEditor'].flatMap(bundle =>
+      ['css', 'html', 'js'].map(extension => `force-app/main/default/lwc/${bundle}/${bundle}.${extension}`)),
+    'manifest/stem-line-inline-fx-layout.xml', 'manifest/stem-line-inline-fx-native.xml',
+    'manifest/stem-line-inline-fx-reviewed-release.json', 'tests/salesforceTradeCurrencyFixtureEditor.test.js',
+  ].sort();
+  return {
+    ...input, paths, runtimeProfile: TRADE_FX_STEM_SUCCESSOR_RUNTIME_PROFILE,
+    candidate: { ...input.candidate, sha: 'cfc000d18e492c6cff095ea8afc177b56bdb098c' },
+    previous: { ...input.previous, sha: tradeFxSignedPredecessor.sha, deploymentId: tradeFxSignedPredecessor.deploymentId },
+    prerequisites: { ...input.prerequisites, plan: {
+      backwardCompatible: true,
+      salesforceManifestPath: 'manifest/stem-line-inline-fx-layout.xml',
+      salesforceReviewPath: 'manifest/stem-line-inline-fx-reviewed-release.json',
+      salesforceFingerprint: 'b9678e762c61ef61bed9fd3b61c34c5a529e2b42662cc4b1e190af2db8370127',
+      salesforceSourceTreeHash: '48da55ee03628a6ef7bc44f357bf6cf964a525d4720c078c0ba3d4770c7dce45',
+    } },
+  };
+}
+
+test('STEM successor pins the exact candidate, reviewed plan and predecessor while carrying only the three live flags', () => {
+  const input = stemSuccessorInputs();
+  const m = createManifest(input);
+  assert.equal(validateManifest(m), digest(m));
+  assert.deepEqual(tradeFxRuntimeProfileArgs(m).slice(0, 6), tradeFxRuntimeProfileArgs(manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE)).slice(0, 6));
+  assert.deepEqual(m.authorization.actions, ['prerequisites', 'promote', 'verify', 'compatible_rollback']);
+  for (const changed of [
+    { candidate: { ...input.candidate, sha: sha } },
+    { previous: { ...input.previous, deploymentId: 'dpl_different' } },
+    { paths: [...input.paths, 'api/_salesforceCompanyFx.js'] },
+    { prerequisites: { ...input.prerequisites, plan: { ...input.prerequisites.plan, salesforceFingerprint: sha256 } } },
+    { prerequisites: { ...input.prerequisites, plan: { ...input.prerequisites.plan, deferSchemaDependentSmoke: true } } },
+    { prerequisites: { ...input.prerequisites, plan: { ...input.prerequisites.plan, paymentRepair: {} } } },
+  ]) {
+    assert.throws(() => createManifest({ ...input, ...changed }), /TRADE_FX_STEM_SUCCESSOR_SCOPE_INVALID/u);
+  }
+  assert.throws(() => createManifest({ ...input, runtimeProfile: undefined }), /TRADE_FX_STEM_SUCCESSOR_PROFILE_REQUIRED/u);
+  assert.throws(() => createManifest({
+    ...input, runtimeProfile: undefined, candidate: { ...input.candidate, sha },
+    previous: { ...input.previous, sha: input.candidate.sha, deploymentId: 'dpl_stemSuccessor' },
+  }), /TRADE_FX_STEM_SUCCESSOR_PROFILE_REQUIRED/u);
+  assert.doesNotThrow(() => validateManifest(manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE)));
+  assert.throws(() => createManifest({ ...input, staffAccessDigest: sha256 }), /TRADE_FX_STAFF_ACCESS_BINDING_INVALID/u);
+});
+
+test('STEM successor requires exact staged FX denials and predecessor cash closure before any go-live effects', async () => {
+  const input = stemSuccessorInputs();
+  const m = createManifest(input);
+  const manifestHash = digest(m);
+  const previous = {
+    ...tradeFxSignedPredecessor, id: m.previous.deploymentId,
+    tradeFxRuntimeDigest: tradeFxRuntimeProfileBinding(manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE)).tradeFxRuntimeDigest,
+  };
+  const staged = {
+    id: 'dpl_stemSuccessor', url: 'https://fcos-abcdefghi-hocheunglai-6535s-projects.vercel.app', state: 'READY', target: 'production',
+    sha: m.candidate.sha, buildId: m.build.buildId, artifactDigest: sha256, manifestHash,
+    ...tradeFxRuntimeProfileBinding(m),
+  };
+  const releaseBuild = { ...build(m), candidateSha: m.candidate.sha };
+  const journal = new MemoryJournal();
+  const calls = [];
+  let live = { ...previous, manifestHash: sha256 };
+  const provider = {
+    currentProduction: async () => live,
+    assertOwnership: async () => {},
+    verifyApproval: async () => {},
+    stage: async () => { calls.push('stage'); return staged; },
+    ready: async () => staged,
+    promote: async () => { calls.push('promote'); live = staged; return staged; },
+  };
+  const stageDenials = await collectTradeFxStagedDenials({ manifest: m, staged, fetchImpl: async (url, request) => {
+    if (url.pathname === '/api/salesforce/company-fx') {
+      assert.deepEqual(JSON.parse(request.body), { version: 3, purpose: 'reporting-readiness',
+        deploymentId: staged.id, buildId: m.build.buildId, actorHash: '0'.repeat(64) });
+      return Response.json({ code: 'SALESFORCE_COMPANY_FX_UNAVAILABLE' }, { status: 404 });
+    }
+    return Response.json({ code: 'FCOS_DEPLOYMENT_READ_ONLY' }, { status: 403 });
+  } });
+  const smoke = async () => ({ passed: true, deploymentId: staged.id, buildId: m.build.buildId,
+    login: true, restrictedAccess: true, normalRole: true, businessWrites: 0, modules: m.selection.modules,
+    tradeFxStagedDenials: stageDenials });
+  const stage = () => stageRelease({ manifest: m, journal, provider, build: releaseBuild, smoke, verifyStageBaseline: async () => {} });
+  await assert.rejects(stage(), /TRADE_FX_STEM_PREDECESSOR_CHANGED/u);
+  assert.deepEqual(calls, []);
+  live = previous;
+  assert.equal((await stage()).state, 'ready_for_decision');
+  assert.deepEqual(calls, ['stage']);
+
+  const approval = {
+    manifestHash, candidateSha: m.candidate.sha, buildId: m.build.buildId, deploymentId: staged.id,
+    previousDeploymentId: m.previous.deploymentId, environment: 'fcos-production-release', reviewer: targets().account,
+    nativeReviewVerified: true, runId: 1, approvedAt: new Date().toISOString(),
+  };
+  const args = { manifest: m, journal, provider, approval, smoke,
+    prerequisites: async () => { calls.push('prerequisites'); return { passed: true, backwardCompatible: true, manifestHash }; },
+    observe: async () => ({ passed: true, deploymentId: staged.id, buildId: m.build.buildId, observationMs: 300000, businessWrites: 0 }),
+    withTradeFxEntrySettings: () => assert.fail('The successor cannot write FX entry settings or staff grants'),
+    withTradeFxReportingGrant: () => assert.fail('The successor cannot assign reporting grants'),
+    verifyTradeFxCashWitness: () => assert.fail('Only the original signed release may produce the cash witness'),
+  };
+  const uncontrolled = createManifest({ ...input, candidate: { ...input.candidate, sha }, runtimeProfile: undefined });
+  await assert.rejects(promoteRelease({ ...args, manifest: uncontrolled }),
+    /TRADE_FX_STEM_SUCCESSOR_PROFILE_REQUIRED/u);
+  await assert.rejects(promoteRelease(args), /TRADE_FX_STEM_PREDECESSOR_CASH_CLOSURE_REQUIRED/u);
+  const pending = () => requireTradeFxSignedPredecessorClosure({ pages: async path => {
+    assert.match(path, new RegExp('sha=' + tradeFxSignedPredecessor.sha, 'u'));
+    return [];
+  } });
+  await assert.rejects(promoteRelease({ ...args, verifyTradeFxPredecessorClosure: pending }),
+    /TRADE_FX_STEM_PREDECESSOR_CASH_CLOSURE_REQUIRED/u);
+  assert.deepEqual(calls, ['stage']);
+  assert.equal((await journal.read()).some(row => row.payload.event === 'prerequisites.intent'), false);
+
+  staged.manifestHash = sha256;
+  await assert.rejects(promoteRelease({ ...args, verifyTradeFxPredecessorClosure: async () => {} }),
+    /TRADE_FX_RUNTIME_DEPLOYMENT_BINDING_MISMATCH/u);
+  staged.manifestHash = manifestHash;
+  const result = await promoteRelease({ ...args, verifyTradeFxPredecessorClosure: async () => {} });
+  assert.equal(result.state, 'complete');
+  assert.deepEqual(calls, ['stage', 'prerequisites', 'promote']);
+  assert.equal((await journal.read()).some(row => row.payload.event.startsWith('trade_fx.')), false);
+});
+
+test('cash closure requires the ordered signed witness and its identical live observation', () => {
+  const signedManifest = manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE);
+  const pin = { ...tradeFxSignedPredecessor, manifestHash: digest(signedManifest), buildId: signedManifest.build.buildId };
+  const approval = { manifestHash: pin.manifestHash, buildId: pin.buildId, deploymentId: pin.deploymentId,
+    nativeReviewVerified: true, runId: pin.runId };
+  const entry = { outcome: 'applied', result: { entryEnabled: true, legacySettingsPreserved: true, businessWrites: 0 } };
+  const witness = { manifestHash: pin.manifestHash, buildId: pin.buildId, deploymentId: pin.deploymentId,
+    actorHash: signedManifest.reportingActorHash, entryReceiptHash: digest(entry), witnessDigest: sha256,
+    cashReportVerified: true, businessWrites: 0 };
+  const live = { passed: true, deploymentId: pin.deploymentId, buildId: pin.buildId, observationMs: 300000,
+    businessWrites: 0, tradeFxCashWitness: witness };
+  const chain = [
+    ['release.prepared', { manifest: signedManifest }], ['approval.accepted', approval], ['trade_fx.entry_activation.result', entry],
+    ['trade_fx.cash_witness_verified', witness], ['live.passed', live], ['release.complete', { deploymentId: pin.deploymentId }],
+  ].map(([event, data]) => ({ payload: { event, data } }));
+  assert.doesNotThrow(() => assertTradeFxSignedPredecessorClosure(chain, pin));
+  for (const altered of [
+    chain.slice(0, 3), [chain[0], chain[1], chain[2], chain[4], chain[3], chain[5]],
+    [...chain, chain[5]], [...chain.slice(0, 5), { payload: { ...chain[5].payload, data: { deploymentId: 'dpl_wrong' } } }],
+  ]) {
+    assert.throws(() => assertTradeFxSignedPredecessorClosure(altered, pin), /TRADE_FX_STEM_PREDECESSOR_CASH_CLOSURE_REQUIRED/u);
+  }
+});
 
 test('cash witness verifies the exact live alias before and after one native read', async () => {
   const m=manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE);

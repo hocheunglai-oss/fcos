@@ -7,6 +7,9 @@ import { verifyLockedBootstrapSuccessor } from './bootstrap-successor.mjs';
 import { digest as releaseDigest } from './contract.mjs';
 import { isNativeReadonlyConnection, assertReadonlyDatabaseIdentity, installReadonlyHandoverPolicy } from './readonly-database.mjs';
 import { lockStagingTransition } from './staging-ownership.mjs';
+import { requireTradeFxSignedPredecessorClosure } from './trade-fx-successor-closure.mjs';
+import { assertTradeFxSignedPredecessor, assertTradeFxStemHandoverDeployment, tradeFxSignedPredecessor, tradeFxStemSuccessor } from './trade-fx-runtime-profile.mjs';
+import { assertTradeFxStagedDenials } from './trade-fx-canonical-activation.mjs';
 
 const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort()) : item);
 export const handoverDigest = value => createHash('sha256').update(typeof value === 'string' ? value : canonical(value)).digest('hex');
@@ -167,7 +170,7 @@ export function assertHandoverActivation({ plan, audit, deploymentId }) {
   return { databaseReceiptId: Number(latest.receipt_id), evidenceDigest: handoverDigest(latest.evidence) };
 }
 
-async function externalAudit({ github, vercel }) {
+async function externalAudit({ github, vercel, handoverPlan }) {
   const pins = handoverPins(), identity = await github.identity();
   check(identity.login === pins.account && identity.repository === pins.repository, 'HANDOVER_GITHUB_IDENTITY_MISMATCH');
   check(typeof github.eventSubscribers === 'function', 'HANDOVER_DEPLOYMENT_SUBSCRIBER_INVENTORY_REQUIRED');
@@ -188,7 +191,13 @@ async function externalAudit({ github, vercel }) {
     async () => {
       const project = await vercel.project();
       check(project.id === pins.projectId && project.accountId === pins.teamId && project.autoAssignCustomDomains === false, 'HANDOVER_VERCEL_TARGET_OR_AUTO_ASSIGNMENT');
-      return vercel.currentProduction();
+      const production = await vercel.currentProduction();
+      if (handoverPlan && (production.id === tradeFxSignedPredecessor.deploymentId || production.sha === tradeFxSignedPredecessor.sha)) {
+        assertTradeFxSignedPredecessor(production);
+        check(handoverPlan.candidateSha === tradeFxStemSuccessor.sha, 'TRADE_FX_STEM_HANDOVER_RUNTIME_REQUIRED');
+        await requireTradeFxSignedPredecessorClosure(github);
+      }
+      return production;
     },
     () => github.eventSubscribers(),
     () => github.rapidJournalAudit(),
@@ -221,7 +230,7 @@ async function externalAudit({ github, vercel }) {
 export { externalAudit as auditHandoverProviders };
 export async function preflightHandoverProviders({ plan, github, vercel }) {
   const scoped = Object.assign(Object.create(github), { activeHandover: () => github.activeHandover({ pendingPlan: plan }) });
-  const audit = await externalAudit({ github: scoped, vercel });
+  const audit = await externalAudit({ github: scoped, vercel, handoverPlan: plan });
   check(audit.noRunning && audit.productionId === plan.previousProductionId, 'HANDOVER_OLD_WRITER_RUNNING_OR_PRODUCTION_MOVED');
   check(audit.rapidJournal.unresolvedProduction === 0, 'HANDOVER_RAPID_OPERATION_OR_JOURNAL_CHANGED');
   return audit;
@@ -311,7 +320,8 @@ export async function applyHandover({ phase, plan, db, connection, github, verce
     && canonical(plan.pins) === canonical(handoverPins()) && plan.financialAuthority === false && plan.guardSqlDigest === handoverDigest(guardSql), 'HANDOVER_PLAN_TARGET_MISMATCH');
   if (plan.applicationInventoryReport) validateAdministratorApplicationInventory(plan.applicationInventoryReport);
   const bootstrapAdmission = await freshBootstrapAdmission(github, plan);
-  const planHash = handoverDigest(plan), review = await nativeReview(github, plan, phase), external = await externalAudit({ github, vercel });
+  const planHash = handoverDigest(plan), review = await nativeReview(github, plan, phase),
+    external = await externalAudit({ github, vercel, handoverPlan: phase === 'abort' ? undefined : plan });
   check(!external.applicationInventoryReportDigest || plan.applicationInventoryReport
     && handoverDigest(validateAdministratorApplicationInventory(plan.applicationInventoryReport)) === external.applicationInventoryReportDigest, 'HANDOVER_ADMIN_APP_REPORT_BINDING_REQUIRED');
   check(external.rapidJournal.unresolvedProduction === 0 && canonical(external.rapidJournal) === canonical(plan.rapidJournal), 'HANDOVER_RAPID_OPERATION_OR_JOURNAL_CHANGED');
@@ -322,6 +332,10 @@ export async function applyHandover({ phase, plan, db, connection, github, verce
     check(external.subscribersDigest === plan.subscribersDigest, 'HANDOVER_DEPLOYMENT_SUBSCRIBERS_CHANGED');
     qualification = await github.qualification({ plan, planHash, review });
     const staged = await vercel.deployment(qualification.deploymentId);
+    assertTradeFxStemHandoverDeployment(plan, staged);
+    if (plan.previousProductionId === tradeFxSignedPredecessor.deploymentId) {
+      assertTradeFxStagedDenials(qualification.browser?.tradeFxStagedDenials);
+    }
     check(qualification.runId === review.runId && qualification.planHash === planHash && qualification.controllerSha === plan.controllerSha
       && qualification.candidateSha === plan.candidateSha && qualification.buildId === plan.buildId && qualification.artifactDigest === plan.artifactDigest
       && qualification.browser?.passed === true && qualification.browser.login === true && qualification.browser.restrictedAccess === true
@@ -422,7 +436,7 @@ export async function readFinalizedHandover({ plan, db, connection, github, verc
   await nativeReview(github, plan, 'activate');
   const external = await externalAudit({ github: Object.assign(Object.create(github), {
     activeHandover: () => github.activeHandover({ pendingPlan: plan }),
-  }), vercel });
+  }), vercel, handoverPlan: plan });
   const native = await github.findDeployment({ planHash, kind: 'fcos_rapid_release_handover' });
   check(native && Number.isSafeInteger(native.id), 'HANDOVER_GITHUB_OUTCOME_RECONCILIATION_REQUIRED');
   const result = await transaction(db, connection, false, async () => {
@@ -449,6 +463,7 @@ export async function readFinalizedHandover({ plan, db, connection, github, verc
     return { phase: 'finalize', planHash, deploymentId: native.id, reused: true };
   });
   const staged = await vercel.deployment(native.payload.qualificationDeploymentId);
+  assertTradeFxStemHandoverDeployment(plan, staged);
   check(staged?.id === native.payload.qualificationDeploymentId && staged.readyState === 'READY' && staged.target === 'production'
     && staged.projectId === plan.pins.projectId && staged.ownerId === plan.pins.teamId && staged.aliasAssigned === false
     && staged.meta?.githubCommitSha === plan.candidateSha && staged.meta.fcosRapidBuildId === plan.buildId

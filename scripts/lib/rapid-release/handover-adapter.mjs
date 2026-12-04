@@ -8,6 +8,7 @@ import { githubClient, vercelProvider, assertFrozenWorkflow, assertNativeQuality
 import { DeploymentJournal, validateChain, pendingOperations } from './journal.mjs';
 import { stageRelease } from './engine.mjs';
 import { runStagedSmoke } from './smoke.mjs';
+import { tradeFxSignedPredecessor, usesTradeFxStemSuccessorRuntime } from './trade-fx-runtime-profile.mjs';
 import { qualifyDownloadedArtifact } from '../../rapid-release-artifact.mjs';
 
 
@@ -125,6 +126,10 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
   };
   const manifestPath = resolve(env.FCOS_HANDOVER_ARTIFACT_DIRECTORY || 'artifact', 'manifest.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')); validateManifest(manifest);
+  if (plan?.previousProductionId === tradeFxSignedPredecessor.deploymentId) {
+    requireCondition(usesTradeFxStemSuccessorRuntime(manifest) && manifest.candidate.sha === plan.candidateSha,
+      'TRADE_FX_STEM_HANDOVER_RUNTIME_REQUIRED');
+  }
   const client = githubClient({ token, candidateSha: manifest.candidate.sha, actions: false, fetchImpl });
   const operator = await request('/user');
   requireCondition(operator.login === pins.account, 'HANDOVER_GITHUB_IDENTITY_MISMATCH');
@@ -182,7 +187,7 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
   const provider = providerFactory({ manifest, github: client, env, outputDirectory: resolve(env.FCOS_HANDOVER_ARTIFACT_DIRECTORY || 'artifact', 'candidate') });
   // Read-only native methods exposed to the handover audit. No setup callback can promote a domain.
   const nativeVercel = {
-    project: () => provider.project(), currentProduction: async () => ({ id: (await provider.currentProduction()).id,
+    project: () => provider.project(), currentProduction: async () => ({ ...await provider.currentProduction(),
       alias: new URL(targets().origin).hostname, projectId: pins.projectId, teamId: pins.teamId }),
     deployment: id => provider.rawDeployment(id),
     configuration: async branch => {

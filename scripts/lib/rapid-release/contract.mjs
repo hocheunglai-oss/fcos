@@ -127,7 +127,7 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
   if (prerequisites !== null) requireCondition((selection.salesforce || selection.database)
     && /^[a-z][a-z0-9-]{3,64}$/.test(prerequisites.adapter || '') && isDigest(prerequisites.adapterDigest)
     && prerequisites.plan && Object.getPrototypeOf(prerequisites.plan) === Object.prototype, 'PREREQUISITE_DESCRIPTOR_INVALID');
-  validateTradeFxRuntimeProfile(runtimeProfile, { candidate, previous, selection, prerequisites, reportingActorHash, reviewedRateCases, staffAccessDigest });
+  validateTradeFxRuntimeProfile(runtimeProfile, { candidate, previous, paths, selection, prerequisites, reportingActorHash, reviewedRateCases, staffAccessDigest });
   if (requiresTradingFxSmoke({ prerequisites })) {
     const { xeroQualificationDeploymentId, xeroQualificationDigest } = prerequisites.plan;
     const pendingQualification = sourcePublicationOnly

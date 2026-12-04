@@ -248,7 +248,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       const matches = list.deployments?.filter(d => d.meta?.fcosRapidOperationId === operationId && d.meta?.fcosRapidManifestHash === manifestHash) || [];
       requireCondition(matches.length === 1, 'DEPLOYMENT_ACK_UNCERTAIN');
       const result = inspect(matches[0].uid || matches[0].id);
-      assertTradeFxRuntimeDeployment(manifest, result);
+      assertTradeFxRuntimeDeployment(manifest, result, manifestHash);
       return result;
     },
     async assertStageOperationAbsent(operationId) {
@@ -280,7 +280,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       if (matches.length !== 1) return { outcome: 'unknown' };
       const d = inspect(matches[0].uid || matches[0].id);
       requireCondition(d.buildId === request.buildId && d.sha === request.candidateSha, 'DISCOVERED_BUILD_MISMATCH');
-      assertTradeFxRuntimeDeployment(manifest, d);
+      assertTradeFxRuntimeDeployment(manifest, d, manifestHash);
       return { outcome: 'applied', result: d };
     },
     async ready(id) {
@@ -302,7 +302,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     },
     async promote({ staged }) {
       assertAdmitted('promote'); requireCondition(staged.sha === manifest.candidate.sha && staged.buildId === manifest.build.buildId, 'PROMOTION_SOURCE_MISMATCH');
-      if (manifest.runtimeProfile !== undefined) assertTradeFxRuntimeDeployment(manifest, inspect(staged.id));
+      if (manifest.runtimeProfile !== undefined) assertTradeFxRuntimeDeployment(manifest, inspect(staged.id), digest(manifest));
       run(['promote', staged.id, '--yes']);
       const result = await provider.currentProduction(); requireCondition(result.id === staged.id, 'PROMOTION_ACK_UNCERTAIN'); return result;
     },
