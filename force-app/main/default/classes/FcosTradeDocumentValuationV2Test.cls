@@ -118,6 +118,28 @@ private class FcosTradeDocumentValuationV2Test {
         }
     }
 
+    @IsTest static void supplierReviewAcceptsFuelAndExtraCharges() {
+        STEM_Line_Item__c fuel = anchor();
+        STEM_Extra_Cost__c charge = TestDataFactory.createTestStemExtraCost(
+            fuel.STEM__c, null, 2, 20, 15, null, null, null, 'STEM Charge', false);
+        charge.Supplier__c = fuel.Original_Supplier__c;
+        insert charge;
+        List<Id> selected = new List<Id>{fuel.Id, charge.Id};
+
+        Test.startTest();
+        Integer writes = Limits.getDmlStatements();
+        System.assertEquals(false, FcosTradeDocumentService.supplierUsesInvoiceDateRates(
+            fuel.STEM__c, fuel.Original_Supplier__c, selected));
+        FcosTradeDocumentService.DocumentReview legacy = VariableChargeInvoiceReadinessService.previewSupplierTradingDocument(
+            fuel.STEM__c, fuel.Original_Supplier__c, selected);
+        System.assertEquals('USD', legacy.currencyCode);
+        STEM_Line_Item__c storedFuel = [SELECT Total_Cost__c FROM STEM_Line_Item__c WHERE Id = :fuel.Id];
+        STEM_Extra_Cost__c storedCharge = [SELECT Line_Total_Buy__c FROM STEM_Extra_Cost__c WHERE Id = :charge.Id];
+        System.assertEquals((storedFuel.Total_Cost__c + storedCharge.Line_Total_Buy__c).setScale(2), legacy.usdTotal);
+        System.assertEquals(writes, Limits.getDmlStatements());
+        Test.stopTest();
+    }
+
     @IsTest static void scopedSupplierOrchestrationStagesOnlyTheReviewedCounterparty() {
         System.runAs(actor()) {
             STEM_Line_Item__c source = anchor();

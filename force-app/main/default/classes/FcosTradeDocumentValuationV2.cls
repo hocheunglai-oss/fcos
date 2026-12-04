@@ -124,7 +124,9 @@ public with sharing class FcosTradeDocumentValuationV2 {
         requireRequest(stemId, direction, supplierId, lineIds, Date.today());
         List<STEM__c> visible = [SELECT Id FROM STEM__c WHERE Id = :stemId WITH USER_MODE];
         if (visible.size() != 1) throw new InvoiceValuationException('The selected STEM is unavailable.');
-        List<SObject> rows = readLines(stemId, supplierId, direction, lineIds, true, false);
+        // SOQL lists retain their concrete object type. Combine fuel and charge rows in a generic list.
+        List<SObject> rows = new List<SObject>();
+        rows.addAll(readLines(stemId, supplierId, direction, lineIds, true, false));
         rows.addAll(readLines(stemId, supplierId, direction, lineIds, false, false));
         if (rows.size() != lineIds.size()) throw new InvoiceValuationException('Every selected item must belong to the invoice side.');
         for (SObject row : rows) {
@@ -148,7 +150,8 @@ public with sharing class FcosTradeDocumentValuationV2 {
         if (partyId == null || stem.Port__c == null || (!buy && stem.Partial_CIA__c == true)) {
             throw new InvoiceValuationException('A single invoice counterparty, port and eligible cash terms are required.');
         }
-        List<SObject> rows = readLines(stemId, partyId, direction, lineIds, true, lockScope);
+        List<SObject> rows = new List<SObject>();
+        rows.addAll(readLines(stemId, partyId, direction, lineIds, true, lockScope));
         rows.addAll(readLines(stemId, partyId, direction, lineIds, false, lockScope));
         if (rows.size() != lineIds.size()) throw new InvoiceValuationException('Every selected item must belong to the same invoice side.');
         String prefix = direction + '_';
