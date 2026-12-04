@@ -80,7 +80,7 @@
             </td>
             <td></td>
           </tr>
-          <template if:true={transportationExtraCostBuy}>
+          <template if:true={showBuyTransportationInTable}>
             <tr>
               <!--Type-->
               <td>
@@ -152,7 +152,7 @@
               <td></td>
             </tr>
           </template>
-          <template if:true={transportationExtraCostSell}>
+          <template if:true={showSellTransportationInTable}>
             <tr>
               <!--Type-->
               <td>

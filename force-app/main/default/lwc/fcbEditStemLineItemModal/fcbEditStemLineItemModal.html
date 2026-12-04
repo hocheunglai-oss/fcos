@@ -21,18 +21,6 @@
                 <div if:false={isDesktop} class="slds-text-body_regular">
                     Please enter STEM details as they should appear for the buyer, they maybe edited later.
                 </div>
-                <template lwc:if={isDesktop}>
-                    <details class="stem-shared-costs">
-                        <summary>Extra costs and compensation</summary>
-                        <c-fcb-stem-line-item-extra-costs onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
-                            oninput={markLegacyDraftDirty} onkeydown={markLegacyDraftDirty} stem-id={recordId} stem-line-item={currentStemLineItem}>
-                        </c-fcb-stem-line-item-extra-costs>
-                        <c-fcb-stem-unofficial-compensations onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
-                            oninput={markLegacyDraftDirty} onkeydown={markLegacyDraftDirty} record-id={recordId}
-                            stem-line-item-id={currentStemLineItem.Id} stem-line-item={currentStemLineItem}>
-                        </c-fcb-stem-unofficial-compensations>
-                    </details>
-                </template>
                 <template if:true={currentStemLineItem}>
                     <lightning-record-edit-form object-api-name="STEM_Line_Item__c" record-id={currentStemLineItem.Id}
                         onsubmit={handleSubmitForm} onerror={handleErrorForm} onsuccess={handleStemLineItemAdded}
@@ -83,8 +71,12 @@
                                     </c-fcos-trade-currency-editor>
                                     <lightning-input-field field-name="Transportation_Type_Buy__c"
                                         value={currentStemLineItem.Transportation_Type_Buy__c} onchange={handleTransportationBuyChange}
-                                        variant="label-stacked">
+                                        disabled={transportationEditingDisabled} variant="label-stacked">
                                     </lightning-input-field>
+                                    <c-fcb-stem-transportation-side lwc:if={showBuyTransportationCost} direction="Buy"
+                                        row={transportationCosts.buy} ready={transportationCosts.ready}
+                                        disabled={transportationEditingDisabled} ontransportedit={handleTransportationCostEdit}>
+                                    </c-fcb-stem-transportation-side>
                                     <lightning-input-field field-name="Original_Supplier__c" value={currentStemLineItem.Original_Supplier__c}
                                         variant="label-stacked">
                                     </lightning-input-field>
@@ -130,8 +122,12 @@
                                     </c-fcos-trade-currency-editor>
                                     <lightning-input-field field-name="Transportation_Type_Sell__c"
                                         value={currentStemLineItem.Transportation_Type_Sell__c} onchange={handleTransportationSellChange}
-                                        variant="label-stacked">
+                                        disabled={transportationEditingDisabled} variant="label-stacked">
                                     </lightning-input-field>
+                                    <c-fcb-stem-transportation-side lwc:if={showSellTransportationCost} direction="Sell"
+                                        row={transportationCosts.sell} ready={transportationCosts.ready}
+                                        disabled={transportationEditingDisabled} ontransportedit={handleTransportationCostEdit}>
+                                    </c-fcb-stem-transportation-side>
                                     <c-fcb-offer-broker-pricing-input field-label={buyerBrokerCommissionLabel}
                                         field-name="Buyers_Brokers_Commission_Per_Unit__c" decimal-places=3 step=0.001 min=0.000
                                         initial-value={currentStemLineItem.Buyers_Brokers_Commission_Per_Unit__c}
@@ -255,6 +251,18 @@
                         <input type="submit" class="slds-hidden" />
                     </lightning-record-edit-form>
                 </template>
+                <template lwc:if={isDesktop}>
+                    <details class="stem-shared-costs">
+                        <summary>Extra costs and compensation</summary>
+                        <c-fcb-stem-line-item-extra-costs inline-transportation ontransportationsnapshot={handleTransportationSnapshot} onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
+                            oninput={markLegacyDraftDirty} onkeydown={markLegacyDraftDirty} stem-id={recordId} stem-line-item={currentStemLineItem}>
+                        </c-fcb-stem-line-item-extra-costs>
+                        <c-fcb-stem-unofficial-compensations onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
+                            oninput={markLegacyDraftDirty} onkeydown={markLegacyDraftDirty} record-id={recordId}
+                            stem-line-item-id={currentStemLineItem.Id} stem-line-item={currentStemLineItem}>
+                        </c-fcb-stem-unofficial-compensations>
+                    </details>
+                </template>
             </div>
             <template if:false={isDesktop}>
                 <c-fcb-stem-line-item-extra-costs onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
@@ -271,6 +279,9 @@
                 add-button-title="Add Product Extra Charge" quantity-delivered-per-bdn={currentStemLineItem.Quantity_Delivered_Per_BDN__c}>
             </c-fcb-stem-extra-costs> -->
             <footer class="slds-modal__footer">
+                <p if:true={relatedCostsRequireReload} role="alert" class="slds-text-body_small slds-m-right_small">
+                    The line was saved. Refresh and reopen it to verify related costs before editing again.
+                </p>
                 <p if:true={v2Persisted} class="slds-text-body_small slds-m-right_small">This form cannot save changes to confirmed v2 prices.</p>
                 <p if:true={hasPendingDesktopFx} class="slds-text-body_small slds-m-right_small">Confirm the selected currency price or return to USD before saving the line.</p>
                 <button class="slds-button slds-button_success" onclick={handleAddAction} disabled={v2LegacySaveBlocked}>Save</button>

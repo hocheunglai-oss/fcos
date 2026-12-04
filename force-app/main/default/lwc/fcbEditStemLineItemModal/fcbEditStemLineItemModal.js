@@ -45,6 +45,8 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     v2SellManaged = false;
     desktopBuyCurrency = 'USD';
     desktopSellCurrency = 'USD';
+    transportationCosts = { ready: false };
+    relatedCostsRequireReload = false;
     @api stem
     @wire(CurrentPageReference) pageRef;
   
@@ -168,6 +170,8 @@ export default class FcbEditStemLineItemModal extends LightningElement {
       if (this._currentStemLineItem?.Id !== value?.Id) {
         this.desktopBuyCurrency = 'USD';
         this.desktopSellCurrency = 'USD';
+        this.transportationCosts = { ready: false };
+        this.relatedCostsRequireReload = false;
       }
       this._currentStemLineItem = { ...value };
       this._defaultPaymentTerm = this._currentStemLineItem.Payment_Term__c;
@@ -215,7 +219,7 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     }
 
     get v2LegacySaveBlocked() {
-      return Boolean(this.v2Confirmation || this.v2Persisted || this.hasPendingDesktopFx);
+      return Boolean(this.v2Confirmation || this.v2Persisted || this.hasPendingDesktopFx || this.relatedCostsRequireReload);
     }
 
     get isDesktop() {
@@ -232,6 +236,28 @@ export default class FcbEditStemLineItemModal extends LightningElement {
       if (!recordId || recordId !== this.currentStemLineItem?.Id || !['USD', 'EUR', 'HKD'].includes(currency)) return;
       if (direction === 'Buy') this.desktopBuyCurrency = currency;
       if (direction === 'Sell') this.desktopSellCurrency = currency;
+    }
+
+    get transportationEditingDisabled() {
+      return !this.transportationCosts.ready || this.v2LegacySaveBlocked || this.actionExecuting;
+    }
+
+    get showBuyTransportationCost() {
+      return ['Barge (Excluded)', 'Truck (Excluded)'].includes(this.currentStemLineItem?.Transportation_Type_Buy__c);
+    }
+
+    get showSellTransportationCost() {
+      return ['Barge (Excluded)', 'Truck (Excluded)'].includes(this.currentStemLineItem?.Transportation_Type_Sell__c);
+    }
+
+    handleTransportationSnapshot(event) {
+      if (event.detail?.recordId === this.currentStemLineItem?.Id) this.transportationCosts = event.detail;
+    }
+
+    handleTransportationCostEdit(event) {
+      if (this.transportationEditingDisabled) return;
+      this.markLegacyDraftDirty();
+      this.template.querySelector('c-fcb-stem-line-item-extra-costs').editTransportation(event.detail);
     }
 
     markLegacyDraftDirty() {
@@ -348,12 +374,10 @@ export default class FcbEditStemLineItemModal extends LightningElement {
         isValid = isValid && isCustomCurrencyFieldValid;
       });
       let offerLineItemExtraCostsComponent = this.template.querySelector('c-fcb-stem-line-item-extra-costs');
-      offerLineItemExtraCostsComponent.isExtraCostTableValid();
-      isValid = isValid && offerLineItemExtraCostsComponent.isExtraCostTableValid();
-      let unofficialCompensationComponent = this.template.querySelector('c-fcb-stem-unofficial-compensations');
-      unofficialCompensationComponent.isExtraCostTableValid();
-      isValid = isValid && unofficialCompensationComponent.isExtraCostTableValid();
-      return isValid;  
+      const costsValid = offerLineItemExtraCostsComponent.isExtraCostTableValid();
+      const unofficialCompensationComponent = this.template.querySelector('c-fcb-stem-unofficial-compensations');
+      const compensationValid = unofficialCompensationComponent.isExtraCostTableValid();
+      return isValid && costsValid && compensationValid;
       } catch (error) {
         console.error(error)
       }
@@ -582,6 +606,9 @@ export default class FcbEditStemLineItemModal extends LightningElement {
         fireEvent(this.pageRef, 'refreshStemLineItemList', true);
       } catch (error) {
         this.actionExecuting = false;
+        // A successful child upsert may have assigned new IDs before a later step failed.
+        // Reopening hydrates those IDs, so retrying from stale drafts cannot insert them again.
+        if (this.isDesktop) this.relatedCostsRequireReload = true;
         this.showOperationError(
           'Related cost update failed',
           error,

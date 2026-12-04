@@ -5,8 +5,17 @@ import getUnitOfMeasurePickListValues
 import upsertStemExtraCosts from '@salesforce/apex/StemProcessingController.upsertStemExtraCosts';
 import { deleteRecord } from 'lightning/uiRecordApi';
  
+const TRANSPORTATION_FIELDS = {
+    Buy: ['quantity', 'quantityMaximum', 'unitCost', 'minimumBuyAt', 'lumpsumCostBuyAt'],
+    Sell: ['quantity', 'quantityMaximum', 'unitPrice', 'minimumSellAt', 'lumpsumCostSellAt'],
+};
+
 export default class FcbStemLineItemExtraCosts extends LightningElement {
     @api stemId;
+    @api inlineTransportation = false;
+    transportationProductsLoaded = false;
+    extraCostsReady = false;
+    lastTransportationSnapshot;
     @track extraCostProducts;
     @track extraCosts = [];
     @track extraCostsToDelete = [];
@@ -28,7 +37,16 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
   
     @api
     set stemLineItem(value) {
+      const prior = this._stemLineItem;
       this._stemLineItem = this.redefineStringFieldsFromRecordWithNumberValues(value);
+      if (this.inlineTransportation && !this.transportationProductsLoaded) return;
+      if (this.inlineTransportation && prior?.Id === this._stemLineItem.Id) {
+        const side = this._stemLineItem.transportationChanged;
+        if ((side === 'Buy' || side === 'Sell') &&
+            prior?.[`Transportation_Type_${side}__c`] === this._stemLineItem[`Transportation_Type_${side}__c`]) {
+          this._stemLineItem.transportationChanged = false;
+        }
+      }
       this.transportationExtraCostBuy = this.repopulateTransportationExtraCostValue(this.transportationExtraCostBuy, this._stemLineItem.Transportation_Type_Buy__c, 'Buy');
       this.transportationExtraCostSell = this.repopulateTransportationExtraCostValue(this.transportationExtraCostSell, this._stemLineItem.Transportation_Type_Sell__c, 'Sell');
       if(this.transportationExtraCostBuy && this.transportationExtraCostSell && this.stemLineItem.transportationChanged == 'Sell'){
@@ -36,6 +54,7 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
       }
       this.updateAndRepopulateExtraCostValues();
       this.calculateTotal();
+      if (this.extraCostsReady) this.publishTransportationSnapshot();
     }
   
     repopulateTransportationExtraCostValue(transportationExtraCost, transportationType, nundinationType) {
@@ -49,15 +68,16 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
           transportationExtraCost.isTransportationTypeIncluded = transportationType.includes('Included');
           transportationExtraCost.isQuantityRangeDisabled = !this._stemLineItem.Is_Quantity_Range__c || transportationExtraCost.fixedCost;
           transportationExtraCost.unitOfMeasure = this._stemLineItem.Unit_of_Measure__c;
-          transportationExtraCost.product2Id = product.Id;
-          transportationExtraCost.productName = product.Name;
+          transportationExtraCost.product2Id = product?.Id;
+          transportationExtraCost.productName = product?.Name;
           transportationExtraCost.resetQuantityMaximumValidation();
           transportationExtraCost.disableFieldsIfTransportationIncluded(this.stemLineItem);
           transportationExtraCost.updateAndRepopulateValues();
           transportationExtraCost.recalculate();
         } else {
           if ((this.isTransportationExtraCostInitialized || !this.stemLineItem.Id) && transportationType) {
-            transportationExtraCost = this._addTransportationExtraCost(this._stemLineItem, transportationExtraCost, transportationType, nundinationType);
+            const record = this.inlineTransportation ? null : this._stemLineItem;
+            transportationExtraCost = this._addTransportationExtraCost(record, transportationExtraCost, transportationType, nundinationType);
             transportationExtraCost.quantity.value = this._stemLineItem.Quantity__c;
             transportationExtraCost.quantityMaximum.value = this._stemLineItem.Quantity_Max__c;
             transportationExtraCost.disableFieldsIfTransportationIncluded(this.stemLineItem);
@@ -87,6 +107,59 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
       }
     }
   
+    get showBuyTransportationInTable() {
+      return !this.inlineTransportation && this.transportationExtraCostBuy;
+    }
+
+    get showSellTransportationInTable() {
+      return !this.inlineTransportation && this.transportationExtraCostSell;
+    }
+
+    renderedCallback() {
+      this.publishTransportationSnapshot();
+    }
+
+    publishTransportationSnapshot() {
+      if (!this.inlineTransportation) return;
+      const detail = {
+        recordId: this.stemLineItem?.Id,
+        ready: this.extraCostsReady,
+        buy: this.transportationSnapshot('Buy', this.transportationExtraCostBuy),
+        sell: this.transportationSnapshot('Sell', this.transportationExtraCostSell),
+      };
+      const signature = JSON.stringify(detail);
+      if (signature === this.lastTransportationSnapshot) return;
+      this.lastTransportationSnapshot = signature;
+      this.dispatchEvent(new CustomEvent('transportationsnapshot', { detail }));
+    }
+
+    transportationSnapshot(direction, row) {
+      if (!row?.product2Id || row.isTransportationTypeIncluded) return null;
+      return {
+        productName: row.productName,
+        unitOfMeasure: row.unitOfMeasure,
+        fixedCost: row.fixedCost,
+        isQuantityRange: row.isQuantityRange,
+        fields: Object.fromEntries(TRANSPORTATION_FIELDS[direction].map(name => [
+          name, { value: row[name].value, invalid: row[name].className.includes('slds-has-error') },
+        ])),
+      };
+    }
+
+    @api
+    editTransportation({ direction, name, value, checked }) {
+      if (!this.inlineTransportation || !this.extraCostsReady ||
+          !Object.hasOwn(TRANSPORTATION_FIELDS, direction)) return;
+      const buy = direction === 'Buy';
+      const row = buy ? this.transportationExtraCostBuy : this.transportationExtraCostSell;
+      if (!row?.product2Id || row.isTransportationTypeIncluded ||
+          (name !== 'fixedCost' && !TRANSPORTATION_FIELDS[direction].includes(name))) return;
+      const event = { target: { name, value, checked } };
+      if (buy) this.handleTransportationExtraCostBuyChange(event);
+      else this.handleTransportationExtraCostSellChange(event);
+      this.publishTransportationSnapshot();
+    }
+
     _addTransportationExtraCost(record, transportationExtraCost, transportationType, nundinationType) {
       let product = this._getTransportationProductByTransportationType(transportationType);
       if (!transportationExtraCost) {
@@ -576,6 +649,7 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
               });
             }
           });
+          this.transportationProductsLoaded = true;
           this.stemLineItem = this._stemLineItem;
           this.extraCostProducts = result;
         }).then(() => {
@@ -583,11 +657,11 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
             this.stemLineItem.STEM_Extra_Costs__r.forEach(extraCharge => {
               let transportationProductBuy = this._getTransportationProductByTransportationType(this.stemLineItem.Transportation_Type_Buy__c);
               let transportationProductSell = this._getTransportationProductByTransportationType(this.stemLineItem.Transportation_Type_Sell__c);
-              if (extraCharge.Product2Id__c === transportationProductSell.Id && this.stemLineItem.Transportation_Type_Sell__c && extraCharge.Nundination_Type__c === 'Sell'){
+              if (extraCharge.Product2Id__c === transportationProductSell?.Id && this.stemLineItem.Transportation_Type_Sell__c && extraCharge.Nundination_Type__c === 'Sell'){
                 this.transportationExtraCostSell = this._addTransportationExtraCost(extraCharge, this.transportationExtraCostSell, this.stemLineItem.Transportation_Type_Sell__c, 'Sell');
                 this.transportationExtraCostSell.recalculate();
               }
-              else if(extraCharge.Product2Id__c === transportationProductBuy.Id && this.stemLineItem.Transportation_Type_Buy__c && extraCharge.Nundination_Type__c === 'Buy'){
+              else if(extraCharge.Product2Id__c === transportationProductBuy?.Id && this.stemLineItem.Transportation_Type_Buy__c && extraCharge.Nundination_Type__c === 'Buy'){
                 this.transportationExtraCostBuy = this._addTransportationExtraCost(extraCharge, this.transportationExtraCostBuy, this.stemLineItem.Transportation_Type_Buy__c, 'Buy');
                 this.transportationExtraCostBuy.recalculate();
               }
@@ -603,6 +677,21 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
             this.transportationExtraCostBuy = this._addTransportationExtraCost(null, this.transportationExtraCostBuy, this.stemLineItem.Transportation_Type_Buy__c, 'Buy');
             this.transportationExtraCostBuy.recalculate();
           }
+          if (this.inlineTransportation) {
+            // Create drafts only after the saved rows have been matched by product and side.
+            this.isTransportationExtraCostInitialized = true;
+            if (!this.transportationExtraCostBuy) {
+              this.transportationExtraCostBuy = this.repopulateTransportationExtraCostValue(
+                null, this.stemLineItem.Transportation_Type_Buy__c, 'Buy');
+            }
+            if (!this.transportationExtraCostSell) {
+              this.transportationExtraCostSell = this.repopulateTransportationExtraCostValue(
+                null, this.stemLineItem.Transportation_Type_Sell__c, 'Sell');
+            }
+            this.calculateTotal();
+          }
+          this.extraCostsReady = true;
+          this.publishTransportationSnapshot();
         });
       });
     }
@@ -1059,6 +1148,9 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
   
     @api
     isExtraCostTableValid() {
+        if (this.inlineTransportation && (!this.extraCostsReady ||
+            (this.stemLineItem.Transportation_Type_Buy__c && !this.transportationExtraCostBuy?.product2Id) ||
+            (this.stemLineItem.Transportation_Type_Sell__c && !this.transportationExtraCostSell?.product2Id))) return false;
         this.extraCosts.forEach(record => {
             record.revalidateFields();
         });
@@ -1086,6 +1178,7 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
                                    this.transportationExtraCostBuy.unitCost.className.includes('slds-has-error') ||
                                    this.transportationExtraCostBuy.minimumBuyAt.className.includes('slds-has-error'));
         }
+        this.publishTransportationSnapshot();
         return isValid;
     }
   
@@ -1116,9 +1209,7 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
           extraCostsToInsert.push(fields);
         });
       }
-      this.transportationExtraCostBuy.type = 'Buy';
-      this.transportationExtraCostSell.type = 'Sell'
-      let transportationExtraCosts = [this.transportationExtraCostSell, this.transportationExtraCostBuy];
+      const transportationExtraCosts = [this.transportationExtraCostSell, this.transportationExtraCostBuy];
           transportationExtraCosts.forEach((transportationExtraCost) => {
               if (transportationExtraCost) {
                 let fields = {};
