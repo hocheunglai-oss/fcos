@@ -84,6 +84,8 @@ jobs:
           node-version: 24.18.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: controller
+      - name: Test the protected stage admission and restart boundary
+        run: node --test tests/fcosStemHostedRehearsal.test.js
       - run: bash scripts/rapid-release-browser.sh
         working-directory: controller
         timeout-minutes: 4
