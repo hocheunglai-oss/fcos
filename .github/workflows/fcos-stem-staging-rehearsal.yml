@@ -1,0 +1,180 @@
+name: FCOS STEM staging rehearsal
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fcos-stem-staging-rehearsal.yml'
+      - 'scripts/rehearse-fcos-stem-stage.mjs'
+      - 'scripts/stage-fcos-stem-rehearsal.mjs'
+      - 'tests/fcosStemHostedRehearsal.test.js'
+  workflow_dispatch:
+    inputs:
+      hosted_stage:
+        description: Run the protected unaliased staging rehearsal
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.hosted_stage && 'fcos-production-release' || 'fcos-stem-read-only-rehearsal' }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  rehearsal:
+    if: >-
+      github.repository_id == '1278654816' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'codex/fcos-stem-stage-only' &&
+        github.event.pull_request.user.login == github.repository_owner) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref_name == github.event.repository.default_branch &&
+        github.actor == github.repository_owner))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify the original native qualification
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const base = { owner, repo };
+            const run_id = 47260379988;
+            const controller = '5b99ffc6e39200082053a180f5250ab98911ca14';
+            const dispatcher = '40ec8dfc024d1a0b330258e4907966a5245f128c';
+            const candidate = 'cfc000d18e492c6cff095ea8afc177b56bdb098c';
+            const manifest = '0df2902502a9f7c4913edb81395b523a7c314b8dc71a8eedeadbc68f8fe423dc';
+            const workflow = '.github/workflows/fcos-rapid-release.yml';
+            const [run, artifact, jobs] = await Promise.all([
+              github.rest.actions.getWorkflowRun({ ...base, run_id }),
+              github.rest.actions.getArtifact({ ...base, artifact_id: 15806179170 }),
+              github.rest.actions.listJobsForWorkflowRunAttempt({ ...base, run_id, attempt_number: 1, per_page: 100 }),
+            ]).then(results => results.map(result => result.data));
+            const quality = jobs.jobs.filter(job => job.name === 'quality');
+            if (run.path?.split('@')[0] !== workflow || run.event !== 'workflow_dispatch' ||
+                run.head_sha !== dispatcher || run.run_attempt !== 1 || run.conclusion !== 'success' ||
+                run.display_title !== `FCOS rapid qualify ${manifest} ${candidate}` ||
+                run.actor?.login !== owner || quality.length !== 1 || quality[0].conclusion !== 'success' ||
+                jobs.total_count > 100 || jobs.jobs.some(job => job.name !== 'quality' && job.conclusion !== 'skipped') ||
+                artifact.id !== 15806179170 || artifact.workflow_run?.id !== run_id ||
+                artifact.name !== `rapid-build-${run_id}` || artifact.expired !== false ||
+                !(Date.parse(artifact.expires_at) > Date.now()) ||
+                artifact.digest !== 'sha256:73dd3df5ce54d3b491c06118257ace6df3d26d22a1863ff231b3cd78ddc5049c') {
+              throw new Error('Original FCOS qualification or artifact identity did not match.');
+            }
+            const sources = await Promise.all([controller, dispatcher].map(ref =>
+              github.rest.repos.getContent({ ...base, path: workflow, ref }).then(response => response.data)));
+            if (!sources.every(source => source.type === 'file' && source.sha === 'dd1f40249a0658e0fb012f580df2978e4f8e12f5')) {
+              throw new Error('Native qualification workflow blob did not match.');
+            }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: controller
+          ref: 5b99ffc6e39200082053a180f5250ab98911ca14
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: controller
+      - run: bash scripts/rapid-release-browser.sh
+        working-directory: controller
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47260379988
+          name: rapid-build-47260379988
+          path: qualified-build
+      - name: Run the exact artifact with isolated synthetic browser data
+        run: node scripts/rehearse-fcos-stem-stage.mjs controller qualified-build rehearsal.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-stem-staging-rehearsal
+          path: rehearsal.json
+          retention-days: 7
+          if-no-files-found: error
+
+  hosted-stage:
+    name: hosted-stage
+    needs: rehearsal
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.hosted_stage == true &&
+      github.repository_id == '1278654816' &&
+      github.ref_name == github.event.repository.default_branch &&
+      github.actor == github.repository_owner &&
+      vars.FCOS_RAPID_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: fcos-hosted-preview
+    concurrency:
+      group: fcos-unaliased-staging
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: controller
+          ref: 5b99ffc6e39200082053a180f5250ab98911ca14
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: controller
+      - run: npm install --global vercel@68.2.0 --ignore-scripts --no-audit --no-fund
+      - run: bash scripts/rapid-release-browser.sh
+        working-directory: controller
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47260379988
+          name: rapid-build-47260379988
+          path: qualified-build
+      - name: Prepare the pinned read-only database CA
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+        run: >-
+          node --input-type=module -e 'import fs from "node:fs";
+          fs.writeFileSync(process.env.RUNNER_TEMP + "/rapid-database-ca.pem",
+          process.env.FCOS_CA, {mode: 0o600})'
+      - name: Verify and stage once without promotion authority
+        run: node scripts/stage-fcos-stem-rehearsal.mjs controller qualified-build hosted-stage-result.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_STEM_REHEARSAL_ENVIRONMENT: fcos-hosted-preview
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          VERCEL_TOKEN: ${{ secrets.FCOS_RAPID_VERCEL_STAGE_TOKEN }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/rapid-database-ca.pem
+          FCOS_E2E_VERCEL_BYPASS: ${{ secrets.FCOS_E2E_VERCEL_BYPASS }}
+          FCOS_AUTH_E2E_ENABLED: 'true'
+          FCOS_E2E_EMAIL: ${{ secrets.FCOS_E2E_EMAIL }}
+          FCOS_E2E_PASSWORD: ${{ secrets.FCOS_E2E_PASSWORD }}
+          FCOS_RAPID_NORMAL_EMAIL: ${{ secrets.FCOS_HOSTED_RUNTIME_EMAIL }}
+          FCOS_RAPID_NORMAL_PASSWORD: ${{ secrets.FCOS_HOSTED_RUNTIME_PASSWORD }}
+          FCOS_NORMAL_ROLE_APPROVED_EMAIL: ${{ vars.FCOS_NORMAL_ROLE_APPROVED_EMAIL }}
+          FCOS_HOSTED_NORMAL_EXPECTED_ROLE: ${{ vars.FCOS_HOSTED_NORMAL_EXPECTED_ROLE }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fcos-stem-hosted-stage-rehearsal
+          path: hosted-stage-result.json
+          retention-days: 7
+          if-no-files-found: ignore
