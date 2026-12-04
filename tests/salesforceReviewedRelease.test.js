@@ -8,7 +8,7 @@ import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { createSalesforceWorkflowState, updateSalesforceEnvironmentState, SALESFORCE_RELEASE_MODE } from '../scripts/salesforce-workflow-state.mjs';
 import { openSalesforcePromotionJournal, salesforcePromotionHash as hash } from '../scripts/lib/salesforce-promotion-journal.mjs';
 import { INVENTORY_BASELINE_MODE, REVIEWED_SALESFORCE_MODE, assertNativeSupplementalContext, createReviewedSalesforcePlan, inventoryFromFiles, matchesProjectedNativeInventory, matchesSalesforceCheckpoint, parseReviewedPackage, projectedNativeInventoryHash, reviewedCheckpointInventory, verifyReviewedOrgInventory, runReviewedSalesforceRelease, assertReviewedJobReport, assertProductionAuthorization } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertSalesforceProductionSettingCompatibility, assertReviewedInputsUnchanged, baselineGitInventory, cliSalesforceProvider, equivalentInvoiceBootstrapField, equivalentNativeApexApiVersion, equivalentNativeSerialization, hasDisabledInvoiceTestProfileWitness, isKoreaDeskHistoryCheckpoint, loadReviewedSalesforcePlan, normalizeKoreaDeskHistoryReadback, reconstructInvoiceTestProfile, removeVerifiedStemSupplementalContext, reviewedSalesforceOptions } from '../scripts/deploy-salesforce-reviewed-manifest.mjs';
+import { assertSalesforceProductionSettingCompatibility, assertReviewedInputsUnchanged, baselineGitInventory, cliSalesforceProvider, equivalentInvoiceBootstrapField, equivalentNativeApexApiVersion, equivalentNativeSerialization, hasDisabledInvoiceTestProfileWitness, isKoreaDeskHistoryCheckpoint, loadReviewedSalesforcePlan, normalizeKoreaDeskHistoryReadback, normalizeStemChargeDeniedProfile, reconstructInvoiceTestProfile, removeVerifiedStemSupplementalContext, reviewedSalesforceOptions } from '../scripts/deploy-salesforce-reviewed-manifest.mjs';
 import { reviewedDeveePublicationProof } from '../scripts/sync-salesforce-reviewed-repository.mjs';
 import { applyReviewedPrerequisites, verifyPreBootstrapStage } from '../scripts/lib/rapid-release/salesforce-reviewed-adapter.mjs';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
@@ -2825,4 +2825,38 @@ test('invoice bootstrap admits only the exact scoped Payload field serialization
   assert.equal(equivalentInvoiceBootstrapField('0'.repeat(64), path, candidate, native), false);
   assert.equal(equivalentInvoiceBootstrapField(fingerprint, 'objects/Unreviewed__c/fields/Payload__c.field-meta.xml', candidate, native), false);
   assert.equal(equivalentInvoiceBootstrapField(fingerprint, path, candidate, native.replace('false', 'true')), false);
+});
+
+test('STEM charge bootstrap accepts only the witnessed Sales Support field denials', () => {
+  const fingerprint = '09eeca8710e38d3faac199f919412853e99f1be6bbc0010727cae353cd89be5c';
+  const fields = [
+    'STEM_Extra_Cost__c.Buy_Charge_Pricing__c',
+    'STEM_Extra_Cost__c.Sell_Charge_Pricing__c',
+    'Trade_Document_Line__c.Charge_Conversion__c',
+  ];
+  const paths = fields.map(field => {
+    const [object, name] = field.split('.');
+    return `objects/${object}/fields/${name}.field-meta.xml`;
+  });
+  const entry = (field, readable = false) => [
+    '    <fieldPermissions>',
+    '        <editable>false</editable>',
+    `        <field>${field}</field>`,
+    `        <readable>${readable}</readable>`,
+    '    </fieldPermissions>',
+    '',
+  ].join('\n');
+  const profile = (entries) => Buffer.from('<Profile>\n' + entries.join('') + '</Profile>\n');
+  const existing = entry('STEM_Extra_Cost__c.Existing_Field__c', true);
+  const baseline = profile([existing]);
+  const pin = { sha256: hash(baseline), size: baseline.length };
+  const denials = fields.map(field => entry(field));
+  const native = profile([existing, ...denials]);
+  assert.deepEqual(normalizeStemChargeDeniedProfile(native, pin, paths, fingerprint), baseline);
+  assert.equal(normalizeStemChargeDeniedProfile(native, pin, paths.slice(1), fingerprint), null);
+  assert.equal(normalizeStemChargeDeniedProfile(native, pin, paths, '0'.repeat(64)), null);
+  assert.equal(normalizeStemChargeDeniedProfile(profile([existing, ...denials, denials[0]]), pin, paths, fingerprint), null);
+  assert.equal(normalizeStemChargeDeniedProfile(profile([existing, ...denials, entry('Other__c.New__c')]), pin, paths, fingerprint), null);
+  assert.equal(normalizeStemChargeDeniedProfile(profile([existing, entry(fields[0], true), ...denials.slice(1)]), pin, paths, fingerprint), null);
+  assert.equal(normalizeStemChargeDeniedProfile(profile(denials), pin, paths, fingerprint), null);
 });
