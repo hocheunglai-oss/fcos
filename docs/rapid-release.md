@@ -46,6 +46,12 @@ Run 43736325989 completed the field-bound package and still observed all 23 Prod
 
 Run 43747330923 resolved the final Production Quick Deploy and removed the 23 earlier Sales Support grants. Its final readback stopped before Buyer Invoices because Salesforce exported two new STEM formula denials and the Payment View All Fields override granted a separate direct read on Carrying Adjustment USD. The protected final Salesforce readback closure verifies every original provider job and the exact final inventory, records the specific remaining grant, and closes the stopped prerequisite without making Salesforce, database or alias changes. The Payment successor binds this closure and the same Trading FX application and build. It applies only the reviewed Payment Profile packet in DEVEE, publishes and verifies the complete mirror, and applies and verifies the correction in QAT and Production. It reuses the final original Salesforce package, the seven database migrations and the Demo qualification. Verify the two formulas remain denied and all three reviewed View All Fields flags are off before alias promotion.
 
+## STEM inline FX staging rehearsal
+
+The dedicated `fcos-stem-staging-rehearsal.yml` workflow reuses the approved `cfc000d18` build. The pull-request job uses synthetic browser data and checks Markets first. It runs without provider credentials.
+
+On protected `main`, an explicit `hosted_stage=true` dispatch can stage the verified build using the existing Preview environment. The workflow keeps the active controller and live alias in place, and uses the normal staging lock and a separate rehearsal journal. An interrupted upload is resolved by reading its original operation. The rehearsal deployment carries no go-live authority. The normal release still requires the original signed cash witness, controller handover, and exact Production approval.
+
 ## Trading FX signing setup
 
 The Trading FX signing setup uses a separate protected, exact-plan job. Qualify and activate the controller containing this workflow before running it. Close the original manual decision first. Use its verified five-minute live observation when approved or prove the held run terminated before a Production write with Nomination still serving. Pin the exact successor application, live deployment and build, complete environment catalog digest, schema digest and both provider principals.
