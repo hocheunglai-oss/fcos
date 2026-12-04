@@ -170,9 +170,8 @@ async function main(mode, env) {
   const [compatibility, metadata, mirror] = await Promise.all([
     rapid('compatibility'), rapid('salesforce-reviewed-adapter'), load('sync-salesforce-shared-repository.mjs'),
   ]);
-  const registry = await import(pathToFileURL(resolve(cwd, 'config/rapid-release-adapters.json')).href,
-    { with: { type: 'json' } });
-  const adapter = registry.default.adapters.find(entry => entry.id === 'salesforce-reviewed-manifest');
+  const registry = JSON.parse(readFileSync(resolve(cwd, 'config/rapid-release-adapters.json'), 'utf8'));
+  const adapter = registry.adapters.find(entry => entry.id === 'salesforce-reviewed-manifest');
   assert.ok(adapter.status === 'qualified' && adapter.salesforce === true && adapter.database === false
     && digest(readFileSync(resolve(cwd, adapter.path))) === adapter.sourceDigest, 'STEM_ADAPTER_NOT_QUALIFIED');
   await compatibility.withPinnedReadOnlyDatabase({ env, lockStage: true }, async database => {
