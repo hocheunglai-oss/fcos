@@ -5,10 +5,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fcosConnectionIdentifier } from '../config/fcosConnections.js';
 
-const repository = 'hocheunglai-oss/fcos';
+const repository = fcosConnectionIdentifier('github', 'Repository');
 const repositoryId = 1278654816;
-const owner = 'hocheunglai-oss';
+const owner = fcosConnectionIdentifier('github', 'Required account');
 const workflowPath = '.github/workflows/fcos-stem-staging-rehearsal.yml';
 const sourcePath = 'scripts/stage-fcos-stem-rehearsal.mjs';
 const stageJob = 'hosted-stage';
