@@ -66,7 +66,7 @@ export async function handoverMain(argv, env = process.env) {
     const createAdapter = values => module.createHandoverAdapter({ ...values, env });
     const withCoordinator = createHandoverCoordinator({ openDatabase, createAdapter, plan });
     const adapter = await createAdapter({ plan }); // Native provider reads, no PG lease.
-    if (['perform','prepare','activate'].includes(command)) {
+    if (['perform','prepare','finalize','activate'].includes(command)) {
       await preflightHandoverProviders({ plan, github: adapter.github, vercel: adapter.vercel });
     }
     if (command === 'perform') {

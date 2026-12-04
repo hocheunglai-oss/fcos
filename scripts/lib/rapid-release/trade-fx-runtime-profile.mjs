@@ -47,7 +47,7 @@ const runtimeProfiles = Object.freeze({
 });
 const stemManifestPath = 'manifest/stem-line-inline-fx-layout.xml';
 const stemReviewPath = 'manifest/stem-line-inline-fx-reviewed-release.json';
-const stemSuccessor = Object.freeze({
+export const tradeFxStemSuccessor = Object.freeze({
   sha: 'cfc000d18e492c6cff095ea8afc177b56bdb098c',
   salesforceFingerprint: 'b9678e762c61ef61bed9fd3b61c34c5a529e2b42662cc4b1e190af2db8370127',
   salesforceSourceTreeHash: '48da55ee03628a6ef7bc44f357bf6cf964a525d4720c078c0ba3d4770c7dce45',
@@ -90,20 +90,21 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, pa
   if (profile === TRADE_FX_SIGNED_RUNTIME_PROFILE) validateReviewedTradeFxRateDigests(reviewedRateCases);
   else enforce(reviewedRateCases === undefined,'TRADE_FX_REVIEWED_RATE_CASES_OUT_OF_SCOPE');
   if (profile === undefined) {
-    enforce(candidate.sha !== stemSuccessor.sha, 'TRADE_FX_STEM_SUCCESSOR_PROFILE_REQUIRED');
+    enforce(candidate.sha !== tradeFxStemSuccessor.sha && previous.sha !== tradeFxStemSuccessor.sha,
+      'TRADE_FX_STEM_SUCCESSOR_PROFILE_REQUIRED');
     return;
   }
   if (profile === TRADE_FX_STEM_SUCCESSOR_RUNTIME_PROFILE) {
     const plan = prerequisites?.plan;
     enforce(previous.deploymentId === tradeFxSignedPredecessor.deploymentId && previous.sha === tradeFxSignedPredecessor.sha
-      && candidate.sha === stemSuccessor.sha && Array.isArray(paths) && paths.length === stemPaths.size
+      && candidate.sha === tradeFxStemSuccessor.sha && Array.isArray(paths) && paths.length === stemPaths.size
       && new Set(paths).size === stemPaths.size && paths.every(path => stemPaths.has(path))
       && selection.salesforce && !selection.database && selection.normalRole && selection.modules.includes('markets')
       && prerequisites?.adapter === adapter && plan?.salesforceManifestPath === stemManifestPath && plan.salesforceReviewPath === stemReviewPath
       && plan.backwardCompatible === true && [undefined, false].includes(plan.deferSchemaDependentSmoke)
       && [undefined, 'local-collaborator'].includes(plan.mirrorPublication)
-      && plan.salesforceFingerprint === stemSuccessor.salesforceFingerprint
-      && plan.salesforceSourceTreeHash === stemSuccessor.salesforceSourceTreeHash
+      && plan.salesforceFingerprint === tradeFxStemSuccessor.salesforceFingerprint
+      && plan.salesforceSourceTreeHash === tradeFxStemSuccessor.salesforceSourceTreeHash
       && Object.keys(plan).every(key => stemPlanKeys.has(key)), 'TRADE_FX_STEM_SUCCESSOR_SCOPE_INVALID');
     return;
   }
@@ -124,6 +125,13 @@ export function assertTradeFxSignedPredecessor(observed) {
   enforce(observed?.id === tradeFxSignedPredecessor.deploymentId && observed.sha === tradeFxSignedPredecessor.sha
     && observed.buildId === tradeFxSignedPredecessor.buildId && observed.manifestHash === tradeFxSignedPredecessor.manifestHash
     && observed.tradeFxRuntimeDigest === runtimeHash(TRADE_FX_SIGNED_RUNTIME_PROFILE), 'TRADE_FX_STEM_PREDECESSOR_CHANGED');
+}
+
+export function assertTradeFxStemHandoverDeployment(plan, staged) {
+  if (plan.previousProductionId !== tradeFxSignedPredecessor.deploymentId) return;
+  enforce(plan.candidateSha === tradeFxStemSuccessor.sha
+    && staged?.meta?.fcosRapidTradeFxRuntimeDigest === runtimeHash(TRADE_FX_STEM_SUCCESSOR_RUNTIME_PROFILE),
+  'TRADE_FX_STEM_HANDOVER_RUNTIME_REQUIRED');
 }
 
 /** These values belong to the staged deployment. No project environment write is required. */

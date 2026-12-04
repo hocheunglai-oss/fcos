@@ -1,6 +1,6 @@
 import { isFxBuildAdoption, sameRecoveredFxBuild } from './fx-verified-build-adoption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime, usesTradeFxStemSuccessorRuntime, assertTradeFxSignedPredecessor, tradeFxSignedPredecessor } from './trade-fx-runtime-profile.mjs';
+import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime, usesTradeFxStemSuccessorRuntime, assertTradeFxSignedPredecessor, tradeFxSignedPredecessor, tradeFxStemSuccessor } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -299,6 +299,8 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   }
   const previousResult = phaseResult(await journal.read(), 'promote');
   const current = await provider.currentProduction();
+  requireCondition(current.id !== manifest.previous.deploymentId || current.sha !== tradeFxStemSuccessor.sha || manifest.runtimeProfile !== undefined,
+    'TRADE_FX_STEM_SUCCESSOR_PROFILE_REQUIRED');
   requireCondition(current.id === manifest.previous.deploymentId || previousResult?.result?.id === current.id
     || events(await journal.read()).some(event => event.event === 'promote.intent') && current.id === staged.id, 'PRODUCTION_BASELINE_CHANGED');
   if (stemSuccessor && current.id === manifest.previous.deploymentId) assertTradeFxSignedPredecessor(current);

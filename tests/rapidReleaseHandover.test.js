@@ -8,6 +8,7 @@ import { openPinnedDatabase } from '../scripts/lib/rapid-release/database-connec
 import { createHandoverCoordinator } from '../scripts/rapid-release-handover.mjs';
 import { readActiveHandover } from '../scripts/lib/rapid-release/handover-adapter.mjs';
 import { dummyDelegation } from './helpers/rapidDatabaseDelegationFixture.mjs';
+import { assertTradeFxStemHandoverDeployment, tradeFxSignedPredecessor, tradeFxStemSuccessor } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const { PGlite } = createRequire(import.meta.url)('@electric-sql/pglite');
 const pins = handoverPins();
@@ -288,6 +289,54 @@ test('waiting old workflow is refused before any database credential/context is 
     assert.equal(opens, 0); assert.equal(f.creates, 0);
     assert.equal((await f.db.query("select to_regclass('fcos_release_coordination.rapid_handover_receipts') as name")).rows[0].name, null);
   } finally { await f.db.close(); }
+});
+
+test('signed Trade FX cash closure is required before handover opens a database lease or installs the freeze', async () => {
+  const f = await fixture();
+  const origin = tradeFxSignedPredecessor;
+  let opens = 0;
+  let closureReads = 0;
+  try {
+    f.plan = { ...f.plan, candidateSha: tradeFxStemSuccessor.sha, previousProductionId: origin.deploymentId };
+    f.vercel.currentProduction = async () => ({
+      ...origin, id: origin.deploymentId,
+      tradeFxRuntimeDigest: '62dddf7376b406f190d6949da2e1795467efd29815efd896cd41bb24743c9853',
+    });
+    f.github.pages = async path => {
+      if (path.includes('environment=fcos-release-journal-v1')) {
+        assert.ok(path.includes('sha=' + origin.sha));
+        closureReads++;
+      }
+      return [];
+    };
+    const readOnly = await auditHandover(f);
+    assert.equal(readOnly.providers.productionId, origin.deploymentId);
+    assert.equal(readOnly.providers.rapidJournal.unresolvedProduction, 0);
+    assert.equal(closureReads, 0);
+    const withCoordinator = createHandoverCoordinator({
+      plan: f.plan, openDatabase: async () => { opens++; throw Error('must not open'); }, createAdapter: async () => ({}),
+    });
+    const preflightAndPrepare = async () => {
+      await preflightHandoverProviders(f);
+      return withCoordinator('prepare', () => { throw Error('must not prepare'); });
+    };
+    await assert.rejects(preflightAndPrepare(), /TRADE_FX_STEM_PREDECESSOR_CASH_CLOSURE_REQUIRED/u);
+    await assert.rejects(f.apply('prepare'), /TRADE_FX_STEM_PREDECESSOR_CASH_CLOSURE_REQUIRED/u);
+    assert.equal(closureReads, 2);
+    assert.equal(opens, 0);
+    assert.equal(f.creates, 0);
+    assert.equal((await f.db.query("select to_regclass('fcos_release_coordination.rapid_handover_receipts') as name")).rows[0].name, null);
+    assert.equal((await f.db.query('select mode from fcos_release_coordination.control')).rows[0].mode, 'qualification');
+  } finally { await f.db.close(); }
+});
+
+test('handover from the signed Trade FX origin requires the exact successor stage runtime', () => {
+  const plan = { previousProductionId: tradeFxSignedPredecessor.deploymentId, candidateSha: tradeFxStemSuccessor.sha };
+  const withRuntime = { meta: { fcosRapidTradeFxRuntimeDigest: '9f0af35a5015d1bbcd411beadd6e48a32ecdcdff66d186da81ba8b6a12d19b8f' } };
+  assert.doesNotThrow(() => assertTradeFxStemHandoverDeployment(plan, withRuntime));
+  assert.throws(() => assertTradeFxStemHandoverDeployment(plan, { meta: {} }), /TRADE_FX_STEM_HANDOVER_RUNTIME_REQUIRED/u);
+  assert.throws(() => assertTradeFxStemHandoverDeployment({ ...plan, candidateSha: tradeFxSignedPredecessor.sha }, withRuntime),
+    /TRADE_FX_STEM_HANDOVER_RUNTIME_REQUIRED/u);
 });
 
 test('fresh native leases close before long stage/browser waits and resumed qualification does not duplicate stage/smoke', async () => {

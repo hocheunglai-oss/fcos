@@ -94,6 +94,11 @@ test('STEM successor pins the exact candidate, reviewed plan and predecessor whi
     assert.throws(() => createManifest({ ...input, ...changed }), /TRADE_FX_STEM_SUCCESSOR_SCOPE_INVALID/u);
   }
   assert.throws(() => createManifest({ ...input, runtimeProfile: undefined }), /TRADE_FX_STEM_SUCCESSOR_PROFILE_REQUIRED/u);
+  assert.throws(() => createManifest({
+    ...input, runtimeProfile: undefined, candidate: { ...input.candidate, sha },
+    previous: { ...input.previous, sha: input.candidate.sha, deploymentId: 'dpl_stemSuccessor' },
+  }), /TRADE_FX_STEM_SUCCESSOR_PROFILE_REQUIRED/u);
+  assert.doesNotThrow(() => validateManifest(manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE)));
   assert.throws(() => createManifest({ ...input, staffAccessDigest: sha256 }), /TRADE_FX_STAFF_ACCESS_BINDING_INVALID/u);
 });
 
