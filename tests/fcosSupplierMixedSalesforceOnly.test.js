@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { checkApproval, checkPackage } from '../scripts/release-supplier-mixed-salesforce-only.mjs';
+import { checkApproval, checkPackage, isContinuationWrite, validateRecoveryBoundary } from '../scripts/release-supplier-mixed-salesforce-only.mjs';
 
 const environment = { id: 23178773471, name: 'fcos-production-release' };
 const owner = { id: 265701760 };
@@ -72,4 +72,52 @@ test('the only secret-bearing job requires protected dispatch and has no Vercel 
   assert.match(gate, /needs: qualify/);
   assert.match(gate, /environment: fcos-production-release/);
   assert.doesNotMatch(source, /VERCEL_TOKEN|SUPABASE_ACCESS_TOKEN|pull_request_target/);
+});
+
+const fingerprint = 'e066ff84d6a48d2d6148d427d7400855247898c211dec4cd263c5a6522cc3bb9';
+
+function stoppedRun() {
+  const event = (id, kind, data) => ({ id, payload: { event: kind, data } });
+  const checkpoint = (id, stage, operation, outcome, job) =>
+    event(id, 'salesforce.checkpoint', { fingerprint, stage, operation, outcome, job });
+  return [
+    event(8281861800, 'approval.accepted', { runId: 47306674122, runAttempt: 1 }),
+    event(8281862095, 'prerequisites.intent', { operationId: 'metadata-863d2747-supplier-mixed-salesforce' }),
+    checkpoint(8281929370, 'devee', 'validation', 'resolved', { id: '0AfHF000007MqVN0A0' }),
+    checkpoint(8281948624, 'devee', 'deployment', 'resolved',
+      { id: '0AfHF000007MqDe0AK', validationId: '0AfHF000007MqVN0A0' }),
+    checkpoint(8281965593, 'shared_mirror', 'publication', 'pending'),
+    checkpoint(8281986442, 'production', 'restoration-checkpoint', 'evidence'),
+  ];
+}
+
+test('adopts the original jobs only while the exact mirror intent awaits readback', () => {
+  const pending = chain => [chain[1].payload, chain[4].payload];
+  assert.equal(validateRecoveryBoundary(stoppedRun(), pending).deployment.job.id, '0AfHF000007MqDe0AK');
+  const edits = [
+    chain => { chain[4].payload.data.outcome = 'resolved'; },
+    chain => { chain[3].payload.data.job.validationId = '0AfHF000007MkUo0XX'; },
+    chain => { chain[5].payload.data.operation = 'deployment'; },
+    chain => { chain.push({ id: 500, payload: { event: 'approval.reconfirmed', data: {} } }); },
+  ];
+  for (const edit of edits) {
+    const chain = stoppedRun();
+    edit(chain);
+    assert.throws(() => validateRecoveryBoundary(chain, pending));
+  }
+  assert.throws(() => validateRecoveryBoundary(stoppedRun(), () => []));
+});
+
+test('continuation cannot resubmit DEVEE or publish the verified mirror again', () => {
+  const orgs = { devee: 'dev', qat: 'qat', production: 'prod' };
+  assert.ok(isContinuationWrite({ fingerprint, stage: 'qat', orgId: 'qat', operation: 'validation' }, orgs));
+  assert.ok(isContinuationWrite({ fingerprint, stage: 'production', orgId: 'prod', operation: 'deployment' }, orgs));
+  for (const [stage, orgId, operation] of [
+    ['devee', 'dev', 'deployment'],
+    ['devee', 'dev', 'shared-publication'],
+    ['production', 'dev', 'deployment'],
+    ['production', 'prod', 'bootstrap'],
+  ]) {
+    assert.equal(isContinuationWrite({ fingerprint, stage, orgId, operation }, orgs), false);
+  }
 });

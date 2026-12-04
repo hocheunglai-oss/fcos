@@ -24,7 +24,7 @@ jobs:
       github.repository_id == '1278654816' &&
       ((github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.pull_request.head.ref == 'codex/fcos-supplier-mixed-release' &&
+        github.event.pull_request.head.ref == 'codex/fcos-supplier-mixed-recovery' &&
         github.event.pull_request.user.login == github.repository_owner) ||
        (github.event_name == 'workflow_dispatch' &&
         github.ref_name == github.event.repository.default_branch &&

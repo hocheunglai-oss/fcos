@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const workflow = '.github/workflows/fcos-supplier-mixed-salesforce-only.yml';
@@ -22,6 +23,13 @@ const environmentId = 23178773471;
 const requiredJobs = ['qualify', 'go-live-salesforce-only'];
 const mirrorExpiry = Date.parse('2026-12-04T13:50:25.641Z');
 const releaseId = 'metadata-863d2747-supplier-mixed';
+const original = {
+  run: 47306674122, job: 144951643370, dispatcher: 'a5b2a0d6966fd275a679d81827f83e434ce20038',
+  manifestHash: '5283b1f15884a9915fb83235bde6cabd667c182155a09f4ea4ea8b160ffc7708',
+  initialApproval: 8281861800, initialIntent: 8281862095, terminalRecord: 8281986442,
+  deveeValidation: '0AfHF000007MqVN0A0', deveeDeployment: '0AfHF000007MqDe0AK',
+  mirrorIntent: 8281965593, mirrorDraft: 9, mirrorHead: '23adec857bfc15eeb18e45f7c7e666b61836e837',
+};
 const planned = {
   salesforceManifestPath: 'manifest/supplier-invoice-mixed.xml',
   salesforceReviewPath: 'manifest/supplier-invoice-mixed-reviewed-release.json',
@@ -62,6 +70,50 @@ export function checkPackage(reviewed) {
   assert.ok(reviewed.fingerprint === planned.salesforceFingerprint
     && reviewed.binding.sourceTreeHash === planned.salesforceSourceTreeHash
     && !reviewed.review.bootstrap && !reviewed.review.nativeDeveeDesktop);
+}
+
+export function validateRecoveryBoundary(chain, pendingOperations) {
+  const payload = chain.map(row => row.payload);
+  const checkpoints = payload.filter(row => row.event === 'salesforce.checkpoint').map(row => row.data);
+  const completedDevee = operation => checkpoints.findLast(item => item.stage === 'devee' && item.operation === operation);
+  const validation = completedDevee('validation');
+  const deployment = completedDevee('deployment');
+  const mirror = chain.find(entry => entry.id === original.mirrorIntent)?.payload;
+  assert.ok(chain[0]?.id === original.initialApproval && payload[0]?.event === 'approval.accepted'
+    && payload[0].data.runId === original.run && payload[0].data.runAttempt === 1
+    && chain[1]?.id === original.initialIntent && payload[1]?.event === 'prerequisites.intent'
+    && payload[1].data.operationId === releaseId + '-salesforce'
+    && chain.at(-1)?.id === original.terminalRecord
+    && mirror?.event === 'salesforce.checkpoint' && mirror.data.stage === 'shared_mirror'
+    && mirror.data.operation === 'publication' && mirror.data.outcome === 'pending'
+    && validation?.outcome === 'resolved' && validation.job?.id === original.deveeValidation
+    && deployment?.outcome === 'resolved' && deployment.job?.id === original.deveeDeployment
+    && deployment.job.validationId === validation.job.id
+    && checkpoints.every(item => item.fingerprint === planned.salesforceFingerprint
+      && (['devee', 'shared_mirror'].includes(item.stage)
+        || ['inventory-checkpoint', 'restoration-checkpoint'].includes(item.operation))),
+  'STEM_STOPPED_RUN_BOUNDARY_CHANGED');
+  const pending = pendingOperations(chain);
+  assert.ok(pending.length === 2 && pending.some(item => item.event === 'prerequisites.intent'
+    && item.data.operationId === releaseId + '-salesforce')
+    && pending.some(item => item.event === 'salesforce.checkpoint' && item.data === mirror.data),
+  'STEM_ORIGINAL_OPERATION_OUTCOME_CHANGED');
+  return { validation, deployment };
+}
+
+export function isContinuationWrite(binding, orgIds) {
+  return binding.fingerprint === planned.salesforceFingerprint
+    && ['qat', 'production'].includes(binding.stage) && !!orgIds[binding.stage] && binding.orgId === orgIds[binding.stage]
+    && ['validation', 'deployment'].includes(binding.operation);
+}
+
+function withPrivateCredentials(work) {
+  const directory = mkdtempSync(join(tmpdir(), 'fcos-stem-mirror-readback-'));
+  try {
+    return work(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 async function main(mode, env) {
@@ -137,24 +189,42 @@ async function main(mode, env) {
       sourceDigest: candidate.sourceDigest, lockDigest: candidate.lockDigest },
     controllerSha, handoverId, selection: { salesforce: true, database: false },
     prerequisites: { plan: planned },
-    environmentId, workflow, dispatcher: git(resolve('.'), ['rev-parse', 'HEAD']),
+    environmentId, workflow, dispatcher: original.dispatcher,
     liveSha, liveBuildId, activated, nativeInvoiceProof: digest(nativeSource), priorSalesforceCompletion: prior.id,
     mirrorCredentialExpiresAt: new Date(mirrorExpiry).toISOString(),
   };
   const manifestHash = digest(manifest);
+  assert.equal(manifestHash, original.manifestHash, 'STEM_ORIGINAL_MANIFEST_CHANGED');
+  const dispatcher = git(resolve('.'), ['rev-parse', 'HEAD']);
+  const scopeDigest = digest({ manifestHash, dispatcher, original });
+  const journal = new journals.DeploymentJournal({
+    github, releaseId, manifestHash, actorIds: [user.id], otherReleaseActorIds: [user.id, repo.owner.id],
+  });
+  const originalRun = api + '/actions/runs/' + original.run;
+  const [firstRun, firstJob, firstReview] = await Promise.all([
+    github.read(originalRun), github.read(api + '/actions/jobs/' + original.job), github.read(originalRun + '/approvals'),
+  ]);
+  assert.ok(firstRun.id === original.run && firstRun.head_sha === original.dispatcher
+    && firstRun.path === workflow && firstRun.run_attempt === 1
+    && firstRun.actor.id === repo.owner.id && firstRun.event === 'workflow_dispatch'
+    && firstRun.conclusion === 'failure' && firstJob.id === original.job && firstJob.run_id === original.run
+    && firstJob.name === 'go-live-salesforce-only' && firstJob.conclusion === 'failure'
+    && firstReview.some(review => review.state === 'approved' && review.user.id === repo.owner.id
+      && review.environments.some(item => item.id === environmentId)), 'STEM_ORIGINAL_NATIVE_RUN_CHANGED');
+  const recovery = validateRecoveryBoundary(await journal.read(), journals.pendingOperations);
 
   if (mode === 'qualify') {
     assert.ok(Date.now() < mirrorExpiry, 'STEM_MIRROR_CREDENTIAL_WINDOW_EXPIRED');
-    appendFileSync(env.GITHUB_OUTPUT, 'scope_digest=' + manifestHash + '\n');
-    console.log('Verified exact two-class package, DEVEE tests, read-only failure evidence, handover receipt and unchanged live cash checkpoint.');
+    appendFileSync(env.GITHUB_OUTPUT, 'scope_digest=' + scopeDigest + '\n');
+    console.log('Verified the stopped Supplier Invoice run, completed DEVEE jobs, original mirror intent and unchanged FCOS build.');
     return;
   }
 
   assert.ok(mode === 'apply' && env.GITHUB_JOB === 'go-live' && env.GITHUB_REF === 'refs/heads/main'
     && env.GITHUB_REF_PROTECTED === 'true' && env.GITHUB_WORKFLOW_REF === repo.full_name + '/' + workflow + '@refs/heads/main'
-    && env.GITHUB_SHA === manifest.dispatcher && env.GITHUB_WORKFLOW_SHA === manifest.dispatcher
+    && env.GITHUB_SHA === dispatcher && env.GITHUB_WORKFLOW_SHA === dispatcher
     && env.GITHUB_RUN_ATTEMPT === '1' && env.FCOS_RAPID_RELEASE_ENABLED === 'true'
-    && env.FCOS_RAPID_RELEASE_HANDOVER_ID === String(handoverId) && env.STEM_QUALIFIED_SCOPE === manifestHash,
+    && env.FCOS_RAPID_RELEASE_HANDOVER_ID === String(handoverId) && env.STEM_QUALIFIED_SCOPE === scopeDigest,
   'STEM_PROTECTED_DISPATCH_REQUIRED');
 
   const runId = Number(env.GITHUB_RUN_ID);
@@ -166,16 +236,15 @@ async function main(mode, env) {
       github.read(api + '/environments/' + environment), github.read(runPath + '/approvals'),
     ]);
     return checkApproval({ run, jobs, gate, reviews, owner: repo.owner,
-      sha: manifest.dispatcher, runId, now: Date.now() });
+      sha: dispatcher, runId, now: Date.now() });
   };
   const approvedAt = await nativeApproval();
   const approval = { manifestHash, nativeReviewVerified: true, reviewer: repo.owner.login,
-    approvedAt, runId, runAttempt: 1, environment, effect: 'reviewed-salesforce-bundles-only' };
-  const journal = new journals.DeploymentJournal({
-    github, releaseId, manifestHash, actorIds: [user.id], otherReleaseActorIds: [user.id, repo.owner.id],
-  });
-  const [compatibility, metadata, mirror] = await Promise.all([
+    approvedAt, runId, runAttempt: 1, environment, effect: 'reconcile-mirror-and-promote-qat-production-only',
+    originalRunId: original.run, dispatcherSha: dispatcher, scopeDigest };
+  const [compatibility, metadata, mirror, readback, salesforceAuth] = await Promise.all([
     rapid('compatibility'), rapid('salesforce-reviewed-adapter'), load('sync-salesforce-shared-repository.mjs'),
+    load('sync-salesforce-reviewed-repository.mjs'), rapid('salesforce-hosted-auth'),
   ]);
   const registry = JSON.parse(readFileSync(resolve(cwd, 'config/rapid-release-adapters.json'), 'utf8'));
   const adapter = registry.adapters.find(entry => entry.id === 'salesforce-reviewed-manifest');
@@ -189,17 +258,32 @@ async function main(mode, env) {
       await checkLive();
     };
     await assertCurrent();
-    assert.equal((await journal.read()).length, 0, 'STEM_EXISTING_OPERATION_REQUIRES_READBACK');
+    validateRecoveryBoundary(await journal.read(), journals.pendingOperations);
     mirror.preflightSharedMirrorPublication();
-    const permittedStages = new Map(Object.entries(reviewed.binding.orgIds));
+    const commandEnvironment = withPrivateCredentials(directory =>
+      salesforceAuth.authenticateHostedSalesforce({ directory, cwd: candidateDirectory, env }));
+    const known = record => ({ status: 'Succeeded', fingerprint: planned.salesforceFingerprint,
+      orgId: reviewed.binding.orgIds.devee, jobId: record.job.id, validationJobId: record.job.validationId });
+    const state = { binding: reviewed.binding, fingerprint: reviewed.fingerprint, stages: { devee: {
+      validation: known(recovery.validation), deployment: known(recovery.deployment),
+    } } };
+    const proof = await readback.runReviewedMirror({ mode: 'check', cwd: candidateDirectory, plan: reviewed, state,
+      provider: salesforceSource.cliSalesforceProvider({ cwd: candidateDirectory, commandEnvironment }) });
+    assert.ok(proof.commit === original.mirrorHead && proof.pullRequest.number === original.mirrorDraft
+      && proof.sourceTreeHash === planned.salesforceSourceTreeHash
+      && proof.sourceDeploymentJobId === original.deveeDeployment, 'STEM_RECOVERED_MIRROR_CHANGED');
+    await assertCurrent();
+    validateRecoveryBoundary(await journal.read(), journals.pendingOperations);
+    await journal.append('approval.reconfirmed', approval, {
+      expectedPreviousHash: (await journal.read()).at(-1).payload.recordHash,
+    });
+    await journal.checkpoint({ fingerprint: reviewed.fingerprint, stage: 'shared_mirror', operation: 'publication',
+      record: { status: 'Succeeded', result: proof, verifiedAt: new Date().toISOString(),
+        recoveredFromIntent: original.mirrorIntent } });
     const salesforce = {
       ownership: {
         async assert(binding) {
-          assert.ok(binding.fingerprint === planned.salesforceFingerprint
-            && permittedStages.get(binding.stage) === binding.orgId
-            && (['validation', 'deployment'].includes(binding.operation)
-              || (binding.stage === 'devee' && binding.operation === 'shared-publication')),
-          'STEM_SALESFORCE_OPERATION_OUT_OF_SCOPE');
+          assert.ok(isContinuationWrite(binding, reviewed.binding.orgIds), 'STEM_SALESFORCE_OPERATION_OUT_OF_SCOPE');
           await assertCurrent();
           return { ...binding, receiptId: digest({ ...binding, runId, manifestHash }),
             expiresAt: new Date(Math.min(mirrorExpiry, Date.now() + 300_000)).toISOString() };
@@ -219,9 +303,6 @@ async function main(mode, env) {
       manifest, approval, plan: planned, salesforce, salesforceCandidateDirectory: candidateDirectory, env,
     });
     const operationId = releaseId + '-salesforce';
-    await journal.append('approval.accepted', approval, { expectedPreviousHash: null });
-    await journal.append('prerequisites.intent', { operationId, requestHash: manifestHash,
-      request: { scope: manifest.kind, candidateSha, sourceTreeHash: planned.salesforceSourceTreeHash } });
     const result = await apply();
     assert.ok(result.passed && result.manifestHash === manifestHash && result.salesforce.mirrorVerified
       && result.salesforce.sourceTreeHash === planned.salesforceSourceTreeHash, 'STEM_SALESFORCE_RESULT_MISMATCH');
