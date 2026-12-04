@@ -54344,5 +54344,47 @@
         "sha256": "c4d1340c044cc4ef029aad409260124da589ac7fdf995c8af902e6c259dd3e52"
       }
     }
+  },
+  "nativeCustomFieldFalseFlags": {
+    "objects/Invoice__c/fields/Legacy_USD_Charge_Proof__c.field-meta.xml": [
+      "caseSensitive",
+      "externalId",
+      "required",
+      "trackHistory",
+      "trackTrending",
+      "unique"
+    ],
+    "objects/QuoteLineItem/fields/Buy_Charge_Pricing__c.field-meta.xml": [
+      "trackHistory",
+      "trackTrending"
+    ],
+    "objects/QuoteLineItem/fields/Sell_Charge_Pricing__c.field-meta.xml": [
+      "trackHistory",
+      "trackTrending"
+    ],
+    "objects/STEM_Extra_Cost__c/fields/Buy_Charge_Pricing__c.field-meta.xml": [
+      "trackHistory",
+      "trackTrending"
+    ],
+    "objects/STEM_Extra_Cost__c/fields/Sell_Charge_Pricing__c.field-meta.xml": [
+      "trackHistory",
+      "trackTrending"
+    ],
+    "objects/Supplier_Bid_Extra_Cost__c/fields/Buy_Charge_Pricing__c.field-meta.xml": [
+      "trackHistory",
+      "trackTrending"
+    ],
+    "objects/Supplier_Invoice__c/fields/Legacy_USD_Charge_Proof__c.field-meta.xml": [
+      "caseSensitive",
+      "externalId",
+      "required",
+      "trackHistory",
+      "trackTrending",
+      "unique"
+    ],
+    "objects/Trade_Document_Line__c/fields/Charge_Conversion__c.field-meta.xml": [
+      "trackHistory",
+      "trackTrending"
+    ]
   }
 }
