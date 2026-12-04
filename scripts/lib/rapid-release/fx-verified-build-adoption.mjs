@@ -1,6 +1,7 @@
 import { digest, git, requireCondition as check, targets, validateManifest } from './contract.mjs';
 import { original, verifyOriginal } from './fx-vercel-terminal-closure.mjs';
 import { DeploymentJournal } from './journal.mjs';
+import { sameStemChargeSuccessor, stemChargeOriginal, stemChargeSuccessorReleaseId, verifyStemChargeBuildAdoption } from './stem-charge-bootstrap-recovery.mjs';
 import { invoiceProfileOriginal, readInvoiceProfileClosure } from '../../rapid-release-invoice-profile-preflight-closure.mjs';
 import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
 import { invoiceFinalDeveeOriginal, invoiceFinalDeveeSuccessorReleaseId, readInvoiceFinalDeveeClosure } from '../../rapid-release-invoice-final-devee-closure.mjs';
@@ -27,6 +28,7 @@ const invoiceProfileBuild = {
 };
 
 export function fxBuildAdoptionRunId(manifest) {
+  if (manifest.releaseId === stemChargeSuccessorReleaseId) return stemChargeOriginal.runId;
   if (manifest.releaseId === successorReleaseId) return original.runId;
   if ([invoiceProfileSuccessorReleaseId, invoiceBootstrapSuccessorReleaseId, invoiceFinalDeveeSuccessorReleaseId].includes(manifest.releaseId)) return invoiceProfileBuild.runId;
   return null;
@@ -34,6 +36,9 @@ export function fxBuildAdoptionRunId(manifest) {
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
 
 export function sameRecoveredFxBuild(receipt, manifest) {
+  if (manifest.releaseId === stemChargeSuccessorReleaseId) {
+    return sameStemChargeSuccessor(manifest) && digest(receipt) === stemChargeOriginal.buildReceiptDigest;
+  }
   if (!isFxBuildAdoption(manifest)) return false;
   const bootstrapRecovery = manifest.releaseId === invoiceBootstrapSuccessorReleaseId;
   const finalDeveeRecovery = manifest.releaseId === invoiceFinalDeveeSuccessorReleaseId;
@@ -61,6 +66,9 @@ export function sameRecoveredFxBuild(receipt, manifest) {
 }
 
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
+  if (manifest.releaseId === stemChargeSuccessorReleaseId) {
+    return verifyStemChargeBuildAdoption({ github, sourceManifest, manifest, build, run, workflowProof, controller });
+  }
   if ([invoiceProfileSuccessorReleaseId, invoiceBootstrapSuccessorReleaseId, invoiceFinalDeveeSuccessorReleaseId].includes(manifest.releaseId)) {
     const pinned = invoiceProfileBuild;
     check(validateManifest(sourceManifest) === invoiceProfileOriginal.manifestHash && validateManifest(manifest)
