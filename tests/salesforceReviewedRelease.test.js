@@ -2154,16 +2154,17 @@ test('approved continuation cannot bootstrap Production if durable preparation f
 });
 
 test('schema-free Lightning and Apex can verify a projected final inventory without a bootstrap', () => {
+  const stylesheet = 'lwc/tradingEditor/tradingEditor.css';
   const bundle = 'lwc/tradingEditor/tradingEditor.js';
   const descriptor = 'lwc/tradingEditor/tradingEditor.js-meta.xml';
   const unrelated = 'objects/Invoice__c/fields/Amount__c.field-meta.xml';
   const before = { ...files, [bundle]: Buffer.from('export const amount = 1;\n'),
     [descriptor]: Buffer.from('<LightningComponentBundle/>\n'), [unrelated]: Buffer.from('<CustomField/>\n') };
-  const after = { ...before, [bundle]: Buffer.from('export const amount = 2;\n') };
+  const after = { ...before, [bundle]: Buffer.from('export const amount = 2;\n'), [stylesheet]: Buffer.from(':host { display: block; }\n') };
   const baselineInventory = inventoryFromFiles(before);
   const finalInventory = inventoryFromFiles(after);
   const components = [
-    { id: 'LightningComponentBundle:tradingEditor', files: [bundle, descriptor], dependsOn: ['ApexClass:Example'] },
+    { id: 'LightningComponentBundle:tradingEditor', files: [bundle, descriptor, stylesheet], dependsOn: ['ApexClass:Example'] },
     { id: 'ApexClass:Example', files: Object.keys(files), dependsOn: [] },
   ];
   const manifestBytes = packageXml(components.map(row => row.id));
@@ -2178,12 +2179,27 @@ test('schema-free Lightning and Apex can verify a projected final inventory with
     components, dependencyReview: { complete: true, reviewer: 'reviewer', evidence: 'reviewed dependency fixture' },
     testPlan: { level: 'RunSpecifiedTests', tests: ['ExampleTest'], minimumTests: 1 },
     nativeProjection: 'schema-free-apex-lightning',
-    nativeInventories: Object.fromEntries(policy.environments.map(({ key, orgId }) => [key, { orgId, baseline: rawBaseline, final }])),
+    nativeInventories: Object.fromEntries(policy.environments.map(({ key, orgId }) => [key, { orgId, baseline: rawBaseline, final, presentComponents: components.map(row => row.id),
+      bundleFileAdditions: [stylesheet] }])),
     inventoryManifests: { [rawBaseline.inventoryHash]: retrieval, [final.inventoryHash]: retrieval },
   };
   const create = descriptor => createReviewedSalesforcePlan({ review: descriptor, baselineInventory, finalInventory, manifestBytes, policy });
   const plan = create(review);
-  assert.deepEqual(plan.changedFiles, [bundle]);
+  assert.deepEqual(plan.changedFiles, [stylesheet, bundle]);
+  assert.deepEqual(plan.nativeInventories.devee.baseline.missingBundleFiles, [stylesheet]);
+  assert.deepEqual(plan.nativeInventories.devee.baseline.absentComponents, []);
+  assert.equal(plan.nativeInventories.devee.final.missingBundleFiles, undefined);
+  const undeclared = structuredClone(review);
+  delete undeclared.nativeInventories.devee.bundleFileAdditions;
+  assert.throws(() => create(undeclared), /exact owned paths/u);
+  for (const invalid of [[bundle], [stylesheet, stylesheet], [unrelated], null]) {
+    const incorrect = structuredClone(review);
+    incorrect.nativeInventories.qat.bundleFileAdditions = invalid;
+    assert.throws(() => create(incorrect), /exact new files/u);
+  }
+  const unexpectedlyPresent = structuredClone(review);
+  unexpectedlyPresent.nativeInventories.devee.baseline.files[stylesheet] = finalInventory.files[stylesheet];
+  assert.throws(() => create(unexpectedlyPresent), /exact owned paths/u);
   assert.equal(plan.binding.bootstrapSha256, null);
   assert.equal(plan.nativeInventories.devee.bootstrap, undefined);
   assert.deepEqual(plan.nativeInventories.devee.final.projectionPaths, paths);
@@ -2200,6 +2216,63 @@ test('schema-free Lightning and Apex can verify a projected final inventory with
   const fakeBootstrap = structuredClone(review);
   fakeBootstrap.nativeInventories.devee.bootstrap = rawBaseline;
   assert.throws(() => create(fakeBootstrap), /matching post-write checkpoint modes/u);
+});
+
+test('native Lightning retrieval requires the new file to be absent before promotion and exact after', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'fcos-native-bundle-fixture-'));
+  try {
+    const environment = policy.environments[0];
+    const id = 'LightningComponentBundle:example';
+    const script = 'lwc/example/example.js';
+    const style = 'lwc/example/example.css';
+    const profile = 'profiles/Example.profile-meta.xml';
+    const before = { [script]: Buffer.from('export default class Example {}'), [profile]: Buffer.from('<Profile/>') };
+    const after = { ...before, [style]: Buffer.from(':host { display: block; }') };
+    const baseline = inventoryFromFiles(before);
+    const finalInventory = inventoryFromFiles(after);
+    const paths = [style, script];
+    const pinned = { [profile]: baseline.files[profile] };
+    const projectedHash = projectedNativeInventoryHash(pinned, paths);
+    const stableBytes = packageXml(['Profile:Example']);
+    const supplementalBytes = packageXml([id]);
+    writeFileSync(path.join(cwd, 'inventory.xml'), stableBytes);
+    writeFileSync(path.join(cwd, 'metadata.xml'), supplementalBytes);
+    writeFileSync(path.join(cwd, 'sfdx-project.json'), '{}');
+    for (const [name, bytes] of Object.entries(after)) {
+      const target = path.join(cwd, policy.publication.sourceRoot, name);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+    }
+    const manifest = { path: 'inventory.xml', sha256: hash(stableBytes),
+      metadata: { path: 'metadata.xml', sha256: hash(supplementalBytes) } };
+    let observed = before;
+    const provider = cliSalesforceProvider({ cwd, run(_program, args, project) {
+      if (args[0] === 'org') return { id: environment.orgId, username: environment.username, connectedStatus: 'Connected' };
+      if (args[0] === 'data') return { records: [{ Id: environment.orgId, IsSandbox: environment.isSandbox }] };
+      const directory = args[args.indexOf('--output-dir') + 1];
+      for (const [name, bytes] of Object.entries(observed)) {
+        if (name.startsWith('lwc/') !== (directory === 'metadata')) continue;
+        const destination = path.join(project, directory, name);
+        mkdirSync(path.dirname(destination), { recursive: true });
+        writeFileSync(destination, bytes);
+      }
+      return { id: '09SHF000002gTFl2AM', status: 'Succeeded', done: true, success: true };
+    } });
+    const request = { plan: { finalInventory, review: { components: [{ id, files: paths }],
+      inventoryManifests: { [baseline.inventoryHash]: manifest, [projectedHash]: manifest } } },
+    nativeExport: true, nativeBootstrap: true };
+    const verifyBaseline = () => provider.verifyInventory(environment, { ...request, expectedInventory: baseline.files,
+      expectedInventoryHash: baseline.inventoryHash, expectedMissingBundleFiles: [style] });
+    const verifyFinal = () => provider.verifyInventory(environment, { ...request, expectedInventory: pinned,
+      expectedInventoryHash: projectedHash, projectedNativeInventory: true, projectionPaths: paths });
+    assert.equal(verifyBaseline().inventoryHash, baseline.inventoryHash);
+    assert.throws(verifyFinal, /unexpected path set/);
+    observed = after;
+    assert.throws(verifyBaseline, /unexpected path set/);
+    assert.equal(verifyFinal().inventoryHash, projectedHash);
+    observed = { ...after, [style]: Buffer.from(':host { display: none; }') };
+    assert.throws(verifyFinal, /differs from the exact reviewed source/);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
 test('permission-only native projection preserves the raw baseline and unrelated file pins', () => {
