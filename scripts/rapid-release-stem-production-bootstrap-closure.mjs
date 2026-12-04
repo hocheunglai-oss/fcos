@@ -175,7 +175,8 @@ async function verifyNativeBaseline(env, db, github, history) {
   'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_PRODUCTION_PREIMAGE_CHANGED');
   check(stage.id === original.stagedDeployment && digest(stage) === original.stagedResultDigest
     && deployment.id === stage.id && deployment.projectId === targets().projectId && deployment.ownerId === targets().teamId
-    && deployment.target === 'production' && deployment.readyState === 'READY' && deployment.aliasAssigned === false
+    && deployment.target === 'production' && deployment.readyState === 'READY'
+    && Array.isArray(deployment.alias) && deployment.alias.length === 0
     && deployment.meta?.githubCommitSha === stage.sha && deployment.meta.fcosRapidBuildId === stage.buildId
     && deployment.meta.fcosRapidArtifactDigest === stage.artifactDigest && deployment.meta.fcosRapidManifestHash === original.manifestHash
     && deployment.meta.fcosRapidOperationId === stage.operationId && `https://${deployment.url}` === stage.url,
