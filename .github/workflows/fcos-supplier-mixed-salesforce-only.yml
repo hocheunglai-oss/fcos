@@ -1,0 +1,132 @@
+name: FCOS Supplier Invoice mixed-lines Salesforce-only release
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fcos-supplier-mixed-salesforce-only.yml'
+      - 'scripts/release-supplier-mixed-salesforce-only.mjs'
+      - 'tests/fcosSupplierMixedSalesforceOnly.test.js'
+      - 'config/supplier-mixed-native-qualification.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'fcos-production-release' || format('fcos-supplier-mixed-qualification-{0}', github.ref) }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  qualify:
+    if: >-
+      github.repository_id == '1278654816' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'codex/fcos-supplier-mixed-recovery' &&
+        github.event.pull_request.user.login == github.repository_owner) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref_name == github.event.repository.default_branch &&
+        github.ref_protected && github.actor == github.repository_owner &&
+        github.triggering_actor == github.repository_owner))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      scope: ${{ steps.scope.outputs.scope_digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b63d44a4d7e097e1a804f6da40d841377475e4e0
+          path: controller
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 863d27470b6965f3a97dc0cae7d75d7564aec5b0
+          path: salesforce-candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: controller
+      - run: node --test tests/fcosSupplierMixedSalesforceOnly.test.js
+      - id: scope
+        run: node scripts/release-supplier-mixed-salesforce-only.mjs qualify
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  go-live:
+    name: go-live-salesforce-only
+    needs: qualify
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository_id == '1278654816' &&
+      github.ref_name == github.event.repository.default_branch &&
+      github.ref_protected && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1' &&
+      vars.FCOS_RAPID_RELEASE_ENABLED == 'true' &&
+      vars.FCOS_RAPID_RELEASE_HANDOVER_ID == '8265411762'
+    runs-on: ubuntu-24.04
+    environment: fcos-production-release
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b63d44a4d7e097e1a804f6da40d841377475e4e0
+          path: controller
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 863d27470b6965f3a97dc0cae7d75d7564aec5b0
+          path: salesforce-candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: controller
+      - run: npm install --global @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
+      - name: Prepare the pinned read-only database certificate
+        run: >-
+          node --input-type=module -e 'import fs from "node:fs";
+          fs.writeFileSync(process.env.RUNNER_TEMP + "/rapid-database-ca.pem",
+          process.env.FCOS_CA, {flag: "wx", mode: 0o600})'
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+      - name: Verify exact approval and release the reviewed Salesforce bundles
+        run: node scripts/release-supplier-mixed-salesforce-only.mjs apply
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STEM_QUALIFIED_SCOPE: ${{ needs.qualify.outputs.scope }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/rapid-database-ca.pem
+          FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
+          FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stem-salesforce-only-result
+          path: stem-salesforce-result.json
+          retention-days: 7
+          if-no-files-found: ignore
