@@ -722,7 +722,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
     reconcile: adapter.reconcileSalesforceJob,
     verifyInventory: adapter.verifySalesforceInventory || function (environment, { plan, expectedInventory, expectedInventoryHash, expectedSourceTreeHash,
       expectedAbsentComponents = [], nativeExport = false, verifyApexProjection = false,
-      nativeBootstrap = false, projectionPaths = [], projectedNativeInventory = false, profileRecovery }) {
+      nativeBootstrap = false, projectionPaths = [], projectedNativeInventory = false, profileRecovery, expectedMissingBundleFiles = [] }) {
       const manifest = plan.review.inventoryManifests?.[expectedInventoryHash];
       if (!manifest) throw new Error('Current Salesforce inventory requires an exact reviewed retrieval manifest.');
       const bytes = readFileSync(safeProjectFile(cwd, manifest.path));
@@ -733,6 +733,9 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
       const supplementalManifest = nativeBootstrap ? manifest.metadata : manifest.apex;
       const presentReviewed = nativeExport
         ? plan.review.components.filter(({ id }) => !expectedAbsentComponents.includes(id)) : [];
+      const missingBundleFiles = new Set(expectedMissingBundleFiles);
+      const supplementalFiles = presentReviewed.map(component => ({ ...component,
+        files: component.files.filter(name => !missingBundleFiles.has(name)) }));
       let supplementalBytes;
       if (nativeExport) {
         const supplementalLabel = nativeBootstrap ? 'metadata' : 'Apex';
@@ -795,7 +798,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
             && Object.hasOwn(expectedInventory || {}, name) && existsSync(path.join(root, name));
         }) : []);
         const supplementalObjectShells = supplementalRoot
-          ? inspectNativeSupplementalFiles(supplementalRoot, presentReviewed, { allowObjectShells: nativeBootstrap, retainedFields }) : {};
+          ? inspectNativeSupplementalFiles(supplementalRoot, supplementalFiles, { allowObjectShells: nativeBootstrap, retainedFields }) : {};
         const stableObjectShells = {};
         for (const { id, files } of presentReviewed) {
           if (!nativeBootstrap || !id.startsWith('CustomObject:')) continue;

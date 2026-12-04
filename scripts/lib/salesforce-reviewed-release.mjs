@@ -137,6 +137,18 @@ export function matchesProjectedNativeInventory(observed, pinned, projectionPath
       })));
 }
 
+function reviewedBundleFileAdditions(descriptor, gitBaseline, components, key) {
+  const { bundleFileAdditions: additions = [], presentComponents } = descriptor || {};
+  if (!Array.isArray(additions) || new Set(additions).size !== additions.length
+    || additions.some(name => typeof name !== 'string' || Object.hasOwn(gitBaseline.files, name)
+      || !components.some(({ id, files }) => id.startsWith('LightningComponentBundle:')
+        && Array.isArray(presentComponents) && presentComponents.includes(id)
+        && files.includes(name) && files.some(file => Object.hasOwn(gitBaseline.files, file))))) {
+    failCoverage(`Salesforce ${key} baseline bundle file additions must name exact new files in already-owned reviewed Lightning bundles.`);
+  }
+  return new Set(additions);
+}
+
 function reviewedProjectedInventories(review, policy, baselineInventory, orgBaselineInventories, finalInventory, components) {
   const reviewed = review.nativeInventories;
   if (review.baselineMode !== INVENTORY_BASELINE_MODE
@@ -157,7 +169,7 @@ function reviewedProjectedInventories(review, policy, baselineInventory, orgBase
   const releaseFiles = new Set(components.flatMap(({ files }) => files));
   const validManifest = entry => typeof entry?.path === 'string' && Boolean(entry.path) && HASH.test(entry.sha256 || '');
   const manifestIdentity = entry => [entry.path, entry.sha256];
-  const checkpoint = (descriptor, expectedPaths, projectionPaths, projected = false) => {
+  const checkpoint = (descriptor, expectedPaths, projectionPaths, projected = false, missingBundleFiles = new Set()) => {
     const files = descriptor?.files;
     const paths = new Set(expectedPaths);
     const rawPaths = [...paths].filter(name => !projected || !projectionPaths.has(name));
@@ -171,7 +183,7 @@ function reviewedProjectedInventories(review, policy, baselineInventory, orgBase
     const ordered = Object.fromEntries(Object.keys(files).sort().map(name => [name, { sha256: files[name].sha256, size: files[name].size }]));
     const inventoryHash = projected ? projectedNativeInventoryHash(ordered, projectedPaths) : hash(ordered);
     const retrieval = review.inventoryManifests?.[inventoryHash];
-    const present = components.filter(component => component.files.every(name => paths.has(name)));
+    const present = components.filter(component => component.files.every(name => paths.has(name) || missingBundleFiles.has(name)));
     if (components.some(component => component.files.some(name => paths.has(name)) && !present.includes(component))) {
       failCoverage('Native projected checkpoint contains a partially present component.');
     }
@@ -181,6 +193,7 @@ function reviewedProjectedInventories(review, policy, baselineInventory, orgBase
     }
     return { files: ordered, inventoryHash, nativeExport: true, nativeBootstrap: true,
       ...(projected ? { projectedNativeInventory: true } : {}),
+      ...(missingBundleFiles.size ? { missingBundleFiles: sorted(missingBundleFiles) } : {}),
       projectionPaths: projectedPaths, absentComponents: sorted(components.filter(component => !present.includes(component)).map(({ id }) => id)) };
   };
   const assertTransition = (before, after, allowedPaths) => {
@@ -212,17 +225,18 @@ function reviewedProjectedInventories(review, policy, baselineInventory, orgBase
       || presentAtBaseline.some(id => !reviewedIds.has(id)))) {
       failCoverage(`Salesforce ${key} baseline must name exact already-present reviewed components.`);
     }
+    const missingBundleFiles = reviewedBundleFileAdditions(descriptor, gitBaseline, components, key);
     const baselinePaths = [...Object.keys(gitBaseline.files), ...contextPaths];
     if (presentAtBaseline) {
       const declared = new Set(presentAtBaseline);
       if (components.some(({ id, files }) => !declared.has(id) && files.some(name => Object.hasOwn(gitBaseline.files, name)))) {
         failCoverage(`Salesforce ${key} baseline omits an already-owned reviewed component.`);
       }
-      baselinePaths.push(...components.filter(({ id }) => declared.has(id)).flatMap(({ files }) => files));
+      baselinePaths.push(...components.filter(({ id }) => declared.has(id)).flatMap(({ files }) => files.filter(name => !missingBundleFiles.has(name))));
     }
-    const baseline = checkpoint(descriptor.baseline, baselinePaths, []);
+    const baseline = checkpoint(descriptor.baseline, baselinePaths, [], false, missingBundleFiles);
     const bootstrap = review.bootstrap
-      ? checkpoint(descriptor.bootstrap, [...baselinePaths, ...bootstrapFiles], bootstrapFiles, projected) : null;
+      ? checkpoint(descriptor.bootstrap, [...baselinePaths, ...bootstrapFiles], bootstrapFiles, projected, missingBundleFiles) : null;
     const final = checkpoint(descriptor.final, [...Object.keys(finalInventory.files), ...contextPaths], releaseFiles, projected);
     if (bootstrap) assertTransition(baseline, bootstrap, bootstrapFiles);
     assertTransition(bootstrap || baseline, final, releaseFiles);
@@ -406,7 +420,9 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
       if (Object.keys(finalInventory.files).some(name => !same(finalInventory.files[name], inventory.files[name]) && !coveredFiles.has(name))) {
         failCoverage(`Salesforce ${key} baseline differs outside reviewed manifest coverage.`);
       }
-      if (components.some(({ files }) => files.some(name => inventory.files[name]) && files.some(name => !inventory.files[name]))) {
+      const bundleFileAdditions = reviewedBundleFileAdditions(review.nativeInventories?.[key], inventory, components, key);
+      if (components.some(({ files }) => files.some(name => inventory.files[name])
+        && files.some(name => !inventory.files[name] && !bundleFileAdditions.has(name)))) {
         failCoverage(`Salesforce ${key} baseline has a partially present reviewed component.`);
       }
     }
@@ -490,6 +506,9 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
     failCoverage('Schema-free native projections require an explicit Lightning package with only reviewed Apex or Lightning components.');
   }
   const usesNativeProjection = Boolean((bootstrap || nativeProjection) && review.nativeInventories !== undefined);
+  if (!usesNativeProjection && ENVIRONMENTS.some(key => review.nativeInventories?.[key]?.bundleFileAdditions !== undefined)) {
+    failCoverage('Native bundle file additions require reviewed projected checkpoints.');
+  }
   if (review.nativeInventoryContext !== undefined && !usesNativeProjection) {
     failCoverage('Native inventory context requires reviewed projected checkpoints.');
   }
@@ -599,6 +618,7 @@ export async function verifyReviewedOrgInventory({ provider, environment, plan, 
     expectedAbsentComponents: expected.absentComponents || [],
     ...(expected.nativeExport ? { nativeExport: true, verifyApexProjection: expected.verifyApexProjection === true } : {}),
     ...(expected.nativeBootstrap ? { nativeBootstrap: true, projectionPaths: expected.projectionPaths,
+      ...(expected.missingBundleFiles ? { expectedMissingBundleFiles: expected.missingBundleFiles } : {}),
       ...(expected.projectedNativeInventory ? { projectedNativeInventory: true, profileRecovery } : {}) } : {}) });
   const verifiedAt = Date.parse(receipt?.verifiedAt);
   if (receipt?.orgId !== environment.orgId || receipt?.sourceTreeHash !== (expected.sourceTreeHash || null)
