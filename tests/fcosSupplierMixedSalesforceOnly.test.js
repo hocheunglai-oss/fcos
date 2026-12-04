@@ -53,7 +53,7 @@ test('prevents schema, permissions, or other metadata from joining the two-class
       { id: 'ApexClass:FcosTradeDocumentValuationV2' },
       { id: 'ApexClass:FcosTradeDocumentValuationV2Test' },
     ] },
-    fingerprint: '5ea15e530c632654d4fe9b7b68abf5d4de5e6f45133e01c802e042fe39215ab0',
+    fingerprint: 'e066ff84d6a48d2d6148d427d7400855247898c211dec4cd263c5a6522cc3bb9',
     binding: { permissionSets: [], sourceTreeHash: '9d3d95d0b42e9ad2b91b4fc0db6e480256e1de87faec6cafbdaaa23c02e9fc21' },
   };
   assert.doesNotThrow(() => checkPackage(reviewed));

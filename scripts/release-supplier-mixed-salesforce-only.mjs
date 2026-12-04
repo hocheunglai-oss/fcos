@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const workflow = '.github/workflows/fcos-supplier-mixed-salesforce-only.yml';
 const controllerSha = 'b63d44a4d7e097e1a804f6da40d841377475e4e0';
 const handoverId = 8265411762;
-const candidateSha = '507117a7e6171e6aabfb20909f54089c841e7924';
+const candidateSha = '863d27470b6965f3a97dc0cae7d75d7564aec5b0';
 const liveSha = '16c0857eef558febed8b5db9b8b6dfb121e30cb2';
 const liveBuildId = '0882740cbb2750268db23c88be0dd495a0b69b48d6cedbb049a11c1e6726c1b3';
 const activated = 8269662663;
@@ -21,11 +21,11 @@ const environment = 'fcos-production-release';
 const environmentId = 23178773471;
 const requiredJobs = ['qualify', 'go-live-salesforce-only'];
 const mirrorExpiry = Date.parse('2026-12-04T13:50:25.641Z');
-const releaseId = 'metadata-507117a7-supplier-mixed';
+const releaseId = 'metadata-863d2747-supplier-mixed';
 const planned = {
   salesforceManifestPath: 'manifest/supplier-invoice-mixed.xml',
   salesforceReviewPath: 'manifest/supplier-invoice-mixed-reviewed-release.json',
-  salesforceFingerprint: '5ea15e530c632654d4fe9b7b68abf5d4de5e6f45133e01c802e042fe39215ab0',
+  salesforceFingerprint: 'e066ff84d6a48d2d6148d427d7400855247898c211dec4cd263c5a6522cc3bb9',
   salesforceSourceTreeHash: '9d3d95d0b42e9ad2b91b4fc0db6e480256e1de87faec6cafbdaaa23c02e9fc21',
   backwardCompatible: true,
 };
@@ -109,7 +109,7 @@ async function main(mode, env) {
     'STEM_PRIOR_SALESFORCE_RELEASE_UNRESOLVED');
   const nativePath = fileURLToPath(new URL('../config/supplier-mixed-native-qualification.json', import.meta.url));
   const nativeSource = readFileSync(nativePath);
-  assert.equal(digest(nativeSource), 'f17119baafa6699de59e6747a03e4209235a60dbe3836911c4cd56222fe1c861', 'SUPPLIER_NATIVE_QUALIFICATION_BYTES_CHANGED');
+  assert.equal(digest(nativeSource), '5222c5b455d4e7c37c628a98f3f92c2ad254391349dd14844608c4f202164f2e', 'SUPPLIER_NATIVE_QUALIFICATION_BYTES_CHANGED');
   const native = JSON.parse(nativeSource);
   assert.ok(native.candidateSha === candidateSha && native.checkOnly === true && native.passedTests === 11
     && native.productionReproduction.readOnly === true

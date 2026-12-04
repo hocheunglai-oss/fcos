@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 507117a7e6171e6aabfb20909f54089c841e7924
+          ref: 863d27470b6965f3a97dc0cae7d75d7564aec5b0
           path: salesforce-candidate
           fetch-depth: 0
           persist-credentials: false
@@ -90,7 +90,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 507117a7e6171e6aabfb20909f54089c841e7924
+          ref: 863d27470b6965f3a97dc0cae7d75d7564aec5b0
           path: salesforce-candidate
           fetch-depth: 0
           persist-credentials: false
