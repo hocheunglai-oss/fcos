@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { FCOS_CONNECTION_POLICY, fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { cliSalesforceProvider, loadReviewedSalesforcePlan } from './deploy-salesforce-reviewed-manifest.mjs';
 import { verifyReviewedOrgInventory } from './lib/salesforce-reviewed-release.mjs';
@@ -10,6 +11,7 @@ import { DeploymentJournal } from './lib/rapid-release/journal.mjs';
 import { assertPermanentHandover, githubClient, nativeWorkflowPath, vercelProvider } from './lib/rapid-release/providers.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { lockStagingTransition } from './lib/rapid-release/staging-ownership.mjs';
+import { stemProductionCurrentInventoryHash, stemProductionReadbackPlan } from './lib/rapid-release/stem-production-profile-baseline.mjs';
 import { readStemProductionHistory, stemProductionClosureRecords, stemProductionOriginal as original } from './lib/rapid-release/stem-production-resumption.mjs';
 
 const workflow = '.github/workflows/fcos-rapid-stem-production-bootstrap-closure.yml';
@@ -17,6 +19,12 @@ const title = 'Close FCOS STEM Production bootstrap 47380340576';
 const repository = '/repos/' + targets().repository;
 const environment = 'fcos-production-release';
 const jobName = 'close-stem-production-bootstrap';
+const failedPreflight = Object.freeze({
+  runId: 47447610919, jobId: 145440970407, workflowId: 441498768,
+  source: '0dee501738517049f81f22342f1c37ae36efad58',
+  preflight: 'Verify DEVEE and QAT source and the Production preimage',
+  append: 'Verify the original Production submission and append closure receipts',
+});
 const policy = FCOS_CONNECTION_POLICY.providers.find(({ id }) => id === 'salesforce');
 const owner = user => user?.id === original.ownerId && user.login === targets().account;
 const productionPrincipal = '0052x000000hz8XAAQ';
@@ -37,6 +45,55 @@ const approved = reviews => Array.isArray(reviews) && reviews.filter(review =>
   review.environments?.some(item => item.id === original.environmentId && item.name === environment)).length === 1
   && reviews.some(review => review.state === 'approved' && owner(review.user)
     && review.environments?.some(item => item.id === original.environmentId && item.name === environment));
+
+const knownFailure = /^(?:STEM[A-Z_]*|JOURNAL|GITHUB|SALESFORCE|VERCEL|DEPLOYMENT|DISPATCHER|FROZEN|NATIVE|CURRENT|PINNED|HANDOVER|RAPID)_[A-Z_]+$/u;
+const inventoryFailures = new Map([
+  ['Native Salesforce retrieval differs from the exact reviewed inventory.', 'NATIVE_SALESFORCE_INVENTORY_MISMATCH'],
+  ['Salesforce inventory retrieval did not complete successfully without warnings.', 'NATIVE_SALESFORCE_RETRIEVAL_INCOMPLETE'],
+  ['Current Salesforce org inventory receipt is absent, stale, or differs from the verified baseline/derived tree.', 'NATIVE_SALESFORCE_INVENTORY_RECEIPT_INVALID'],
+  ['Inventory baseline requires current native owned-tree file evidence and the pinned org identity; hashes or caller booleans alone are insufficient.', 'NATIVE_SALESFORCE_INVENTORY_EVIDENCE_INVALID'],
+  ['Current Salesforce inventory lacks exact native PermissionSet grant evidence.', 'NATIVE_SALESFORCE_INVENTORY_GRANTS_UNVERIFIED'],
+  ['Current Salesforce inventory lacks native evidence for the exact absent reviewed components.', 'NATIVE_SALESFORCE_INVENTORY_ABSENCE_UNVERIFIED'],
+]);
+
+async function inPhase(phase, operation) {
+  try { return await operation(); }
+  catch (error) {
+    if (error?.closurePhase) throw error;
+    const reason = error?.code || error?.message;
+    const code = knownFailure.test(reason) ? reason : inventoryFailures.get(reason) || 'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_READBACK_FAILED';
+    throw Object.assign(new Error(code), { closurePhase: phase });
+  }
+}
+
+export function assertFailedPreflightRetry({ previous, attempt, reviews, run, bootstrapClosure }) {
+  const job = attempt.jobs?.[0];
+  const preflight = job?.steps?.filter(step => step.name === failedPreflight.preflight);
+  const append = job?.steps?.filter(step => step.name === failedPreflight.append);
+  check(targetRun(previous) && previous.id === failedPreflight.runId && previous.workflow_id === failedPreflight.workflowId
+    && previous.run_number === 1 && previous.head_sha === failedPreflight.source
+    && previous.status === 'completed' && previous.conclusion === 'failure'
+    && attempt.total_count === 1 && attempt.jobs.length === 1 && job?.id === failedPreflight.jobId && job.name === jobName
+    && job.run_id === previous.id && job.run_attempt === 1 && job.status === 'completed' && job.conclusion === 'failure'
+    && preflight?.length === 1 && preflight[0].status === 'completed' && preflight[0].conclusion === 'failure'
+    && append?.length === 1 && append[0].status === 'completed' && append[0].conclusion === 'skipped'
+    && preflight[0].number < append[0].number && Date.parse(job.started_at) <= Date.parse(preflight[0].started_at)
+    && Date.parse(preflight[0].completed_at) <= Date.parse(append[0].started_at)
+    && Date.parse(append[0].completed_at) <= Date.parse(job.completed_at)
+    && Date.parse(job.completed_at) < Date.parse(run.created_at) && approved(reviews)
+    && run.id !== previous.id && run.workflow_id === previous.workflow_id && run.head_sha !== previous.head_sha
+    && run.run_number === (bootstrapClosure && bootstrapClosure.payload.data.closureRunId !== run.id ? 3 : 2)
+    && (!bootstrapClosure || bootstrapClosure.payload.data.closureRunId !== previous.id),
+  'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_RETRY_PREDECESSOR_MISMATCH');
+}
+
+async function verifyFailedPreflightRetry(github, history, run) {
+  const path = `${repository}/actions/runs/${failedPreflight.runId}`;
+  const [previous, attempt, reviews] = await Promise.all([
+    github.read(path), github.read(path + '/attempts/1/jobs?per_page=100'), github.read(path + '/approvals'),
+  ]);
+  assertFailedPreflightRetry({ previous, attempt, reviews, run, bootstrapClosure: history.bootstrapClosure });
+}
 
 async function verifySplitRun(github, bootstrapClosure, run) {
   const { closureRunId, closureController } = bootstrapClosure.payload.data;
@@ -77,7 +134,8 @@ async function verifyExecution(env, github, history) {
     github.read(runPath + '/approvals'),
   ]);
   const split = history.bootstrapClosure && history.bootstrapClosure.payload.data.closureRunId !== run.id;
-  const expectedRuns = split ? [run.id, history.bootstrapClosure.payload.data.closureRunId] : [run.id];
+  const expectedRuns = [failedPreflight.runId, run.id];
+  if (split) expectedRuns.push(history.bootstrapClosure.payload.data.closureRunId);
   check(targetRun(run) && run.id === Number(env.GITHUB_RUN_ID) && run.status === 'in_progress'
     && run.head_sha === env.GITHUB_SHA && branch.protected === true && branch.commit.sha === env.GITHUB_SHA
     && git(process.cwd(), ['rev-parse', 'HEAD']) === env.GITHUB_SHA && pointer.value === String(original.activePointer)
@@ -92,6 +150,7 @@ async function verifyExecution(env, github, history) {
   const [active] = await Promise.all([
     Promise.all(['queued', 'in_progress', 'waiting', 'requested', 'pending'].map(status =>
       github.read(`${repository}/actions/runs?status=${status}&per_page=100`))),
+    verifyFailedPreflightRetry(github, history, run),
     ...(split ? [verifySplitRun(github, history.bootstrapClosure, run)] : []),
   ]);
   check(active.every(page => page.total_count === page.workflow_runs?.length && page.total_count < 100
@@ -116,7 +175,8 @@ async function verifyNativeBaseline(env, db, github, history) {
   'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_PRODUCTION_PREIMAGE_CHANGED');
   check(stage.id === original.stagedDeployment && digest(stage) === original.stagedResultDigest
     && deployment.id === stage.id && deployment.projectId === targets().projectId && deployment.ownerId === targets().teamId
-    && deployment.target === 'production' && deployment.readyState === 'READY' && deployment.aliasAssigned === false
+    && deployment.target === 'production' && deployment.readyState === 'READY'
+    && Array.isArray(deployment.alias) && deployment.alias.length === 0
     && deployment.meta?.githubCommitSha === stage.sha && deployment.meta.fcosRapidBuildId === stage.buildId
     && deployment.meta.fcosRapidArtifactDigest === stage.artifactDigest && deployment.meta.fcosRapidManifestHash === original.manifestHash
     && deployment.meta.fcosRapidOperationId === stage.operationId && `https://${deployment.url}` === stage.url,
@@ -136,10 +196,13 @@ async function withSalesforce(env, history, onlyProductionForSigningRead, callba
     reviewPath: locator.salesforceReviewPath });
   check(plan.fingerprint === original.salesforceFingerprint && plan.binding.sourceTreeHash === original.sourceTreeHash
     && history.prior.selection.database === false, 'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_SALESFORCE_SCOPE_CHANGED');
+  check(plan.nativeInventories.production.baseline.inventoryHash === originalProductionInventory,
+    'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_ORIGINAL_PREIMAGE_CHANGED');
   const directory = mkdtempSync(join(env.RUNNER_TEMP, 'stem-production-bootstrap-readback-'));
   try {
-    const commandEnvironment = authenticateHostedSalesforce({ directory, cwd, env: { ...env, HOME: directory },
-      requireMirrorCredential: false, onlyProductionForSigningRead });
+    const commandEnvironment = await inPhase('salesforce-auth', () => authenticateHostedSalesforce({
+      directory, cwd, env: { ...env, HOME: directory }, requireMirrorCredential: false, onlyProductionForSigningRead,
+    }));
     const provider = cliSalesforceProvider({ cwd, policy, commandEnvironment });
     return await callback({ provider, plan, cwd, commandEnvironment });
   } finally {
@@ -151,19 +214,26 @@ const expectedInventories = { devee: 'final', qat: 'final', production: 'baselin
 
 async function readSalesforceInventories({ provider, plan }) {
   const production = fcosSalesforceEnvironment('production');
-  await provider.verifyIdentity(production);
-  const packageProof = await provider.prepareBootstrap(production, plan);
-  const packageSha256 = packageProof.packageSha256;
-  await packageProof.cleanup();
-  check(packageSha256 === original.bootstrapPackageSha256, 'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_PACKAGE_CHANGED');
+  const packageSha256 = await inPhase('salesforce-bootstrap-package', async () => {
+    await provider.verifyIdentity(production);
+    const prepared = await provider.prepareBootstrap(production, plan);
+    try {
+      check(prepared.packageSha256 === original.bootstrapPackageSha256, 'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_PACKAGE_CHANGED');
+      return prepared.packageSha256;
+    } finally { await prepared.cleanup(); }
+  });
+  const readbackPlan = await inPhase('salesforce-production-inventory-plan', () => stemProductionReadbackPlan(plan));
   const evidence = { packageSha256 };
   const inventoryReadAt = {};
   for (const [name, type] of Object.entries(expectedInventories)) {
     const target = fcosSalesforceEnvironment(name);
-    const verified = await verifyReviewedOrgInventory({ provider, environment: target, plan,
-      expected: plan.nativeInventories[name][type] });
-    if (name === 'production') check(verified.inventoryHash === originalProductionInventory,
-      'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_SALESFORCE_PREIMAGE_CHANGED');
+    const verified = await inPhase(`salesforce-${name}-inventory`, async () => {
+      const receipt = await verifyReviewedOrgInventory({ provider, environment: target, plan: readbackPlan,
+        expected: readbackPlan.nativeInventories[name][type] });
+      if (name === 'production') check(receipt.inventoryHash === stemProductionCurrentInventoryHash,
+        'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_SALESFORCE_PREIMAGE_CHANGED');
+      return receipt;
+    });
     evidence[name + 'Inventory'] = verified.evidenceSha256;
     inventoryReadAt[name] = verified.verifiedAt;
   }
@@ -230,36 +300,39 @@ async function appendAndRead({ github, journal, event, payload, previous, result
 
 async function main(env) {
   const github = githubClient({ token: env.FCOS_RAPID_CLOSURE_GITHUB_TOKEN, candidateSha: original.candidate, actions: false });
-  await verifyHostedOwner(env, github);
-  const history = await readStemProductionHistory(github);
-  const run = await verifyExecution(env, github, history);
-  const summary = { originalRunId: original.runId, providerMetadataWrites: 0, paymentWrites: 0 };
+  await inPhase('protected-owner', () => verifyHostedOwner(env, github));
+  const history = await inPhase('original-journal', () => readStemProductionHistory(github));
+  const run = await inPhase('protected-run-admission', () => verifyExecution(env, github, history));
+  const summary = { originalRunId: original.runId, providerMetadataWrites: 0, paymentWrites: 0,
+    productionInventory: { originalExpectedHash: originalProductionInventory, currentExpectedHash: stemProductionCurrentInventoryHash } };
   if (history.receipt) return { ...summary, receiptId: history.receipt.id };
   const stamp = { runId: run.id, attempt: 1, source: run.head_sha,
     originalHead: history.bootstrapClosure?.payload.recordHash ?? original.chainHead, mirrorReceiptId: history.mirror.receipt.id };
   const stampPath = join(env.RUNNER_TEMP, `stem-production-bootstrap-closure-${run.id}-1.json`);
   if (env.FCOS_CLOSURE_PHASE === 'preflight') {
-    const preflight = await withSalesforce(env, history, false, readSalesforceInventories);
+    const preflight = await inPhase('salesforce-preflight', () => withSalesforce(env, history, false, readSalesforceInventories));
     const finishedAt = new Date().toISOString();
-    writeFileSync(stampPath, JSON.stringify({ stamp, ...preflight, finishedAt }), { flag: 'wx', mode: 0o600 });
+    await inPhase('preflight-checkpoint-write', () => writeFileSync(stampPath, JSON.stringify({ stamp, ...preflight, finishedAt }),
+      { flag: 'wx', mode: 0o600 }));
     return { ...summary, preflightVerified: true };
   }
   check(env.FCOS_CLOSURE_PHASE === 'append', 'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_PHASE_REQUIRED');
-  const saved = JSON.parse(readFileSync(stampPath, 'utf8'));
+  const saved = await inPhase('preflight-checkpoint-read', () => JSON.parse(readFileSync(stampPath, 'utf8')));
   check(digest(saved.stamp) === digest(stamp) && fresh(saved.finishedAt)
     && ['deveeInventory', 'qatInventory', 'productionInventory'].every(key => isDigest(saved.evidence?.[key]))
     && saved.evidence.packageSha256 === original.bootstrapPackageSha256, 'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_PREFLIGHT_REQUIRED');
 
   const databaseEnvironment = { FCOS_RAPID_DATABASE_URL: env.FCOS_RAPID_DATABASE_URL, FCOS_RAPID_DATABASE_CA: env.FCOS_RAPID_DATABASE_CA };
-  const outcome = await withPinnedReadOnlyDatabase({ env: databaseEnvironment }, async db => {
+  const outcome = await inPhase('closure-append', () => withPinnedReadOnlyDatabase({ env: databaseEnvironment }, async db => {
     await lockStagingTransition(db);
-    const alias = await verifyNativeBaseline(env, db, github, history);
-    const current = await readStemProductionHistory(github);
-    await verifyExecution(env, github, current);
+    const alias = await inPhase('production-runtime-baseline', () => verifyNativeBaseline(env, db, github, history));
+    const current = await inPhase('original-journal', () => readStemProductionHistory(github));
+    await inPhase('protected-run-admission', () => verifyExecution(env, github, current));
     if (current.receipt) return { receiptId: current.receipt.id };
     check((current.bootstrapClosure?.payload.recordHash ?? original.chainHead) === stamp.originalHead,
       'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_PREFLIGHT_JOURNAL_CHANGED');
-    const deployRequests = await withSalesforce(env, current, true, context => readOriginalDeployRequests(context, current));
+    const deployRequests = await inPhase('salesforce-production-deploy-requests', () =>
+      withSalesforce(env, current, true, context => readOriginalDeployRequests(context, current)));
     check(fresh(deployRequests.through) && fresh(saved.finishedAt)
       && Object.keys(expectedInventories).every(name => fresh(saved.inventoryReadAt?.[name], 300_000)),
     'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_PREFLIGHT_STALE');
@@ -281,13 +354,15 @@ async function main(env) {
       previous: acknowledged.bootstrapClosure.payload.recordHash, resultKey: 'receipt' });
     return { receiptId: closed.receipt.id, checkpointId: acknowledged.bootstrapClosure.id,
       deployRequestWindow: { from: deployRequests.from, through: deployRequests.through } };
-  });
+  }));
   return { ...summary, ...outcome };
 }
 
-main(process.env).then(result => console.log(JSON.stringify(result))).catch(error => {
-  const code = error?.code || error?.message;
-  console.error(/^(?:STEM[A-Z_]*|JOURNAL|GITHUB|SALESFORCE|VERCEL|DEPLOYMENT|DISPATCHER|FROZEN|NATIVE|CURRENT|PINNED|HANDOVER|RAPID)_[A-Z_]+$/u.test(code)
-    ? code : 'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_READBACK_FAILED');
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.env).then(result => console.log(JSON.stringify(result))).catch(error => {
+    const failure = error?.code || error?.message;
+    const code = knownFailure.test(failure) ? failure : 'STEM_PRODUCTION_BOOTSTRAP_CLOSURE_READBACK_FAILED';
+    console.error(error?.closurePhase ? `${error.closurePhase} ${code}` : code);
+    process.exitCode = 1;
+  });
+}

@@ -28,6 +28,7 @@ import { applyKoreaDeskBuyerHistoryCorrection, productionBuyerHistoryPins } from
 import { runPreBootstrapSmoke } from './smoke.mjs';
 import { recoverStemChargeDeveeBootstrap, stemChargeOriginal } from './stem-charge-bootstrap-recovery.mjs';
 import { isStemProductionSuccessor, readStemProductionRecovery } from './stem-production-resumption.mjs';
+import { stemProductionReadbackPlan } from './stem-production-profile-baseline.mjs';
 
 const policy = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
 
@@ -1069,7 +1070,8 @@ async function applyPreparedSalesforce({ manifest, manifestHash, approval, sales
           return false;
         });
       } } : salesforce.journal;
-      const result = await runReviewedSalesforceRelease({ plan: reviewed, mode: hasPreparation ? 'apply' : 'approved-continuation',
+      const readbackPlan = isStemProductionSuccessor(manifest) ? stemProductionReadbackPlan(reviewed) : reviewed;
+      const result = await runReviewedSalesforceRelease({ plan: readbackPlan, mode: hasPreparation ? 'apply' : 'approved-continuation',
         policy, journal, provider, verifyDeveeDesktop,
         ownership, externalJournal: reviewedExternalJournal, authorization, retainedDeveeInventory, retainedTradingFxMirror, repairProductionSalesSupport,
         salesSupportViewAllFieldsCorrection: manifest.prerequisites.plan.salesSupportRepair?.viewAllFieldsCorrection === true,

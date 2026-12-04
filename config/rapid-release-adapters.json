@@ -29,7 +29,7 @@
     {
       "id": "salesforce-reviewed-manifest",
       "status": "qualified",
-      "sourceDigest": "8353ed2a0a519f613f6832740ba1443476c58bfa794af7535cbb462c2fa3dfe0",
+      "sourceDigest": "223f6ea7c436c429c1c026d6cdcbc62e367a9f3ffc0c453c6f2a6c34b9c7fe4b",
       "path": "scripts/lib/rapid-release/salesforce-reviewed-adapter.mjs",
       "salesforce": true,
       "database": false
