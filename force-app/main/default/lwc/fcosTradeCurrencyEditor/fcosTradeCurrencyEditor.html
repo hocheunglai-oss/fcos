@@ -103,7 +103,87 @@
             </div>
         </lightning-card>
     </template>
-    <template lwc:if={showV2Panel}>
+    <template lwc:if={useCompactStemPricing}>
+        <div class="stem-pricing">
+            <div class="stem-pricing-row">
+                <template lwc:if={canStartV2}>
+                    <lightning-combobox label={compactSideCurrencyLabel} value={v2Currency} options={v2CurrencyOptions}
+                        disabled={v2ControlsDisabled} onchange={handleV2Currency}></lightning-combobox>
+                </template>
+                <template lwc:elseif={v2Confirmed}>
+                    <div>
+                        <p class="slds-form-element__label">{compactSideCurrencyLabel}</p>
+                        <p>{v2Currency}</p>
+                    </div>
+                </template>
+                <template lwc:else>
+                    <div>
+                        <p class="slds-form-element__label">{compactSideCurrencyLabel}</p>
+                        <p>{currency}</p>
+                    </div>
+                </template>
+                <div>
+                    <template lwc:if={showCompactUsdPrice}>
+                        <slot name="usd-price"></slot>
+                    </template>
+                    <template lwc:else>
+                        <template for:each={v2DisplayRows} for:item="row">
+                            <div key={row.rowId} class="stem-pricing-terms">
+                                <template lwc:if={v2Confirmed}>
+                                    <p class="slds-form-element__label">{compactPriceLabel} · {row.label}</p>
+                                    <p>{row.unitPrice}</p>
+                                    <template lwc:if={row.supportsCharges}>
+                                        <p>Minimum {row.minimum} · Lump sum {row.lumpSum}</p>
+                                    </template>
+                                </template>
+                                <template lwc:else>
+                                    <p lwc:if={hasRelatedPricingRows} class="slds-text-title_bold">{row.label}</p>
+                                    <lightning-input type="text" label={compactPriceLabel} value={row.unitPrice}
+                                        data-row-id={row.rowId} data-term="unitPrice" maxlength="19"
+                                        disabled={v2ControlsDisabled} onchange={handleV2Price}></lightning-input>
+                                    <template lwc:if={row.supportsCharges}>
+                                        <lightning-input type="text" label="Minimum" value={row.minimum}
+                                            data-row-id={row.rowId} data-term="minimum" maxlength="20"
+                                            disabled={v2ControlsDisabled} onchange={handleV2Price}></lightning-input>
+                                        <lightning-input type="text" label="Lump sum" value={row.lumpSum}
+                                            data-row-id={row.rowId} data-term="lumpSum" maxlength="20"
+                                            disabled={v2ControlsDisabled} onchange={handleV2Price}></lightning-input>
+                                    </template>
+                                    <template lwc:if={row.usdReview}>
+                                        <p aria-live="polite">≈ USD {row.usdReview.unitPrice}</p>
+                                        <template lwc:if={row.supportsCharges}>
+                                            <p>USD minimum {row.usdReview.minimum} · USD lump sum {row.usdReview.lumpSum}</p>
+                                        </template>
+                                    </template>
+                                </template>
+                            </div>
+                        </template>
+                    </template>
+                </div>
+            </div>
+            <template lwc:if={v2Confirmed}>
+                <p class="slds-text-color_success">Confirmed · {v2Scope.valuationDate} HKT</p>
+            </template>
+            <template lwc:if={v2Reviewing}>
+                <p role="status">Checking approved rate…</p>
+            </template>
+            <template lwc:if={v2Error}>
+                <p role="alert" class="slds-text-color_error">{v2Error}</p>
+            </template>
+            <template lwc:elseif={error}>
+                <p role="alert" class="slds-text-color_error">{error}</p>
+            </template>
+            <template lwc:if={v2Review}>
+                <details>
+                    <summary>Rate details</summary>
+                    <p>{v2Review.valuationDate} HKT · {v2RateLabel}</p>
+                </details>
+                <lightning-button label={compactConfirmLabel} variant="brand" onclick={handleConfirmV2}
+                    disabled={v2ConfirmDisabled}></lightning-button>
+            </template>
+        </div>
+    </template>
+    <template lwc:elseif={showV2Panel}>
         <lightning-card title="Approved-range pricing" icon-name="utility:currency">
             <div class="slds-p-horizontal_small slds-p-bottom_small">
                 <p class="slds-text-title_caps slds-m-bottom_small">{sideLabel}</p>

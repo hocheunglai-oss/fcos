@@ -2,3 +2,48 @@
     width: 75%;
     max-width: 80rem;
 }
+
+.stem-trade-details,
+.stem-supplier,
+.stem-buyer {
+    padding: 1rem;
+    border: 1px solid var(--lwc-colorBorder, #c9c9c9);
+    border-radius: 0.25rem;
+}
+
+.stem-section-heading {
+    margin-bottom: 0.75rem;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.stem-trade-details .stem-section-heading {
+    text-align: center;
+}
+
+.stem-shared-costs {
+    margin-bottom: 0.75rem;
+    overflow-x: auto;
+}
+
+.stem-detail-grid,
+.stem-trade-sides {
+    display: grid;
+    gap: 0.75rem;
+}
+
+.stem-detail-grid {
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+}
+
+.stem-trade-sides {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 0.75rem;
+}
+
+.stem-supplier,
+.stem-buyer {
+    display: grid;
+    align-content: start;
+    gap: 0.5rem;
+}

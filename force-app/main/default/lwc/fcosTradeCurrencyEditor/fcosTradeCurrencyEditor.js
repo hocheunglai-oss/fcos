@@ -21,6 +21,9 @@ const CURRENCY_OPTIONS = [
 ];
 
 const AMENDMENT_PRICE_SCALE = 8;
+const UNIT_PRICE_PATTERN = /^[0-9]{1,10}(\.[0-9]{1,8})?$/u;
+const CHARGE_PATTERN = /^-?[0-9]{1,12}(\.[0-9]{1,6})?$/u;
+const STEM_REVIEW_DELAY = 400;
 // Lightning Locker can hide the global BigInt constructor. Keep exact arithmetic using literals.
 const DECIMAL_DIGITS = [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n];
 
@@ -123,6 +126,9 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
     v2TradeHost = false;
 
     @api
+    compactStemPricing = false;
+
+    @api
     legacyBlocked = false;
 
     @api
@@ -190,6 +196,7 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
         this.isLifecycleConnected = false;
         this.scopeVersion += 1;
         this.requestVersion += 1;
+        this.invalidateV2Review();
         this.isLoading = false;
     }
 
@@ -273,6 +280,26 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
         return this.v2Scope?.confirmedV2 === true || this.canStartV2;
     }
 
+    get useCompactStemPricing() {
+        return this.compactStemPricing && this.v2TradeHost && !this.fixtureMode && FORM_FACTOR === 'Large';
+    }
+
+    get showCompactUsdPrice() {
+        return !this.v2Confirmed && (!this.canStartV2 || this.v2Currency === 'USD');
+    }
+
+    get compactConfirmLabel() {
+        return this.direction === 'Buy' ? 'Confirm buy price' : 'Confirm sell price';
+    }
+
+    get compactSideCurrencyLabel() {
+        return this.direction === 'Buy' ? 'Buy currency' : 'Sell currency';
+    }
+
+    get compactPriceLabel() {
+        return this.direction === 'Buy' ? 'Unit buy price' : 'Unit sell price';
+    }
+
     get canStartV2() {
         return this.v2Scope?.entryAllowed === true && !this.v2Scope.amendmentRequired;
     }
@@ -283,6 +310,10 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
 
     get v2CurrencyOptions() {
         return (this.v2Scope?.allowedCurrencies || []).map(value => ({ label: value, value }));
+    }
+
+    get hasRelatedPricingRows() {
+        return this.v2Rows.length > 1;
     }
 
     get v2DisplayRows() {
@@ -319,6 +350,8 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
     }
 
     invalidateV2Review() {
+        if (this.stemReviewTimer !== undefined) clearTimeout(this.stemReviewTimer);
+        this.stemReviewTimer = undefined;
         this.v2Version += 1;
         this.v2Review = undefined;
         this.v2Reviewing = false;
@@ -340,6 +373,12 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
         }));
         this.v2Error = undefined;
         this.invalidateV2Review();
+        if (this.useCompactStemPricing) {
+            this.dispatchEvent(new CustomEvent('v2currencyselection', {
+                detail: { recordId: this.recordId, direction: this.direction, currency: this.v2Currency },
+            }));
+            this.scheduleStemReview();
+        }
     }
 
     handleV2Price(event) {
@@ -348,6 +387,27 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
         this.v2Rows = this.v2Rows.map(row => row.rowId === rowId ? { ...row, [term]: event.target.value } : row);
         this.v2Error = undefined;
         this.invalidateV2Review();
+        if (this.useCompactStemPricing) this.scheduleStemReview();
+    }
+
+    scheduleStemReview() {
+        if (!this.canStartV2 || this.v2Currency === 'USD' || !this.v2Rows.length) return;
+        const term = value => String(value ?? '').trim();
+        const valid = this.v2Rows.every(row => {
+            const unit = term(row.unitPrice);
+            const minimum = term(row.minimum);
+            const lumpSum = term(row.lumpSum);
+            return (row.fixedCharge || !!unit) && (!unit || UNIT_PRICE_PATTERN.test(unit))
+                && (!minimum || CHARGE_PATTERN.test(minimum))
+                && (!lumpSum || CHARGE_PATTERN.test(lumpSum))
+                && (!row.fixedCharge || !!lumpSum)
+                && (row.supportsCharges || (!minimum && !lumpSum));
+        });
+        if (!valid) return;
+        this.stemReviewTimer = setTimeout(() => {
+            this.stemReviewTimer = undefined;
+            this.handleReviewV2();
+        }, STEM_REVIEW_DELAY);
     }
 
     v2Arguments() {

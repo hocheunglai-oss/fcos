@@ -1,6 +1,7 @@
 import { LightningElement, api, wire , track} from 'lwc';
 import { CurrentPageReference } from 'lightning/navigation';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
+import FORM_FACTOR from '@salesforce/client/formFactor';
 import STEM_LINE_ITEM_OBJECT from '@salesforce/schema/STEM_Line_Item__c';
 import { generateRecordInputForCreate, getRecordCreateDefaults } from 'lightning/uiRecordApi';
 import { fireEvent } from 'c/pubsub';
@@ -42,6 +43,8 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     v2Persisted = false;
     v2BuyManaged = false;
     v2SellManaged = false;
+    desktopBuyCurrency = 'USD';
+    desktopSellCurrency = 'USD';
     @api stem
     @wire(CurrentPageReference) pageRef;
   
@@ -162,6 +165,10 @@ export default class FcbEditStemLineItemModal extends LightningElement {
   
     @api
     set currentStemLineItem(value) {
+      if (this._currentStemLineItem?.Id !== value?.Id) {
+        this.desktopBuyCurrency = 'USD';
+        this.desktopSellCurrency = 'USD';
+      }
       this._currentStemLineItem = { ...value };
       this._defaultPaymentTerm = this._currentStemLineItem.Payment_Term__c;
       this._unitSellAt = Number(this._currentStemLineItem.Unit_Sell_At__c);
@@ -208,7 +215,23 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     }
 
     get v2LegacySaveBlocked() {
-      return Boolean(this.v2Confirmation || this.v2Persisted);
+      return Boolean(this.v2Confirmation || this.v2Persisted || this.hasPendingDesktopFx);
+    }
+
+    get isDesktop() {
+      return FORM_FACTOR === 'Large';
+    }
+
+    get hasPendingDesktopFx() {
+      return this.isDesktop && !this.v2Persisted &&
+        (this.desktopBuyCurrency !== 'USD' || this.desktopSellCurrency !== 'USD');
+    }
+
+    handleDesktopCurrencySelection(event) {
+      const { recordId, direction, currency } = event.detail || {};
+      if (!recordId || recordId !== this.currentStemLineItem?.Id || !['USD', 'EUR', 'HKD'].includes(currency)) return;
+      if (direction === 'Buy') this.desktopBuyCurrency = currency;
+      if (direction === 'Sell') this.desktopSellCurrency = currency;
     }
 
     markLegacyDraftDirty() {
