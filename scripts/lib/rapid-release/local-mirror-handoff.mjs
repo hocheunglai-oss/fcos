@@ -3,6 +3,8 @@ import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
 import { assertReviewedMirror } from '../salesforce-reviewed-release.mjs';
 import { assertAuthorization, digest, isDigest, requireCondition, targets } from './contract.mjs';
 import { assertPublicPayload } from './journal.mjs';
+import { assertStemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
+import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { DEVEE_DESKTOP_RECEIPT_KIND, DEVEE_DESKTOP_REQUEST_KIND, requireDeveeDesktopApprovalRecord, requiresDeveeDesktopCheckpoint }
   from './salesforce-devee-desktop-checkpoint.mjs';
 
@@ -27,6 +29,11 @@ export function usesLocalCollaboratorMirror(manifest) {
 export function readLocalMirrorStage(record, { manifest, handover, workflowActorId }) {
   const result = record?.payload?.data?.result;
   const publishedByWorkflow = record?.creator?.id === workflowActorId;
+  if (isStemProductionSuccessor(manifest)) {
+    requireCondition(publishedByWorkflow && workflowActorId === stemProductionOriginal.botId && record?.payload?.event === 'stage.result'
+      && record.payload.manifestHash === digest(manifest), 'LOCAL_MIRROR_STAGE_RECEIPT_REQUIRED');
+    return assertStemProductionStageReceipt(manifest, record.payload.data);
+  }
   const qualifiedByHandover = record?.creator?.id === publication.requiredAccountId
     && handover?.candidateSha === manifest.candidate.sha
     && handover?.qualificationDeploymentId === result?.id && handover?.buildId === result?.buildId

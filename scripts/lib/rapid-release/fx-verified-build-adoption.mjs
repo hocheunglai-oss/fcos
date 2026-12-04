@@ -2,6 +2,7 @@ import { digest, git, requireCondition as check, targets, validateManifest } fro
 import { original, verifyOriginal } from './fx-vercel-terminal-closure.mjs';
 import { DeploymentJournal } from './journal.mjs';
 import { sameStemChargeSuccessor, stemChargeOriginal, stemChargeSuccessorReleaseId, verifyStemChargeBuildAdoption } from './stem-charge-bootstrap-recovery.mjs';
+import { isStemProductionSuccessor, readStemProductionRecovery, sameStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { invoiceProfileOriginal, readInvoiceProfileClosure } from '../../rapid-release-invoice-profile-preflight-closure.mjs';
 import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
 import { invoiceFinalDeveeOriginal, invoiceFinalDeveeSuccessorReleaseId, readInvoiceFinalDeveeClosure } from '../../rapid-release-invoice-final-devee-closure.mjs';
@@ -28,6 +29,7 @@ const invoiceProfileBuild = {
 };
 
 export function fxBuildAdoptionRunId(manifest) {
+  if (isStemProductionSuccessor(manifest)) return stemProductionOriginal.runId;
   if (manifest.releaseId === stemChargeSuccessorReleaseId) return stemChargeOriginal.runId;
   if (manifest.releaseId === successorReleaseId) return original.runId;
   if ([invoiceProfileSuccessorReleaseId, invoiceBootstrapSuccessorReleaseId, invoiceFinalDeveeSuccessorReleaseId].includes(manifest.releaseId)) return invoiceProfileBuild.runId;
@@ -36,6 +38,9 @@ export function fxBuildAdoptionRunId(manifest) {
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
 
 export function sameRecoveredFxBuild(receipt, manifest) {
+  if (isStemProductionSuccessor(manifest)) {
+    return sameStemProductionSuccessor(manifest) && digest(receipt) === stemProductionOriginal.buildReceiptDigest;
+  }
   if (manifest.releaseId === stemChargeSuccessorReleaseId) {
     return sameStemChargeSuccessor(manifest) && digest(receipt) === stemChargeOriginal.buildReceiptDigest;
   }
@@ -66,6 +71,23 @@ export function sameRecoveredFxBuild(receipt, manifest) {
 }
 
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
+  if (isStemProductionSuccessor(manifest)) {
+    const pinned = stemProductionOriginal;
+    check(validateManifest(sourceManifest) === pinned.manifestHash && validateManifest(manifest)
+      && sameRecoveredFxBuild(build, manifest) && git(controller, ['rev-parse', 'HEAD']) === manifest.controllerSha
+      && workflowProof.blobSha === pinned.workflowBlob && run.id === pinned.runId && run.head_sha === pinned.dispatcher,
+    'FX_BUILD_ADOPTION_SOURCE_CHANGED');
+    const [archive, recovered] = await Promise.all([
+      github.read(`/repos/${targets().repository}/actions/artifacts/${pinned.archiveId}`),
+      readStemProductionRecovery({ github, manifest }),
+    ]);
+    check(digest(recovered.build) === digest(build), 'FX_BUILD_ADOPTION_TERMINAL_CLOSURE_REQUIRED');
+    check(archive.id === pinned.archiveId && archive.digest === pinned.archiveDigest && archive.name === `rapid-build-${pinned.runId}`
+      && archive.workflow_run?.id === pinned.runId && archive.workflow_run.head_sha === pinned.dispatcher
+      && archive.expired === false && archive.expires_at === pinned.expiresAt && Date.parse(archive.expires_at) > Date.now(),
+    'FX_BUILD_ADOPTION_NATIVE_ARCHIVE_CHANGED');
+    return;
+  }
   if (manifest.releaseId === stemChargeSuccessorReleaseId) {
     return verifyStemChargeBuildAdoption({ github, sourceManifest, manifest, build, run, workflowProof, controller });
   }
@@ -109,4 +131,24 @@ export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, 
   check(archive.id === archiveId && archive.digest === archiveDigest && archive.name === 'rapid-build-' + original.runId
     && archive.workflow_run?.id === original.runId && archive.workflow_run.head_sha === original.dispatcher
     && archive.expired === false && Date.parse(archive.expires_at) > Date.now(), 'FX_BUILD_ADOPTION_NATIVE_ARCHIVE_CHANGED');
+}
+
+const stemProductionReadyDigest = '6f8e223d51a6bb66940df6e8f3c8103a7152a42abcd139cd2072ba70cfdc8be2';
+
+export function stemProductionStageReceipt(manifest, result) {
+  const original = stemProductionOriginal;
+  const closureReceiptId = manifest.prerequisites?.plan?.stemProductionClosureId;
+  check(sameStemProductionSuccessor(manifest) && Number.isSafeInteger(closureReceiptId) && closureReceiptId > 0
+    && result?.state === 'READY' && digest(result) === stemProductionReadyDigest, 'STEM_PRODUCTION_STAGE_CHANGED');
+  return {
+    operationId: `${manifest.releaseId}-stage-adoption`, outcome: 'applied', result,
+    adoption: { kind: 'stem_production_stage_adoption', closureReceiptId, originalRunId: original.runId,
+      originalStageResultDigest: original.stagedResultDigest },
+  };
+}
+
+export function assertStemProductionStageReceipt(manifest, stage) {
+  check(stage && digest(stage) === digest(stemProductionStageReceipt(manifest, stage.result)),
+    'STEM_PRODUCTION_STAGE_ADOPTION_REQUIRED');
+  return stage.result;
 }

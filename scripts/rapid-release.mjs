@@ -5,6 +5,7 @@ import { resolve, join } from 'node:path';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync } from 'node:fs';
 import { approvalWindowOpen, createManifest, changedPaths, digest, git, requireCondition, sourceSnapshot, targets, validateManifest } from './lib/rapid-release/contract.mjs';
 import { fxBuildAdoptionRunId, isFxBuildAdoption, verifyFxBuildAdoption } from './lib/rapid-release/fx-verified-build-adoption.mjs';
+import { isStemProductionSuccessor, readStemProductionRecovery } from './lib/rapid-release/stem-production-resumption.mjs';
 import { assertBuildArtifact, qualityAndBuild } from './lib/rapid-release/build.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { improvementSummary } from './lib/rapid-release/learning.mjs';
@@ -100,6 +101,8 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const run = await github.read(`/repos/${targets().repository}/actions/runs/${env.FCOS_RAPID_BUILD_RUN_ID}`);
     const sourceManifest = read('resume-artifact/manifest.json');
     const crossManifest = digest(sourceManifest) !== digest(manifest);
+    if (isStemProductionSuccessor(manifest)) requireCondition(crossManifest && run.id === fxBuildAdoptionRunId(manifest),
+      'PRIOR_QUALITY_MANIFEST_MISMATCH');
     const path = `/repos/${targets().repository}/actions/runs/${run.id}`;
     const jobs = await github.read(crossManifest ? path + '/attempts/1/jobs?per_page=100' : path + '/jobs?filter=all&per_page=100');
     const workflowProof = await assertFrozenWorkflow({ github, controllerSha: sourceManifest.controllerSha, dispatcherSha: run.head_sha });
@@ -208,6 +211,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
       await readEditorPreflightAttestation({ manifest, github });
     };
     result = await stageRelease({ manifest, journal, provider, build, smoke, verifyStageBaseline, withStageOwnership, verifyTradeFxRuntimeAdmission,
+      ...(isStemProductionSuccessor(manifest) ? { readStemStageAdoption: () => readStemProductionRecovery({ github, manifest }) } : {}),
       beforeBootstrap: values => verifyBeforeBootstrap({ ...values, controllerDirectory: controller, env, provider }) });
     // Keep successful stage receipts on a retry, but stop before GitHub offers
     // a first-time approval that the frozen controller cannot accept.
