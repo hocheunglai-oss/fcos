@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+  <types>
+    <members>Invoice__c.Legacy_USD_Charge_Proof__c</members>
+    <members>QuoteLineItem.Buy_Charge_Pricing__c</members>
+    <members>QuoteLineItem.Sell_Charge_Pricing__c</members>
+    <members>STEM_Extra_Cost__c.Buy_Charge_Pricing__c</members>
+    <members>STEM_Extra_Cost__c.Sell_Charge_Pricing__c</members>
+    <members>Supplier_Bid_Extra_Cost__c.Buy_Charge_Pricing__c</members>
+    <members>Supplier_Invoice__c.Legacy_USD_Charge_Proof__c</members>
+    <members>Trade_Document_Line__c.Charge_Conversion__c</members>
+    <name>CustomField</name>
+  </types>
+  <version>65.0</version>
+</Package>
