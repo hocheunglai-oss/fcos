@@ -7,7 +7,7 @@
         <template if:true={actionExecuting}>
             <lightning-spinner alternative-text="Loading..."></lightning-spinner>
         </template>
-        <div class="slds-modal__container">
+        <div class={modalContainerClass}>
             <header class="slds-modal__header">
                 <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close"
                     onclick={closeModal}>
@@ -30,29 +30,33 @@
                             <section class="stem-trade-details" aria-labelledby="stem-shared-heading">
                                 <h3 id="stem-shared-heading" class="stem-section-heading">STEM line details</h3>
                                 <div class="stem-detail-grid">
-                                    <lightning-input-field field-name="STEM__c.Id" value={recordId} disabled variant="label-stacked">
-                                    </lightning-input-field>
-                                    <lightning-input-field field-name="Port__c" value={currentStemLineItem.Port__c}
-                                         disabled variant="label-stacked">
-                                    </lightning-input-field>
-                                    <lightning-input-field field-name="Product__c" value={currentStemLineItem.Product__c}
-                                        required variant="label-stacked">
-                                    </lightning-input-field>
-                                    <lightning-input-field field-name="Quantity__c" value={currentStemLineItem.Quantity__c}
-                                        required variant="label-stacked">
-                                    </lightning-input-field>
-                                    <lightning-input-field field-name="Unit_of_Measure__c"
-                                        value={currentStemLineItem.Unit_of_Measure__c} required variant="label-stacked">
-                                    </lightning-input-field>
-                                    <lightning-input-field field-name="Is_Quantity_Range__c"
-                                        value={currentStemLineItem.Is_Quantity_Range__c} onchange={handleQuantityRangeChange}
-                                        variant="label-stacked">
-                                    </lightning-input-field>
-                                    <template lwc:if={currentStemLineItem.Is_Quantity_Range__c}>
-                                        <lightning-input-field field-name="Quantity_Max__c"
-                                            value={currentStemLineItem.Quantity_Max__c} variant="label-stacked">
+                                    <div class="stem-identity-fields">
+                                        <lightning-input-field field-name="STEM__c.Id" value={recordId} disabled variant="label-stacked">
                                         </lightning-input-field>
-                                    </template>
+                                        <lightning-input-field field-name="Port__c" value={currentStemLineItem.Port__c}
+                                             disabled variant="label-stacked">
+                                        </lightning-input-field>
+                                        <lightning-input-field field-name="Product__c" value={currentStemLineItem.Product__c}
+                                            required variant="label-stacked">
+                                        </lightning-input-field>
+                                    </div>
+                                    <div class="stem-quantity-fields">
+                                        <lightning-input-field field-name="Quantity__c" value={currentStemLineItem.Quantity__c}
+                                            required variant="label-stacked">
+                                        </lightning-input-field>
+                                        <lightning-input-field field-name="Unit_of_Measure__c"
+                                            value={currentStemLineItem.Unit_of_Measure__c} required variant="label-stacked">
+                                        </lightning-input-field>
+                                        <lightning-input-field field-name="Is_Quantity_Range__c"
+                                            value={currentStemLineItem.Is_Quantity_Range__c} onchange={handleQuantityRangeChange}
+                                            variant="label-stacked">
+                                        </lightning-input-field>
+                                        <template lwc:if={currentStemLineItem.Is_Quantity_Range__c}>
+                                            <lightning-input-field field-name="Quantity_Max__c"
+                                                value={currentStemLineItem.Quantity_Max__c} variant="label-stacked">
+                                            </lightning-input-field>
+                                        </template>
+                                    </div>
                                 </div>
                             </section>
                             <div class="stem-trade-sides">
@@ -69,43 +73,51 @@
                                             </c-fcb-offer-broker-pricing-input>
                                         </template>
                                     </c-fcos-trade-currency-editor>
-                                    <lightning-input-field field-name="Transportation_Type_Buy__c"
-                                        value={currentStemLineItem.Transportation_Type_Buy__c} onchange={handleTransportationBuyChange}
-                                        disabled={transportationEditingDisabled} variant="label-stacked">
-                                    </lightning-input-field>
-                                    <c-fcb-stem-transportation-side lwc:if={showBuyTransportationCost} direction="Buy"
-                                        row={transportationCosts.buy} ready={transportationCosts.ready}
-                                        disabled={transportationEditingDisabled} ontransportedit={handleTransportationCostEdit}>
-                                    </c-fcb-stem-transportation-side>
-                                    <lightning-input-field field-name="Original_Supplier__c" value={currentStemLineItem.Original_Supplier__c}
-                                        variant="label-stacked">
-                                    </lightning-input-field>
-                                    <lightning-input-field field-name="BDN_Company__c" value={currentStemLineItem.BDN_Company__c}
-                                        variant="label-stacked">
-                                    </lightning-input-field>
-                                    <lightning-input-field field-name="Supplier_Broker__c"
-                                        value={currentStemLineItem.Supplier_Broker__c} variant="label-stacked">
-                                    </lightning-input-field>
-                                    <c-fcb-offer-broker-pricing-input field-label="Supplier's Broker Commission"
-                                        field-name="Suppliers_Brokers_Commission_Per_Unit__c" decimal-places=3 step=0.001 min=0.000
-                                        initial-value={currentStemLineItem.Suppliers_Brokers_Commission_Per_Unit__c}
-                                        onchange={calculateFormulas} disabled={disabledSupplierBrokerComm}>
-                                    </c-fcb-offer-broker-pricing-input>
-                                    <lightning-combobox name="paymentTermPicklist"
-                                        label="Supplier Payment Term"
-                                        value={currentStemLineItem.Payment_Term__c}
-                                        placeholder="Select Payment Term" options={paymentTermOptions}
-                                        required={supplierPaymentTermRequired} onchange={handlePaymentTermChange}>
-                                    </lightning-combobox>
-                                    <lightning-input-field field-name="Partial_CIA__c" value={currentStemLineItem.Partial_CIA__c}
-                                        variant="label-stacked">
-                                    </lightning-input-field>
-                                    <lightning-input-field field-name="Partial_Lumpsum_Buy_At__c" value={currentStemLineItem.Partial_Lumpsum_Buy_At__c}
-                                        variant="label-stacked" disabled={isDisabledPartialCIA}>
-                                    </lightning-input-field>
-                                    <lightning-input-field field-name="Supplier_Constraints__c"
-                                        value={currentStemLineItem.Supplier_Constraints__c} variant="label-stacked">
-                                    </lightning-input-field>
+                                    <div class="stem-side-body">
+                                        <div class="stem-transport-fields">
+                                            <lightning-input-field field-name="Transportation_Type_Buy__c"
+                                                value={currentStemLineItem.Transportation_Type_Buy__c} onchange={handleTransportationBuyChange}
+                                                disabled={transportationEditingDisabled} variant="label-stacked">
+                                            </lightning-input-field>
+                                            <c-fcb-stem-transportation-side lwc:if={showBuyTransportationCost} direction="Buy"
+                                                row={transportationCosts.buy} ready={transportationCosts.ready} allow-hkd={transportationCosts.buy.allowHkd}
+                                                disabled={transportationEditingDisabled} ontransportedit={handleTransportationCostEdit}>
+                                            </c-fcb-stem-transportation-side>
+                                        </div>
+                                        <div class="stem-party-fields">
+                                            <lightning-input-field field-name="Original_Supplier__c" value={currentStemLineItem.Original_Supplier__c}
+                                                variant="label-stacked">
+                                            </lightning-input-field>
+                                            <lightning-input-field field-name="BDN_Company__c" value={currentStemLineItem.BDN_Company__c}
+                                                variant="label-stacked">
+                                            </lightning-input-field>
+                                            <lightning-input-field field-name="Supplier_Broker__c"
+                                                value={currentStemLineItem.Supplier_Broker__c} variant="label-stacked">
+                                            </lightning-input-field>
+                                            <c-fcb-offer-broker-pricing-input field-label="Supplier's Broker Commission"
+                                                field-name="Suppliers_Brokers_Commission_Per_Unit__c" decimal-places=3 step=0.001 min=0.000
+                                                initial-value={currentStemLineItem.Suppliers_Brokers_Commission_Per_Unit__c}
+                                                onchange={calculateFormulas} disabled={disabledSupplierBrokerComm}>
+                                            </c-fcb-offer-broker-pricing-input>
+                                            <lightning-combobox name="paymentTermPicklist"
+                                                label="Supplier Payment Term"
+                                                value={currentStemLineItem.Payment_Term__c}
+                                                placeholder="Select Payment Term" options={paymentTermOptions}
+                                                required={supplierPaymentTermRequired} onchange={handlePaymentTermChange}>
+                                            </lightning-combobox>
+                                            <div class="stem-cia-fields">
+                                                <lightning-input-field field-name="Partial_CIA__c" value={currentStemLineItem.Partial_CIA__c}
+                                                    variant="label-stacked">
+                                                </lightning-input-field>
+                                                <lightning-input-field field-name="Partial_Lumpsum_Buy_At__c" value={currentStemLineItem.Partial_Lumpsum_Buy_At__c}
+                                                    variant="label-stacked" disabled={isDisabledPartialCIA}>
+                                                </lightning-input-field>
+                                            </div>
+                                            <lightning-input-field class="stem-constraints" field-name="Supplier_Constraints__c"
+                                                value={currentStemLineItem.Supplier_Constraints__c} variant="label-stacked">
+                                            </lightning-input-field>
+                                        </div>
+                                    </div>
                                 </section>
                                 <section class="stem-buyer" aria-labelledby="stem-buyer-heading">
                                     <h3 id="stem-buyer-heading" class="stem-section-heading">Buyer / Sell</h3>
@@ -120,24 +132,30 @@
                                             </c-fcb-offer-broker-pricing-input>
                                         </template>
                                     </c-fcos-trade-currency-editor>
-                                    <lightning-input-field field-name="Transportation_Type_Sell__c"
-                                        value={currentStemLineItem.Transportation_Type_Sell__c} onchange={handleTransportationSellChange}
-                                        disabled={transportationEditingDisabled} variant="label-stacked">
-                                    </lightning-input-field>
-                                    <c-fcb-stem-transportation-side lwc:if={showSellTransportationCost} direction="Sell"
-                                        row={transportationCosts.sell} ready={transportationCosts.ready}
-                                        disabled={transportationEditingDisabled} ontransportedit={handleTransportationCostEdit}>
-                                    </c-fcb-stem-transportation-side>
-                                    <c-fcb-offer-broker-pricing-input field-label={buyerBrokerCommissionLabel}
-                                        field-name="Buyers_Brokers_Commission_Per_Unit__c" decimal-places=3 step=0.001 min=0.000
-                                        initial-value={currentStemLineItem.Buyers_Brokers_Commission_Per_Unit__c}
-                                        onchange={calculateFormulas} disabled={disabledBuyerBrokerComm}>
-                                    </c-fcb-offer-broker-pricing-input>
-                                    <template for:each={stemBuyerBrokers} for:item="stemBuyerBroker">
-                                        <lightning-input class="slds-m-top_x-small slds-p-left_xx-small slds-p-right_xx-small" key={stemBuyerBroker.Id} type="number" step=".001"
-                                            label={stemBuyerBroker.label} value={stemBuyerBroker.commission} onchange={handleChangeBuyerBrokerCommission} data-id={stemBuyerBroker.Id}>
-                                        </lightning-input>
-                                    </template>
+                                    <div class="stem-side-body">
+                                        <div class="stem-transport-fields">
+                                            <lightning-input-field field-name="Transportation_Type_Sell__c"
+                                                value={currentStemLineItem.Transportation_Type_Sell__c} onchange={handleTransportationSellChange}
+                                                disabled={transportationEditingDisabled} variant="label-stacked">
+                                            </lightning-input-field>
+                                            <c-fcb-stem-transportation-side lwc:if={showSellTransportationCost} direction="Sell"
+                                                row={transportationCosts.sell} ready={transportationCosts.ready} allow-hkd={transportationCosts.sell.allowHkd}
+                                                disabled={transportationEditingDisabled} ontransportedit={handleTransportationCostEdit}>
+                                            </c-fcb-stem-transportation-side>
+                                        </div>
+                                        <div class="stem-party-fields">
+                                            <c-fcb-offer-broker-pricing-input field-label={buyerBrokerCommissionLabel}
+                                                field-name="Buyers_Brokers_Commission_Per_Unit__c" decimal-places=3 step=0.001 min=0.000
+                                                initial-value={currentStemLineItem.Buyers_Brokers_Commission_Per_Unit__c}
+                                                onchange={calculateFormulas} disabled={disabledBuyerBrokerComm}>
+                                            </c-fcb-offer-broker-pricing-input>
+                                            <template for:each={stemBuyerBrokers} for:item="stemBuyerBroker">
+                                                <lightning-input key={stemBuyerBroker.Id} type="number" step=".001"
+                                                    label={stemBuyerBroker.label} value={stemBuyerBroker.commission} onchange={handleChangeBuyerBrokerCommission} data-id={stemBuyerBroker.Id}>
+                                                </lightning-input>
+                                            </template>
+                                        </div>
+                                    </div>
                                 </section>
                             </div>
                         </template>
@@ -254,8 +272,8 @@
                 <template lwc:if={isDesktop}>
                     <details class="stem-shared-costs">
                         <summary>Extra costs and compensation</summary>
-                        <c-fcb-stem-line-item-extra-costs inline-transportation ontransportationsnapshot={handleTransportationSnapshot} onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
-                            oninput={markLegacyDraftDirty} onkeydown={markLegacyDraftDirty} stem-id={recordId} stem-line-item={currentStemLineItem}>
+                        <c-fcb-stem-line-item-extra-costs inline-transportation ontransportationsnapshot={handleTransportationSnapshot} onchargechange={markLegacyDraftDirty}
+                            onchange={markLegacyDraftDirty} oninput={markLegacyDraftDirty} stem-id={recordId} stem-line-item={currentStemLineItem}>
                         </c-fcb-stem-line-item-extra-costs>
                         <c-fcb-stem-unofficial-compensations onclick={markLegacyDraftDirty} onchange={markLegacyDraftDirty}
                             oninput={markLegacyDraftDirty} onkeydown={markLegacyDraftDirty} record-id={recordId}

@@ -113,12 +113,18 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
     if (this.createdNativeInvoiceId) return 'Retry Invoice File Attachment';
     return this.pendingV2Invoice ? 'Recover Supplier Invoice' : 'Create Supplier Invoice';
   }
+  get convertedChargeLines() {
+    return this.currencyReview?.lines?.filter(line => line.originalChargeCurrency) || [];
+  }
+
   get currencyReviewSummary() {
     if (!this.currencyReview) return '';
     if (this.usesInvoiceDateRates) {
       const accounting = this.currencyReview.usdTotal == null ? 'Pending Finance rate approval'
         : `USD reporting ${this._numberWithCommas(Number(this.currencyReview.usdTotal))}`;
-      return `${this.currencyReview.currencyCode} ${this._numberWithCommas(Number(this.currencyReview.nativeTotal))} · ${accounting} · Invoice date ${this.currencyReview.invoiceDate}`;
+      const settlement = this.currencyReview.nativeTotal == null ? 'Invoice total pending'
+        : `${this.currencyReview.currencyCode} ${this._numberWithCommas(Number(this.currencyReview.nativeTotal))}`;
+      return `${settlement} · ${accounting} · Invoice date ${this.currencyReview.invoiceDate}`;
     }
     return this.isHkdInvoice
       ? `HKD ${this._numberWithCommas(Number(this.currencyReview.nativeTotal))} · USD ${this._numberWithCommas(Number(this.currencyReview.usdTotal))} · Company rate ${this.currencyReview.rate} HKD per USD`
@@ -276,7 +282,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
         if (request !== this.currencyReviewRequest) return;
         this.reviewedV2Request = details;
         this.currencyReview = review;
-        this.invoiceAmountValue = Number(review.nativeTotal);
+        this.invoiceAmountValue = review.nativeTotal == null ? null : Number(review.nativeTotal);
         return;
       }
       const review = await previewTradeDocument(scope);
@@ -357,7 +363,7 @@ export default class FcbSupplierInvoices extends  NavigationMixin (
 
   get supplierInvoiceCreateDisabled() {
     if (this.createdNativeInvoiceId || this.pendingV2Invoice) return !this.isSaved;
-    return !this.isSaved || this.draftBusy || this.currencyReviewLoading || (this.selectedProducts?.length > 0 && (!this.currencyReview || (this.usesInvoiceDateRates && this.currencyReview.usdTotal == null))) || (this.supplierVariableChargeReadiness && this.supplierVariableChargeReadiness.ready !== true);
+    return !this.isSaved || this.draftBusy || this.currencyReviewLoading || this.currencyReview?.requiresSettlementEvidence || (this.selectedProducts?.length > 0 && (!this.currencyReview || (this.usesInvoiceDateRates && this.currencyReview.usdTotal == null))) || (this.supplierVariableChargeReadiness && this.supplierVariableChargeReadiness.ready !== true);
   }
 
   async loadSupplierVariableChargeReadiness() {

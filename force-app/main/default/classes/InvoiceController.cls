@@ -18,7 +18,8 @@ public class InvoiceController {
         return new Map<String,Object>{'fxFingerprint'=>reviewed.fxFingerprint, 'intentFingerprint'=>reviewed.intentFingerprint,
             'invoiceName'=>reviewed.invoiceName, 'invoiceDate'=>reviewed.invoiceDate, 'currencyCode'=>reviewed.currencyCode,
             'nativeAmount'=>reviewed.nativeAmount, 'accountingUsd'=>reviewed.accountingUsd, 'approvedRate'=>reviewed.approvedRate,
-            'approvedRateId'=>reviewed.approvedRateId, 'lines'=>reviewed.lines};
+            'approvedRateId'=>reviewed.approvedRateId, 'lines'=>reviewed.lines,
+            'requiresSettlementEvidence'=>reviewed.requiresSettlementEvidence};
     }
 
     @AuraEnabled
@@ -592,7 +593,10 @@ public class InvoiceController {
 
     private static void attachInvoicePdf(String invoiceId, String invoiceVersionName, List<String> extraIds,
         String body, Boolean createProforma, String reviewedFxFingerprint, Boolean justCreatedUnderLock) {
-        Invoice__c sourceInvoice=[SELECT Id,STEM__c,Document_Currency__c,Document_FX_Fingerprint__c,Document_FX_Side__c,Document_FX_Confirmed_At__c,Reissue_Of_Invoice__c,Original_Invoice__c,Final_Of_Proforma__c,Proforma__c,File__c FROM Invoice__c WHERE Id=:invoiceId];
+        Invoice__c sourceInvoice=[SELECT Id,STEM__c,Document_Currency__c,Document_FX_Fingerprint__c,Document_FX_Side__c,Document_FX_Confirmed_At__c,Reissue_Of_Invoice__c,Original_Invoice__c,Final_Of_Proforma__c,Proforma__c,File__c,Legacy_USD_Charge_Proof__c FROM Invoice__c WHERE Id=:invoiceId];
+        if (sourceInvoice.Legacy_USD_Charge_Proof__c != null) {
+            throw new AuraHandledException('Use the reviewed server-generated PDF for this invoice.');
+        }
         Boolean managedDocument=FcosTradeDocumentService.isManagedDocument(sourceInvoice);
         Blob documentBody;
         if(managedDocument) {

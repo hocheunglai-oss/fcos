@@ -598,7 +598,6 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
     try {
       let offerLineItemExtraCostsComponent = this.template.querySelector('c-fcb-offer-line-item-extra-costs');
       this.createQuoteLineItemBuyerBrokers(event.detail.id);
-      await offerLineItemExtraCostsComponent.removeExtraCosts();
       offerLineItemExtraCostsComponent.upsertExtraCosts(event.detail.id, this.recordId, event).then(() => {
         if (this.quote.Status !== 'Closed Won') {
           console.log(this.currentOfferLineItem);

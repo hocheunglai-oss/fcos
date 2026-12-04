@@ -51,4 +51,14 @@ private class FcosNativeCreditControllerTest {
         catch(FcosNativeCreditController.NativeCreditException expected) {rejected=true;}
         System.assert(rejected);
     }
+    @IsTest static void convertedChargeCreditStopsBeforeProjection() {
+        List<Trade_Document_Line__c> lines = new List<Trade_Document_Line__c>{
+            new Trade_Document_Line__c(Pricing_Mode__c='ConvertedCharge', Charge_Conversion__c='{}')
+        };
+        try {
+            FcosTradeCreditService.rejectConvertedChargeCredits(lines);
+            System.assert(false, 'Converted charge credit must be stopped.');
+        } catch (AuraHandledException expected) { }
+        FcosTradeCreditService.rejectConvertedChargeCredits(new List<Trade_Document_Line__c>{new Trade_Document_Line__c(Pricing_Mode__c='Unit')});
+    }
 }

@@ -1,0 +1,282 @@
+<template>
+    <lightning-card title="STEM Extra Costs" icon-name="custom:custom18">
+        <template if:true={actionExecuting}>
+            <lightning-spinner style="z-index: 1000;" alternative-text="Loading..."></lightning-spinner>
+        </template>
+        <lightning-button label="Cancel/Reinstate Selected" title="Cancel/Reinstate Selected" onclick={handleCancelSelected} slot="actions"
+                    class="slds-p-right_x-small"></lightning-button>
+        <div class="slds-var-p-vertical_large slds-modal__content">
+            <c-fcb-data-table key-field="Id" data={stemExtraCosts} columns={columns} onrowaction={handleRowAction}
+                onrowselection={handleSelectExtraCosts} onselectedpaymentterm={handleSelectedPaymentTerm} onsave={handleSave}
+                oncancel={handleCancel}>
+            </c-fcb-data-table>
+        </div>
+        <div>
+            <div class="charge-desktop">
+                <div class="charge-head" aria-hidden="true">
+                    <span>Charge details</span><span>Supplier / Buy</span><span>Buyer / Sell</span><span></span>
+                </div>
+                <template for:each={extraCosts} for:item="extraCost">
+                    <section class="charge-row" key={extraCost.uniqueIndex}>
+                        <div class="charge-shared">
+                            <p class="charge-group-label">Charge details</p>
+                            <template if:false={isProductExtraCharge}>
+                                <div class="charge-field">
+                                    <span class="charge-label">Supplier</span>
+                                    <lightning-record-edit-form object-api-name="STEM_Extra_Cost__c">
+                                        <lightning-input-field field-name="Supplier__c" data-id={extraCost.uniqueIndex} name="supplierId"
+                                            variant="label-hidden" value={extraCost.supplierId} disabled={extraCost.Id} onchange={handleChange}>
+                                        </lightning-input-field>
+                                    </lightning-record-edit-form>
+                                </div>
+                            </template>
+                            <div class="charge-field">
+                                <span class="charge-label">Product</span>
+                                <lightning-combobox data-id={extraCost.uniqueIndex} name="product2Id" label="Product" variant="label-hidden"
+                                    value={extraCost.product2Id} options={extraCostProducts} disabled={extraCost.Id}
+                                    onchange={handleChange}></lightning-combobox>
+                            </div>
+                            <div class="charge-field">
+                                <span class="charge-label">Payment term</span>
+                                <lightning-combobox data-id={extraCost.uniqueIndex} name="paymentTerm" label="Payment term" variant="label-hidden"
+                                    value={extraCost.paymentTerm} options={paymentTermOptions} disabled={extraCost.Id}
+                                    onchange={handleChange} required></lightning-combobox>
+                            </div>
+                            <div class="charge-shared-bottom">
+                                <template if:true={showQuantityBDN}>
+                                    <label class="charge-field"><span class="charge-label">Applicable quantity</span>
+                                        <input type="number" name="quantity" min="1" step="3" class={extraCost.quantity.className}
+                                            disabled={extraCost.fixedCost} value={extraCost.quantity.value} data-id={extraCost.uniqueIndex} onchange={handleChange}/>
+                                    </label>
+                                </template>
+                                <template if:true={unitOfMeasureOptions}>
+                                    <div class="charge-field"><span class="charge-label">Unit</span>
+                                        <lightning-combobox data-id={extraCost.uniqueIndex} name="unitOfMeasure" label="Unit" variant="label-hidden"
+                                            value={extraCost.unitOfMeasure} options={unitOfMeasureOptions} onchange={handleChange}></lightning-combobox>
+                                    </div>
+                                </template>
+                                <label class="charge-fixed"><input type="checkbox" name="fixedCost" data-id={extraCost.uniqueIndex}
+                                    checked={extraCost.fixedCost} onchange={handleChange}/> Fixed</label>
+                            </div>
+                        </div>
+                        <div class="charge-side">
+                            <p class="charge-group-label">Supplier / Buy</p>
+                            <div class="charge-price-row">
+                                <c-fcos-charge-currency-picker data-id={extraCost.uniqueIndex} direction="buy" currency={extraCost.buyCurrency}
+                                    allow-hkd={allowChargeHkd} disabled={chargeCurrencyEntryDisabled} oncurrencychange={handleCurrencyChange}></c-fcos-charge-currency-picker>
+                                <label class="charge-field"><span class="charge-label">Unit cost</span>
+                                    <input type="number" name="unitCost" min="1" step="0.01" class={extraCost.unitCost.className}
+                                        disabled={extraCost.fixedCost} value={extraCost.unitCost.value} data-id={extraCost.uniqueIndex} onchange={handleChange}/>
+                                </label>
+                            </div>
+                            <div class="charge-terms">
+                                <label class="charge-field"><span class="charge-label">Minimum</span>
+                                    <input type="number" name="minimumBuyAt" min="1" step="0.01" class={extraCost.minimumBuyAt.className}
+                                        disabled={extraCost.fixedCost} value={extraCost.minimumBuyAt.value} data-id={extraCost.uniqueIndex} onchange={handleChange}/>
+                                </label>
+                                <label class="charge-field"><span class="charge-label">Lump sum</span>
+                                    <input type="number" name="lumpsumCostBuyAt" min="1" step="0.01" class={extraCost.lumpsumCostBuyAt.className}
+                                        disabled={extraCost.isFixedCostDisabled} value={extraCost.lumpsumCostBuyAt.value} data-id={extraCost.uniqueIndex} onchange={handleChange}/>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="charge-side">
+                            <p class="charge-group-label">Buyer / Sell</p>
+                            <div class="charge-price-row">
+                                <c-fcos-charge-currency-picker data-id={extraCost.uniqueIndex} direction="sell" currency={extraCost.sellCurrency}
+                                    allow-hkd={allowChargeHkd} disabled={chargeCurrencyEntryDisabled} oncurrencychange={handleCurrencyChange}></c-fcos-charge-currency-picker>
+                                <label class="charge-field"><span class="charge-label">Unit price</span>
+                                    <input type="number" name="unitPrice" min="1" step="0.01" class={extraCost.unitPrice.className}
+                                        disabled={extraCost.fixedCost} value={extraCost.unitPrice.value} data-id={extraCost.uniqueIndex} onchange={handleChange}/>
+                                </label>
+                            </div>
+                            <div class="charge-terms">
+                                <label class="charge-field"><span class="charge-label">Minimum</span>
+                                    <input type="number" name="minimumSellAt" min="1" step="0.01" class={extraCost.minimumSellAt.className}
+                                        disabled={extraCost.fixedCost} value={extraCost.minimumSellAt.value} data-id={extraCost.uniqueIndex} onchange={handleChange}/>
+                                </label>
+                                <label class="charge-field"><span class="charge-label">Lump sum</span>
+                                    <input type="number" name="lumpsumCostSellAt" min="1" step="0.01" class={extraCost.lumpsumCostSellAt.className}
+                                        disabled={extraCost.isFixedCostDisabled} value={extraCost.lumpsumCostSellAt.value} data-id={extraCost.uniqueIndex} onchange={handleChange}/>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="charge-actions">
+                            <lightning-button-icon onclick={removeExtraCostLine} data-id={extraCost.uniqueIndex} variant="bare"
+                                title="Remove extra cost" alternative-text="Remove extra cost" icon-name="utility:close"></lightning-button-icon>
+                        </div>
+                    </section>
+                </template>
+                <div class="charge-add"><lightning-button-icon size="x-small" icon-name="utility:add" variant="brand"
+                    alternative-text="Add Cost" onclick={addNewTableLine}></lightning-button-icon></div>
+            </div>
+            <div class="charge-mobile">
+            <table class="slds-table slds-table_cell-buffer slds-table_bordered">
+                <thead>
+                    <tr class="slds-line-height_reset">
+                        <template if:false={isProductExtraCharge}><th>Supplier</th></template>
+                        <th style="width: 10vw;">Product</th>
+                        <th>Payment<br>Term</th>
+                        <template if:true={showQuantityBDN}>
+                            <th>Applicable Quantity</th>
+                        </template>
+                        <th>Buy<br>currency</th>
+                        <th>Unit<br>Buy At</th>
+                        <th>Sell<br>currency</th>
+                        <th>Unit<br>Sell At</th>
+                        <th style="width: 6vw;">UOM</th>
+                        <th>Fixed</th>
+                        <th>Min<br>(Buy At)</th>
+                        <th>Min<br>(Sell At)</th>
+                        <th>Lumpsum<br>(Buy At)</th>
+                        <th>Lumpsum<br>(Sell At)</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template for:each={extraCosts} for:item="extraCost" for:index="index">
+                        <tr key={extraCost.uniqueIndex} row={extraCost.uniqueIndex}>
+                            <!--Supplier-->
+                            <template if:false={isProductExtraCharge}>
+                                <td>
+                                    <lightning-record-edit-form object-api-name="STEM_Extra_Cost__c">
+                                        <lightning-input-field field-name="Supplier__c" data-id={extraCost.uniqueIndex} name="supplierId"
+                                        variant="label-hidden" value={extraCost.supplierId} disabled={extraCost.Id} onchange={handleChange}>
+                                        </lightning-input-field>
+                                    </lightning-record-edit-form>
+                                </td>
+                            </template>
+                            <!--Type-->
+                            <td>
+                                <lightning-combobox class="test" data-id={extraCost.uniqueIndex} name="product2Id" variant="label-hidden"
+                                    value={extraCost.product2Id} options={extraCostProducts} disabled={extraCost.Id}
+                                    onchange={handleChange} onfocus={handleScroll}></lightning-combobox>
+                            </td>
+                            <td>
+                                <lightning-combobox style="position: relative;z-index: 999;" class="slds-dropdown_length-2" data-id={extraCost.uniqueIndex} name="paymentTerm" variant="label-hidden"
+                                value={extraCost.paymentTerm} options={paymentTermOptions} disabled={extraCost.Id}
+                                onchange={handleChange} onfocus={handleScroll} required></lightning-combobox>
+                            </td>
+                            <!--Quantity-->
+                            <template if:true={showQuantityBDN}>
+                                <td>
+                                    <input type="number" name="quantity" placeholder="Quantity" min="1" step="3"
+                                        class={extraCost.quantity.className} disabled={extraCost.fixedCost}
+                                        value={extraCost.quantity.value} data-id={extraCost.uniqueIndex}
+                                        onchange={handleChange} />
+                                </td>
+                            </template>
+                            <td><c-fcos-charge-currency-picker data-id={extraCost.uniqueIndex} direction="buy"
+                                currency={extraCost.buyCurrency} allow-hkd={allowChargeHkd} disabled={chargeCurrencyEntryDisabled} oncurrencychange={handleCurrencyChange}></c-fcos-charge-currency-picker></td>
+                            <!--Unit Cost (Buy At)-->
+                            <td>
+                                <input type="number" name="unitCost" placeholder="Unit Cost" min="1"
+                                    class={extraCost.unitCost.className} step="0.01" disabled={extraCost.fixedCost} value={extraCost.unitCost.value}
+                                    data-id={extraCost.uniqueIndex} onchange={handleChange} />
+                            </td>
+                            <td><c-fcos-charge-currency-picker data-id={extraCost.uniqueIndex} direction="sell"
+                                currency={extraCost.sellCurrency} allow-hkd={allowChargeHkd} disabled={chargeCurrencyEntryDisabled} oncurrencychange={handleCurrencyChange}></c-fcos-charge-currency-picker></td>
+                            <!--Unit Price (Sell At)-->
+                            <td>
+                                <input type="number" name="unitPrice" placeholder="Unit Price"
+                                    class={extraCost.unitPrice.className} min="1" step="0.01" disabled={extraCost.fixedCost}
+                                    value={extraCost.unitPrice.value} data-id={extraCost.uniqueIndex}
+                                    onchange={handleChange} />
+                            </td>
+                            <!-- Unit of Measure -->
+                            <td>
+                                <template if:true={unitOfMeasureOptions}>
+                                <lightning-combobox
+                                    data-id={extraCost.uniqueIndex}
+                                    name="unitOfMeasure"
+                                    value={extraCost.unitOfMeasure}
+                                    variant="label-hidden"
+                                    options={unitOfMeasureOptions}
+                                    onchange={handleChange}
+                                    onfocus={handleScroll}></lightning-combobox>
+                                </template>
+                            </td>
+                            <!--Fixed-->
+                            <td style="text-align: center;">
+                                <input type="checkbox" name="fixedCost" data-id={extraCost.uniqueIndex}
+                                    checked={extraCost.fixedCost} onchange={handleChange} />
+                            </td>
+                            <!--Minimum (Buy At)-->
+                            <td>
+                                <input type="number" name="minimumBuyAt" placeholder="Minimum (Buy At)"
+                                    class={extraCost.minimumBuyAt.className} min="1" step="0.01"
+                                    disabled={extraCost.fixedCost} value={extraCost.minimumBuyAt.value}
+                                    data-id={extraCost.uniqueIndex} onchange={handleChange} />
+                            </td>
+                            <!--Minimum (Sell At)-->
+                            <td>
+                                <input type="number" name="minimumSellAt" placeholder="Minimum (Sell At)"
+                                    class={extraCost.minimumSellAt.className} min="1" step="0.01"
+                                    disabled={extraCost.fixedCost} value={extraCost.minimumSellAt.value}
+                                    data-id={extraCost.uniqueIndex} onchange={handleChange} />
+                            </td>
+                            <!--Lumpsum Cost (Buy At)-->
+                            <td>
+                                <input type="number" name="lumpsumCostBuyAt" data-id={extraCost.uniqueIndex}
+                                    value={extraCost.lumpsumCostBuyAt.value} onchange={handleChange}
+                                    placeholder="Lumpsum Cost" class={extraCost.lumpsumCostBuyAt.className}
+                                    disabled={extraCost.isFixedCostDisabled}
+                                    min="1" step="0.01" />
+                            </td>
+                            <!--Lumpsum Cost (Sell At)-->
+                            <td>
+                                <input type="number" name="lumpsumCostSellAt" data-id={extraCost.uniqueIndex}
+                                    value={extraCost.lumpsumCostSellAt.value} onchange={handleChange}
+                                    placeholder="Lumpsum Price" class={extraCost.lumpsumCostSellAt.className}
+                                    disabled={extraCost.isFixedCostDisabled}
+                                    min="1" step="0.01" />
+                            </td>
+                            <!-- <td>
+                                <lightning-combobox data-id={extraCost.uniqueIndex} name="supplierInvoiceId"
+                                    variant="label-hidden" value={extraCost.supplierInvoiceId} options={supplierInvoices}
+                                    disabled={isSupplierInvoicePicklistDisabled} onchange={handleChange}>
+                                </lightning-combobox>
+                            </td> -->
+                            <td>
+                                <lightning-button onclick={removeExtraCostLine} data-id={extraCost.uniqueIndex}
+                                    variant="base" title="Remove extra cost" icon-name="utility:close"
+                                    class="slds-m-left_x-small"></lightning-button>
+                            </td>
+                        </tr>
+                    </template>
+                    <tr>
+                        <td colspan="16">
+                            <lightning-button-icon size="x-small" icon-name="utility:add" variant="brand"
+                                alternative-text="Add Cost" onclick={addNewTableLine}>
+                            </lightning-button-icon>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+            </div>
+
+            <div class="slds-modal__content">
+                <div class="slds-align_absolute-center slds-var-m-around_medium slds-m-bottom_medium">
+                    <!-- THIS SHOULD BE REFACTORED -->
+                    <template if:false={showQuantityBDN}>
+                        <template if:false={hasQuantityDeliveredPerBdn}>
+                            <lightning-button variant="brand" label={chargeSaveLabel} title={chargeSaveLabel}
+                                onclick={saveStemExtraCosts} disabled></lightning-button>
+                            <lightning-helptext
+                                content="In order to add additional Product Charges please enter a Quantity Delivered Per BDN for this STEM Line Item, then Save and Refresh this page.">
+                            </lightning-helptext>
+                        </template>
+                        <template if:true={hasQuantityDeliveredPerBdn}>
+                            <lightning-button variant="brand" label={chargeSaveLabel} title={chargeSaveLabel}
+                                onclick={saveStemExtraCosts}></lightning-button>
+                        </template>
+                    </template>
+                    <template if:true={showQuantityBDN}>
+                        <lightning-button variant="brand" label={chargeSaveLabel} title={chargeSaveLabel}
+                            onclick={saveStemExtraCosts}></lightning-button>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </lightning-card>
+</template>

@@ -98,4 +98,22 @@ private class FcosTradeDocumentLineValuationV2Test {
             System.assertNotEquals(null, expected.getMessage());
         }
     }
+
+    @IsTest static void persistedConvertedAmountReplaysTheInvoiceDateRates() {
+        Date day = Date.newInstance(2026, 12, 4);
+        FcosTradeValuation.ApprovedRate hkd = new FcosTradeValuation.ApprovedRate('USD/HKD', 'hkd-1', 7.8, day, day);
+        FcosTradeValuation.ApprovedRate eur = new FcosTradeValuation.ApprovedRate('EUR/USD', 'eur-1', 1.25, day, day);
+        FcosTradeChargeInvoiceFx.Result conversion = FcosTradeChargeInvoiceFx.convert('HKD', 780, 'EUR', day, hkd, eur);
+        Trade_Document_Line__c line = new Trade_Document_Line__c(
+            Currency__c='USD', FX_Native_Currency__c='EUR', FX_Valuation_Date__c=day, Pricing_Mode__c='ConvertedCharge',
+            Native_Amount__c=80, Charge_Conversion__c=JSON.serialize(conversion));
+        System.assertEquals(80, FcosTradeDocumentLineService.nativeAmount(line));
+        line.Native_Amount__c = 81;
+        try {
+            FcosTradeDocumentLineService.nativeAmount(line);
+            System.assert(false, 'Changing the settlement total must invalidate the saved evidence.');
+        } catch (FcosTradeDocumentLineService.LineValuationException expected) {
+            System.assert(expected.getMessage().contains('does not match'));
+        }
+    }
 }

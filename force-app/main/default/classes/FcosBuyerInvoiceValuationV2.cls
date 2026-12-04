@@ -21,6 +21,7 @@ public with sharing class FcosBuyerInvoiceValuationV2 {
         public String currencyCode;
         public Decimal nativeAmount;
         public Decimal accountingUsd;
+        public Boolean requiresSettlementEvidence;
         public Decimal approvedRate;
         public String approvedRateId;
         public List<FcosTradeDocumentService.Line> lines;
@@ -43,6 +44,7 @@ public with sharing class FcosBuyerInvoiceValuationV2 {
         result.currencyCode = fx.nativeCurrency;
         result.nativeAmount = fx.nativeTotal;
         result.accountingUsd = fx.lockedUsdTotal;
+        result.requiresSettlementEvidence = fx.requiresSettlementEvidence;
         result.approvedRate = fx.approvedRate == null ? null : fx.approvedRate.rate;
         result.approvedRateId = fx.approvedRate == null ? null : fx.approvedRate.rateId;
         result.lines = fx.lines;
@@ -95,8 +97,8 @@ public with sharing class FcosBuyerInvoiceValuationV2 {
             FcosTradeDocumentLineService.stageV2InvoiceAndLines(invoice, reviewedFx);
             // The reviewed entry capability authorizes these exact writes without granting generic invoice CRUD.
             Database.insert(invoice, true, AccessLevel.SYSTEM_MODE);
-            FcosTradeDocumentLineService.persistStagedV2Lines(invoice);
-            linkLines(invoice, request.lineIds);
+            Set<Id> convertedCharges = FcosTradeDocumentLineService.persistStagedV2Lines(invoice);
+            linkLines(invoice, request.lineIds, convertedCharges);
             return invoice.Id;
         } catch (Exception failed) {
             Database.rollback(beforeInvoice);
@@ -114,11 +116,13 @@ public with sharing class FcosBuyerInvoiceValuationV2 {
         if ([SELECT Id FROM STEM__c WHERE Id=:stemId WITH USER_MODE].isEmpty()) {
             throw new BuyerInvoiceException('The buyer invoice STEM is unavailable.');
         }
-        List<Invoice__c> existing = [SELECT Id, FX_Valuation_Basis__c, Document_Request_Fingerprint__c
+        List<Invoice__c> existing = [SELECT Id, FX_Valuation_Basis__c, Document_Request_Fingerprint__c,
+                Legacy_USD_Charge_Proof__c, Document_FX_Fingerprint__c
             FROM Invoice__c WHERE STEM__c=:stemId AND Document_Operation_Id__c=:operationId WITH SYSTEM_MODE LIMIT 1];
         if (existing.isEmpty()) return null;
         Invoice__c row = existing[0];
-        if (!FcosTradeValuation.INVOICE_BASIS.equals(row.FX_Valuation_Basis__c)
+        if ((!FcosTradeValuation.INVOICE_BASIS.equals(row.FX_Valuation_Basis__c)
+                && !FcosTradeDocumentValuationV2.hasPostedLegacyUsdChargeProof(row))
             || !requestFingerprint.equals(row.Document_Request_Fingerprint__c)) {
             throw new BuyerInvoiceException('This operation ID already belongs to different invoice details.');
         }
@@ -154,7 +158,7 @@ public with sharing class FcosBuyerInvoiceValuationV2 {
         return JSON.serialize(presentation);
     }
 
-    private static void linkLines(Invoice__c invoice, List<Id> lineIds) {
+    private static void linkLines(Invoice__c invoice, List<Id> lineIds, Set<Id> convertedCharges) {
         if (!authorizedSourceLinks.isEmpty()) throw new BuyerInvoiceException('A reviewed buyer source-link update is already in progress.');
         List<STEM_Line_Item__c> fuel = new List<STEM_Line_Item__c>();
         List<STEM_Extra_Cost__c> extras = new List<STEM_Extra_Cost__c>();
@@ -162,7 +166,8 @@ public with sharing class FcosBuyerInvoiceValuationV2 {
         Boolean oldExtrasFlag = ContextManager.avoidSTEMExtraCostFiring;
         try {
             for (Id lineId : lineIds) {
-                authorizedSourceLinks.put(lineId, sourceLinkFingerprint(lineId, invoice.Id, invoice.STEM__c, invoice.Document_FX_Side__c));
+                authorizedSourceLinks.put(lineId, sourceLinkFingerprint(lineId, invoice.Id, invoice.STEM__c,
+                    convertedCharges.contains(lineId) ? null : invoice.Document_FX_Side__c));
                 if (lineId.getSObjectType() == STEM_Line_Item__c.SObjectType) {
                     fuel.add(new STEM_Line_Item__c(Id=lineId, Buyer_Invoice__c=invoice.Id, Input__c='🟢', Issued__c=true));
                 } else {

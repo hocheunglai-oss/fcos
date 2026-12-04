@@ -6,7 +6,9 @@ public with sharing class FcosBuyerInvoicePdfV2 {
     };
     private static final String HEADER_QUERY = 'SELECT Id, Name, FX_Valuation_Basis__c, FX_Native_Currency__c,'
         + ' FX_Valuation_Date__c, Invoice_Date__c, Document_FX_Confirmed_At__c, Document_FX_Fingerprint__c,'
-        + ' Document_FX_Side__c, Proforma__c, Deprecated__c, File__c, Document_Request_Fingerprint__c'
+        + ' Document_FX_Side__c, Document_Currency__c, Document_Native_Amount__c, Document_HKD_Amount__c,'
+        + ' Document_FX_Rate__c, Document_FX_Revision__c, Amount__c, Legacy_USD_Charge_Proof__c,'
+        + ' Original_Invoice__c, Reissue_Of_Invoice__c, Final_Of_Proforma__c, Proforma__c, Deprecated__c, File__c, Document_Request_Fingerprint__c'
         + ' FROM Invoice__c WHERE Id = :invoiceId';
 
     public class PdfException extends Exception {}
@@ -133,12 +135,15 @@ public with sharing class FcosBuyerInvoicePdfV2 {
     }
 
     @TestVisible private static void requireFinalV2(Invoice__c invoice) {
+        Boolean legacy = FcosNativeInvoiceController.isLegacyUsdChargeProof(invoice);
+        if (invoice != null && invoice.getPopulatedFieldsAsMap().get('Legacy_USD_Charge_Proof__c') != null && !legacy)
+            throw new PdfException('The invoice-bound USD charge proof is invalid.');
         if (invoice == null || invoice.Id == null || String.isBlank(invoice.Name)
-            || invoice.FX_Valuation_Basis__c != 'invoice-date-v2'
-            || !new Set<String>{'USD', 'EUR', 'HKD'}.contains(invoice.FX_Native_Currency__c)
-            || invoice.Invoice_Date__c == null || invoice.FX_Valuation_Date__c != invoice.Invoice_Date__c
+            || (!legacy && invoice.FX_Valuation_Basis__c != 'invoice-date-v2')
+            || (!legacy && !new Set<String>{'USD', 'EUR', 'HKD'}.contains(invoice.FX_Native_Currency__c))
+            || invoice.Invoice_Date__c == null || (!legacy && invoice.FX_Valuation_Date__c != invoice.Invoice_Date__c)
             || invoice.Document_FX_Confirmed_At__c == null || String.isBlank(invoice.Document_FX_Fingerprint__c)
-            || invoice.Document_FX_Side__c == null || invoice.Proforma__c == true || invoice.Deprecated__c == true)
+            || (!legacy && invoice.Document_FX_Side__c == null) || invoice.Proforma__c == true || invoice.Deprecated__c == true)
             throw new PdfException('A confirmed, active final buyer V2 invoice is required.');
     }
 }

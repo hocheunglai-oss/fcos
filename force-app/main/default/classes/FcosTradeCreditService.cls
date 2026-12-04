@@ -31,6 +31,8 @@ public with sharing class FcosTradeCreditService {
         if(!FcosTradeDocumentService.isManagedDocument(original) || original.get(originalField)!=null || original.get(buyer?'File__c':'Invoice_File__c')==null
             || original.get('Document_FX_Confirmed_At__c')==null || (original.get('Proforma__c')==true || (buyer && original.get('Deprecated__c')==true))) throw new AuraHandledException('Select an issued original native invoice with confirmed evidence.');
         Id originalId=original.Id;
+        List<Trade_Document_Line__c> originalLines=FcosTradeDocumentLineService.readForAuthorizedDocument(originalId);
+        rejectConvertedChargeCredits(originalLines);
         String cashParent=buyer?'Buyer_Invoice__c':'Supplier_Invoice__c';
         List<Payment__c> cashApplications=FcosTradeSettlementStore.payments(new Set<Id>{originalId},!buyer);
         Decimal appliedNative=0;
@@ -47,7 +49,7 @@ public with sharing class FcosTradeCreditService {
         result.rateId=(String)original.get('Document_FX_Revision__c');result.confirmedAt=(Datetime)original.get('Document_FX_Confirmed_At__c');result.sideId=(Id)original.get('Document_FX_Side__c');
         result.lines=new List<FcosTradeDocumentService.Line>();
         Decimal total=0;
-        for(Trade_Document_Line__c stored:FcosTradeDocumentLineService.readForAuthorizedDocument(originalId)) {
+        for(Trade_Document_Line__c stored:originalLines) {
             if(stored.Currency__c!=result.currencyCode || (usd && stored.Native_Amount__c!=stored.Accounting_USD__c) || stored.FX_Rate__c!=result.rate || stored.FX_Revision__c!=result.rateId) throw new AuraHandledException('Original document line evidence does not match its rate snapshot.');
             FcosTradeDocumentService.Line line=new FcosTradeDocumentService.Line();line.originalLineId=stored.Id;line.id=Id.valueOf(stored.Source_Record_Id__c);
             line.name=stored.Description__c;line.unit=stored.Unit__c;line.quantity=stored.Quantity__c;line.nativeUnitPrice=-stored.Native_Unit_Price__c;line.nativeAmount=-FcosTradeDocumentLineService.nativeAmount(stored);line.usdAmount=-stored.Accounting_USD__c;
@@ -56,6 +58,13 @@ public with sharing class FcosTradeCreditService {
         }
         if(result.lines.isEmpty() || total.setScale(2,RoundingMode.HALF_UP)!=result.nativeTotal) throw new AuraHandledException('Complete immutable original document lines are required for a native credit.');
         result.fingerprint=EncodingUtil.convertToHex(Crypto.generateDigest('SHA-256',Blob.valueOf(originalId+'|'+JSON.serialize(result))));return result;
+    }
+    @TestVisible private static void rejectConvertedChargeCredits(List<Trade_Document_Line__c> lines) {
+        for (Trade_Document_Line__c line : lines) {
+            if (line.Pricing_Mode__c == 'ConvertedCharge' || line.Charge_Conversion__c != null) {
+                throw new AuraHandledException('Credits for invoices with converted charges are not yet supported; the original conversion evidence must be preserved.');
+            }
+        }
     }
     @AuraEnabled
     public static Id recordCredit(Id originalInvoiceId,String reviewedFingerprint,Date creditDate,String reason) {

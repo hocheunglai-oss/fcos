@@ -101,6 +101,12 @@ public with sharing class FcosTradeDocumentService {
         @AuraEnabled public Decimal nativeMinimum;
         @AuraEnabled public Decimal nativeLumpsum;
         @AuraEnabled public String pricingMode;
+        @AuraEnabled public String originalChargeCurrency;
+        @AuraEnabled public Decimal originalChargeAmount;
+        @AuraEnabled public Decimal chargeInvoiceRate;
+        @AuraEnabled public String chargeInvoiceRateId;
+        @AuraEnabled public Boolean chargeRatePending;
+        public String chargeConversionEvidence;
     }
     public class DocumentReview {
         @AuraEnabled public String currencyCode;
@@ -311,7 +317,8 @@ public with sharing class FcosTradeDocumentService {
             supplierV2Request(stemId, supplierId, lineIds, invoiceDate, deliveryDate, reference, bankDetails, fcbsReference));
         return new Map<String,Object>{ 'fxFingerprint' => result.fxFingerprint, 'intentFingerprint' => result.intentFingerprint,
             'currencyCode' => result.currencyCode, 'nativeTotal' => result.nativeAmount, 'usdTotal' => result.accountingUsd,
-            'approvedRate' => result.approvedRate, 'invoiceDate' => result.invoiceDate };
+            'approvedRate' => result.approvedRate, 'invoiceDate' => result.invoiceDate, 'lines' => result.lines,
+            'requiresSettlementEvidence' => result.requiresSettlementEvidence };
     }
 
     @AuraEnabled

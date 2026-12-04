@@ -56,6 +56,14 @@
             <template if:true={currencyReview}>
               <div class="slds-box slds-m-top_small" role="status">
                 <p>{currencyReviewSummary}</p>
+                <template for:each={convertedChargeLines} for:item="line">
+                  <p key={line.id}>
+                    {line.name} · {line.originalChargeCurrency} {line.originalChargeAmount}
+                    <template lwc:if={line.chargeRatePending}> · Pending Finance rate approval</template>
+                    <template lwc:else> · {currencyReview.currencyCode} {line.nativeAmount}</template>
+                    <template lwc:if={line.chargeInvoiceRate}> · Invoice-date rate {line.chargeInvoiceRate}</template>
+                  </p>
+                </template>
                 <template if:true={showLegacyHkdReview}>
                   <p class="slds-text-body_small slds-m-top_x-small">Confirmed: <lightning-formatted-date-time value={currencyConfirmedAt} time-zone="Asia/Hong_Kong" year="numeric" month="short" day="2-digit" hour="2-digit" minute="2-digit"></lightning-formatted-date-time> (Hong Kong)</p>
                   <p class="slds-text-body_small">HKD totals use the confirmed supplier prices. Amend prices in the trading record first. This creates a separate invoice; it does not merge existing invoices.</p>

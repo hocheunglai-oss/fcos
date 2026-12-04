@@ -219,4 +219,131 @@ private class FcosSupplierInvoiceValuationV2Test {
     private static Id fakeId(Schema.SObjectType type, String suffix) {
         return Id.valueOf(type.getDescribe().getKeyPrefix() + suffix);
     }
+
+    private class MixedChargeRate implements HttpCalloutMock {
+        public HttpResponse respond(HttpRequest request) {
+            Map<String,Object> payload = (Map<String,Object>)JSON.deserializeUntyped(request.getBody());
+            System.assertEquals('EUR/USD', payload.get('pair'));
+            HttpResponse response = new HttpResponse();
+            response.setStatusCode(200);
+            response.setBody(JSON.serialize(new Map<String,Object>{
+                'ok'=>true, 'version'=>2, 'purpose'=>'valuation', 'environment'=>'devee',
+                'orgId'=>request.getHeader('x-salesforce-org-id'), 'requestId'=>request.getHeader('x-salesforce-event-id'),
+                'pair'=>payload.get('pair'), 'valuationDate'=>payload.get('valuationDate'),
+                'rate'=>new Map<String,Object>{
+                    'rateId'=>'12345678-abcd-4321-9876-123456789abc', 'rate'=>'1.25',
+                    'effectiveFrom'=>payload.get('valuationDate'), 'effectiveTo'=>payload.get('valuationDate')
+                }
+            }));
+            return response;
+        }
+    }
+
+    @IsTest static void recordsConfirmedUsdInvoiceWithIndependentlyPricedEurCharge() {
+        assertMixedUsdInvoice(true);
+    }
+
+    @IsTest static void recordsOrdinaryUsdInvoiceWithIndependentlyPricedEurCharge() {
+        assertMixedUsdInvoice(false);
+    }
+
+    private static void assertMixedUsdInvoice(Boolean confirmed) {
+        User actor = [SELECT Id FROM User WHERE LastName=:ACTOR_NAME LIMIT 1];
+        System.runAs(actor) {
+            STEM_Line_Item__c fuel = [SELECT Id, STEM__c, Original_Supplier__c, Payment_Term__c
+                FROM STEM_Line_Item__c WHERE Cancelled__c=false AND Master_Contract_Source__c=false WITH SYSTEM_MODE LIMIT 1];
+            if (confirmed) confirmSupplier(fuel);
+            Date day = FcosTradeValuation.hongKongDate(System.now());
+            STEM_Extra_Cost__c charge = TestDataFactory.createTestStemExtraCost(
+                fuel.STEM__c, null, 1, 120, 0, null, null, null, 'STEM Charge', false);
+            charge.Supplier__c = fuel.Original_Supplier__c;
+            charge.Payment_Term__c = fuel.Payment_Term__c;
+            charge.Fixed__c = false;
+            charge.Unit_Cost__c = 120;
+            charge.Buy_USD_Unit_Price_Precise__c = Decimal.valueOf('120').setScale(8);
+            FcosTradeValuation.ApprovedRate pricingRate = new FcosTradeValuation.ApprovedRate(
+                'EUR/USD', 'fixture-confirmation-rate', 1.2, day, day
+            );
+            charge.Buy_Charge_Pricing__c = JSON.serialize(FcosTradeChargePricing.projectAtApprovedRate(
+                fuel.STEM__c, null, 'Buy', 'EUR', false,
+                new FcosTradeChargePricing.Terms(100, null, null), day, pricingRate
+            ));
+            FcosStemChargeCurrencyStore.managedTerms.add(FcosStemChargeCurrencyStore.writeKey(charge, 'Buy'));
+            Boolean oldExtraCostTriggerState = ContextManager.avoidSTEMExtraCostFiring;
+            try {
+                // Keep the price guard active but do not schedule unrelated bundle jobs for the synthetic seed.
+                ContextManager.avoidSTEMExtraCostFiring = true;
+                Database.insert(charge, true, AccessLevel.SYSTEM_MODE);
+            } finally {
+                ContextManager.avoidSTEMExtraCostFiring = oldExtraCostTriggerState;
+                FcosStemChargeCurrencyStore.managedTerms.clear();
+            }
+            Test.setMock(HttpCalloutMock.class, new MixedChargeRate());
+            FcosSupplierInvoiceValuationV2.Request details = request(
+                fuel.STEM__c, fuel.Original_Supplier__c, new List<Id>{fuel.Id, charge.Id}
+            );
+
+            Test.startTest();
+            FcosSupplierInvoiceValuationV2.Review reviewed = FcosSupplierInvoiceValuationV2.review(details);
+            System.assertEquals(false, reviewed.requiresSettlementEvidence);
+            System.assertEquals('USD', reviewed.currencyCode);
+            Id invoiceId;
+            Id reused;
+            try {
+                // The source-link guard still runs. This test covers invoice evidence and replay,
+                // with background bundle reconciliation exercised by the separate bundle suite.
+                ContextManager.avoidSTEMExtraCostFiring = true;
+                invoiceId = FcosSupplierInvoiceValuationV2.record(
+                    details, reviewed.fxFingerprint, reviewed.intentFingerprint, OPERATION_ID
+                );
+                reused = FcosSupplierInvoiceValuationV2.record(
+                    details, reviewed.fxFingerprint, reviewed.intentFingerprint, OPERATION_ID
+                );
+            } finally {
+                ContextManager.avoidSTEMExtraCostFiring = oldExtraCostTriggerState;
+            }
+            Test.stopTest();
+            System.assertEquals(invoiceId, reused);
+            Supplier_Invoice__c invoice = [
+                SELECT Id, Invoice_Amount__c, Document_Currency__c, Document_FX_Side__c, Document_FX_Fingerprint__c,
+                    Document_FX_Confirmed_At__c, FX_Valuation_Basis__c, FX_Native_Currency__c, FX_Valuation_Date__c,
+                    Document_Native_Amount__c, Legacy_USD_Charge_Proof__c
+                FROM Supplier_Invoice__c WHERE Id=:invoiceId WITH SYSTEM_MODE
+            ];
+            System.assertEquals(confirmed, FcosTradeDocumentService.isManagedDocument(invoice));
+            System.assertEquals(!confirmed, FcosTradeDocumentValuationV2.hasPostedLegacyUsdChargeProof(invoice));
+            System.assert(FcosTradeDocumentValuationV2.hasEvidence(invoice));
+            System.assertEquals('USD', invoice.Document_Currency__c);
+            if (!confirmed) {
+                System.assertEquals(null, invoice.FX_Valuation_Basis__c);
+                System.assertEquals(null, invoice.FX_Native_Currency__c);
+                System.assertEquals(null, invoice.FX_Valuation_Date__c);
+                System.assertEquals(null, invoice.Document_Native_Amount__c);
+                System.assertEquals(null, invoice.Document_FX_Side__c);
+                System.assertEquals(invoiceId, FcosSupplierInvoiceValuationV2.pendingAttachments(fuel.STEM__c)[0].Id);
+                Database.SaveResult removal = Database.update(
+                    new Supplier_Invoice__c(Id=invoiceId, Legacy_USD_Charge_Proof__c=null), false, AccessLevel.SYSTEM_MODE);
+                System.assertEquals(false, removal.isSuccess(), 'The invoice-bound proof is immutable.');
+            }
+            Id chargeId = charge.Id;
+            STEM_Extra_Cost__c linked = [SELECT Supplier_Invoice__c, Buy_FX_Side__c, Buy_Charge_Pricing__c
+                FROM STEM_Extra_Cost__c WHERE Id=:chargeId WITH SYSTEM_MODE];
+            System.assertEquals(invoiceId, linked.Supplier_Invoice__c);
+            System.assertEquals(null, linked.Buy_FX_Side__c);
+            System.assertEquals(charge.Buy_Charge_Pricing__c, linked.Buy_Charge_Pricing__c);
+            String sourceId = String.valueOf(chargeId);
+            Trade_Document_Line__c evidence = [
+                SELECT Native_Amount__c, Currency__c, Pricing_Mode__c, FX_Native_Currency__c,
+                    FX_Valuation_Date__c, Charge_Conversion__c
+                FROM Trade_Document_Line__c WHERE Supplier_Invoice__c=:invoiceId AND Source_Record_Id__c=:sourceId WITH SYSTEM_MODE
+            ];
+            System.assertEquals(125, FcosTradeDocumentLineService.nativeAmount(evidence));
+            FcosTradeChargeInvoiceFx.Result converted = (FcosTradeChargeInvoiceFx.Result)JSON.deserialize(
+                evidence.Charge_Conversion__c, FcosTradeChargeInvoiceFx.Result.class
+            );
+            System.assertEquals('EUR', converted.sourceCurrency);
+            System.assertEquals(100, converted.sourceAmount);
+            System.assertEquals('USD', converted.settlementCurrency);
+        }
+    }
 }

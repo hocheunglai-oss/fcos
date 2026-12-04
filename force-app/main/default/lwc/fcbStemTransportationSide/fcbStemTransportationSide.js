@@ -5,6 +5,7 @@ export default class FcbStemTransportationSide extends LightningElement {
     @api row;
     @api ready;
     @api disabled;
+    @api allowHkd;
 
     get isBuy() {
         return this.direction === 'Buy';
@@ -16,16 +17,33 @@ export default class FcbStemTransportationSide extends LightningElement {
 
     get inputs() {
         const { fixedCost, isQuantityRange, fields } = this.row;
+        const currency = this.row.currency || 'USD';
         const definitions = fixedCost
-            ? [[this.isBuy ? 'lumpsumCostBuyAt' : 'lumpsumCostSellAt', 'Lump sum (USD)', '0.01']]
+            ? [[this.isBuy ? 'lumpsumCostBuyAt' : 'lumpsumCostSellAt', `Lump sum (${currency})`, '0.01']]
             : [
                 ['quantity', 'Quantity', '1'],
                 ...(isQuantityRange ? [['quantityMaximum', 'Maximum quantity', '1']] : []),
-                [this.isBuy ? 'unitCost' : 'unitPrice', this.isBuy ? 'Unit cost (USD)' : 'Unit charge (USD)', '0.01'],
-                [this.isBuy ? 'minimumBuyAt' : 'minimumSellAt', 'Minimum (USD)', '0.01'],
+                [this.isBuy ? 'unitCost' : 'unitPrice', this.isBuy ? `Unit cost (${currency})` : `Unit charge (${currency})`, '0.01'],
+                [this.isBuy ? 'minimumBuyAt' : 'minimumSellAt', `Minimum (${currency})`, '0.01'],
             ];
         return definitions.map(([name, label, step]) => ({
             name, label, step, value: fields[name].value, invalid: fields[name].invalid,
+        }));
+    }
+
+    get pickerDirection() {
+        return this.isBuy ? 'buy' : 'sell';
+    }
+
+    get pickerDisabled() {
+        return this.disabled || this.row?.currencyDisabled;
+    }
+
+    handleCurrencyChange(event) {
+        event.stopPropagation();
+        if (this.pickerDisabled) return;
+        this.dispatchEvent(new CustomEvent('transportedit', {
+            detail: { direction: this.direction, name: 'currency', value: event.detail.currency },
         }));
     }
 

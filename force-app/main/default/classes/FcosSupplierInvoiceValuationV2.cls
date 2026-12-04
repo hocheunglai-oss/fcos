@@ -3,6 +3,7 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
     private static final Set<String> SOURCE_LINK_FIELDS = new Set<String>{
         'Supplier_Invoice__c', 'Supplier_Input__c', 'Supplier_Issued__c'
     };
+    private static Map<Id, String> authorizedLegacyFiles = new Map<Id, String>();
     private static Map<Id, String> authorizedSourceLinks = new Map<Id, String>();
 
     public class SupplierInvoiceException extends Exception {}
@@ -25,8 +26,10 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
         public String currencyCode;
         public Decimal nativeAmount;
         public Decimal accountingUsd;
+        public Boolean requiresSettlementEvidence;
         public Decimal approvedRate;
         public String approvedRateId;
+        public List<FcosTradeDocumentService.Line> lines;
     }
 
     private class ScopedLines {
@@ -50,8 +53,10 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
         result.currencyCode = fx.nativeCurrency;
         result.nativeAmount = fx.nativeTotal;
         result.accountingUsd = fx.lockedUsdTotal;
+        result.requiresSettlementEvidence = fx.requiresSettlementEvidence;
         result.approvedRate = fx.approvedRate == null ? null : fx.approvedRate.rate;
         result.approvedRateId = fx.approvedRate == null ? null : fx.approvedRate.rateId;
+        result.lines = fx.lines;
         return result;
     }
 
@@ -100,8 +105,8 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
         Savepoint beforeInvoice = Database.setSavepoint();
         try {
             Database.insert(invoice, true, AccessLevel.SYSTEM_MODE);
-            FcosTradeDocumentLineService.persistStagedV2Lines(invoice);
-            linkLines(invoice, lines);
+            Set<Id> convertedCharges = FcosTradeDocumentLineService.persistStagedV2Lines(invoice);
+            linkLines(invoice, lines, convertedCharges);
             return invoice.Id;
         } catch (Exception failed) {
             Database.rollback(beforeInvoice);
@@ -122,7 +127,8 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
         Set<Id> pendingIds = new Map<Id, Supplier_Invoice__c>([
             SELECT Id FROM Supplier_Invoice__c
             WHERE STEM__c=:stemId AND CreatedById=:issuerId AND Proforma__c=false
-            AND FX_Valuation_Basis__c=:invoiceBasis AND Invoice_File__c=null WITH SYSTEM_MODE
+            AND (FX_Valuation_Basis__c=:invoiceBasis OR Legacy_USD_Charge_Proof__c!=null)
+            AND Invoice_File__c=null WITH SYSTEM_MODE
         ]).keySet();
         if (pendingIds.isEmpty()) return new List<Supplier_Invoice__c>();
         return [SELECT Id, Name FROM Supplier_Invoice__c WHERE Id IN :pendingIds WITH USER_MODE ORDER BY Name, Id];
@@ -140,12 +146,14 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
             throw new SupplierInvoiceException('The supplier invoice or uploaded file is unavailable.');
         }
         Supplier_Invoice__c invoice = [
-            SELECT CreatedById, STEM__c, Proforma__c, FX_Valuation_Basis__c, Invoice_File__c
+            SELECT CreatedById, STEM__c, Proforma__c, FX_Valuation_Basis__c, Invoice_File__c,
+                Legacy_USD_Charge_Proof__c, Document_FX_Fingerprint__c
             FROM Supplier_Invoice__c WHERE Id=:invoiceId WITH SYSTEM_MODE FOR UPDATE
         ];
         Id issuerId = UserInfo.getUserId();
         if (invoice.CreatedById != issuerId || invoice.Proforma__c
-            || !FcosTradeValuation.INVOICE_BASIS.equals(invoice.FX_Valuation_Basis__c)) {
+            || (!FcosTradeValuation.INVOICE_BASIS.equals(invoice.FX_Valuation_Basis__c)
+                && !FcosTradeDocumentValuationV2.hasPostedLegacyUsdChargeProof(invoice))) {
             throw new SupplierInvoiceException('The supplier invoice is unavailable for this attachment.');
         }
         assertStemVisible(invoice.STEM__c);
@@ -173,8 +181,19 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
         if (!linked) insert as system new ContentDocumentLink(
             ContentDocumentId=fileId, LinkedEntityId=invoiceId, ShareType='V');
         if (invoice.Invoice_File__c == null) {
-            update as system new Supplier_Invoice__c(Id=invoiceId, Invoice_File__c=url);
+            if (FcosTradeDocumentValuationV2.hasPostedLegacyUsdChargeProof(invoice)) {
+                authorizedLegacyFiles.put(invoiceId, url);
+            }
+            try {
+                update as system new Supplier_Invoice__c(Id=invoiceId, Invoice_File__c=url);
+            } finally {
+                authorizedLegacyFiles.remove(invoiceId);
+            }
         }
+    }
+
+    public static Boolean consumesLegacyFileApproval(Id invoiceId, String url) {
+        return url != null && url.equals(authorizedLegacyFiles.remove(invoiceId));
     }
 
     private static void requireEntry() {
@@ -218,12 +237,14 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
     private static Id exactRetry(Request request, String operationId, String requestFingerprint) {
         Id stemId = request.stemId;
         List<Supplier_Invoice__c> existing = [
-            SELECT Id, Supplier__c, FX_Valuation_Basis__c, Document_Request_Fingerprint__c
+            SELECT Id, Supplier__c, FX_Valuation_Basis__c, Document_Request_Fingerprint__c,
+                Legacy_USD_Charge_Proof__c, Document_FX_Fingerprint__c
             FROM Supplier_Invoice__c WHERE STEM__c=:stemId AND Document_Operation_Id__c=:operationId WITH SYSTEM_MODE LIMIT 1
         ];
         if (existing.isEmpty()) return null;
         Supplier_Invoice__c row = existing[0];
-        if (row.Supplier__c != request.supplierId || !FcosTradeValuation.INVOICE_BASIS.equals(row.FX_Valuation_Basis__c)
+        if (row.Supplier__c != request.supplierId || (!FcosTradeValuation.INVOICE_BASIS.equals(row.FX_Valuation_Basis__c)
+                && !FcosTradeDocumentValuationV2.hasPostedLegacyUsdChargeProof(row))
             || !requestFingerprint.equals(row.Document_Request_Fingerprint__c)) {
             throw new SupplierInvoiceException('This operation ID already belongs to different invoice details.');
         }
@@ -257,13 +278,13 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
         return selected;
     }
 
-    private static void linkLines(Supplier_Invoice__c invoice, ScopedLines lines) {
+    private static void linkLines(Supplier_Invoice__c invoice, ScopedLines lines, Set<Id> convertedCharges) {
         if (!authorizedSourceLinks.isEmpty()) {
             throw new SupplierInvoiceException('A reviewed supplier source-link update is already in progress.');
         }
         try {
-            for (STEM_Line_Item__c row : lines.fuel) authorizeSourceLink(invoice, row);
-            for (STEM_Extra_Cost__c row : lines.extras) authorizeSourceLink(invoice, row);
+            for (STEM_Line_Item__c row : lines.fuel) authorizeSourceLink(invoice, row, convertedCharges);
+            for (STEM_Extra_Cost__c row : lines.extras) authorizeSourceLink(invoice, row, convertedCharges);
             if (!lines.fuel.isEmpty()) Database.update(lines.fuel, true, AccessLevel.SYSTEM_MODE);
             if (!lines.extras.isEmpty()) Database.update(lines.extras, true, AccessLevel.SYSTEM_MODE);
             if (!authorizedSourceLinks.isEmpty()) {
@@ -274,13 +295,14 @@ public with sharing class FcosSupplierInvoiceValuationV2 {
         }
     }
 
-    private static void authorizeSourceLink(Supplier_Invoice__c invoice, SObject row) {
+    private static void authorizeSourceLink(Supplier_Invoice__c invoice, SObject row, Set<Id> convertedCharges) {
         if (row.Id == null || authorizedSourceLinks.containsKey(row.Id) || invoice.Id == null
-            || invoice.STEM__c == null || invoice.Supplier__c == null || invoice.Document_FX_Side__c == null) {
+            || invoice.STEM__c == null || invoice.Supplier__c == null
+            || (invoice.Document_FX_Side__c == null && !FcosTradeDocumentValuationV2.hasPostedLegacyUsdChargeProof(invoice))) {
             throw new SupplierInvoiceException('The admitted supplier invoice and its exact source line are required.');
         }
         authorizedSourceLinks.put(row.Id, sourceLinkFingerprint(row.Id, invoice.Id, invoice.STEM__c,
-            invoice.Supplier__c, invoice.Document_FX_Side__c));
+            invoice.Supplier__c, convertedCharges.contains(row.Id) ? null : invoice.Document_FX_Side__c));
         row.put('Supplier_Invoice__c', invoice.Id);
         row.put('Supplier_Input__c', '🟢');
         row.put('Supplier_Issued__c', true);

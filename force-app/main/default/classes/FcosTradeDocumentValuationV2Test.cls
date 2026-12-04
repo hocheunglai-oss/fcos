@@ -337,4 +337,93 @@ private class FcosTradeDocumentValuationV2Test {
         triggerShape.Document_FX_Rate__c=1.250001;
         System.assertNotEquals(proof, FcosTradeDocumentValuationV2.snapshotDigest(triggerShape, true));
     }
+
+    @IsTest static void previewsMixedChargesInTheExistingSettlementCurrency() {
+        FcosTradeDocumentValuationV2.Scope invoice = scope('Sell', 'EUR');
+        Id chargeId = fakeId(STEM_Extra_Cost__c.SObjectType, '000000000001');
+        FcosTradeValuation.ApprovedRate hkd = rate('USD/HKD', 'hkd-invoice-date', 7.8);
+        FcosTradeValuation.ApprovedRate eur = rate('EUR/USD', APPROVAL_ID, 1.25);
+        String original = JSON.serialize(FcosTradeChargePricing.projectAtApprovedRate(
+            invoice.stemId, chargeId, 'Sell', 'HKD', true, new FcosTradeChargePricing.Terms(null, null, 780), INVOICE_DATE, hkd));
+        invoice.independentCharges.put(chargeId, new STEM_Extra_Cost__c(Id=chargeId, Fixed__c=true, Sell_Charge_Pricing__c=original));
+        FcosTradeDocumentService.Line charge = new FcosTradeDocumentService.Line();
+        charge.id = chargeId;
+        charge.name = 'Synthetic excluded transport';
+        invoice.lines.add(charge);
+        FcosTradeDocumentValuationV2.Review review = FcosTradeDocumentValuationV2.project(
+            invoice, INVOICE_DATE, eur, new Map<String,FcosTradeValuation.ApprovedRate>{'HKD'=>hkd});
+        System.assertEquals('EUR', review.nativeCurrency);
+        System.assertEquals(170.05, review.nativeTotal);
+        System.assertEquals(212.56, review.lockedUsdTotal);
+        System.assertEquals('HKD', charge.originalChargeCurrency);
+        System.assertEquals(780, charge.originalChargeAmount);
+        System.assertEquals(80, charge.nativeAmount);
+        System.assertEquals('hkd-invoice-date', charge.chargeInvoiceRateId);
+        String fingerprint = review.fingerprint;
+        FcosTradeDocumentValuationV2.Review pending = FcosTradeDocumentValuationV2.project(
+            invoice, INVOICE_DATE, eur, new Map<String,FcosTradeValuation.ApprovedRate>());
+        System.assertEquals(null, pending.nativeTotal);
+        System.assertEquals(null, pending.lockedUsdTotal);
+        System.assertEquals(true, charge.chargeRatePending);
+        System.assertNotEquals(fingerprint, pending.fingerprint);
+    }
+    @IsTest static void confirmedSideMixedChargeBindsRateTermsAndImmutableLine() {
+        FcosTradeDocumentValuationV2.Scope scope = scope('Buy', 'USD');
+        scope.lines.clear();
+        FcosTradeDocumentService.Line fuel = line('000000000001', 100);
+        FcosTradeDocumentService.Line chargeLine = new FcosTradeDocumentService.Line();
+        Id chargeId = fakeId(STEM_Extra_Cost__c.SObjectType, '000000000002');
+        chargeLine.id = chargeId;
+        chargeLine.name = 'Independent charge';
+        chargeLine.quantity = 2;
+        chargeLine.unit = 'MT';
+        FcosTradeChargePricing.Review original = FcosTradeChargePricing.projectAtApprovedRate(
+            scope.stemId, chargeId, 'Buy', 'EUR', false,
+            new FcosTradeChargePricing.Terms(3, 10, null), INVOICE_DATE, rate('EUR/USD', APPROVAL_ID, 1.25));
+        STEM_Extra_Cost__c charge = new STEM_Extra_Cost__c(Id=chargeId, Fixed__c=false, Quantity__c=2,
+            Buy_Charge_Pricing__c=JSON.serialize(original));
+        scope.lines.add(fuel);
+        scope.lines.add(chargeLine);
+        scope.independentCharges.put(chargeId, charge);
+        Map<String,FcosTradeValuation.ApprovedRate> rates = new Map<String,FcosTradeValuation.ApprovedRate>{
+            'EUR'=>rate('EUR/USD', APPROVAL_ID, 1.25)};
+        Integer dmlBefore = Limits.getDmlStatements();
+        FcosTradeDocumentValuationV2.Review reviewed = FcosTradeDocumentValuationV2.project(scope, INVOICE_DATE, null, rates);
+        System.assertEquals(112.50, reviewed.nativeTotal);
+        System.assertEquals(112.50, reviewed.lockedUsdTotal);
+        System.assertEquals(10, chargeLine.originalChargeAmount);
+        System.assertEquals('ConvertedCharge', chargeLine.pricingMode);
+        List<Trade_Document_Line__c> snapshots = FcosTradeDocumentLineService.projectV2Lines(reviewed);
+        Trade_Document_Line__c stored;
+        for (Trade_Document_Line__c item : snapshots) if (item.Source_Record_Id__c == String.valueOf(chargeId)) stored = item;
+        System.assertNotEquals(null, stored);
+        System.assertEquals(12.50, FcosTradeDocumentLineService.nativeAmount(stored));
+        System.assertEquals(chargeLine.chargeConversionEvidence, stored.Charge_Conversion__c);
+        String approvedFingerprint = reviewed.fingerprint;
+        rates.put('EUR', rate('EUR/USD', NEW_APPROVAL_ID, 1.25));
+        FcosTradeDocumentValuationV2.Review changedRate = FcosTradeDocumentValuationV2.project(scope, INVOICE_DATE, null, rates);
+        System.assertNotEquals(approvedFingerprint, changedRate.fingerprint);
+        try {
+            FcosTradeDocumentValuationV2.requireReviewed(changedRate, approvedFingerprint);
+            System.assert(false, 'Changed rate identity requires fresh review.');
+        } catch (FcosTradeDocumentValuationV2.InvoiceValuationException expected) { }
+        original.original.minimum = 11;
+        charge.Buy_Charge_Pricing__c = JSON.serialize(original);
+        rates.put('EUR', rate('EUR/USD', APPROVAL_ID, 1.25));
+        FcosTradeDocumentValuationV2.Review changedTerms = FcosTradeDocumentValuationV2.project(scope, INVOICE_DATE, null, rates);
+        System.assertNotEquals(approvedFingerprint, changedTerms.fingerprint);
+        try {
+            FcosTradeDocumentValuationV2.requireReviewed(changedTerms, approvedFingerprint);
+            System.assert(false, 'Changed terms require fresh review.');
+        } catch (FcosTradeDocumentValuationV2.InvoiceValuationException expected) { }
+        FcosTradeDocumentValuationV2.Review pending = FcosTradeDocumentValuationV2.project(scope, INVOICE_DATE, null,
+            new Map<String,FcosTradeValuation.ApprovedRate>());
+        System.assertEquals(null, pending.lockedUsdTotal);
+        try {
+            FcosTradeDocumentValuationV2.requireReviewed(pending, pending.fingerprint);
+            System.assert(false, 'Missing charge rate must prevent finalization.');
+        } catch (FcosTradeDocumentValuationV2.InvoiceValuationException expected) { }
+        System.assertEquals(dmlBefore, Limits.getDmlStatements(), 'Projection and staged line evidence must not write.');
+        System.assertEquals(0, Limits.getCallouts());
+    }
 }

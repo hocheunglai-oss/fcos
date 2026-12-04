@@ -214,6 +214,9 @@ public with sharing class FcosTradeCurrencyInheritance {
         Plan result = new Plan();
         Map<String, Trade_Currency_Side__c> proposed = new Map<String, Trade_Currency_Side__c>();
         for (Candidate candidate : candidates) {
+            // The charge guard already admitted the exact independent terms or rejected the row.
+            // That charge keeps its own denomination instead of inheriting the parent trade rate.
+            if (candidate.row.hasErrors() || independentChargeOwnsPricing(candidate.row, candidate.direction)) continue;
             Trade_Currency_Side__c existing = existingByKey.get(candidate.key);
             Id sourceSideId = candidate.source == null ? null : (Id)candidate.source.get(candidate.direction + '_FX_Side__c');
             Trade_Currency_Side__c v2Source = sourceSides.get(sourceSideId);
@@ -421,6 +424,16 @@ public with sharing class FcosTradeCurrencyInheritance {
 
     private static void addCount(Map<String,Integer> counts, String key) {
         counts.put(key, counts.containsKey(key) ? counts.get(key) + 1 : 1);
+    }
+
+    private static Boolean independentChargeOwnsPricing(SObject row, String direction) {
+        Schema.SObjectType type = row.getSObjectType();
+        if (type != STEM_Extra_Cost__c.SObjectType && type != QuoteLineItem.SObjectType
+            && type != Supplier_Bid_Extra_Cost__c.SObjectType) return false;
+        if (row.get(direction + '_Charge_Pricing__c') != null) return true;
+        if (type == Supplier_Bid_Extra_Cost__c.SObjectType) return false;
+        String opposite = direction == 'Buy' ? 'Sell' : 'Buy';
+        return row.get('Nundination_Type__c') == opposite && row.get(opposite + '_Charge_Pricing__c') != null;
     }
 
     private static void planV2(Plan plan, V2Batch batch, Candidate candidate, Trade_Currency_Side__c sourceSide,

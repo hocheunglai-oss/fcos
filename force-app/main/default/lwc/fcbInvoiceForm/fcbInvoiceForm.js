@@ -275,7 +275,7 @@ export default class FcbInvoiceForm extends LightningElement {
 
     get buyerV2ActionDisabled() {
         return !this.actionExecuted || Boolean(this.formLoadError)
-            || (!this.buyerV2Pending && (this.buyerV2Review?.accountingUsd == null || this.isFinalInvoiceBlocked));
+            || (!this.buyerV2Pending && (this.buyerV2Review?.accountingUsd == null || this.buyerV2Review?.requiresSettlementEvidence || this.isFinalInvoiceBlocked));
     }
 
     get buyerV2RateMissing() {

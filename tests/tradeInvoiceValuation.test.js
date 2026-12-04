@@ -80,6 +80,27 @@ test('legacy accounting currency and exact stored amount remain authoritative', 
     /legacy invoice posting currency could not be verified/);
 });
 
+test('legacy USD invoices with converted charges retain ordinary USD reporting', () => {
+  const chargeProof = 'a'.repeat(64);
+  const extraEvidence = {
+    Document_Currency__c: 'USD',
+    Legacy_USD_Charge_Proof__c: chargeProof,
+    Document_FX_Fingerprint__c: chargeProof,
+    Document_FX_Confirmed_At__c: DATE + 'T04:00:00Z',
+    Document_FX_Side__c: null,
+  };
+  for (const [row, side] of [
+    [buyer({ ...extraEvidence, Amount__c: '125.00' }), BUYER],
+    [supplier({ ...extraEvidence, Invoice_Amount__c: '125.00' }), SUPPLIER],
+  ]) {
+    const report = projectTradeInvoiceValuation(row, side);
+    assert.equal(report.basis, 'legacy');
+    assert.equal(report.nativeCurrency, 'USD');
+    assert.equal(report.usdAmount, '125.00');
+    assert.equal(report.rate, null);
+  }
+});
+
 test('preserves managed legacy HKD document and USD accounting snapshots', () => {
   const row = supplier({
     Document_Currency__c: 'HKD', Document_HKD_Amount__c: '80.40', Invoice_Amount__c: 10.05,

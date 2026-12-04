@@ -1,4 +1,135 @@
 <template>
+    <p if:true={pricingContextError} role="alert">{pricingContextError}</p>
+    <p lwc:if={pricingNeedsAttention} role="alert">A saved charge currency needs review before this line can be saved.</p>
+    <template lwc:if={inlineTransportation}>
+      <section class="desktop-charges" aria-labelledby="desktop-charge-heading">
+        <div class="charge-heading">
+          <h4 id="desktop-charge-heading">Product charges</h4>
+          <lightning-button label="Add charge" icon-name="utility:add" onclick={addNewTableLine}></lightning-button>
+        </div>
+        <template lwc:if={extraCosts.length}>
+          <table class="charge-table">
+            <colgroup>
+              <col class="charge-description-column">
+              <col class="charge-price-column">
+              <col class="charge-price-column">
+              <col class="charge-action-column">
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Charge</th>
+                <th scope="col">Supplier / Buy</th>
+                <th scope="col">Buyer / Sell</th>
+                <th scope="col"><span class="slds-assistive-text">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <template for:each={extraCosts} for:item="extraCost">
+                <tr key={extraCost.uniqueIndex}>
+                  <td>
+                    <template lwc:if={extraCost.id}>
+                      <p class="charge-name">{extraCost.product2Name}</p>
+                    </template>
+                    <template lwc:else>
+                      <lightning-combobox label="Charge type" variant="label-hidden" name="product2Id"
+                        data-id={extraCost.uniqueIndex} value={extraCost.product2Id} options={extraCostProducts}
+                        onchange={handleChange}></lightning-combobox>
+                    </template>
+                    <div class="charge-quantity-grid">
+                      <label class="charge-field">
+                        <span>Quantity</span>
+                        <input type="number" name="quantity" min="1" step="1" class={extraCost.quantity.className}
+                          disabled={extraCost.fixedCost} value={extraCost.quantity.value}
+                          data-id={extraCost.uniqueIndex} onchange={handleChange}>
+                      </label>
+                      <label class="charge-field">
+                        <span>Max.</span>
+                        <input type="number" name="quantityMaximum" min="1" step="1" class={extraCost.quantityMaximum.className}
+                          disabled={extraCost.isQuantityRangeDisabled} value={extraCost.quantityMaximum.value}
+                          data-id={extraCost.uniqueIndex} onchange={handleChange}>
+                      </label>
+                      <template lwc:if={unitOfMeasureOptions}>
+                        <lightning-combobox label="Unit" data-id={extraCost.uniqueIndex} name="unitOfMeasure"
+                          value={extraCost.unitOfMeasure} options={unitOfMeasureOptions} onchange={handleChange}></lightning-combobox>
+                      </template>
+                    </div>
+                    <lightning-input type="checkbox" name="fixedCost" label="Fixed lump sum" data-id={extraCost.uniqueIndex}
+                      checked={extraCost.fixedCost} disabled={extraCost.disableFixed} onchange={handleChange}></lightning-input>
+                  </td>
+                  <td>
+                    <div class="charge-money-grid">
+                      <c-fcos-charge-currency-picker data-id={extraCost.uniqueIndex} direction="buy"
+                        currency={extraCost.buyCurrency} allow-hkd={allowHkd} disabled={extraCost.buyCurrencyDisabled}
+                        oncurrencychange={handleChargeCurrencyChange}></c-fcos-charge-currency-picker>
+                      <template lwc:if={extraCost.fixedCost}>
+                        <label class="charge-field charge-lump-sum">
+                          <span>Lump sum</span>
+                          <input type="number" name="lumpsumCostBuyAt" step="any" data-id={extraCost.uniqueIndex}
+                            value={extraCost.lumpsumCostBuyAt.value} disabled={extraCost.isFixedCostDisabled}
+                            class={extraCost.lumpsumCostBuyAt.className} onchange={handleChange}>
+                        </label>
+                      </template>
+                      <template lwc:else>
+                        <label class="charge-field">
+                          <span>Unit price</span>
+                          <input type="number" name="unitCost" min="0" step="any" data-id={extraCost.uniqueIndex}
+                            value={extraCost.unitCost.value} class={extraCost.unitCost.className} onchange={handleChange}>
+                        </label>
+                        <label class="charge-field">
+                          <span>Minimum</span>
+                          <input type="number" name="minimumBuyAt" step="any" data-id={extraCost.uniqueIndex}
+                            value={extraCost.minimumBuyAt.value} class={extraCost.minimumBuyAt.className} onchange={handleChange}>
+                        </label>
+                      </template>
+                    </div>
+                  </td>
+                  <td>
+                    <div class="charge-money-grid">
+                      <c-fcos-charge-currency-picker data-id={extraCost.uniqueIndex} direction="sell"
+                        currency={extraCost.sellCurrency} allow-hkd={allowHkd} disabled={extraCost.sellCurrencyDisabled}
+                        oncurrencychange={handleChargeCurrencyChange}></c-fcos-charge-currency-picker>
+                      <template lwc:if={extraCost.fixedCost}>
+                        <label class="charge-field charge-lump-sum">
+                          <span>Lump sum</span>
+                          <input type="number" name="lumpsumCostSellAt" step="any" data-id={extraCost.uniqueIndex}
+                            value={extraCost.lumpsumCostSellAt.value} disabled={extraCost.isFixedCostDisabled}
+                            class={extraCost.lumpsumCostSellAt.className} onchange={handleChange}>
+                        </label>
+                      </template>
+                      <template lwc:else>
+                        <label class="charge-field">
+                          <span>Unit price</span>
+                          <input type="number" name="unitPrice" min="0" step="any" data-id={extraCost.uniqueIndex}
+                            value={extraCost.unitPrice.value} class={extraCost.unitPrice.className} onchange={handleChange}>
+                        </label>
+                        <label class="charge-field">
+                          <span>Minimum</span>
+                          <input type="number" name="minimumSellAt" step="any" data-id={extraCost.uniqueIndex}
+                            value={extraCost.minimumSellAt.value} class={extraCost.minimumSellAt.className} onchange={handleChange}>
+                        </label>
+                      </template>
+                    </div>
+                  </td>
+                  <td class="charge-action">
+                    <lightning-button-icon icon-name="utility:close" alternative-text="Remove charge"
+                      title="Remove charge" data-id={extraCost.uniqueIndex} onclick={removeExtraCostLine}></lightning-button-icon>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </template>
+        <p lwc:else class="charge-empty">No product charges.</p>
+        <dl class="charge-summary">
+          <dt>Line total including charges</dt>
+          <dd>
+            <template lwc:if={hasNonUsdCharges}>Pending currency conversion</template>
+            <template lwc:else>USD {total.outputValue}</template>
+          </dd>
+        </dl>
+      </section>
+    </template>
+    <template lwc:else>
     <div style="overflow:scroll;">
       <table class="slds-table slds-table_cell-buffer slds-table_bordered">
         <thead>
@@ -52,19 +183,19 @@
             </td>
             <!--Minimum (Buy At)-->
             <td>
-  
+
             </td>
             <!--Minimum (Sell At)-->
             <td>
-  
+
             </td>
             <!--Lumpsum Cost (Buy At)-->
             <td>
-  
+
             </td>
             <!--Lumpsum Price (Sell At)-->
             <td>
-  
+
             </td>
             <!--Unit Margin-->
             <td>
@@ -139,15 +270,15 @@
               </td>
               <!--Unit Margin-->
               <td>
-                US$ {transportationExtraCostBuy.unitMargin.outputValue}
+                <template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {transportationExtraCostBuy.unitMargin.outputValue}</template>
               </td>
               <!--Total Margin (calculated)-->
               <td>
-                US$ {transportationExtraCostBuy.totalMargin.outputValue}
+                <template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {transportationExtraCostBuy.totalMargin.outputValue}</template>
               </td>
               <!--Total Cost (calculated)-->
               <td class="total-col">
-                <span>US$ {transportationExtraCostBuy.totalCost.outputValue}</span>
+                <span><template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {transportationExtraCostBuy.totalCost.outputValue}</template></span>
               </td>
               <td></td>
             </tr>
@@ -211,15 +342,15 @@
               </td>
               <!--Unit Margin-->
               <td>
-                US$ {transportationExtraCostSell.unitMargin.outputValue}
+                <template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {transportationExtraCostSell.unitMargin.outputValue}</template>
               </td>
               <!--Total Margin (calculated)-->
               <td>
-                US$ {transportationExtraCostSell.totalMargin.outputValue}
+                <template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {transportationExtraCostSell.totalMargin.outputValue}</template>
               </td>
               <!--Total Cost (calculated)-->
               <td class="total-col">
-                <span>US$ {transportationExtraCostSell.totalCost.outputValue}</span>
+                <span><template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {transportationExtraCostSell.totalCost.outputValue}</template></span>
               </td>
               <td></td>
             </tr>
@@ -242,7 +373,7 @@
                         onchange={handleChange}>
                   </lightning-combobox>
                 </template>
-                
+
               </td>
               <!--Quantity-->
               <td>
@@ -256,11 +387,13 @@
               </td>
               <!--Unit Cost (Buy At)-->
               <td>
+                <c-fcos-charge-currency-picker lwc:if={inlineTransportation} data-id={extraCost.uniqueIndex} direction="buy" currency={extraCost.buyCurrency} allow-hkd={allowHkd} disabled={extraCost.buyCurrencyDisabled} oncurrencychange={handleChargeCurrencyChange}></c-fcos-charge-currency-picker>
                 <input type="number" name="unitCost" placeholder="Unit Cost (Buy At)" class={extraCost.unitCost.className} min="1" step="0.01"
                   disabled={extraCost.fixedCost} value={extraCost.unitCost.value} data-id={extraCost.uniqueIndex} onchange={handleChange} />
               </td>
               <!--Unit Price (Sell At)-->
               <td>
+                <c-fcos-charge-currency-picker lwc:if={inlineTransportation} data-id={extraCost.uniqueIndex} direction="sell" currency={extraCost.sellCurrency} allow-hkd={allowHkd} disabled={extraCost.sellCurrencyDisabled} oncurrencychange={handleChargeCurrencyChange}></c-fcos-charge-currency-picker>
                 <input type="number" name="unitPrice" placeholder="Unit Price (Sell At)" class={extraCost.unitPrice.className} min="1" step="0.01"
                   disabled={extraCost.fixedCost} value={extraCost.unitPrice.value} data-id={extraCost.uniqueIndex} onchange={handleChange} />
               </td>
@@ -302,15 +435,15 @@
               </td>
               <!--Unit Margin (calculated)-->
               <td>
-                US$ {extraCost.unitMargin.outputValue}
+                <template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {extraCost.unitMargin.outputValue}</template>
               </td>
               <!--Total Margin (calculated)-->
               <td>
-                US$ {extraCost.totalMargin.outputValue}
+                <template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {extraCost.totalMargin.outputValue}</template>
               </td>
               <!--Total Cost (calculated)-->
               <td class="total-col">
-                <span>US$ {extraCost.totalCost.outputValue}</span>
+                <span><template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {extraCost.totalCost.outputValue}</template></span>
               </td>
               <td><lightning-button onclick={removeExtraCostLine} data-id={extraCost.uniqueIndex} variant="base" title="Remove extra cost" icon-name="utility:close" class="slds-m-left_x-small"></lightning-button></td>
             </tr>
@@ -318,7 +451,7 @@
           <tr>
             <td colspan="12"></td>
             <td>Total</td>
-            <td class="total-col"><span>US$ {total.outputValue}</span></td>
+            <td class="total-col"><span><template lwc:if={hasNonUsdCharges}>—</template><template lwc:else>US$ {total.outputValue}</template></span></td>
           </tr>
           <tr>
             <td colspan="14">
@@ -330,4 +463,5 @@
         </tbody>
       </table>
     </div>
+    </template>
   </template>

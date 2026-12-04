@@ -226,6 +226,10 @@ export default class FcbEditStemLineItemModal extends LightningElement {
       return FORM_FACTOR === 'Large';
     }
 
+    get modalContainerClass() {
+      return this.isDesktop ? 'slds-modal__container stem-desktop' : 'slds-modal__container';
+    }
+
     get hasPendingDesktopFx() {
       return this.isDesktop && !this.v2Persisted &&
         (this.desktopBuyCurrency !== 'USD' || this.desktopSellCurrency !== 'USD');
@@ -249,6 +253,8 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     get showSellTransportationCost() {
       return ['Barge (Excluded)', 'Truck (Excluded)'].includes(this.currentStemLineItem?.Transportation_Type_Sell__c);
     }
+
+
 
     handleTransportationSnapshot(event) {
       if (event.detail?.recordId === this.currentStemLineItem?.Id) this.transportationCosts = event.detail;
@@ -556,7 +562,6 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     async handleStemLineItemAdded(event) {
       try {
         const offerLineItemExtraCostsComponent = this.template.querySelector('c-fcb-stem-line-item-extra-costs');
-        await offerLineItemExtraCostsComponent.removeExtraCosts();
         await offerLineItemExtraCostsComponent.upsertExtraCosts(event.detail.id, this.recordId);
         await this.createStemLineItemBuyerBrokers(event.detail.id);
 

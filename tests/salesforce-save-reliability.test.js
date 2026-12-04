@@ -13,7 +13,10 @@ test('transport costs are awaited and async failures are shown instead of leavin
 
   assert.match(source, /await offerLineItemExtraCostsComponent\.upsertExtraCosts/);
   assert.doesNotMatch(source, /upsertExtraCosts\([^;]+\.then\(/s);
-  assert.match(source, /this\.actionExecuting = false;\s+this\.showOperationError\(\s*'Related cost update failed'/s);
+  const relatedFailure = source.slice(source.indexOf('} catch (error)', source.indexOf('await offerLineItemExtraCostsComponent.upsertExtraCosts')),
+    source.indexOf('async createStemLineItemBuyerBrokers'));
+  assert.match(relatedFailure, /this\.actionExecuting = false;/);
+  assert.match(relatedFailure, /this\.showOperationError\(\s*'Related cost update failed'/s);
   assert.match(source, /return Promise\.all\(\(this\.stemBuyerBrokers \|\| \[\]\)\.map/);
 });
 

@@ -5,6 +5,8 @@ import getUnitOfMeasurePickListValues
 import upsertProductExtraCosts from '@salesforce/apex/SupplierBidManagerController.upsertProductExtraCosts';
 import getSTEMCharges from '@salesforce/apex/SupplierBidManagerController.getSTEMCharges';
 import loadContexts from '@salesforce/apex/FcosTradeCurrencyExtraCostController.loadContexts';
+import loadBidChargePricing from '@salesforce/apex/FcosUpstreamChargeCurrencyController.loadBidChargePricing';
+import saveBidChargePricing from '@salesforce/apex/FcosUpstreamChargeCurrencyController.saveBidChargePricing';
 import SUPPLIER_BID_EXTRA_COST from '@salesforce/schema/Supplier_Bid_Extra_Cost__c';
 import {deleteRecord} from 'lightning/uiRecordApi';
 
@@ -27,14 +29,112 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
     @api supplierBids;
     bidContextsById = new Map();
     extraContextsById = new Map();
+    bidPricingContexts = new Map();
+    chargePricingContexts = new Map();
+    pricingContextReady = false;
+    pricingContextError;
+
+    get desktopChargePricing() {
+        return typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches;
+    }
+
+    async refreshIndependentPricing(ids) {
+        if (!this.desktopChargePricing || !ids.length) return;
+        try {
+            const result = await loadBidChargePricing({ bidIds: ids });
+            const bids = new Map((result?.bids || []).map(bid => [bid.bidId, bid]));
+            if (ids.some(id => !bids.has(id))) throw new Error('The charge currency context is incomplete.');
+            this.bidPricingContexts = bids;
+            this.chargePricingContexts = new Map((result?.charges || []).map(row => [row.Id, row]));
+            const rows = [...(this._supplierBids || []).flatMap(bid => [bid.transportationExtraCost, ...(bid.extraCosts || [])]), ...this.stemCharges].filter(Boolean);
+            if (rows.some(row => row.id && String(row.id).length >= 15 && !this.chargePricingContexts.has(row.id))) {
+                throw new Error('The charge currency context is incomplete.');
+            }
+            this.pricingContextReady = true;
+            this.pricingContextError = null;
+            this.initializeIndependentRows();
+        } catch (error) {
+            this.pricingContextReady = false;
+            this.pricingContextError = 'Charge currency information could not be loaded. Reopen this form to retry.';
+            this.initializeIndependentRows();
+        }
+    }
+
+    initializeIndependentRows() {
+        for (const bid of this._supplierBids || []) {
+            this.initializeIndependentRow(bid.transportationExtraCost, bid.Id);
+            for (const row of bid.extraCosts || []) this.initializeIndependentRow(row, bid.Id);
+        }
+        for (const row of this.stemCharges || []) this.initializeIndependentRow(row, row.supplierBidId || this._supplierBids?.[0]?.Id);
+        this._supplierBids = [...(this._supplierBids || [])];
+        this.stemCharges = [...(this.stemCharges || [])];
+    }
+
+    initializeIndependentRow(row, bidId) {
+        if (!row) return;
+        const context = this.bidPricingContexts.get(bidId);
+        const saved = this.chargePricingContexts.get(row.id);
+        const legacy = this.bidContextsById.get(bidId);
+        row.independentAllowedHkd = !!context?.allowHkd;
+        row.independentDisabled = !this.pricingContextReady || !context || !!row.isTransportationTypeIncluded ||
+            !!row.isHkdPricing || !!legacy?.sideId || !!saved?.Buy_FX_Side__c || (!!row.id && !saved);
+        if (row.independentInitialized) return;
+        if (!this.pricingContextReady || !context) { row.independentCurrency = 'USD'; return; }
+        row.independentInitialized = true;
+        row.independentCurrency = row.isHkdPricing ? 'HKD' : 'USD';
+        row.independentManaged = false;
+        if (!saved?.Buy_Charge_Pricing__c) return;
+        try {
+            const pricing = JSON.parse(saved.Buy_Charge_Pricing__c);
+            if (!pricing.original || !['USD', 'EUR', 'HKD'].includes(pricing.currencyCode) || row.independentDisabled) throw new Error('Invalid charge pricing');
+            row.independentCurrency = pricing.currencyCode;
+            row.independentManaged = true;
+            row.unitCost.value = pricing.original.unitPrice;
+            row.minimumBuyAt.value = pricing.original.minimum;
+            row.lumpsumCostBuyAt.value = pricing.original.lumpSum;
+            this.setIndependentLabels(row);
+        } catch (error) {
+            row.independentDisabled = true;
+            row.independentInvalid = true;
+            this.pricingContextError = 'A saved charge currency needs review before saving.';
+        }
+    }
+
+    setIndependentLabels(row) {
+        row.unitCostPlaceholder = `${row.independentCurrency} Unit Cost (Buy At)`;
+        row.minimumPlaceholder = `${row.independentCurrency} Minimum (Buy At)`;
+        row.lumpsumPlaceholder = `${row.independentCurrency} Lumpsum (Buy At)`;
+    }
+
+    handleIndependentCurrency(event) {
+        event.stopPropagation();
+        const { supplierBidId, id, transport } = event.currentTarget.dataset;
+        const bid = (this._supplierBids || []).find(item => item.Id === supplierBidId);
+        const row = transport ? bid?.transportationExtraCost :
+            [...(bid?.extraCosts || []), ...this.stemCharges].find(item => item.uniqueIndex === id);
+        const currency = event.detail.currency;
+        if (!this.pricingContextReady || !row || row.independentDisabled || !['USD', 'EUR', 'HKD'].includes(currency) ||
+            (currency === 'HKD' && !row.independentAllowedHkd) || row.independentCurrency === currency) return;
+        row.unitCost.value = null;
+        row.minimumBuyAt.value = null;
+        row.lumpsumCostBuyAt.value = null;
+        row.independentCurrency = currency;
+        row.independentManaged = true;
+        this.setIndependentLabels(row);
+        this._supplierBids = [...this._supplierBids];
+        this.stemCharges = [...this.stemCharges];
+        this.dispatchEvent(new CustomEvent('change', { bubbles: true, composed: true }));
+    }
+
 
     async refreshCurrencyContexts() {
         const ids = (this._supplierBids || []).map(bid => bid.Id).filter(id => id && String(id).length >= 15);
         if (!ids.length) return;
         try {
             this.applyCurrencyContexts(await loadContexts({supplierBidIds: ids}));
+            await this.refreshIndependentPricing(ids);
         } catch (error) {
-            // Keep the established USD editor usable when currency context cannot be read.
+            if (this.desktopChargePricing) this.pricingContextError = 'Charge currency information could not be loaded. Reopen this form to retry.';
             console.error(error);
         }
     }
@@ -63,7 +163,7 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
     }
 
     applyCurrencyContextToRow(row, isHkd, bidContext, extraContexts) {
-        if (!row) return;
+        if (!row || row.independentManaged) return;
         row.isHkdPricing = isHkd;
         row.priceCurrency = isHkd ? 'HKD' : 'USD';
         row.fxRate = isHkd ? bidContext?.fxRate : null;
@@ -296,6 +396,7 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
             }
         };
         supplierBid.transportationExtraCost = result;
+        this.initializeIndependentRow(result, supplierBid.Id);
     }
 
     _removeTransportationExtraCost() {
@@ -308,6 +409,7 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
             supplierBid.transportationExtraCost.product2Id = product.Id;
             supplierBid.transportationExtraCost.productName = product.Name;
             supplierBid.transportationExtraCost.isTransportationTypeIncluded = product?.Name?.includes('Included');
+            this.initializeIndependentRow(supplierBid.transportationExtraCost, supplierBid.Id);
             if (product?.Name?.includes('Included')) {
                 supplierBid.transportationExtraCost.fixedCost = true;
                 supplierBid.transportationExtraCost.unitCost.value = 1.00;
@@ -675,6 +777,7 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
         row.supplierBidId = this._supplierBids?.[0]?.Id;
         const context = this.bidContextsById.get(row.supplierBidId);
         this.applyCurrencyContextToRow(row, context?.currencyCode === 'HKD', context, this.extraContextsById);
+        this.initializeIndependentRow(row, row.supplierBidId);
     }
 
     addNewTableLine(event) {
@@ -682,12 +785,14 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
         const row = this.addExtraCostLine(null, supplierBid, false);
         const context = this.bidContextsById.get(supplierBid.Id);
         this.applyCurrencyContextToRow(row, context?.currencyCode === 'HKD', context, this.extraContextsById);
+        this.initializeIndependentRow(row, supplierBid.Id);
     }
 
     addExtraCostLine(record, supplierBid, isExtraCharge) {
         try {
             let row = {
                 id: record?.Id,
+                supplierBidId: record?.Supplier_Bid__c || supplierBid?.Id,
                 uniqueIndex: this.makeId(5),
                 product2Id: {
                     value: record?.Product__c,
@@ -832,6 +937,8 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
 
     @api
     isExtraCostTableValid() {
+        const allRows = [...(this._supplierBids || []).flatMap(bid => [bid.transportationExtraCost, ...(bid.extraCosts || [])]), ...this.stemCharges].filter(Boolean);
+        if (this.desktopChargePricing && (this.pricingContextError || allRows.some(row => row.independentInvalid || (row.independentManaged && row.independentDisabled)))) return false;
 
         [...this.stemCharges, ...this._supplierBids.map(bid => bid.extraCosts)].flat(1).forEach(record => {
             record.revalidateFields();
@@ -859,8 +966,9 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
 
     @api
     async upsertExtraCosts(savedSupplierBids) {
-        await this.removeExtraCosts();
+        if (this.desktopChargePricing && !this.isExtraCostTableValid()) throw new Error('Review charge currency and price details before saving.');
         let extraCostsToInsert = [];
+        const pricing = [];
         this.stemCharges.forEach(value => {
             let fields = {};
             fields['Id'] = value.id;
@@ -880,6 +988,7 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
             fields['Quote__c'] = this.quoteId
             fields['sobjectType'] = SUPPLIER_BID_EXTRA_COST.objectApiName;
             extraCostsToInsert.push(fields);
+            pricing.push(value.independentManaged ? { Buy: value.independentCurrency } : {});
         });
         this._supplierBids.forEach(supplierBid => {
             supplierBid.extraCosts.forEach(value => {
@@ -901,6 +1010,7 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
                 fields['Quote__c'] = this.quoteId
                 fields['sobjectType'] = SUPPLIER_BID_EXTRA_COST.objectApiName;
                 extraCostsToInsert.push(fields);
+                pricing.push(value.independentManaged ? { Buy: value.independentCurrency } : {});
             })
         })
         this._supplierBids.forEach(supplierBid => {
@@ -919,7 +1029,12 @@ export default class FcbSupplierBidExtraCosts extends LightningElement {
             fields['Port__c'] = savedSupplierBids.find(bid => this.supplierBids[0].Product__c === bid.Product__c).Port__c;
             fields['sobjectType'] = SUPPLIER_BID_EXTRA_COST.objectApiName;
             extraCostsToInsert.push(fields);
+            pricing.push(supplierBid.transportationExtraCost.independentManaged ? { Buy: supplierBid.transportationExtraCost.independentCurrency } : {});
         });
+        if (this.desktopChargePricing && pricing.some(item => Object.keys(item).length)) {
+            return saveBidChargePricing({ charges: extraCostsToInsert, pricingJson: JSON.stringify(pricing), deleteIds: this.extraCostsToDelete });
+        }
+        await this.removeExtraCosts();
         return upsertProductExtraCosts({supplierBidExtraCosts: extraCostsToInsert});
     }
 

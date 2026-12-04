@@ -65,7 +65,13 @@
                                 </dl>
                                 <ul class="slds-list_dotted slds-m-top_small">
                                     <template for:each={buyerV2Review.lines} for:item="line">
-                                        <li key={line.id}>{line.name} · {buyerV2Review.currencyCode} {line.nativeAmount}</li>
+                                        <li key={line.id}>
+                                            {line.name}
+                                            <template lwc:if={line.originalChargeCurrency}> · {line.originalChargeCurrency} {line.originalChargeAmount}</template>
+                                            <template lwc:if={line.chargeRatePending}> · Pending Finance rate approval</template>
+                                            <template lwc:else> · {buyerV2Review.currencyCode} {line.nativeAmount}</template>
+                                            <template lwc:if={line.chargeInvoiceRate}> · Invoice-date rate {line.chargeInvoiceRate}</template>
+                                        </li>
                                     </template>
                                 </ul>
                             </template>

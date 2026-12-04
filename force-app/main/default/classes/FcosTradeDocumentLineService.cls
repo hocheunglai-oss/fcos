@@ -28,7 +28,7 @@ public with sharing class FcosTradeDocumentLineService {
     }
 
     /** Accepts only the admitted header from this transaction, never an arbitrary line review. */
-    public static void persistStagedV2Lines(SObject document) {
+    public static Set<Id> persistStagedV2Lines(SObject document) {
         if (document == null || document.Id == null || !FcosTradeDocumentValuationV2.hasEvidence(document)) {
             throw new LineValuationException('Insert the exact staged v2 invoice before persisting its lines.');
         }
@@ -43,9 +43,11 @@ public with sharing class FcosTradeDocumentLineService {
             throw new LineValuationException('Immutable line evidence already exists for this invoice.');
         }
         String parent = parentField(documentId.getSObjectType());
+        Set<Id> independentlyPricedSources = new Set<Id>();
         for (Trade_Document_Line__c line : staged.lines) {
             line.put(parent, documentId);
             approvedV2Inserts.add(v2LineProof(line));
+            if (line.Charge_Conversion__c != null) independentlyPricedSources.add(Id.valueOf(line.Source_Record_Id__c));
         }
         stagedLinesByReview.remove(fingerprint);
         try {
@@ -53,6 +55,7 @@ public with sharing class FcosTradeDocumentLineService {
         } finally {
             approvedV2Inserts.clear();
         }
+        return independentlyPricedSources;
     }
 
     private static void assertV2Header(SObject document, String expectedProof) {
@@ -64,7 +67,7 @@ public with sharing class FcosTradeDocumentLineService {
         List<SObject> admitted = Database.query(
             'SELECT Id, STEM__c, Invoice_Date__c, FX_Valuation_Basis__c, FX_Native_Currency__c, FX_Valuation_Date__c,' +
             ' Document_Currency__c, Document_Native_Amount__c, Document_FX_Rate__c, Document_FX_Revision__c, Document_FX_Side__c,' +
-            ' Document_FX_Fingerprint__c, Proforma__c,' + (supplier
+            ' Document_FX_Fingerprint__c, Legacy_USD_Charge_Proof__c, Proforma__c,' + (supplier
                 ? 'Supplier__c, Invoice_Amount__c, Original_Supplier_Invoice__c'
                 : 'Amount__c, Deprecated__c, Original_Invoice__c') + ', ' + reissueField(supplier) +
             ' FROM ' + objectName + ' WHERE Id = :documentId',
@@ -88,7 +91,7 @@ public with sharing class FcosTradeDocumentLineService {
             fields.get('Document_Currency__c'),
             scaled((Decimal)fields.get('Document_Native_Amount__c'), 2), scaled((Decimal)fields.get('Document_FX_Rate__c'), 6),
             fields.get('Document_FX_Revision__c'), fields.get('Document_FX_Side__c'), fields.get('Document_FX_Fingerprint__c'),
-            fields.get('Proforma__c') == true, !supplier && fields.get('Deprecated__c') == true,
+            fields.get('Legacy_USD_Charge_Proof__c'), fields.get('Proforma__c') == true, !supplier && fields.get('Deprecated__c') == true,
             fields.get(supplier ? 'Original_Supplier_Invoice__c' : 'Original_Invoice__c'),
             fields.get(reissueField(supplier)),
             supplier ? fields.get('Supplier__c') : null, scaled((Decimal)fields.get(supplier ? 'Invoice_Amount__c' : 'Amount__c'), 2)});
@@ -121,6 +124,7 @@ public with sharing class FcosTradeDocumentLineService {
             snapshots.add(new Trade_Document_Line__c(Source_Record_Id__c=String.valueOf(line.id), Description__c=line.name, Unit__c=line.unit,
                 Quantity__c=line.quantity, Native_Unit_Price__c=line.nativeUnitPrice, Native_Amount__c=scaledNative,
                 Pricing_Mode__c=line.pricingMode, Native_Minimum__c=line.nativeMinimum, Native_Lumpsum__c=line.nativeLumpsum,
+                Charge_Conversion__c=line.chargeConversionEvidence,
                 Accounting_USD__c=nextUsd - cumulativeUsd, Currency__c='USD', FX_Valuation_Basis__c=INVOICE_BASIS,
                 FX_Native_Currency__c=reviewed.nativeCurrency, FX_Valuation_Date__c=reviewed.invoiceDate,
                 FX_Rate__c=approval == null ? null : approval.rate, FX_Revision__c=approval == null ? null : approval.rateId));
@@ -149,12 +153,13 @@ public with sharing class FcosTradeDocumentLineService {
             scaled(line.Native_Unit_Price__c, 8), scaled(line.Native_Amount__c, 6), line.Pricing_Mode__c,
             scaled(line.Native_Minimum__c, 8), scaled(line.Native_Lumpsum__c, 8), scaled(line.Accounting_USD__c, 6),
             line.Currency__c, line.FX_Valuation_Basis__c, line.FX_Native_Currency__c, line.FX_Valuation_Date__c,
-            scaled(line.FX_Rate__c, 6), line.FX_Revision__c});
+            scaled(line.FX_Rate__c, 6), line.FX_Revision__c, line.Charge_Conversion__c});
     }
 
     /** The numeric amount is a six-decimal projection, not the final-rounding input. */
     public static Decimal nativeAmount(Trade_Document_Line__c line) {
         if(line==null || line.Native_Amount__c==null) throw new AuraHandledException('The immutable native line amount is required.');
+        if (line.Pricing_Mode__c == 'ConvertedCharge') return verifiedConvertedAmount(line);
         if(line.Currency__c!='HKD') return line.Native_Amount__c;
         Decimal exactAmount;
         if(line.Pricing_Mode__c=='Unit') {
@@ -169,6 +174,28 @@ public with sharing class FcosTradeDocumentLineService {
             throw new AuraHandledException('The saved native amount does not match its immutable pricing inputs.');
         return exactAmount;
     }
+    private static Decimal verifiedConvertedAmount(Trade_Document_Line__c line) {
+        if (String.isBlank(line.Charge_Conversion__c)) {
+            throw new LineValuationException('Immutable charge conversion evidence is required.');
+        }
+        FcosTradeChargeInvoiceFx.Result saved = (FcosTradeChargeInvoiceFx.Result)JSON.deserialize(
+            line.Charge_Conversion__c, FcosTradeChargeInvoiceFx.Result.class
+        );
+        if (saved == null || saved.pending != false || saved.settlementCurrency != line.FX_Native_Currency__c
+            || saved.invoiceDate != line.FX_Valuation_Date__c
+            || saved.basis != FcosTradeValuation.INVOICE_BASIS || saved.settlementAmount != line.Native_Amount__c) {
+            throw new LineValuationException('The charge conversion does not match the saved invoice line.');
+        }
+        FcosTradeChargeInvoiceFx.Result verified = FcosTradeChargeInvoiceFx.convert(
+            saved.sourceCurrency, saved.sourceAmount, saved.settlementCurrency,
+            saved.invoiceDate, saved.sourceRate, saved.settlementRate
+        );
+        if (verified.pending || verified.settlementAmount != line.Native_Amount__c) {
+            throw new LineValuationException('The saved rates do not reproduce the converted charge.');
+        }
+        return line.Native_Amount__c;
+    }
+
     public static void persist(SObject document,FcosTradeDocumentService.DocumentReview review) {
         if (FcosTradeDocumentValuationV2.hasEvidence(document)) {
             throw new LineValuationException('Use the staged invoice-date workflow to persist these lines.');
@@ -233,7 +260,7 @@ public with sharing class FcosTradeDocumentLineService {
     public static void guard(List<Trade_Document_Line__c> rows, Boolean inserting) {
         for (Trade_Document_Line__c row : rows) {
             if (managed && row.FX_Valuation_Basis__c == null && row.FX_Native_Currency__c == null
-                && row.FX_Valuation_Date__c == null) continue;
+                && row.FX_Valuation_Date__c == null && row.Charge_Conversion__c == null) continue;
             if (inserting == true && INVOICE_BASIS.equals(row.FX_Valuation_Basis__c)
                 && approvedV2Inserts.remove(v2LineProof(row))) continue;
             row.addError('Document lines are immutable evidence created by the reviewed document workflow.');

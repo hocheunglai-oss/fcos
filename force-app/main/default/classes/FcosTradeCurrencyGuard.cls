@@ -57,11 +57,23 @@ public with sharing class FcosTradeCurrencyGuard {
         }
         Boolean fxEnabled = FcosCompanyFxRateService.enabled();
         Boolean chargePriceWriter=fxEnabled && FeatureManagement.checkPermission('Fcos_Trading_FX_Charge_Price');
-        for(SObject row:rows) for(String direction:directions) {
+        Map<Integer,Set<String>> inheritedChargeTerms = inserting
+            ? FcosIndependentChargeLineage.inherit(rows) : new Map<Integer,Set<String>>();
+        for (Integer index = 0; index < rows.size(); index++) {
+            SObject row = rows[index];
             SObject previous = oldRows == null ? null : oldRows.get(row.Id);
-            guardV2NativePrices(row, previous, direction);
-            if(!FcosTradeCurrencyService.isManagedWriteFor(row.Id,direction))
-                guardPreciseUsdCharge(row,previous,direction,chargePriceWriter);
+            Set<String> admitted = inheritedChargeTerms.get(index);
+            for (String direction : directions) {
+                guardV2NativePrices(row, previous, direction);
+                Boolean managedCharge = admitted != null && admitted.contains(direction);
+                if (!managedCharge) {
+                    FcosUpstreamChargeCurrencyController.guard(row, previous, direction);
+                    managedCharge = FcosStemChargeCurrencyStore.verifyManagedTerms(row, previous, direction);
+                }
+                if (!managedCharge && !FcosTradeCurrencyService.isManagedWriteFor(row.Id,direction)) {
+                    guardPreciseUsdCharge(row,previous,direction,chargePriceWriter);
+                }
+            }
         }
         manageInitialAgentHkdMarkers(rows, oldRows, fxEnabled);
         InheritedAdmission admitted = inserting && (fxEnabled || FcosTradeCurrencyService.v2SupportEnabled())

@@ -3,6 +3,8 @@ import loadExtraCostProducts from '@salesforce/apex/OfferLineItemExtraCostContro
 import getUnitOfMeasurePickListValues
   from '@salesforce/apex/OfferLineItemExtraCostController.getUnitOfMeasurePickListValues';
 import upsertStemExtraCosts from '@salesforce/apex/StemProcessingController.upsertStemExtraCosts';
+import upsertStemExtraCostsWithCurrency from '@salesforce/apex/StemProcessingController.upsertStemExtraCostsWithCurrency';
+import getChargeCurrencyContext from '@salesforce/apex/StemProcessingController.getChargeCurrencyContext';
 import { deleteRecord } from 'lightning/uiRecordApi';
  
 const TRANSPORTATION_FIELDS = {
@@ -13,6 +15,9 @@ const TRANSPORTATION_FIELDS = {
 export default class FcbStemLineItemExtraCosts extends LightningElement {
     @api stemId;
     @api inlineTransportation = false;
+    allowHkd = false;
+    chargeCurrencyEntryAllowed = false;
+    pricingContextError;
     transportationProductsLoaded = false;
     extraCostsReady = false;
     lastTransportationSnapshot;
@@ -100,9 +105,13 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
         this.transportationExtraCostSell.isFixedCostDisabled = this.transportationExtraCostBuy.isFixedCostDisabled;
         this.transportationExtraCostSell.isQuantityRange = this.transportationExtraCostBuy.isQuantityRange;
         this.transportationExtraCostSell.isQuantityRangeDisabled = this.transportationExtraCostBuy.isQuantityRangeDisabled;
-        this.transportationExtraCostSell.unitPrice.value = this.transportationExtraCostBuy.unitCost.value;
-        this.transportationExtraCostSell.minimumSellAt.value = this.transportationExtraCostBuy.minimumBuyAt.value;
-        this.transportationExtraCostSell.lumpsumCostSellAt.value = this.transportationExtraCostBuy.lumpsumCostBuyAt.value;
+        if (!this.inlineTransportation || this.transportationExtraCostBuy.buyCurrency === this.transportationExtraCostSell.sellCurrency) {
+          this.transportationExtraCostSell.unitPrice.value = this.transportationExtraCostBuy.unitCost.value;
+          this.transportationExtraCostSell.minimumSellAt.value = this.transportationExtraCostBuy.minimumBuyAt.value;
+          this.transportationExtraCostSell.lumpsumCostSellAt.value = this.transportationExtraCostBuy.lumpsumCostBuyAt.value;
+        } else {
+          this.clearPricingTerms(this.transportationExtraCostSell, 'Sell');
+        }
         this.transportationExtraCostSell.recalculate();
       }
     }
@@ -137,6 +146,9 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
       if (!row?.product2Id || row.isTransportationTypeIncluded) return null;
       return {
         productName: row.productName,
+        allowHkd: this.allowHkd,
+        currency: row[direction === 'Buy' ? 'buyCurrency' : 'sellCurrency'] || 'USD',
+        currencyDisabled: !this.chargeCurrencyEntryAllowed || row[direction === 'Buy' ? 'buyCurrencyDisabled' : 'sellCurrencyDisabled'],
         unitOfMeasure: row.unitOfMeasure,
         fixedCost: row.fixedCost,
         isQuantityRange: row.isQuantityRange,
@@ -153,7 +165,12 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
       const buy = direction === 'Buy';
       const row = buy ? this.transportationExtraCostBuy : this.transportationExtraCostSell;
       if (!row?.product2Id || row.isTransportationTypeIncluded ||
-          (name !== 'fixedCost' && !TRANSPORTATION_FIELDS[direction].includes(name))) return;
+          (name !== 'fixedCost' && name !== 'currency' && !TRANSPORTATION_FIELDS[direction].includes(name))) return;
+      if (name === 'currency') {
+        this.changeRowCurrency(row, direction, value);
+        this.publishTransportationSnapshot();
+        return;
+      }
       const event = { target: { name, value, checked } };
       if (buy) this.handleTransportationExtraCostBuyChange(event);
       else this.handleTransportationExtraCostSellChange(event);
@@ -475,6 +492,9 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
       } else {
 
       }
+      if (this.inlineTransportation && transportationExtraCost && (record || !transportationExtraCost.pricingInitialized)) {
+        this.initializePricing(transportationExtraCost, record);
+      }
       return transportationExtraCost
     }
   
@@ -652,7 +672,20 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
           this.transportationProductsLoaded = true;
           this.stemLineItem = this._stemLineItem;
           this.extraCostProducts = result;
-        }).then(() => {
+        }).then(async () => {
+          if (this.inlineTransportation && this.stemId) {
+            const context = await getChargeCurrencyContext({
+              stemId: this.stemId, stemLineItemId: this.stemLineItem.Id,
+            });
+            this.allowHkd = context.allowHkd;
+            this.chargeCurrencyEntryAllowed = context.entryAllowed;
+            const prices = new Map(context.charges.map(charge => [charge.Id, charge]));
+            const loaded = this._stemLineItem.STEM_Extra_Costs__r || [];
+            if (loaded.some(charge => !prices.has(charge.Id))) {
+              throw new Error('The charge list changed. Reload the STEM before editing.');
+            }
+            this._stemLineItem.STEM_Extra_Costs__r = loaded.map(charge => ({ ...charge, ...prices.get(charge.Id) }));
+          }
           if (this.stemLineItem.Id && this.stemLineItem.STEM_Extra_Costs__r) {
             this.stemLineItem.STEM_Extra_Costs__r.forEach(extraCharge => {
               let transportationProductBuy = this._getTransportationProductByTransportationType(this.stemLineItem.Transportation_Type_Buy__c);
@@ -692,6 +725,8 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
           }
           this.extraCostsReady = true;
           this.publishTransportationSnapshot();
+        }).catch(error => {
+          this.pricingContextError = error?.body?.message || error?.message || 'Unable to load charge pricing.';
         });
       });
     }
@@ -848,20 +883,27 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
     }
   
     removeExtraCostLine(event) {
-      let uniqueId = event.target.dataset.id;
-      let recordIndex = this.extraCosts.findIndex(record => record.uniqueIndex === uniqueId);
-      let recordIdForDelete = this.extraCosts[recordIndex].id;
+      const uniqueId = event.currentTarget.dataset.id;
+      const recordIndex = this.extraCosts.findIndex(record => record.uniqueIndex === uniqueId);
+      if (recordIndex < 0) return;
+      const recordIdForDelete = this.extraCosts[recordIndex].id;
       this.extraCosts.splice(recordIndex, 1);
       if (recordIdForDelete) {
         this.extraCostsToDelete.push(recordIdForDelete);
       }
       this.calculateTotal();
+      this.notifyChargeChange();
     }
   
     addNewTableLine() {
       this.addExtraCostLine(null);
+      this.notifyChargeChange();
     }
   
+    notifyChargeChange() {
+      if (this.inlineTransportation) this.dispatchEvent(new CustomEvent('chargechange'));
+    }
+
     addExtraCostLine(record) {
       let row = {
         id: record ? record.Id : null,
@@ -1132,10 +1174,84 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
         }
   
       };
+      if (this.inlineTransportation) this.initializePricing(row, record);
       this.extraCosts.push(row);
       return row;
     }
   
+    initializePricing(row, record) {
+      row.pricingInitialized = true;
+      for (const direction of ['Buy', 'Sell']) {
+        const key = direction.toLowerCase();
+        const raw = record?.[`${direction}_Charge_Pricing__c`];
+        let pricing;
+        try { pricing = raw ? JSON.parse(raw) : null; } catch (error) { row[`${key}CurrencyDisabled`] = true; row.pricingInvalid = true; }
+        if (raw && (!pricing?.original || !['USD', 'EUR', 'HKD'].includes(pricing.currencyCode))) {
+          row[`${key}CurrencyDisabled`] = true; row.pricingInvalid = true;
+        }
+        row[`${key}Currency`] = pricing?.currencyCode || 'USD';
+        row[`${key}Managed`] = !!pricing;
+        const governed = Boolean(record?.[`${direction}_FX_Side__c`]) || record?.[`${direction}_Currency__c`] === 'HKD';
+        if (pricing && governed) row.pricingInvalid = true;
+        // Confirmed trading-side records stay on their existing guarded workflow.
+        row[`${key}CurrencyDisabled`] = row[`${key}CurrencyDisabled`] || governed || !this.chargeCurrencyEntryAllowed;
+        if (pricing?.original) {
+          const [unit, minimum, lump] = this.termNames(direction);
+          row[unit].value = pricing.original.unitPrice;
+          row[minimum].value = pricing.original.minimum;
+          row[lump].value = pricing.original.lumpSum;
+        }
+      }
+    }
+
+    termNames(direction) {
+      return direction === 'Buy' ? ['unitCost', 'minimumBuyAt', 'lumpsumCostBuyAt'] : ['unitPrice', 'minimumSellAt', 'lumpsumCostSellAt'];
+    }
+
+    clearPricingTerms(row, direction) {
+      this.termNames(direction).forEach(name => { row[name].value = null; });
+    }
+
+    changeRowCurrency(row, direction, currency) {
+      const key = direction.toLowerCase();
+      if (!this.inlineTransportation || !this.chargeCurrencyEntryAllowed || row[`${key}CurrencyDisabled`] || !['USD', 'EUR', 'HKD'].includes(currency) || (currency === 'HKD' && !this.allowHkd)) return;
+      if (row[`${key}Currency`] === currency) return;
+      this.clearPricingTerms(row, direction);
+      row[`${key}Currency`] = currency;
+      row[`${key}Managed`] = true;
+      row.recalculate();
+      this.calculateTotal();
+      this.extraCosts = [...this.extraCosts];
+      this.dispatchEvent(new CustomEvent('change', { bubbles: true, composed: true }));
+    }
+
+    handleChargeCurrencyChange(event) {
+      event.stopPropagation();
+      const row = this.extraCosts.find(item => item.uniqueIndex === event.currentTarget.dataset.id);
+      if (row) this.changeRowCurrency(row, event.detail.direction === 'buy' ? 'Buy' : 'Sell', event.detail.currency);
+    }
+
+    pricingForRow(row, onlyDirection) {
+      const result = {};
+      if (!this.inlineTransportation || row.isTransportationTypeIncluded) return result;
+      for (const direction of onlyDirection ? [onlyDirection] : ['Buy', 'Sell']) {
+        const key = direction.toLowerCase();
+        if (row[`${key}Managed`]) result[direction] = row[`${key}Currency`] || 'USD';
+      }
+      return result;
+    }
+
+    get pricingNeedsAttention() {
+      return this.inlineTransportation && [...this.extraCosts, this.transportationExtraCostBuy, this.transportationExtraCostSell]
+        .some(row => row?.pricingInvalid || (row?.isTransportationTypeIncluded &&
+          ((row.buyManaged && row.buyCurrency !== 'USD') || (row.sellManaged && row.sellCurrency !== 'USD'))));
+    }
+
+    get hasNonUsdCharges() {
+      return this.inlineTransportation && [...this.extraCosts, this.transportationExtraCostBuy, this.transportationExtraCostSell]
+        .some(row => row && !row.isTransportationTypeIncluded && (row.buyCurrency !== 'USD' || row.sellCurrency !== 'USD'));
+    }
+
     makeId(length) {
       let result = '';
       let characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -1146,8 +1262,18 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
       return result;
     }
   
+    fixedTransportIsValid(row, direction) {
+      if (!this.inlineTransportation || !row.fixedCost || row.isTransportationTypeIncluded
+          || !Object.keys(this.pricingForRow(row, direction)).length) return true;
+      const amount = row[direction === 'Buy' ? 'lumpsumCostBuyAt' : 'lumpsumCostSellAt'];
+      if (amount.value !== null && amount.value !== undefined && amount.value !== '') return true;
+      amount.className = 'slds-input slds-has-error';
+      return false;
+    }
+
     @api
     isExtraCostTableValid() {
+        if (this.pricingNeedsAttention) return false;
         if (this.inlineTransportation && (!this.extraCostsReady ||
             (this.stemLineItem.Transportation_Type_Buy__c && !this.transportationExtraCostBuy?.product2Id) ||
             (this.stemLineItem.Transportation_Type_Sell__c && !this.transportationExtraCostSell?.product2Id))) return false;
@@ -1166,14 +1292,16 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
         });
         if (this.transportationExtraCostSell) {
             this.transportationExtraCostSell.revalidateFields();
-            isValid = isValid && !(this.transportationExtraCostSell.quantity.className.includes('slds-has-error') ||
+            const fixedSellValid = this.fixedTransportIsValid(this.transportationExtraCostSell, 'Sell');
+            isValid = fixedSellValid && isValid && !(this.transportationExtraCostSell.quantity.className.includes('slds-has-error') ||
                                    this.transportationExtraCostSell.quantityMaximum.className.includes('slds-has-error') ||
                                    this.transportationExtraCostSell.unitPrice.className.includes('slds-has-error') ||
                                    this.transportationExtraCostSell.minimumSellAt.className.includes('slds-has-error'));
         }
         if (this.transportationExtraCostBuy) {
             this.transportationExtraCostBuy.revalidateFields();
-            isValid = isValid && !(this.transportationExtraCostBuy.quantity.className.includes('slds-has-error') ||
+            const fixedBuyValid = this.fixedTransportIsValid(this.transportationExtraCostBuy, 'Buy');
+            isValid = fixedBuyValid && isValid && !(this.transportationExtraCostBuy.quantity.className.includes('slds-has-error') ||
                                    this.transportationExtraCostBuy.quantityMaximum.className.includes('slds-has-error') ||
                                    this.transportationExtraCostBuy.unitCost.className.includes('slds-has-error') ||
                                    this.transportationExtraCostBuy.minimumBuyAt.className.includes('slds-has-error'));
@@ -1185,6 +1313,7 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
     @api
     async upsertExtraCosts(stemLineItemId, stemId) {
       let extraCostsToInsert = [];
+      const pricing = [];
       if (this.extraCosts.length !== 0) {
         this.extraCosts.forEach(value => {
           let fields = {};
@@ -1207,6 +1336,7 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
           fields['Port__c'] = this.stemLineItem.Port__c;
           fields['Payment_Term__c'] = this.stemLineItem.Payment_Term__c;
           extraCostsToInsert.push(fields);
+          pricing.push(this.pricingForRow(value));
         });
       }
       const transportationExtraCosts = [this.transportationExtraCostSell, this.transportationExtraCostBuy];
@@ -1232,9 +1362,16 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
                 fields['Port__c'] = this.stemLineItem.Port__c;
                 fields['Payment_Term__c'] = this.stemLineItem.Payment_Term__c;
                 fields['Nundination_Type__c'] = transportationExtraCost.type;
-                extraCostsToInsert.push(fields); 
+                extraCostsToInsert.push(fields);
+                pricing.push(this.pricingForRow(transportationExtraCost, transportationExtraCost.type));
               }
           })
+      if (this.inlineTransportation && pricing.some(entry => Object.keys(entry).length)) {
+        return upsertStemExtraCostsWithCurrency({
+          stemExtraCosts: extraCostsToInsert, pricingJson: JSON.stringify(pricing), deleteIds: this.extraCostsToDelete,
+        });
+      }
+      await this.removeExtraCosts();
       return upsertStemExtraCosts({ stemExtraCosts: extraCostsToInsert });
   
     }

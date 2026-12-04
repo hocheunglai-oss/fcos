@@ -7,7 +7,7 @@ public without sharing class FcosTradeDocumentLineStore {
     private static final String EVIDENCE_FIELDS = 'Id,Source_Record_Id__c,Description__c,Unit__c,Quantity__c,'
         + 'Native_Unit_Price__c,Native_Amount__c,Pricing_Mode__c,Native_Minimum__c,Native_Lumpsum__c,'
         + 'Accounting_USD__c,Currency__c,FX_Rate__c,FX_Revision__c,Original_Line__c,'
-        + 'FX_Valuation_Basis__c,FX_Native_Currency__c,FX_Valuation_Date__c';
+        + 'FX_Valuation_Basis__c,FX_Native_Currency__c,FX_Valuation_Date__c,Charge_Conversion__c';
 
     public static List<Trade_Document_Line__c> readForAuthorizedDocuments(Set<Id> documentIds, Boolean lockRows) {
         FcosTradeDocumentLineService.assertDocumentReadAccess(documentIds);

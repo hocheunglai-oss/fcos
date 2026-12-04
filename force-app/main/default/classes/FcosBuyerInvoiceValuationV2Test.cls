@@ -143,6 +143,81 @@ private class FcosBuyerInvoiceValuationV2Test {
 
         }
     }
+    @IsTest static void recordsLegacyUsdWithEurChargeAndAttachesReviewedPdf() {
+        User actor = [SELECT Id FROM User WHERE LastName='Buyer invoice v2 review test' LIMIT 1];
+        STEM_Line_Item__c selected = [SELECT Id, STEM__c FROM STEM_Line_Item__c
+            WHERE Cancelled__c=false AND Master_Contract_Source__c=false ORDER BY Id LIMIT 1];
+        System.runAs(actor) {
+            FcosBuyerInvoiceValuationV2.Request details = request();
+            details.stemId = selected.STEM__c;
+            STEM_Extra_Cost__c charge = TestDataFactory.createTestStemExtraCost(
+                selected.STEM__c, null, 1, 120, 0, null, null, null, 'STEM Charge', false);
+            charge.Fixed__c = false;
+            charge.Sell_USD_Unit_Price_Precise__c = 120;
+            FcosTradeValuation.ApprovedRate tradeRate = new FcosTradeValuation.ApprovedRate(
+                'EUR/USD', 'fixture-confirmation-rate', 1.2, details.invoiceDate, details.invoiceDate);
+            charge.Sell_Charge_Pricing__c = JSON.serialize(FcosTradeChargePricing.projectAtApprovedRate(
+                selected.STEM__c, null, 'Sell', 'EUR', false,
+                new FcosTradeChargePricing.Terms(100, null, null), details.invoiceDate, tradeRate));
+            Boolean priorTriggerState = ContextManager.avoidSTEMExtraCostFiring;
+            FcosStemChargeCurrencyStore.managedTerms.add(FcosStemChargeCurrencyStore.writeKey(charge, 'Sell'));
+            try {
+                ContextManager.avoidSTEMExtraCostFiring = true;
+                Database.insert(charge, true, AccessLevel.SYSTEM_MODE);
+            } finally {
+                ContextManager.avoidSTEMExtraCostFiring = priorTriggerState;
+                FcosStemChargeCurrencyStore.managedTerms.clear();
+            }
+            details.lineIds = new List<Id>{selected.Id, charge.Id};
+            Test.setMock(HttpCalloutMock.class, new MixedChargeRate());
+            Test.startTest();
+            FcosBuyerInvoiceValuationV2.Review review = FcosBuyerInvoiceValuationV2.review(details);
+            String operation = '00000000-abcd-4123-8123-000000000005';
+            Id invoiceId = FcosBuyerInvoiceValuationV2.record(details, review.fxFingerprint, review.intentFingerprint, operation);
+            System.assertEquals(invoiceId, FcosBuyerInvoiceValuationV2.record(
+                details, review.fxFingerprint, review.intentFingerprint, operation));
+            Test.stopTest();
+
+            Test.setCurrentPage(Page.FcosNativeInvoice);
+            ApexPages.currentPage().getParameters().put('id', String.valueOf(invoiceId));
+            FcosNativeInvoiceController pdf = new FcosNativeInvoiceController();
+            System.assertEquals('USD', pdf.currencyCode);
+            System.assertEquals(2, pdf.lines.size());
+            Set<String> lineAmounts = new Set<String>();
+            for (FcosNativeInvoiceController.DisplayLine line : pdf.lines) lineAmounts.add(line.amount);
+            System.assert(lineAmounts.contains('125.00'));
+            String file = FcosBuyerInvoicePdfV2.attach(invoiceId);
+            System.assertEquals(file, FcosBuyerInvoicePdfV2.attach(invoiceId));
+
+            Invoice__c invoice = [SELECT Amount__c, Document_FX_Side__c, Document_FX_Fingerprint__c,
+                FX_Valuation_Basis__c, Legacy_USD_Charge_Proof__c
+                FROM Invoice__c WHERE Id=:invoiceId WITH SYSTEM_MODE];
+            System.assertEquals(null, invoice.Document_FX_Side__c);
+            System.assertEquals(null, invoice.FX_Valuation_Basis__c);
+            System.assertEquals(review.fxFingerprint, invoice.Legacy_USD_Charge_Proof__c);
+            System.assertEquals(review.accountingUsd, invoice.Amount__c);
+        }
+    }
+
+    private class MixedChargeRate implements HttpCalloutMock {
+        public HttpResponse respond(HttpRequest request) {
+            Map<String,Object> payload = (Map<String,Object>)JSON.deserializeUntyped(request.getBody());
+            System.assertEquals('EUR/USD', payload.get('pair'));
+            HttpResponse response = new HttpResponse();
+            response.setStatusCode(200);
+            response.setBody(JSON.serialize(new Map<String,Object>{
+                'ok'=>true, 'version'=>2, 'purpose'=>'valuation', 'environment'=>'devee',
+                'orgId'=>request.getHeader('x-salesforce-org-id'), 'requestId'=>request.getHeader('x-salesforce-event-id'),
+                'pair'=>payload.get('pair'), 'valuationDate'=>payload.get('valuationDate'),
+                'rate'=>new Map<String,Object>{
+                    'rateId'=>'12345678-abcd-4321-9876-123456789abc', 'rate'=>'1.25',
+                    'effectiveFrom'=>payload.get('valuationDate'), 'effectiveTo'=>payload.get('valuationDate')
+                }
+            }));
+            return response;
+        }
+    }
+
     private static void confirmUsdSide(STEM_Line_Item__c selected) {
         FcosTradeCurrencyService.V2PricingRequest pricing = new FcosTradeCurrencyService.V2PricingRequest();
         pricing.recordId=selected.Id;
