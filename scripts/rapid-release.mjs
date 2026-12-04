@@ -21,7 +21,8 @@ import { checkApprovalReadiness, planReleaseRecovery } from './lib/rapid-release
 import { isSafeSmokeBrowserDiagnostic } from './lib/rapid-release/smoke-policy.mjs';
 import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-rates.mjs';
 import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
-import { TRADE_FX_SIGNED_RUNTIME_PROFILE, usesTradeFxSignedRuntime, tradeFxRuntimeProfileBinding } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_STEM_SUCCESSOR_RUNTIME_PROFILE, usesTradeFxSignedRuntime, tradeFxRuntimeProfileBinding } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { requireTradeFxSignedPredecessorClosure } from './lib/rapid-release/trade-fx-successor-closure.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
 import { tradeFxReportingReadinessVerifier, collectTradeFxProductionEntrySettings } from './lib/rapid-release/trade-fx-reporting-readiness.mjs';
@@ -64,7 +65,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
   }
   if (command === 'prepare') {
     requireCondition(opts.candidate && opts.baseline && opts['public-environment'] && opts.output, 'PREPARE_ARGUMENTS_REQUIRED');
-    requireCondition(opts['runtime-profile'] === undefined || opts['runtime-profile'] === TRADE_FX_SIGNED_RUNTIME_PROFILE,
+    requireCondition([undefined, TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_STEM_SUCCESSOR_RUNTIME_PROFILE].includes(opts['runtime-profile']),
       'TRADE_FX_NEW_RELEASE_PROFILE_UNSUPPORTED');
     const candidate = resolve(opts.candidate), baseline = read(opts.baseline), snapshot = sourceSnapshot(candidate);
     const manifest = createManifest({ candidate: snapshot, controllerSha: git(controller, ['rev-parse', 'HEAD']), previous: baseline,
@@ -248,6 +249,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
         return collectCashWitness({ ...values, provider, env });
       } : undefined;
     result = await promoteRelease({ manifest, journal, provider, approval, smoke, publishReleaseLabel,
+      verifyTradeFxPredecessorClosure: () => requireTradeFxSignedPredecessorClosure(github),
       verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness, observe: async values => {
         if (hasTradingFxSigningLocator(manifest.prerequisites?.plan)) {
           await verifyTradingFxReleaseSigningConfig({ manifest, github, ownerId: execution.run.actor.id, provider });

@@ -1,6 +1,6 @@
 import { isFxBuildAdoption, sameRecoveredFxBuild } from './fx-verified-build-adoption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime } from './trade-fx-runtime-profile.mjs';
+import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime, usesTradeFxStemSuccessorRuntime, assertTradeFxSignedPredecessor, tradeFxSignedPredecessor } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -99,9 +99,11 @@ export function assertPreBootstrapProof(proof, manifest, staged) {
 }
 export async function stageRelease({ manifest, journal, provider, build, smoke, beforeBootstrap, verifyStageBaseline, withStageOwnership = work => work(), verifyTradeFxRuntimeAdmission }) {
   validateManifest(manifest); assertBuildReceipt(build, manifest);
+  const stemSuccessor = usesTradeFxStemSuccessorRuntime(manifest);
   await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'stage', verify:verifyTradeFxRuntimeAdmission });
   requireCondition(typeof verifyStageBaseline === 'function', 'STAGE_BASELINE_VERIFIER_REQUIRED');
   const staged = await withStageOwnership(async () => {
+    if (stemSuccessor) assertTradeFxSignedPredecessor(await provider.currentProduction());
     await provider.assertOwnership({ phase: 'stage', manifest, manifestHash: digest(manifest) });
     const records = await journal.read();
     if (!events(records).some(event => event.event === 'release.prepared')) await journal.append('release.prepared', { manifest });
@@ -113,7 +115,7 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
   });
   if (staged.waiting) return staged;
   const ready = await provider.ready(staged.id);
-  assertTradeFxRuntimeDeployment(manifest, ready);
+  assertTradeFxRuntimeDeployment(manifest, ready, digest(manifest));
   requireCondition(ready.id === staged.id && ready.state === 'READY' && ready.buildId === build.buildId
     && ready.artifactDigest === build.artifactDigest && ready.sha === manifest.candidate.sha && ready.target === 'production', 'STAGED_BUILD_NOT_READY');
   const records = await journal.read();
@@ -122,11 +124,12 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
   const existing = events(records).find(event => event.event === acceptanceEvent && event.data.deploymentId === ready.id);
   if (existing) requireTradeFxStageDenials(manifest, existing.data);
   if (existing && deferred) assertPreBootstrapProof(existing.data, manifest, ready);
-  if (existing && (requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
+  if (existing && (stemSuccessor || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest))) assertSmokeProof(existing.data, manifest, ready);
   if (!existing) {
     const live = await provider.currentProduction();
     requireCondition(live.id !== ready.id && live.id === manifest.previous.deploymentId, 'PRODUCTION_BASELINE_CHANGED');
+    if (stemSuccessor) assertTradeFxSignedPredecessor(live);
     const verifySmoke = deferred ? beforeBootstrap : smoke;
     requireCondition(typeof verifySmoke === 'function', 'QUALIFIED_PREBOOTSTRAP_VERIFIER_REQUIRED');
     const proof = await verifySmoke({ manifest, staged: ready });
@@ -188,8 +191,11 @@ async function recordProductionActivation({ manifest, journal, provider, staged 
     if (saved.length !== 1 || digest(saved[0].data) !== digest(stamp)) throw error;
   }
 }
-export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe, publishReleaseLabel, verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness }) {
+export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe, publishReleaseLabel, verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness, verifyTradeFxPredecessorClosure }) {
   validateManifest(manifest);
+  const stemSuccessor = usesTradeFxStemSuccessorRuntime(manifest);
+  requireCondition(manifest.previous.deploymentId !== tradeFxSignedPredecessor.deploymentId || stemSuccessor,
+    'TRADE_FX_STEM_SUCCESSOR_PROFILE_REQUIRED');
   await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'promote', verify:verifyTradeFxRuntimeAdmission });
   if (usesTradeFxSignedRuntime(manifest)) requireCondition(typeof verifySignedTradeFxLiveReadiness === 'function'
     && typeof withTradeFxReportingGrant === 'function' && typeof verifyApprovedTradeFxRates === 'function'
@@ -204,7 +210,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   const acceptance = deferred ? preBootstrap : fullStage?.data;
   requireTradeFxStageDenials(manifest, acceptance);
   if (deferred) assertPreBootstrapProof(preBootstrap, manifest, stagedReference);
-  if (requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
+  if (stemSuccessor || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest)) assertSmokeProof(fullStage?.data, manifest, stagedReference);
   assertBuildReceipt(build, manifest);
   if (!usesTradeFxSignedRuntime(manifest) && all.some(event => event.event === 'release.complete') && publishReleaseLabel) {
@@ -212,12 +218,22 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     return { state: 'complete', deploymentId: stagedReference.id, reused: true, label };
   }
   const staged = await provider.ready(stagedReference.id);
-  assertTradeFxRuntimeDeployment(manifest, staged);
+  assertTradeFxRuntimeDeployment(manifest, staged, digest(manifest));
   requireCondition(staged.id === stagedReference.id && staged.state === 'READY' && staged.buildId === manifest.build.buildId
     && staged.sha === manifest.candidate.sha && staged.target === 'production' && staged.artifactDigest === build.artifactDigest,
   'STAGED_ACCEPTANCE_CHANGED');
   assertAuthorization(approval, manifest, staged);
   await provider.verifyApproval(approval, { manifest, staged });
+  if (stemSuccessor) {
+    requireCondition(typeof verifyTradeFxPredecessorClosure === 'function', 'TRADE_FX_STEM_PREDECESSOR_CASH_CLOSURE_REQUIRED');
+    await verifyTradeFxPredecessorClosure();
+    const current = await provider.currentProduction();
+    if (current.id === manifest.previous.deploymentId) assertTradeFxSignedPredecessor(current);
+    else {
+      requireCondition(current.id === staged.id && all.some(event => event.event === 'promote.intent'), 'PRODUCTION_BASELINE_CHANGED');
+      assertTradeFxRuntimeDeployment(manifest, current, digest(manifest));
+    }
+  }
   const completeTradeFx = () => completeTradeFxCashWitness({
     manifest, approval, staged, journal, provider, verifyTradeFxCashWitness, publishReleaseLabel,
   });
@@ -285,6 +301,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   const current = await provider.currentProduction();
   requireCondition(current.id === manifest.previous.deploymentId || previousResult?.result?.id === current.id
     || events(await journal.read()).some(event => event.event === 'promote.intent') && current.id === staged.id, 'PRODUCTION_BASELINE_CHANGED');
+  if (stemSuccessor && current.id === manifest.previous.deploymentId) assertTradeFxSignedPredecessor(current);
   if (reusedPrerequisites && current.id === manifest.previous.deploymentId
     && manifest.prerequisites?.plan?.tradingFxProductionBootstrapRecoveryReceiptId !== undefined) {
     requireCondition(typeof reverifyPrerequisites === 'function', 'TRADING_FX_SALES_SUPPORT_READBACK_REQUIRED');
@@ -301,7 +318,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     if (grant.waiting) return grant;
   }
   let reportingReadiness;
-  if (manifest.runtimeProfile !== undefined) {
+  if (manifest.runtimeProfile !== undefined && !stemSuccessor) {
     const chain = events(await journal.read());
     const firstSubmission = !chain.some(event => event.event === 'promote.intent');
     if (firstSubmission) {
@@ -355,6 +372,11 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
       : await observe({ manifest, staged, durationMs: 300000, ...(signingRateDigest ? { signingRateDigest } : {}) });
     requireCondition(live?.passed === true && live.deploymentId === staged.id && live.buildId === manifest.build.buildId
       && live.observationMs >= 300000, 'LIVE_VERIFICATION_FAILED');
+    if (stemSuccessor) {
+      const current = await provider.currentProduction();
+      requireCondition(current.id === staged.id, 'PRODUCTION_BASELINE_CHANGED');
+      assertTradeFxRuntimeDeployment(manifest, current, digest(manifest));
+    }
     if (usesTradeFxSignedRuntime(manifest)) {
       if (rates.pendingRangeCases>0) {
         return await recordTradeFxFinanceWait({manifest,staged,live,runtimeReadiness,rates,journal,provider,saved:financeCheckpoint});
@@ -362,7 +384,8 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
       await recordTradeFxLiveReadiness({ manifest, staged, live, runtimeReadiness, rates, journal, provider });
       tradeFxCanActivateEntry=true;
     } else {
-      const safeObservation = verifyTradeFxCanonicalActivation(manifest, live, staged, digest(manifest), acceptance.tradeFxStagedDenials);
+      const safeObservation = stemSuccessor ? live
+        : verifyTradeFxCanonicalActivation(manifest, live, staged, digest(manifest), acceptance.tradeFxStagedDenials);
       await journal.append('live.passed', {
         ...safeObservation, ...(runtimeReadiness ? { tradeFxSignedRuntimeReadiness:runtimeReadiness } : {}),
       }); await journal.append('release.complete', { deploymentId: staged.id });
