@@ -15,6 +15,12 @@ export default class FcbStemTransportationSide extends LightningElement {
         return this.isBuy ? 'Supplier transportation cost' : 'Buyer transportation charge';
     }
 
+    get productDescription() {
+        if (!this.row) return '';
+        const { productName, fixedCost, unitOfMeasure } = this.row;
+        return !fixedCost && unitOfMeasure ? `${productName} · ${unitOfMeasure}` : productName;
+    }
+
     get inputs() {
         const { fixedCost, isQuantityRange, fields } = this.row;
         const currency = this.row.currency || 'USD';

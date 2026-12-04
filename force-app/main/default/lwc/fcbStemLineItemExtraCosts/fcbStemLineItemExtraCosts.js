@@ -1181,20 +1181,24 @@ export default class FcbStemLineItemExtraCosts extends LightningElement {
   
     initializePricing(row, record) {
       row.pricingInitialized = true;
+      row.pricingInvalid = false;
       for (const direction of ['Buy', 'Sell']) {
         const key = direction.toLowerCase();
         const raw = record?.[`${direction}_Charge_Pricing__c`];
         let pricing;
-        try { pricing = raw ? JSON.parse(raw) : null; } catch (error) { row[`${key}CurrencyDisabled`] = true; row.pricingInvalid = true; }
-        if (raw && (!pricing?.original || !['USD', 'EUR', 'HKD'].includes(pricing.currencyCode))) {
-          row[`${key}CurrencyDisabled`] = true; row.pricingInvalid = true;
+        let malformed = false;
+        try {
+          pricing = raw ? JSON.parse(raw) : null;
+        } catch {
+          malformed = true;
         }
+        malformed ||= Boolean(raw && (!pricing?.original || !['USD', 'EUR', 'HKD'].includes(pricing.currencyCode)));
         row[`${key}Currency`] = pricing?.currencyCode || 'USD';
         row[`${key}Managed`] = !!pricing;
         const governed = Boolean(record?.[`${direction}_FX_Side__c`]) || record?.[`${direction}_Currency__c`] === 'HKD';
-        if (pricing && governed) row.pricingInvalid = true;
-        // Confirmed trading-side records stay on their existing guarded workflow.
-        row[`${key}CurrencyDisabled`] = row[`${key}CurrencyDisabled`] || governed || !this.chargeCurrencyEntryAllowed;
+        row.pricingInvalid ||= malformed || Boolean(pricing && governed);
+        // Recompute the permission after loading; a temporary lock must not persist on a saved row.
+        row[`${key}CurrencyDisabled`] = malformed || governed || !this.chargeCurrencyEntryAllowed;
         if (pricing?.original) {
           const [unit, minimum, lump] = this.termNames(direction);
           row[unit].value = pricing.original.unitPrice;

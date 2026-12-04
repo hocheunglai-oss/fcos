@@ -141,16 +141,69 @@ test('a Sell type change seeds the Buy terms once, and both edits retain their o
   assert.notEqual(upserts.at(-1)[0].Lumpsum_Price__c, 999);
 });
 
+test('saved excluded transport unlocks both currencies after the scoped context loads', async () => {
+  const savedCharges = [
+    { Id: 'buy-charge', Product2Id__c: barge.Id, Nundination_Type__c: 'Buy', Fixed__c: true,
+      Quantity__c: 1, Lumpsum_Cost__c: 125.50,
+      Buy_Charge_Pricing__c: JSON.stringify({ currencyCode: 'EUR', original: { lumpSum: '125.50' } }) },
+    { Id: 'sell-charge', Product2Id__c: truck.Id, Nundination_Type__c: 'Sell', Fixed__c: false,
+      Quantity__c: 100, Unit_Price__c: 8.50, Minimum_Sell_At__c: 91,
+      Sell_Charge_Pricing__c: JSON.stringify({ currencyCode: 'HKD', original: { unitPrice: '8.50', minimum: '91.00' } }) },
+  ];
+  const Owner = load(ownerBundle, {
+    loadExtraCostProducts: async () => [barge, truck],
+    getUnitOfMeasurePickListValues: async () => ({ MT: 'MT' }),
+    getChargeCurrencyContext: async () => ({ allowHkd: true, entryAllowed: true, charges: savedCharges }),
+  });
+  const owner = new Owner();
+  owner.inlineTransportation = true;
+  owner.stemId = 'stem';
+  owner.stemLineItem = { ...line, [types.Buy]: 'Barge (Excluded)', [types.Sell]: 'Truck (Excluded)',
+    STEM_Extra_Costs__r: savedCharges };
+  owner.connectedCallback();
+  await new Promise(resolve => setImmediate(resolve));
+  const { buy, sell } = owner.events.at(-1).detail;
+  assert.equal(buy.currencyDisabled, false);
+  assert.equal(sell.currencyDisabled, false);
+  assert.equal(sell.currency, 'HKD');
+  change(owner, 'Sell', 'currency', 'EUR');
+  const updated = owner.events.at(-1).detail;
+  assert.equal(updated.sell.currency, 'EUR');
+  assert.equal(updated.sell.fields.unitPrice.value, null);
+  assert.equal(updated.sell.fields.minimumSellAt.value, null);
+  assert.equal(updated.buy.currency, 'EUR');
+  assert.equal(updated.buy.fields.lumpsumCostBuyAt.value, '125.50');
+});
+
+test('pricing reload retains governed and malformed currency locks', () => {
+  const Owner = load(ownerBundle);
+  const owner = new Owner();
+  owner.chargeCurrencyEntryAllowed = true;
+  const row = {};
+  owner.initializePricing(row, { Buy_FX_Side__c: 'confirmed-side', Sell_Charge_Pricing__c: '{' });
+  assert.equal(row.buyCurrencyDisabled, true);
+  assert.equal(row.sellCurrencyDisabled, true);
+  assert.equal(row.pricingInvalid, true);
+
+  owner.initializePricing(row, { Buy_FX_Side__c: 'confirmed-side' });
+  assert.equal(row.buyCurrencyDisabled, true);
+  assert.equal(row.sellCurrencyDisabled, false);
+  assert.equal(row.pricingInvalid, false);
+});
+
 test('the panels present only the matching price fields and honor the lock', () => {
   const Panel = load(panelBundle);
   const fields = Object.fromEntries(['quantity', 'quantityMaximum', 'unitCost', 'unitPrice',
     'minimumBuyAt', 'minimumSellAt'].map(name => [name, { value: 1, invalid: false }]));
   const panel = new Panel();
-  panel.row = { fields, isQuantityRange: true, fixedCost: false };
+  panel.row = { fields, isQuantityRange: true, fixedCost: false, productName: 'Transport (Truck)', unitOfMeasure: 'MT' };
+  assert.equal(panel.productDescription, 'Transport (Truck) · MT');
   panel.direction = 'Sell';
   assert.deepEqual(panel.inputs.map(input => input.name), ['quantity', 'quantityMaximum', 'unitPrice', 'minimumSellAt']);
   panel.direction = 'Buy';
   assert.deepEqual(panel.inputs.map(input => input.name), ['quantity', 'quantityMaximum', 'unitCost', 'minimumBuyAt']);
+  panel.row = { ...panel.row, fixedCost: true, unitOfMeasure: '1.' };
+  assert.equal(panel.productDescription, 'Transport (Truck)');
   panel.disabled = true;
   panel.handleEdit({ target: { name: 'unitCost', value: '5' }, stopPropagation() {} });
   assert.equal(panel.events.length, 0);

@@ -2,7 +2,7 @@
     <fieldset class="transport-panel" disabled={disabled}>
         <legend>{label}</legend>
         <template lwc:if={row}>
-            <p class="transport-product">{row.productName} · {row.unitOfMeasure}</p>
+            <p class="transport-product">{productDescription}</p>
             <div class="transport-settings">
                 <c-fcos-charge-currency-picker direction={pickerDirection} currency={row.currency} allow-hkd={allowHkd}
                     disabled={pickerDisabled} oncurrencychange={handleCurrencyChange}></c-fcos-charge-currency-picker>
