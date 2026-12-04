@@ -77,6 +77,34 @@ export function reconstructInvoiceTestProfile(bytes, expected, projectionPaths =
   return matches(normalized) ? normalized : null;
 }
 
+const stemChargeBootstrapFingerprint = '09eeca8710e38d3faac199f919412853e99f1be6bbc0010727cae353cd89be5c';
+const salesSupportProfilePath = 'profiles/Sales Support.profile-meta.xml';
+const stemChargeImplicitDenials = new Map([
+  ['STEM_Extra_Cost__c.Buy_Charge_Pricing__c', 'objects/STEM_Extra_Cost__c/fields/Buy_Charge_Pricing__c.field-meta.xml'],
+  ['STEM_Extra_Cost__c.Sell_Charge_Pricing__c', 'objects/STEM_Extra_Cost__c/fields/Sell_Charge_Pricing__c.field-meta.xml'],
+  ['Trade_Document_Line__c.Charge_Conversion__c', 'objects/Trade_Document_Line__c/fields/Charge_Conversion__c.field-meta.xml'],
+]);
+
+export function normalizeStemChargeDeniedProfile(bytes, expected, projectionPaths, fingerprint) {
+  if (fingerprint !== stemChargeBootstrapFingerprint || !expected
+    || ![...stemChargeImplicitDenials.values()].every(name => projectionPaths.includes(name))) return null;
+  const xml = bytes.toString('utf8');
+  if (!Buffer.from(xml).equals(bytes)) return null;
+  const seen = new Set();
+  const normalized = Buffer.from(xml.replace(
+    /^    <fieldPermissions>\n        <editable>false<\/editable>\n        <field>([A-Za-z0-9_]+\.[A-Za-z0-9_]+)<\/field>\n        <readable>false<\/readable>\n    <\/fieldPermissions>\n/gmu,
+    (entry, field) => {
+      if (!stemChargeImplicitDenials.has(field) || seen.has(field)) return entry;
+      seen.add(field);
+      return '';
+    },
+  ));
+  // Match the complete pinned baseline after removing only the three witnessed
+  // default denials. Additional entries and any positive grant remain visible.
+  return seen.size > 0 && normalized.length === expected.size
+    && salesforcePromotionHash(normalized) === expected.sha256 ? normalized : null;
+}
+
 export function hasDisabledInvoiceTestProfileWitness(bytes) {
   const entries = [...bytes.toString('utf8').matchAll(
     /<classAccesses>\s*<apexClass>FcosNativeInvoiceControllerTest<\/apexClass>\s*<enabled>(true|false)<\/enabled>\s*<\/classAccesses>/gu,
@@ -856,6 +884,18 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
             if (normalized) {
               rawProfileEvidence = { rawProfileDigest: found.sha256, rawInventoryDigest: observed.inventoryHash };
               inventoryFiles = { ...observed.files, [tradingFxSalesSupportPath]: normalized };
+            }
+          }
+        }
+        if (!rawProfileEvidence && projectedNativeInventory && plan.fingerprint === stemChargeBootstrapFingerprint) {
+          const known = expectedInventory[salesSupportProfilePath];
+          const found = observed.files[salesSupportProfilePath];
+          if (known && found && found.sha256 !== known.sha256) {
+            const bytes = readFileSync(safeProjectFile(root, salesSupportProfilePath));
+            const normalized = normalizeStemChargeDeniedProfile(bytes, known, projectionPaths, plan.fingerprint);
+            if (normalized) {
+              rawProfileEvidence = { rawProfileDigest: found.sha256, rawInventoryDigest: observed.inventoryHash };
+              inventoryFiles = { ...observed.files, [salesSupportProfilePath]: known };
             }
           }
         }

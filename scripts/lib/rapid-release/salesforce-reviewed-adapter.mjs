@@ -26,6 +26,7 @@ import { promoteSalesSupportCorrection } from './trading-fx-sales-support-promot
 import { koreaDeskOriginal, readKoreaDeskBuyerHistoryRecovery } from './korea-desk-buyer-history-recovery.mjs';
 import { applyKoreaDeskBuyerHistoryCorrection, productionBuyerHistoryPins } from './korea-desk-buyer-history-transport.mjs';
 import { runPreBootstrapSmoke } from './smoke.mjs';
+import { recoverStemChargeDeveeBootstrap, stemChargeOriginal } from './stem-charge-bootstrap-recovery.mjs';
 
 const policy = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
 
@@ -64,6 +65,9 @@ export async function reconcileHostedSalesforceJob({ environment, jobId, reviewe
 }
 
 export async function recoverReviewedDeveeBootstrap({ adoption, manifest, reviewed, provider, github, now = () => new Date() }) {
+  if (adoption.jobId === stemChargeOriginal.deveeJob) {
+    return recoverStemChargeDeveeBootstrap({ adoption, manifest, reviewed, provider, github, now });
+  }
   if (adoption.jobId === invoiceBootstrapReference.id) {
     const original = await readInvoiceBootstrapClosure(github);
     requireCondition(original.receipt?.id === adoption.receiptId && digest(original.manifest) === invoiceBootstrapOriginal.manifestHash
