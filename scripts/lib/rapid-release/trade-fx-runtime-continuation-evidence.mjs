@@ -73,9 +73,9 @@ function journalRecord(chain, id, pin, event) {
   return record.payload.data;
 }
 
-function exactDeployment(deployment, pin) {
+function exactDeployment(deployment, pin, acceptedStates = ['READY']) {
   return deployment?.id === pin.deploymentId && deployment.sha === pin.sha && deployment.buildId === pin.buildId
-    && deployment.state === 'READY' && deployment.target === 'production';
+    && acceptedStates.includes(deployment.state) && deployment.target === 'production';
 }
 
 async function readHistoricRelease(github, pin) {
@@ -128,15 +128,15 @@ function verifyHistoricalActivation(signed, stem, signedDeployment, runtimeDiges
     && signedDeployment.artifactDigest === signed.promotion.artifactDigest, lineageError);
 }
 
-function exactContinuationStage(deployment, manifest, staged) {
+function exactContinuationStage(deployment, manifest, staged, acceptedStates) {
   return /^dpl_[A-Za-z0-9]+$/u.test(staged?.id) && staged.id !== stemRelease.deploymentId
-    && exactDeployment(deployment, { ...stemRelease, deploymentId: staged.id })
+    && exactDeployment(deployment, { ...stemRelease, deploymentId: staged.id }, acceptedStates)
     && deployment.artifactDigest === stemRelease.artifactDigest && deployment.manifestHash === digest(manifest)
     && deployment.tradeFxRuntimeDigest === tradeFxRuntimeProfileBinding(manifest).tradeFxRuntimeDigest
     && deployment.operationId === manifest.releaseId + '-stage';
 }
 
-function verifyResumedPromotion(chain, manifest, staged, phase) {
+export function verifyResumedPromotion(chain, manifest, staged, phase) {
   const events = chain.map(row => row.payload);
   const exact = data => data?.deploymentId === staged.id && data.buildId === stemRelease.buildId;
   const approval = events.find(({ event }) => event === 'approval.accepted');
@@ -147,7 +147,9 @@ function verifyResumedPromotion(chain, manifest, staged, phase) {
   const request = intent?.data.request;
   check(approval && exact(approval.data) && approval.data.manifestHash === digest(manifest)
     && approval.data.nativeReviewVerified === true && approval.data.previousDeploymentId === stemRelease.deploymentId
-    && stage?.data.outcome === 'applied' && exactContinuationStage(stage.data.result, manifest, staged)
+    // A stage submission can be recorded before READY. Its subsequent smoke,
+    // READY promotion receipt and exact READY live alias establish readiness.
+    && stage?.data.outcome === 'applied' && exactContinuationStage(stage.data.result, manifest, staged, ['INITIALIZING', 'QUEUED', 'BUILDING', 'READY'])
     && smoke && request?.previousDeploymentId === stemRelease.deploymentId && exact(request)
     && intent.data.operationId === manifest.releaseId + '-promote' && intent.data.requestHash === digest(request)
     && events.indexOf(stage) < events.indexOf(smoke) && events.indexOf(smoke) < events.indexOf(approval)
