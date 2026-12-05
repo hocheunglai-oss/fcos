@@ -22,7 +22,7 @@ import { checkApprovalReadiness, planReleaseRecovery } from './lib/rapid-release
 import { isSafeSmokeBrowserDiagnostic } from './lib/rapid-release/smoke-policy.mjs';
 import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-rates.mjs';
 import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
-import { TRADE_FX_SIGNED_RUNTIME_PROFILE, usesTradeFxSignedRuntime, tradeFxRuntimeProfileBinding } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
 import { tradeFxReportingReadinessVerifier, collectTradeFxProductionEntrySettings } from './lib/rapid-release/trade-fx-reporting-readiness.mjs';
@@ -65,7 +65,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
   }
   if (command === 'prepare') {
     requireCondition(opts.candidate && opts.baseline && opts['public-environment'] && opts.output, 'PREPARE_ARGUMENTS_REQUIRED');
-    requireCondition(opts['runtime-profile'] === undefined || opts['runtime-profile'] === TRADE_FX_SIGNED_RUNTIME_PROFILE,
+    requireCondition([undefined, TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE].includes(opts['runtime-profile']),
       'TRADE_FX_NEW_RELEASE_PROFILE_UNSUPPORTED');
     const candidate = resolve(opts.candidate), baseline = read(opts.baseline), snapshot = sourceSnapshot(candidate);
     const manifest = createManifest({ candidate: snapshot, controllerSha: git(controller, ['rev-parse', 'HEAD']), previous: baseline,
@@ -73,7 +73,8 @@ async function rapidReleaseCommand(argv, env, runtime) {
       runtimeProfile: opts['runtime-profile'], reportingActorHash: opts['reporting-actor-hash'],
       staffAccessDigest: opts['reviewed-fx-staff'] ? bindTradeFxStaffAccess(read(opts['reviewed-fx-staff'])) : undefined,
       reviewedRateCases:opts['reviewed-fx-rate-cases'] ? bindReviewedTradeFxRates(read(opts['reviewed-fx-rate-cases'])) : undefined,
-      releaseId: `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
+      releaseId: opts['runtime-profile'] === TRADE_FX_CONTINUATION_RUNTIME_PROFILE
+        ? 'rapid-61b883c04f0e-fx-runtime-continuation' : `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
     write(opts.output, manifest); return { state: 'prepared', releaseId: manifest.releaseId, selection: manifest.selection, manifestHash: digest(manifest) };
   }
   if (command === 'handover-audit') {
@@ -101,7 +102,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const run = await github.read(`/repos/${targets().repository}/actions/runs/${env.FCOS_RAPID_BUILD_RUN_ID}`);
     const sourceManifest = read('resume-artifact/manifest.json');
     const crossManifest = digest(sourceManifest) !== digest(manifest);
-    if (isStemProductionSuccessor(manifest)) requireCondition(crossManifest && run.id === fxBuildAdoptionRunId(manifest),
+    if (isStemProductionSuccessor(manifest) || usesTradeFxRuntimeContinuation(manifest)) requireCondition(crossManifest && run.id === fxBuildAdoptionRunId(manifest),
       'PRIOR_QUALITY_MANIFEST_MISMATCH');
     const path = `/repos/${targets().repository}/actions/runs/${run.id}`;
     const jobs = await github.read(crossManifest ? path + '/attempts/1/jobs?per_page=100' : path + '/jobs?filter=all&per_page=100');
@@ -163,6 +164,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
   const records = await journal.read(), staged = phaseResult(records, 'stage')?.result;
   const readCompatibility = nativeCompatibilityReader({ provider, env });
   const compatibility = await readCompatibility({ manifest });
+  assertTradeFxRuntimeContinuity(manifest, compatibility);
   requireCondition(compatibility.currentDeploymentId === manifest.previous.deploymentId || staged?.id === compatibility.currentDeploymentId,
     'PRODUCTION_BASELINE_CHANGED');
   const priorPrerequisite = phaseResult(records, 'prerequisites')?.result;
@@ -171,6 +173,11 @@ async function rapidReleaseCommand(argv, env, runtime) {
   requireCondition(compatibility.configurationDigest === manifest.previous.configurationDigest
     && (postSchema ? compatibility.schemaDigest === postSchema
       : hasPrerequisiteIntent || compatibility.schemaDigest === manifest.previous.schemaDigest), 'BASELINE_NATIVE_FINGERPRINT_CHANGED');
+  const verifyContinuation = usesTradeFxRuntimeContinuation(manifest)
+    ? async ({ phase, staged }) => {
+      const { verifyTradeFxRuntimeContinuation } = await import('./lib/rapid-release/trade-fx-runtime-continuation-evidence.mjs');
+      return verifyTradeFxRuntimeContinuation({ manifest, github, provider, env, cwd:controller, phase, staged });
+    } : undefined;
   const verifyTradeFxRuntimeAdmission = usesTradeFxSignedRuntime(manifest)
     ? tradeFxReportingReadinessVerifier({
       provider, reviewedActorId:env.FCOS_TRADE_FX_REPORTING_ACTOR_ID,
@@ -188,7 +195,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
           ...tradeFxRuntimeProfileBinding(manifest), candidateSha:manifest.candidate.sha, buildId:manifest.build.buildId,
           previousDeploymentId:manifest.previous.deploymentId, businessWrites:0 };
       },
-    }) : undefined;
+    }) : verifyContinuation;
   let result;
   if (command === 'stage' || command === 'resume' && !staged) {
     runtime.phase = 'stage';
@@ -205,6 +212,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const verifyStageBaseline = async () => {
       await journal.assertNoUnresolvedOtherRelease();
       const confirmed = await readCompatibility({ manifest });
+      assertTradeFxRuntimeContinuity(manifest, confirmed);
       requireCondition(confirmed.currentDeploymentId === manifest.previous.deploymentId
         && confirmed.sha === manifest.previous.sha && confirmed.configurationDigest === manifest.previous.configurationDigest
         && confirmed.schemaDigest === manifest.previous.schemaDigest, 'STAGING_BASELINE_CHANGED');
@@ -253,6 +261,10 @@ async function rapidReleaseCommand(argv, env, runtime) {
       } : undefined;
     result = await promoteRelease({ manifest, journal, provider, approval, smoke, publishReleaseLabel,
       verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness, observe: async values => {
+        if (verifyContinuation) {
+          const tradeFxRuntimeContinuation = await verifyContinuation({ phase:'live', staged:values.staged });
+          return { ...await observeLive({ ...values, env }), tradeFxRuntimeContinuation };
+        }
         if (hasTradingFxSigningLocator(manifest.prerequisites?.plan)) {
           await verifyTradingFxReleaseSigningConfig({ manifest, github, ownerId: execution.run.actor.id, provider });
           const { verifyTradingFxCanonicalSigning } = await import('./lib/rapid-release/trading-fx-signing-probe.mjs');

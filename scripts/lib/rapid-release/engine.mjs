@@ -1,7 +1,7 @@
 import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBuild, stemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime } from './trade-fx-runtime-profile.mjs';
+import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -212,7 +212,8 @@ async function recordProductionActivation({ manifest, journal, provider, staged 
 }
 export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe, publishReleaseLabel, verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness }) {
   validateManifest(manifest);
-  await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'promote', verify:verifyTradeFxRuntimeAdmission });
+  const runtimeContinuation = usesTradeFxRuntimeContinuation(manifest);
+  if (!runtimeContinuation) await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'promote', verify:verifyTradeFxRuntimeAdmission });
   if (usesTradeFxSignedRuntime(manifest)) requireCondition(typeof verifySignedTradeFxLiveReadiness === 'function'
     && typeof withTradeFxReportingGrant === 'function' && typeof verifyApprovedTradeFxRates === 'function'
     && typeof withTradeFxEntrySettings === 'function' && typeof verifyTradeFxCashWitness === 'function',
@@ -243,6 +244,8 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   if (adoptedStemStage) assertStemProductionStageReceipt(manifest, { ...stage, result: staged });
   assertAuthorization(approval, manifest, staged);
   await provider.verifyApproval(approval, { manifest, staged });
+  if (runtimeContinuation) await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'promote', staged,
+    verify:verifyTradeFxRuntimeAdmission });
   const completeTradeFx = () => completeTradeFxCashWitness({
     manifest, approval, staged, journal, provider, verifyTradeFxCashWitness, publishReleaseLabel,
   });
@@ -326,7 +329,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     if (grant.waiting) return grant;
   }
   let reportingReadiness;
-  if (manifest.runtimeProfile !== undefined) {
+  if (manifest.runtimeProfile !== undefined && !runtimeContinuation) {
     const chain = events(await journal.read());
     const firstSubmission = !chain.some(event => event.event === 'promote.intent');
     if (firstSubmission) {
@@ -395,6 +398,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   } catch {
     const stillCurrent = await provider.currentProduction();
     if (stillCurrent.id !== staged.id) return { state: 'intervention_required', code: 'NEWER_PRODUCTION_PRESERVED' };
+    if (runtimeContinuation) return { state: 'intervention_required', code: 'TRADE_FX_RUNTIME_CONTINUATION_LIVE_UNVERIFIED', deploymentId: staged.id };
     if (financeCheckpoint) return {state:'intervention_required', code:'TRADE_FX_FINANCE_RECHECK_REQUIRED', deploymentId:staged.id};
     const compatibility = await provider.rollbackCompatibility({ manifest, previous: manifest.previous });
     if (compatibility?.compatible !== true || compatibility.deploymentId !== manifest.previous.deploymentId)
