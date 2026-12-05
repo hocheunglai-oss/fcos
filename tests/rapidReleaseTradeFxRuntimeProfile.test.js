@@ -17,7 +17,8 @@ import { MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
 import { vercelProvider } from '../scripts/lib/rapid-release/providers.mjs';
 import {
   collectTradeFxStagedDenials, requireTradeFxStageDenials, verifyTradeFxCanonicalActivation, requireTradeFxRuntimeAdmission, TRADE_FX_RUNTIME_PROFILE, tradeFxRuntimeProfileArgs,
-  tradeFxRuntimeProfileBinding, TRADE_FX_SIGNED_RUNTIME_PROFILE, requireSignedTradeFxLiveReadiness,
+  tradeFxRuntimeProfileBinding, TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE,
+  requireSignedTradeFxLiveReadiness, assertTradeFxRuntimeContinuity,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const sha='8fc6311930ecab74dd700fe11055a808901cdf7c';
@@ -52,6 +53,36 @@ function build(m) {
   return {schemaVersion:1,buildId:m.build.buildId,candidateSha:sha,sourceDigest:sha256,lockDigest:sha256,
     artifactDigest:sha256,controllerSha:m.controllerSha,qualityPassed:true,performancePassed:true,node:process.version};
 }
+
+test('an active deployment-scoped FX runtime cannot be silently dropped or downgraded', () => {
+  const ordinary = createManifest(inputs());
+  const signed = manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE);
+  const live = tradeFxRuntimeProfileBinding(signed);
+  assert.doesNotThrow(() => assertTradeFxRuntimeContinuity(ordinary, {}));
+  assert.doesNotThrow(() => assertTradeFxRuntimeContinuity(signed, live));
+  assert.throws(() => assertTradeFxRuntimeContinuity(ordinary, live), /TRADE_FX_ACTIVE_RUNTIME_WOULD_BE_LOST/);
+  assert.throws(() => assertTradeFxRuntimeContinuity(manifest(), live), /TRADE_FX_ACTIVE_RUNTIME_WOULD_BE_LOST/);
+});
+
+test('FX runtime restoration preserves the exact live source and signed runtime without granting prerequisite authority', () => {
+  const sha = '61b883c04f0e7699fb9f9eb4109e6fc30d3a1ead';
+  const input = inputs();
+  const restoration = { ...input, candidate: { ...input.candidate, sha },
+    previous: { ...input.previous, sha, deploymentId: 'dpl_6rNAoPh7S6VpdUobRYgvpy2A8nxG' },
+    prerequisites: null, paths: [], releaseId: 'rapid-61b883c04f0e-fx-runtime-continuation',
+    runtimeProfile: TRADE_FX_CONTINUATION_RUNTIME_PROFILE };
+  const live = createManifest(restoration);
+  const original = manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE);
+  assert.deepEqual(tradeFxRuntimeProfileArgs(live), tradeFxRuntimeProfileArgs(original));
+  assert.equal(live.selection.normalRole, true);
+  assert.ok(live.selection.modules.includes('markets'));
+  assert.equal(live.selection.salesforce, false);
+  assert.equal(live.selection.database, false);
+  assert.equal(live.authorization.financialAuthority, false);
+  assert.ok(!live.authorization.actions.includes('enable_trade_fx_v2_entry'));
+  assert.throws(() => createManifest({ ...restoration, previous: input.previous }), /TRADE_FX_RUNTIME_CONTINUATION_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...restoration, paths: input.paths }), /TRADE_FX_RUNTIME_CONTINUATION_SCOPE_INVALID/);
+});
 
 test('cash witness verifies the exact live alias before and after one native read', async () => {
   const m=manifest(TRADE_FX_SIGNED_RUNTIME_PROFILE);

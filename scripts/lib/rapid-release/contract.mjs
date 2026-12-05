@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { validateTradeFxRuntimeProfile, usesTradeFxSignedRuntime } from './trade-fx-runtime-profile.mjs';
+import { validateTradeFxRuntimeProfile, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -56,8 +56,10 @@ const modulePaths = {
   brokers: ['src/pages/BrokerWorkspace'], buyers_administrator: ['src/pages/AccountManagers'], master_contracts: ['src/pages/MasterContracts'],
   special_terms: ['src/pages/SpecialTerms', 'src/pages/SpecialTermEditor'], hedge_desk: ['src/pages/HedgeDesk', 'src/hedge/'],
 };
-export function selectChecks(paths, moduleInventory = DEFAULT_MODULE_INVENTORY) {
-  const modules = new Set(), reasons = new Set(); let broad = false;
+export function selectChecks(paths, moduleInventory = DEFAULT_MODULE_INVENTORY, { runtimeProfile } = {}) {
+  const modules = new Set(), reasons = new Set();
+  let broad = usesTradeFxRuntimeContinuation({ runtimeProfile });
+  if (broad) reasons.add('trade_fx_runtime');
   for (const path of paths) {
     if (/^(?:force-app\/|manifest\/)/.test(path)) { reasons.add('salesforce'); broad = true; continue; }
     if (/^supabase\/migrations\//.test(path)) { reasons.add('database'); broad = true; continue; }
@@ -123,11 +125,11 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
   requireCondition(/^dpl_[A-Za-z0-9]+$/.test(previous?.deploymentId || '') && isSha(previous.sha)
     && isDigest(previous.configurationDigest) && isDigest(previous.schemaDigest), 'BASELINE_EVIDENCE_REQUIRED');
   requireCondition(/^[a-z0-9][a-z0-9-]{7,95}$/.test(releaseId || ''), 'RELEASE_ID_INVALID');
-  const buildEnvironment = publicBuildEnvironment(publicEnvironment), modules = normalizeModuleInventory(moduleInventory), selection = selectChecks(paths, modules);
+  const buildEnvironment = publicBuildEnvironment(publicEnvironment), modules = normalizeModuleInventory(moduleInventory), selection = selectChecks(paths, modules, { runtimeProfile });
   if (prerequisites !== null) requireCondition((selection.salesforce || selection.database)
     && /^[a-z][a-z0-9-]{3,64}$/.test(prerequisites.adapter || '') && isDigest(prerequisites.adapterDigest)
     && prerequisites.plan && Object.getPrototypeOf(prerequisites.plan) === Object.prototype, 'PREREQUISITE_DESCRIPTOR_INVALID');
-  validateTradeFxRuntimeProfile(runtimeProfile, { candidate, previous, selection, prerequisites, reportingActorHash, reviewedRateCases, staffAccessDigest });
+  validateTradeFxRuntimeProfile(runtimeProfile, { candidate, previous, selection, prerequisites, reportingActorHash, reviewedRateCases, staffAccessDigest, releaseId, paths });
   if (requiresTradingFxSmoke({ prerequisites })) {
     const { xeroQualificationDeploymentId, xeroQualificationDigest } = prerequisites.plan;
     const pendingQualification = sourcePublicationOnly
