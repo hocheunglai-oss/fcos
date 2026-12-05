@@ -2,7 +2,8 @@ import { digest, git, requireCondition as check, targets, validateManifest } fro
 import { original, verifyOriginal } from './fx-vercel-terminal-closure.mjs';
 import { DeploymentJournal } from './journal.mjs';
 import { sameStemChargeSuccessor, stemChargeOriginal, stemChargeSuccessorReleaseId, verifyStemChargeBuildAdoption } from './stem-charge-bootstrap-recovery.mjs';
-import { isStemProductionSuccessor, readStemProductionRecovery, sameStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
+import { isStemProductionSuccessor, readStemProductionHistory, readStemProductionRecovery, sameStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
+import { usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
 import { invoiceProfileOriginal, readInvoiceProfileClosure } from '../../rapid-release-invoice-profile-preflight-closure.mjs';
 import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
 import { invoiceFinalDeveeOriginal, invoiceFinalDeveeSuccessorReleaseId, readInvoiceFinalDeveeClosure } from '../../rapid-release-invoice-final-devee-closure.mjs';
@@ -12,6 +13,15 @@ const archiveDigest = 'sha256:fb541075162345b9b419e37a1f72e1e4b4ca60de81f1cd9bcc
 const receiptDigest = 'b126af9b47f16095d79a31a0b70410839963385197db9dd8ae3570685696d0c6';
 const successorReleaseId = original.releaseId + '-replacement';
 const invoiceProfileSuccessorReleaseId = invoiceProfileOriginal.releaseId + '-replacement';
+const runtimeContinuationReleaseId = 'rapid-61b883c04f0e-fx-runtime-continuation';
+export function isFxRuntimeContinuationBuildAdoption(manifest) {
+  return manifest?.releaseId === runtimeContinuationReleaseId && usesTradeFxRuntimeContinuation(manifest)
+    && manifest.candidate?.sha === stemProductionOriginal.candidate
+    && manifest.previous?.sha === stemProductionOriginal.candidate
+    && manifest.previous?.deploymentId === stemProductionOriginal.stagedDeployment
+    && Array.isArray(manifest.paths) && manifest.paths.length === 0 && manifest.prerequisites === null
+    && manifest.selection?.salesforce === false && manifest.selection?.database === false;
+}
 export const invoiceBootstrapSuccessorReleaseId = invoiceBootstrapOriginal.releaseId + '-bootstrap-recovery';
 const invoiceBootstrapAdapter = Object.freeze({
   archived: 'fbf177ca025a366b6a700f8b989ad80af2ad7bfbc70cfcddf919484d6b7f6c62',
@@ -29,6 +39,7 @@ const invoiceProfileBuild = {
 };
 
 export function fxBuildAdoptionRunId(manifest) {
+  if (isFxRuntimeContinuationBuildAdoption(manifest)) return stemProductionOriginal.runId;
   if (isStemProductionSuccessor(manifest)) return stemProductionOriginal.runId;
   if (manifest.releaseId === stemChargeSuccessorReleaseId) return stemChargeOriginal.runId;
   if (manifest.releaseId === successorReleaseId) return original.runId;
@@ -38,6 +49,12 @@ export function fxBuildAdoptionRunId(manifest) {
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
 
 export function sameRecoveredFxBuild(receipt, manifest) {
+  if (isFxRuntimeContinuationBuildAdoption(manifest)) {
+    return digest(receipt) === stemProductionOriginal.buildReceiptDigest
+      && receipt.candidateSha === manifest.candidate.sha && receipt.sourceDigest === manifest.candidate.sourceDigest
+      && receipt.lockDigest === manifest.candidate.lockDigest && receipt.buildId === manifest.build?.buildId
+      && receipt.node === manifest.build?.node && receipt.qualityPassed === true && receipt.performancePassed === true;
+  }
   if (isStemProductionSuccessor(manifest)) {
     return sameStemProductionSuccessor(manifest) && digest(receipt) === stemProductionOriginal.buildReceiptDigest;
   }
@@ -71,6 +88,37 @@ export function sameRecoveredFxBuild(receipt, manifest) {
 }
 
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
+  if (isFxRuntimeContinuationBuildAdoption(manifest)) {
+    const pinned = stemProductionOriginal;
+    check(validateManifest(sourceManifest) === pinned.manifestHash && validateManifest(manifest)
+      && digest(sourceManifest.candidate) === digest(manifest.candidate)
+      && digest(sourceManifest.build) === digest(manifest.build)
+      && digest(sourceManifest.moduleInventory) === digest(manifest.moduleInventory)
+      && sameRecoveredFxBuild(build, manifest) && git(controller, ['rev-parse', 'HEAD']) === manifest.controllerSha
+      && workflowProof.blobSha === pinned.workflowBlob && run.id === pinned.runId && run.head_sha === pinned.dispatcher,
+    'FX_BUILD_ADOPTION_SOURCE_CHANGED');
+    const [archive, history] = await Promise.all([
+      github.read(`/repos/${targets().repository}/actions/artifacts/${pinned.archiveId}`),
+      readStemProductionHistory(github),
+    ]);
+    check(history.receipt && digest(history.prior) === pinned.manifestHash && digest(history.build) === digest(build),
+      'FX_BUILD_ADOPTION_TERMINAL_CLOSURE_REQUIRED');
+    // Reuse the existing native closure verifier without adopting that release's
+    // stage or its authorization. This synthetic descriptor is only a locator.
+    const plan = { ...history.prior.prerequisites.plan };
+    delete plan.deveeBootstrapAdoption;
+    const closureLocator = { ...history.prior, releaseId: 'rapid-61b883c04f0e-stem-charge-protected-stage-production-recovery',
+      controllerSha: manifest.controllerSha, prerequisites: { ...history.prior.prerequisites, adapterDigest: '0'.repeat(64),
+        plan: { ...plan, stemProductionClosureId: history.receipt.id } } };
+    const verified = await readStemProductionRecovery({ github, manifest: closureLocator });
+    check(verified.receipt?.id === history.receipt.id && digest(verified.build) === digest(build),
+      'FX_BUILD_ADOPTION_TERMINAL_CLOSURE_REQUIRED');
+    check(archive.id === pinned.archiveId && archive.digest === pinned.archiveDigest && archive.name === `rapid-build-${pinned.runId}`
+      && archive.workflow_run?.id === pinned.runId && archive.workflow_run.head_sha === pinned.dispatcher
+      && archive.expired === false && archive.expires_at === pinned.expiresAt && Date.parse(archive.expires_at) > Date.now(),
+    'FX_BUILD_ADOPTION_NATIVE_ARCHIVE_CHANGED');
+    return;
+  }
   if (isStemProductionSuccessor(manifest)) {
     const pinned = stemProductionOriginal;
     check(validateManifest(sourceManifest) === pinned.manifestHash && validateManifest(manifest)
