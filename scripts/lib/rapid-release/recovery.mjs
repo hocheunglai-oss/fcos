@@ -1,7 +1,9 @@
 import { assertBuildReceipt, assertPreBootstrapProof, assertSmokeProof } from './engine.mjs';
+import { assertStemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { assertFrozenWorkflow, assertNativeQualityProducer, assertPermanentHandover, freshApprovalDisposition, nativeWorkflowPath } from './providers.mjs';
 import { approvalWindowOpen, assertAuthorization, digest, requireCondition, targets } from './contract.mjs';
 import { pendingOperations } from './journal.mjs';
+import { isStemProductionSuccessor, readStemProductionRecovery, stemProductionOriginal } from './stem-production-resumption.mjs';
 
 const workflowPath = '.github/workflows/fcos-rapid-release.yml';
 const environmentName = 'fcos-production-release';
@@ -42,11 +44,16 @@ function evidence({ records, manifest }) {
   const build = event('build.passed'), stage = event('stage.result'), approval = event('approval.accepted');
   requireCondition(stage?.outcome === 'applied', 'STAGED_ACCEPTANCE_REQUIRED');
   assertBuildReceipt(build, manifest);
-  const staged = stage.result;
+  const adopted = isStemProductionSuccessor(manifest);
+  const staged = adopted ? assertStemProductionStageReceipt(manifest, stage) : stage.result;
+  if (adopted) requireCondition(['build.passed', 'stage.result', 'smoke.passed'].every(name => {
+    const matching = records.filter(row => row.payload.event === name);
+    return matching.length === 1 && matching[0].creator?.id === stemProductionOriginal.botId;
+  }), 'STEM_PRODUCTION_STAGE_ADOPTION_REQUIRED');
   requireCondition(staged.target === 'production' && staged.sha === manifest.candidate.sha
     && staged.buildId === build.buildId && staged.artifactDigest === build.artifactDigest
-    && staged.manifestHash === digest(manifest), 'STAGED_ACCEPTANCE_CHANGED');
-  return { build, staged, approval, stagedCheck: event('smoke.passed') || event('stage.pre_bootstrap_passed') };
+    && (adopted || staged.manifestHash === digest(manifest)), 'STAGED_ACCEPTANCE_CHANGED');
+  return { build, stage, staged, approval, stagedCheck: event('smoke.passed') || event('stage.pre_bootstrap_passed') };
 }
 
 export async function checkApprovalReadiness({ github, manifest, journal, runId }) {
@@ -90,27 +97,35 @@ export async function planReleaseRecovery({ github, manifest, journal, provider,
   requireCondition(native.run.status === 'completed' && ['failure', 'cancelled', 'timed_out'].includes(native.run.conclusion),
     'RECOVERY_RUN_NOT_TERMINAL');
   const records = await journal.read();
-  const { build, staged, approval, stagedCheck } = evidence({ records, manifest });
+  const { build, stage, staged, approval, stagedCheck } = evidence({ records, manifest });
   requireCondition(!approval && !records.some(row => /^(promote|prerequisites|rollback)\./.test(row.payload.event)
     || row.payload.event === 'release.complete'), 'ORIGINAL_APPROVED_EXECUTION_REQUIRED');
   requireCondition(Number.isSafeInteger(buildRunId) && buildRunId > 0, 'PRIOR_QUALITY_ARTIFACT_REQUIRED');
+  const adopted = isStemProductionSuccessor(manifest);
+  requireCondition(!adopted || buildRunId === stemProductionOriginal.runId, 'PRIOR_QUALITY_ARTIFACT_REQUIRED');
   const producer = `${base()}/actions/runs/${buildRunId}`;
-  const [qualityRun, jobs, artifacts, observed, live] = await Promise.all([
+  const [qualityRun, jobs, artifacts, observed, live, original] = await Promise.all([
     github.read(producer),
     github.read(`${producer}/jobs?filter=all&per_page=100`),
     github.read(`${producer}/artifacts?per_page=100`),
     provider.ready(staged.id),
     readCompatibility({ manifest }),
+    adopted ? readStemProductionRecovery({ github, manifest }) : null,
   ]);
-  const workflow = await assertFrozenWorkflow({ github, controllerSha: manifest.controllerSha, dispatcherSha: qualityRun.head_sha });
-  assertNativeQualityProducer(qualityRun, jobs, manifest, workflow);
+  const qualityManifest = original?.prior ?? manifest;
+  const workflow = await assertFrozenWorkflow({ github, controllerSha: qualityManifest.controllerSha, dispatcherSha: qualityRun.head_sha });
+  assertNativeQualityProducer(qualityRun, jobs, qualityManifest, workflow);
   requireCondition(qualityRun.id === buildRunId && qualityRun.actor?.id === native.ownerId, 'PRIOR_NATIVE_QUALITY_REQUIRED');
   const archives = artifacts.artifacts.filter(item => item.name === `rapid-build-${buildRunId}` && item.expired === false);
   requireCondition(archives.length === 1 && archives[0].workflow_run?.id === buildRunId
     && /^sha256:[a-f0-9]{64}$/.test(archives[0].digest), 'PRIOR_QUALITY_ARTIFACT_REQUIRED');
+  if (adopted) requireCondition(archives[0].id === stemProductionOriginal.archiveId
+    && archives[0].digest === stemProductionOriginal.archiveDigest
+    && archives[0].expires_at === stemProductionOriginal.expiresAt, 'PRIOR_QUALITY_ARTIFACT_REQUIRED');
   requireCondition(observed.id === staged.id && observed.state === 'READY' && observed.target === staged.target
     && observed.sha === staged.sha && observed.buildId === build.buildId && observed.artifactDigest === build.artifactDigest
-    && observed.manifestHash === native.manifestHash, 'STAGED_ACCEPTANCE_CHANGED');
+    && observed.manifestHash === staged.manifestHash, 'STAGED_ACCEPTANCE_CHANGED');
+  if (adopted) assertStemProductionStageReceipt(manifest, { ...stage, result: observed });
   requireCondition(live.sha === manifest.previous.sha && live.currentDeploymentId === manifest.previous.deploymentId
     && live.configurationDigest === manifest.previous.configurationDigest && live.schemaDigest === manifest.previous.schemaDigest,
     'PRODUCTION_BASELINE_CHANGED');

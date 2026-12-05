@@ -27,6 +27,8 @@ import { koreaDeskOriginal, readKoreaDeskBuyerHistoryRecovery } from './korea-de
 import { applyKoreaDeskBuyerHistoryCorrection, productionBuyerHistoryPins } from './korea-desk-buyer-history-transport.mjs';
 import { runPreBootstrapSmoke } from './smoke.mjs';
 import { recoverStemChargeDeveeBootstrap, stemChargeOriginal } from './stem-charge-bootstrap-recovery.mjs';
+import { isStemProductionSuccessor, readStemProductionRecovery } from './stem-production-resumption.mjs';
+import { stemProductionReadbackPlan } from './stem-production-profile-baseline.mjs';
 
 const policy = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
 
@@ -835,6 +837,30 @@ async function applyPreparedSalesforce({ manifest, manifestHash, approval, sales
     const journal = openSalesforcePromotionJournal({ directory, binding: reviewed.binding });
     try {
       const provider = cliSalesforceProvider({ cwd, policy, commandEnvironment });
+      if (isStemProductionSuccessor(manifest)) {
+        requireCondition(!adoption && !promotionReceiptId && !tradingFxRecovery && !tradingFxQatRecovery
+          && !tradingFxPostQatRecovery && !tradingFxProductionBootstrapRecovery && !editorsAdoption
+          && !koreaDeskBuyerHistory && invoiceQatFixtureRecoveryReceiptId === undefined
+          && localMirror && schemaBootstrap && reviewed.binding.permissionSets.length === 0
+          && !manifest.selection.database && !manifest.authorization.financialAuthority,
+        'STEM_PRODUCTION_SALESFORCE_SCOPE_CHANGED');
+        const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha, actions: true });
+        const recovery = await readStemProductionRecovery({github, manifest});
+        const retained = await recoverTradingFxPostQat({ recovery: {...recovery,permissions:[]}, reviewed, provider, saved });
+        await assertReviewedInputsUnchanged(reviewed,{cwd,policy});
+        // Append receipts in the original promotion order. Subsequent native
+        // mirror verification still reads the live exact draft before Production.
+        const order=['devee','shared_mirror','qat'];
+        for (const {stage,operation,record} of retained.sort((a,b)=>order.indexOf(a.stage)-order.indexOf(b.stage))) {
+          const local=journal.update(stage,operation,record);
+          await salesforce.journal.checkpoint({fingerprint:reviewed.fingerprint,stage,operation,record:local});
+        }
+        const assertProduction = environment => requireCondition(environment.key==='production','STEM_PRODUCTION_SANDBOX_WRITE_REFUSED');
+        const {prepareBootstrap,prepareValidation,deploy}=provider;
+        provider.prepareBootstrap=(environment,...rest)=>{assertProduction(environment);return prepareBootstrap.call(provider,environment,...rest);};
+        provider.prepareValidation=(environment,...rest)=>{assertProduction(environment);return prepareValidation.call(provider,environment,...rest);};
+        provider.deploy=(environment,...rest)=>{assertProduction(environment);return deploy.call(provider,environment,...rest);};
+      }
       provider.reconcile = (environment, jobId, { operation, submittedAt, validationJobId, packageSha256 }) =>
         reconcileHostedSalesforceJob({ environment, jobId, reviewed, operation, submittedAt, validationJobId,
           packageSha256, provider, journal: salesforce.journal });
@@ -1044,7 +1070,8 @@ async function applyPreparedSalesforce({ manifest, manifestHash, approval, sales
           return false;
         });
       } } : salesforce.journal;
-      const result = await runReviewedSalesforceRelease({ plan: reviewed, mode: hasPreparation ? 'apply' : 'approved-continuation',
+      const readbackPlan = isStemProductionSuccessor(manifest) ? stemProductionReadbackPlan(reviewed) : reviewed;
+      const result = await runReviewedSalesforceRelease({ plan: readbackPlan, mode: hasPreparation ? 'apply' : 'approved-continuation',
         policy, journal, provider, verifyDeveeDesktop,
         ownership, externalJournal: reviewedExternalJournal, authorization, retainedDeveeInventory, retainedTradingFxMirror, repairProductionSalesSupport,
         salesSupportViewAllFieldsCorrection: manifest.prerequisites.plan.salesSupportRepair?.viewAllFieldsCorrection === true,
