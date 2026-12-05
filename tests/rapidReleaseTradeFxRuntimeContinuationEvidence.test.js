@@ -110,3 +110,21 @@ test('protected observation distinguishes the original upload acknowledgement fr
   assert.throws(() => verifyResumedPromotion(events(staged, { ...staged, state: 'BUILDING' }), manifest, staged, 'live'),
     /TRADE_FX_RUNTIME_CONTINUATION_ALIAS_CHANGED/u);
 });
+
+test('closeout requires independent full-duration health and the signed reporting read', async () => {
+  const { checkedFxObservation, fxObservation } = await import('../scripts/lib/rapid-release/trade-fx-observation-closure.mjs');
+  const manifest = { runtimeProfile: 'eur-hkd-signed-continuation-v1' };
+  const staged = { id: fxObservation.deploymentId, buildId: 'a'.repeat(64) };
+  const history = { manifest, staged, smoke: {} };
+  const proof = {
+    passed: true, deploymentId: staged.id, buildId: staged.buildId, observationMs: 300000, businessWrites: 0,
+    tradeFxRuntimeContinuation: { manifestHash: digest(manifest), deploymentId: staged.id, buildId: staged.buildId,
+      signedReadVerified: true, cashWitnessPending: true, businessWrites: 0 },
+  };
+  assert.deepEqual(checkedFxObservation(history, proof), proof);
+  for (const changed of [{ observationMs: 299999 }, { businessWrites: 1 }, { deploymentId: 'dpl_other' },
+    { tradeFxRuntimeContinuation: { ...proof.tradeFxRuntimeContinuation, signedReadVerified: false } },
+    { tradeFxRuntimeContinuation: { ...proof.tradeFxRuntimeContinuation, cashWitnessPending: false } }]) {
+    assert.throws(() => checkedFxObservation(history, {...proof,...changed}), /^Error: (FX_OBSERVATION|TRADE_FX)_/u);
+  }
+});
