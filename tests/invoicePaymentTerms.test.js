@@ -114,7 +114,7 @@ test('fresh buyer invoice and proforma render and save the approved partial CIA 
   for (const proforma of [false, true]) {
     const { component, calls } = await loadForm();
     await component.openModal('stem-id', products, proforma, true, null);
-    assert.deepEqual(calls.valuationChecks, proforma ? [] : [{ stemId: 'stem-id', lineIds: [products[0].id] }]);
+    assert.deepEqual(calls.valuationChecks, [{ stemId: 'stem-id', lineIds: [products[0].id] }]);
     const paymentInput = component.inputs.find(input => input.label === 'PAYMENT TERM');
     assert.equal(paymentInput.value, expected);
     assert.equal(paymentInput.isPaymentTermLocked, true);
