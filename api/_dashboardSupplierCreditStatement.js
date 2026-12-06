@@ -232,7 +232,7 @@ export function buildIssuedSupplierRow({ invoice = {}, identity, stem = {}, paym
   const rawPayable = versioned ? null : amount(invoice.Payable_Balance__c ?? invoice.payableBalance);
   const payableBalance = rawPayable == null ? null : Math.max(0, rawPayable);
   const warnings = [];
-  if (versioned) warnings.push('Verify the current payable and payment dates in Salesforce Native Cash.');
+  if (versioned) warnings.push('Check the supplier invoice balance and its related Salesforce Payments for the amounts and dates paid.');
   if (rawPayable != null && rawPayable < -MONEY_TOLERANCE) warnings.push('Supplier Invoice payable balance is negative; forecast exposure is floored at zero.');
   if (invoiceAmount != null && rawPayable != null && rawPayable > invoiceAmount + MONEY_TOLERANCE) warnings.push('Supplier Invoice payable balance exceeds the invoice amount.');
   const forecast = payableBalance == null
