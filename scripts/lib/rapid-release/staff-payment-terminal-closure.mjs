@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { assertAuthorization, digest, isDigest, isSha, requireCondition as check, targets, validateManifest } from './contract.mjs';
 import { DeploymentJournal, pendingOperations, validateChain } from './journal.mjs';
 import { LOCAL_MIRROR_ENVIRONMENT } from './local-mirror-handoff.mjs';
@@ -41,6 +44,21 @@ const repository = '/repos/' + targets().repository;
 const originalWorkflow = '.github/workflows/fcos-rapid-release.yml';
 const journalEnvironment = 'fcos-release-journal-v1';
 const journalScope = `&sha=${original.candidate}&per_page=100`;
+const writerStepReadbackDelays = [400, 800, 1600, 2400, 3200];
+
+export const failedTerminalClosureWriter = Object.freeze({
+  runId: 47662094013,
+  runAttempt: 1,
+  source: '762378359d412510e3771cc331066f565724f189',
+});
+const failedTerminalClosureJob = 146121713954;
+const failedTerminalClosureLogDigest = 'b4b81ad9a9593aa7f1114bac8f85f00d0db7c78b9d295fa2e29c0c42340f949e';
+const failedTerminalClosureBlobs = Object.freeze({
+  [terminalClosureWorkflow]: '87ff1fa123a52006452a71fdeddeb847684d320d',
+  'scripts/rapid-release-staff-payment-terminal-closure.mjs': 'a2f7a43705b00d69acdc373d7a17f12d192018fe',
+  'scripts/lib/rapid-release/staff-payment-terminal-closure.mjs': '3b0fce06829e6740e4b3a1831c3fae27aebf3717',
+  'scripts/lib/rapid-release/journal.mjs': '8a2a4cbc148683e57e7c2573bc762ff82aa09117',
+});
 
 const mirrorHistory = Object.freeze([
   [8326127896, 8326177992, 1, 'publish'],
@@ -185,21 +203,62 @@ function assertOriginalJobs(response, expected, attempt) {
   return Object.fromEntries(response.jobs.map(job => [job.name, job]));
 }
 
-export async function verifyTerminalClosureWriter(github, writer, { running = false, preflight = false } = {}) {
+export async function verifyTerminalClosureWriter(github, writer, { running = false, preflight = false, pause = sleep } = {}) {
   const path = `${repository}/actions/runs/${writer.runId}`;
-  const [run, jobs, approvals] = await Promise.all([
-    github.read(path), github.read(path + '/attempts/1/jobs?per_page=100'), github.read(path + '/approvals'),
+  const expectedStep = preflight ? terminalClosurePreflightStep : terminalClosureStep;
+  for (let read = 0; ; read++) {
+    const [run, jobs, approvals] = await Promise.all([
+      github.read(path), github.read(path + '/attempts/1/jobs?per_page=100'), github.read(path + '/approvals'),
+    ]);
+    const job = jobs.jobs?.[0];
+    check(run.id === writer.runId && run.run_attempt === 1 && writer.runAttempt === 1 && protectedDispatch(run)
+      && run.head_sha === writer.source && nativeWorkflowPath(run) === terminalClosureWorkflow && run.display_title === terminalClosureTitle
+      && jobs.total_count === 1 && jobs.jobs?.length === 1 && job.run_id === run.id && job.run_attempt === 1
+      && job.name === terminalClosureJob && approvals.filter(approved).length === 1, 'STAFF_PAYMENT_TERMINAL_WRITER_CHANGED');
+    const step = job.steps?.find(item => item.name === expectedStep);
+    if (!running) {
+      check(run.status === 'completed' && job.status === 'completed' && step?.status === 'completed'
+        && ['success', 'failure', 'cancelled'].includes(step.conclusion), 'STAFF_PAYMENT_TERMINAL_WRITER_CHANGED');
+      return { run, job, step };
+    }
+    check(run.status === 'in_progress' && job.status === 'in_progress'
+      && (!step || ['queued', 'pending', 'in_progress'].includes(step.status)), 'STAFF_PAYMENT_TERMINAL_WRITER_CHANGED');
+    if (step?.status === 'in_progress' && Number.isFinite(Date.parse(step.started_at))) return { run, job, step };
+    check(read < writerStepReadbackDelays.length, 'STAFF_PAYMENT_TERMINAL_WRITER_STEP_READBACK_TIMEOUT');
+    await pause(writerStepReadbackDelays[read]);
+  }
+}
+
+export async function verifyFailedTerminalClosurePredecessor(github, readLogDigest) {
+  const { run, job, step } = await verifyTerminalClosureWriter(github, failedTerminalClosureWriter);
+  check(run.conclusion === 'failure' && job.id === failedTerminalClosureJob && job.conclusion === 'failure'
+    && job.steps.some(row => row.name === terminalClosurePreflightStep && row.conclusion === 'success'
+      && row.completed_at === '2026-12-06T14:40:36Z')
+    && step.conclusion === 'failure' && step.started_at === '2026-12-06T14:40:36Z' && step.completed_at === '2026-12-06T14:40:37Z',
+  'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
+  const [logDigest, ...blobs] = await Promise.all([
+    readLogDigest(job.id), ...Object.keys(failedTerminalClosureBlobs).map(path =>
+      github.read(`${repository}/contents/${path}?ref=${failedTerminalClosureWriter.source}`)),
   ]);
-  const job = jobs.jobs?.[0];
-  check(run.id === writer.runId && run.run_attempt === 1 && writer.runAttempt === 1 && protectedDispatch(run)
-    && run.head_sha === writer.source && nativeWorkflowPath(run) === terminalClosureWorkflow && run.display_title === terminalClosureTitle
-    && jobs.total_count === 1 && jobs.jobs?.length === 1 && job.run_id === run.id && job.run_attempt === 1
-    && job.name === terminalClosureJob && approvals.filter(approved).length === 1, 'STAFF_PAYMENT_TERMINAL_WRITER_CHANGED');
-  const step = job.steps?.find(item => item.name === (preflight ? terminalClosurePreflightStep : terminalClosureStep));
-  check(running ? run.status === 'in_progress' && job.status === 'in_progress' && step?.status === 'in_progress'
-    : run.status === 'completed' && job.status === 'completed' && step?.status === 'completed'
-      && ['success', 'failure', 'cancelled'].includes(step.conclusion), 'STAFF_PAYMENT_TERMINAL_WRITER_CHANGED');
-  return { run, job, step };
+  // The pinned append step emitted WRITER_CHANGED. The reviewed source can emit it
+  // after submission only after readback finds the exact durable receipt. A lost
+  // acknowledgement with no visible receipt instead emits APPEND_OUTCOME_UNCERTAIN.
+  check(logDigest === failedTerminalClosureLogDigest && Object.values(failedTerminalClosureBlobs)
+    .every((sha, index) => blobs[index]?.type === 'file' && blobs[index].sha === sha),
+  'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
+}
+
+export function readFailedTerminalClosureLogDigest(jobId, env, execute = execFileSync) {
+  check(jobId === failedTerminalClosureJob, 'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
+  try {
+    const bytes = execute('gh', ['api', '--method', 'GET', `${repository}/actions/jobs/${jobId}/logs`], {
+      env: { ...env, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'], timeout: 25000, maxBuffer: 2 * 1024 * 1024,
+    });
+    return createHash('sha256').update(bytes).digest('hex');
+  } catch {
+    check(false, 'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
+  }
 }
 
 export async function readStaffPaymentTerminalHistory(github, { executingWriter } = {}) {
