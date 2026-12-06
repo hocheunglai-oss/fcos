@@ -301,7 +301,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm install --global vercel@68.2.0 --ignore-scripts --no-audit --no-fund
       - name: Install pinned Salesforce CLI for reviewed Production checks
-        if: fromJSON(inputs.manifest_json).selection.salesforce || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-continuation-v1'
+        if: fromJSON(inputs.manifest_json).selection.salesforce || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-continuation-v1' || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-dedicated-reporter-v1'
         run: npm install --global @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
       - name: Check out exact Salesforce metadata as release data
         if: fromJSON(inputs.manifest_json).selection.salesforce
@@ -342,9 +342,10 @@ jobs:
           FCOS_RAPID_SALESFORCE_CANDIDATE: ${{ github.workspace }}/salesforce-candidate
           FCOS_RAPID_SALESFORCE_CORRECTION_CANDIDATE: ${{ github.workspace }}/salesforce-correction
           FCOS_TRADE_FX_REPORTING_ACTOR_ID: ${{ (fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-runtime-v1' || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-continuation-v1') && vars.FCOS_TRADE_FX_REPORTING_ACTOR_ID || '' }}
+          FCOS_TRADE_FX_DEDICATED_REPORTER_ACTOR_ID: ${{ fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-dedicated-reporter-v1' && vars.FCOS_TRADE_FX_DEDICATED_REPORTER_ACTOR_ID || '' }}
           FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ fromJSON(inputs.manifest_json).selection.salesforce && secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN || '' }}
-          FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ (fromJSON(inputs.manifest_json).selection.salesforce || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-continuation-v1') && secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY || '' }}
-          FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID: ${{ (fromJSON(inputs.manifest_json).selection.salesforce || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-continuation-v1') && secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID || '' }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ (fromJSON(inputs.manifest_json).selection.salesforce || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-continuation-v1' || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-dedicated-reporter-v1') && secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY || '' }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID: ${{ (fromJSON(inputs.manifest_json).selection.salesforce || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-continuation-v1' || fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-dedicated-reporter-v1') && secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID || '' }}
           FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY: ${{ fromJSON(inputs.manifest_json).selection.salesforce && secrets.FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY || '' }}
           FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID: ${{ fromJSON(inputs.manifest_json).selection.salesforce && secrets.FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID || '' }}
           FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY: ${{ fromJSON(inputs.manifest_json).selection.salesforce && secrets.FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY || '' }}

@@ -120,7 +120,7 @@ export function requiresTradingFxSmoke(manifest) {
   return manifest.prerequisites?.adapter === 'trading-fx-prerequisites';
 }
 
-export function createManifest({ candidate, controllerSha, previous, paths, publicEnvironment, releaseId, prerequisites = null, moduleInventory = DEFAULT_MODULE_INVENTORY, runtimeProfile, reportingActorHash, reviewedRateCases, staffAccessDigest, now = new Date().toISOString() }, { sourcePublicationOnly = false } = {}) {
+export function createManifest({ candidate, controllerSha, previous, paths, publicEnvironment, releaseId, prerequisites = null, moduleInventory = DEFAULT_MODULE_INVENTORY, runtimeProfile, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, now = new Date().toISOString() }, { sourcePublicationOnly = false } = {}) {
   requireCondition(isSha(controllerSha) && isSha(candidate?.sha) && isDigest(candidate.sourceDigest) && isDigest(candidate.lockDigest), 'MANIFEST_SOURCE_INVALID');
   requireCondition(/^dpl_[A-Za-z0-9]+$/.test(previous?.deploymentId || '') && isSha(previous.sha)
     && isDigest(previous.configurationDigest) && isDigest(previous.schemaDigest), 'BASELINE_EVIDENCE_REQUIRED');
@@ -129,7 +129,7 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
   if (prerequisites !== null) requireCondition((selection.salesforce || selection.database)
     && /^[a-z][a-z0-9-]{3,64}$/.test(prerequisites.adapter || '') && isDigest(prerequisites.adapterDigest)
     && prerequisites.plan && Object.getPrototypeOf(prerequisites.plan) === Object.prototype, 'PREREQUISITE_DESCRIPTOR_INVALID');
-  validateTradeFxRuntimeProfile(runtimeProfile, { candidate, previous, selection, prerequisites, reportingActorHash, reviewedRateCases, staffAccessDigest, releaseId, paths });
+  validateTradeFxRuntimeProfile(runtimeProfile, { candidate, previous, selection, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths });
   if (requiresTradingFxSmoke({ prerequisites })) {
     const { xeroQualificationDeploymentId, xeroQualificationDigest } = prerequisites.plan;
     const pendingQualification = sourcePublicationOnly
@@ -146,6 +146,7 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
     previous, paths, moduleInventory: modules, selection, prerequisites,
     ...(runtimeProfile === undefined ? {} : { runtimeProfile }),
     ...(reportingActorHash === undefined ? {} : { reportingActorHash }),
+    ...(reporterConfigDigest === undefined ? {} : { reporterConfigDigest }),
     ...(staffAccessDigest === undefined ? {} : { staffAccessDigest }),
     ...(reviewedRateCases === undefined ? {} : { reviewedRateCases }), build: { buildId, node: process.version, publicEnvironment: buildEnvironment },
     authorization: { actions: ['prerequisites', 'promote', 'verify', 'compatible_rollback',
@@ -154,7 +155,7 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
 export function validateManifest(manifest, options) {
   requireCondition(manifest?.contract === 'fcos-rapid-release/v1' && manifest.schemaVersion === 1 && canonical(manifest.targets) === canonical(targets()), 'MANIFEST_TARGET_INVALID');
   const recreated = createManifest({ candidate: manifest.candidate, controllerSha: manifest.controllerSha, previous: manifest.previous,
-    paths: manifest.paths, publicEnvironment: manifest.build?.publicEnvironment, releaseId: manifest.releaseId, prerequisites: manifest.prerequisites, moduleInventory: manifest.moduleInventory, runtimeProfile: manifest.runtimeProfile, reportingActorHash: manifest.reportingActorHash, reviewedRateCases: manifest.reviewedRateCases, staffAccessDigest: manifest.staffAccessDigest, now: manifest.createdAt }, options);
+    paths: manifest.paths, publicEnvironment: manifest.build?.publicEnvironment, releaseId: manifest.releaseId, prerequisites: manifest.prerequisites, moduleInventory: manifest.moduleInventory, runtimeProfile: manifest.runtimeProfile, reportingActorHash: manifest.reportingActorHash, reporterConfigDigest: manifest.reporterConfigDigest, reviewedRateCases: manifest.reviewedRateCases, staffAccessDigest: manifest.staffAccessDigest, now: manifest.createdAt }, options);
   requireCondition(canonical(recreated) === canonical(manifest), 'MANIFEST_CHANGED');
   return digest(manifest);
 }
