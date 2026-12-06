@@ -129,6 +129,53 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
     compactStemPricing = false;
 
     @api
+    normalPriceSave = false;
+
+    get useNormalPriceSave() {
+        return this.normalPriceSave && Boolean(this.v2Actions);
+    }
+
+    @api
+    get hasFormPriceDraft() {
+        return Boolean(this.useNormalPriceSave && this.canStartV2 &&
+            (this.v2Currency !== 'USD' || (this.v2Open && this.v2TermsEdited)));
+    }
+
+    emitFormPriceDraft() {
+        if (this.useNormalPriceSave) {
+            this.dispatchEvent(new CustomEvent('formpricedraft', {
+                detail: { recordId: this.recordId, direction: this.direction, pending: this.hasFormPriceDraft },
+            }));
+        }
+    }
+
+    @api
+    displayedPriceDraft() {
+        if (!this.hasFormPriceDraft) return null;
+        if (this.v2ReviewDisabled || !this.v2Review?.fingerprint) {
+            throw new Error('Wait for the USD estimate for each selected currency before saving.');
+        }
+        return { ...this.v2Arguments(), reviewedFingerprint: this.v2Review.fingerprint };
+    }
+
+    @api
+    async refreshDisplayedPrice() {
+        if (!this.hasFormPriceDraft) return;
+        const previous = this.v2Review;
+        this.invalidateV2Review();
+        await this.handleReviewV2();
+        if (!this.v2Review && this.v2Error) {
+            await this.readV2ConfirmationStatus({ recordId: this.recordId, direction: this.direction });
+        } else if (previous && this.v2Review && previous.fingerprint !== this.v2Review.fingerprint) {
+            const oldRate = previous.rate || '1';
+            const newRate = this.v2Review.rate || '1';
+            this.v2Error = oldRate === newRate
+                ? 'Line details changed. Check the refreshed USD estimates before saving.'
+                : `The approved rate changed from ${oldRate} to ${newRate}. Check the refreshed USD estimates before saving.`;
+        }
+    }
+
+    @api
     legacyBlocked = false;
 
     @api
@@ -288,6 +335,10 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
         return !this.v2Confirmed && (!this.canStartV2 || this.v2Currency === 'USD');
     }
 
+    get showSeparatePriceConfirmation() {
+        return !this.useNormalPriceSave;
+    }
+
     get compactConfirmLabel() {
         return this.direction === 'Buy' ? 'Confirm buy price' : 'Confirm sell price';
     }
@@ -341,6 +392,7 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
     }
 
     applyV2Scope(scope) {
+        this.v2TermsEdited = false;
         this.v2Scope = scope;
         this.v2Open = false;
         this.v2Currency = scope?.confirmedV2 ? scope.nativeCurrencyCode : 'USD';
@@ -363,6 +415,7 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
 
     handleV2Currency(event) {
         event.stopPropagation();
+        this.v2TermsEdited = false;
         this.v2Currency = event.detail.value;
         const dollars = this.v2Currency === 'USD';
         this.v2Rows = this.v2Scope.rows.map(row => ({
@@ -377,21 +430,24 @@ export default class FcosTradeCurrencyEditor extends LightningElement {
             this.dispatchEvent(new CustomEvent('v2currencyselection', {
                 detail: { recordId: this.recordId, direction: this.direction, currency: this.v2Currency },
             }));
-            this.scheduleStemReview();
         }
+        this.emitFormPriceDraft();
+        if (this.useCompactStemPricing || this.useNormalPriceSave) this.scheduleStemReview();
     }
 
     handleV2Price(event) {
         event.stopPropagation();
+        this.v2TermsEdited = true;
         const { rowId, term } = event.target.dataset;
         this.v2Rows = this.v2Rows.map(row => row.rowId === rowId ? { ...row, [term]: event.target.value } : row);
         this.v2Error = undefined;
         this.invalidateV2Review();
-        if (this.useCompactStemPricing) this.scheduleStemReview();
+        this.emitFormPriceDraft();
+        if (this.useCompactStemPricing || this.useNormalPriceSave) this.scheduleStemReview();
     }
 
     scheduleStemReview() {
-        if (!this.canStartV2 || this.v2Currency === 'USD' || !this.v2Rows.length) return;
+        if (!this.canStartV2 || (this.v2Currency === 'USD' && !this.hasFormPriceDraft) || !this.v2Rows.length) return;
         const term = value => String(value ?? '').trim();
         const valid = this.v2Rows.every(row => {
             const unit = term(row.unitPrice);

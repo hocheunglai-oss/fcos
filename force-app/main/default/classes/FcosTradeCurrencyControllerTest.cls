@@ -73,6 +73,32 @@ private class FcosTradeCurrencyControllerTest {
         }
     }
 
+    @IsTest static void normalOfferSavePersistsBothDisplayedSides() {
+        User trader = [SELECT Id FROM User WHERE LastName=:TRADER_NAME LIMIT 1];
+        System.runAs(trader) {
+            Id line = [SELECT Id FROM QuoteLineItem LIMIT 1].Id;
+            Fcos_Trading_FX_Setting__c configuration = new Fcos_Trading_FX_Setting__c(
+                Valuation_V2_Enabled__c=true, Valuation_V2_Entry_Enabled__c=true);
+            FcosTradeCurrencyService.v2EntrySettingsOverride = configuration;
+            FcosCompanyFxRateService.settingsOverride = configuration;
+            Test.setMock(HttpCalloutMock.class, new OfferRateMock());
+            List<Object> displayed = new List<Object>();
+            for (String direction : new List<String>{'Buy', 'Sell'}) {
+                String terms = JSON.serialize(new List<Object>{new Map<String,Object>{
+                    'rowId'=>line, 'unitPrice'=>direction=='Buy'?'100':'110', 'minimum'=>null, 'lumpSum'=>null}});
+                Map<String,Object> review = decoded(FcosTradeCurrencyController.reviewOfferV2(line, direction, 'EUR', terms));
+                displayed.add(new Map<String,Object>{'direction'=>direction,'currencyCode'=>'EUR','termsJson'=>terms,
+                    'reviewedFingerprint'=>review.get('fingerprint')});
+            }
+            Test.startTest();
+            List<Id> saved = FcosTradeCurrencyController.saveDisplayedPrices(line, JSON.serialize(displayed));
+            Test.stopTest();
+            QuoteLineItem row = [SELECT Buy_FX_Side__c, Sell_FX_Side__c FROM QuoteLineItem WHERE Id=:line];
+            System.assertEquals(saved[0], row.Buy_FX_Side__c);
+            System.assertEquals(saved[1], row.Sell_FX_Side__c);
+        }
+    }
+
     private static Map<String,Object> decoded(String value) {
         return (Map<String,Object>)JSON.deserializeUntyped(value);
     }

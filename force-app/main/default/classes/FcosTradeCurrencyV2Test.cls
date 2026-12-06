@@ -101,6 +101,53 @@ private class FcosTradeCurrencyV2Test {
     private static Decimal equivalentEur(Decimal usd) { return usd == null ? null : usd * 0.8; }
 
     @IsTest
+    static void normalSaveCommitsBothDisplayedSides() {
+        System.runAs(actor()) {
+            settings(true, true);
+            STEM_Line_Item__c selected = anchor();
+            Test.startTest();
+            Test.setMock(HttpCalloutMock.class, new ValuationRateMock(RATE_ID));
+            FcosTradeCurrencyService.V2PricingRequest buy = pricing(selected, 'Buy');
+            FcosTradeCurrencyService.V2PricingRequest sell = pricing(selected, 'Sell');
+            String buyHash = FcosTradeCurrencyService.reviewV2(buy).fingerprint;
+            String sellHash = FcosTradeCurrencyService.reviewV2(sell).fingerprint;
+            List<Id> sides = FcosTradeCurrencyService.confirmReviewedSides(
+                new List<FcosTradeCurrencyService.V2PricingRequest>{buy, sell},
+                new List<String>{buyHash, sellHash});
+            Test.stopTest();
+            STEM_Line_Item__c saved = anchor();
+            System.assertEquals(sides[0], saved.Buy_FX_Side__c);
+            System.assertEquals(sides[1], saved.Sell_FX_Side__c);
+        }
+    }
+
+    @IsTest
+    static void twoReviewedSidesRejectAStaleSecondSideBeforeWritingEither() {
+        System.runAs(actor()) {
+            settings(true, true);
+            STEM_Line_Item__c selected = anchor();
+            Test.startTest();
+            Test.setMock(HttpCalloutMock.class, new ValuationRateMock(RATE_ID));
+            FcosTradeCurrencyService.V2PricingRequest buy = pricing(selected, 'Buy');
+            FcosTradeCurrencyService.V2PricingRequest sell = pricing(selected, 'Sell');
+            String buyHash = FcosTradeCurrencyService.reviewV2(buy).fingerprint;
+            Boolean refused = false;
+            try {
+                FcosTradeCurrencyService.confirmReviewedSides(
+                    new List<FcosTradeCurrencyService.V2PricingRequest>{buy, sell},
+                    new List<String>{buyHash, 'changed'});
+            } catch (FcosTradeCurrencyService.TradeFxException failure) {
+                refused = failure.getMessage().contains('Review again');
+            }
+            Test.stopTest();
+            System.assert(refused, 'The changed second side must reject the save.');
+            STEM_Line_Item__c afterSave = anchor();
+            System.assertEquals(selected.Buy_FX_Side__c, afterSave.Buy_FX_Side__c);
+            System.assertEquals(selected.Sell_FX_Side__c, afterSave.Sell_FX_Side__c);
+        }
+    }
+
+    @IsTest
     static void confirmedTermsKeepDistinctNativeAndLegacyUsdProjection() {
         System.runAs(actor()) {
             settings(true, true);

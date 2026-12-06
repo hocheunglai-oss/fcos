@@ -67,6 +67,30 @@ public with sharing class FcosTradeCurrencyController {
         return confirmV2Proposal(v2Proposal(recordId, direction, currencyCode, termsJson), reviewedFingerprint);
     }
 
+    private class DisplayedPrice {
+        public String direction;
+        public String currencyCode;
+        public String termsJson;
+        public String reviewedFingerprint;
+    }
+
+    @AuraEnabled
+    public static List<Id> saveDisplayedPrices(Id recordId, String sidesJson) {
+        if (String.isBlank(sidesJson) || sidesJson.length() > 240000) throw new AuraHandledException('Review the displayed prices again.');
+        List<DisplayedPrice> sides = (List<DisplayedPrice>)JSON.deserializeStrict(sidesJson, List<DisplayedPrice>.class);
+        if (sides == null || sides.isEmpty() || sides.size() > 2) throw new AuraHandledException('Select a valid line and pricing side.');
+        List<FcosTradeCurrencyService.V2PricingRequest> requests = new List<FcosTradeCurrencyService.V2PricingRequest>();
+        List<String> fingerprints = new List<String>();
+        for (DisplayedPrice item : sides) {
+            if (item == null || recordId == null) throw new AuraHandledException('Select a saved trading line.');
+            if (recordId.getSObjectType() == QuoteLineItem.SObjectType) requireOfferScope(recordId, item.direction);
+            else requireBidStemScope(recordId, item.direction);
+            requests.add(v2Proposal(recordId, item.direction, item.currencyCode, item.termsJson));
+            fingerprints.add(item.reviewedFingerprint);
+        }
+        return FcosTradeCurrencyService.confirmReviewedSides(requests, fingerprints);
+    }
+
     private static String confirmV2Proposal(FcosTradeCurrencyService.V2PricingRequest proposal, String reviewedFingerprint) {
         Id sideId = FcosTradeCurrencyService.confirmV2(proposal, reviewedFingerprint);
         return JSON.serialize(new Map<String,Object>{'recordId'=>proposal.recordId, 'direction'=>proposal.direction, 'sideId'=>sideId});

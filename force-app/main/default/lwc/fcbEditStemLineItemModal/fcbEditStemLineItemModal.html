@@ -63,7 +63,7 @@
                                 <section class="stem-supplier" aria-labelledby="stem-supplier-heading">
                                     <h3 id="stem-supplier-heading" class="stem-section-heading">Supplier / Buy</h3>
                                     <c-fcos-trade-currency-editor record-id={currentStemLineItem.Id} direction="Buy" v2-trade-host
-                                        compact-stem-pricing legacy-blocked={v2LegacySaveBlocked} onv2priceconfirmation={handleV2PriceConfirmation}
+                                        normal-price-save onformpricedraft={trackPriceDraft} compact-stem-pricing legacy-blocked={v2LegacySaveBlocked} onv2priceconfirmation={handleV2PriceConfirmation}
                                         onv2currencyselection={handleDesktopCurrencySelection} oncurrencyreview={handleCurrencyReview}
                                         oncurrencychange={handleCurrencyChange}>
                                         <template lwc:if={showBuyUsdPrice}>
@@ -122,7 +122,7 @@
                                 <section class="stem-buyer" aria-labelledby="stem-buyer-heading">
                                     <h3 id="stem-buyer-heading" class="stem-section-heading">Buyer / Sell</h3>
                                     <c-fcos-trade-currency-editor record-id={currentStemLineItem.Id} direction="Sell" v2-trade-host
-                                        compact-stem-pricing legacy-blocked={v2LegacySaveBlocked} onv2priceconfirmation={handleV2PriceConfirmation}
+                                        normal-price-save onformpricedraft={trackPriceDraft} compact-stem-pricing legacy-blocked={v2LegacySaveBlocked} onv2priceconfirmation={handleV2PriceConfirmation}
                                         onv2currencyselection={handleDesktopCurrencySelection} oncurrencyreview={handleCurrencyReview}
                                         oncurrencychange={handleCurrencyChange}>
                                         <template lwc:if={showSellUsdPrice}>
@@ -301,8 +301,8 @@
                     The line was saved. Refresh and reopen it to verify related costs before editing again.
                 </p>
                 <p if:true={v2Persisted} class="slds-text-body_small slds-m-right_small">This form cannot save changes to confirmed v2 prices.</p>
-                <p if:true={hasPendingDesktopFx} class="slds-text-body_small slds-m-right_small">Confirm the selected currency price or return to USD before saving the line.</p>
-                <button class="slds-button slds-button_success" onclick={handleAddAction} disabled={v2LegacySaveBlocked}>Save</button>
+                <p if:true={hasPendingDesktopFx} class="slds-text-body_small slds-m-right_small">Save uses the displayed USD estimate for each selected currency.</p>
+                <button class="slds-button slds-button_success" onclick={handleAddAction} disabled={normalSaveDisabled}>Save</button>
                 <button class="slds-button slds-button_neutral" onclick={closeModal}>Cancel</button>
             </footer>
         </div>

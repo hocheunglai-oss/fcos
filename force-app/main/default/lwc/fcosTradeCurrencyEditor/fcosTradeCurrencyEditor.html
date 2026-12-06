@@ -178,7 +178,7 @@
                     <summary>Rate details</summary>
                     <p>{v2Review.valuationDate} HKT · {v2RateLabel}</p>
                 </details>
-                <lightning-button label={compactConfirmLabel} variant="brand" onclick={handleConfirmV2}
+                <lightning-button lwc:if={showSeparatePriceConfirmation} label={compactConfirmLabel} variant="brand" onclick={handleConfirmV2}
                     disabled={v2ConfirmDisabled}></lightning-button>
             </template>
         </div>
@@ -230,7 +230,7 @@
                     </template>
                     <div class="slds-m-top_small slds-button-group" role="group" aria-label="Approved-range pricing actions">
                         <lightning-button label="Review prices" onclick={handleReviewV2} disabled={v2ReviewDisabled}></lightning-button>
-                        <lightning-button label="Confirm prices" variant="brand" onclick={handleConfirmV2} disabled={v2ConfirmDisabled}></lightning-button>
+                        <lightning-button lwc:if={showSeparatePriceConfirmation} label="Confirm prices" variant="brand" onclick={handleConfirmV2} disabled={v2ConfirmDisabled}></lightning-button>
                     </div>
                 </template>
                 <template lwc:else>

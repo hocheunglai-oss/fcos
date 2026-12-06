@@ -1,3 +1,4 @@
+import { pricingSaveRequest, submitDisplayedPricing } from 'c/fcosDisplayedPrices';
 import { LightningElement, api, wire , track} from 'lwc';
 import { CurrentPageReference } from 'lightning/navigation';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
@@ -168,6 +169,13 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     @api
     set currentStemLineItem(value) {
       if (this._currentStemLineItem?.Id !== value?.Id) {
+      this.pendingPriceSides = {};
+      this.pricesAfterDetails = undefined;
+      this.legacyDraftDirty = false;
+      this.v2Persisted = false;
+      this.v2Confirmation = undefined;
+      this.v2BuyManaged = false;
+      this.v2SellManaged = false;
         this.desktopBuyCurrency = 'USD';
         this.desktopSellCurrency = 'USD';
         this.transportationCosts = { ready: false };
@@ -218,8 +226,14 @@ export default class FcbEditStemLineItemModal extends LightningElement {
       return (!this.v2SellManaged || this.legacyDraftDirty) && this.sellCurrencyCode !== 'HKD';
     }
 
+    get normalSaveDisabled() {
+      const hasPriceDraft = this.pendingPriceSides.Buy || this.pendingPriceSides.Sell;
+      return Boolean(this.actionExecuting || this.v2Confirmation || this.relatedCostsRequireReload ||
+        (this.v2Persisted && (!hasPriceDraft || this.legacyDraftDirty)));
+    }
+
     get v2LegacySaveBlocked() {
-      return Boolean(this.v2Confirmation || this.v2Persisted || this.hasPendingDesktopFx || this.relatedCostsRequireReload);
+      return Boolean(this.v2Confirmation || this.v2Persisted || (this.hasPendingDesktopFx && !this.pricesAfterDetails) || this.relatedCostsRequireReload);
     }
 
     get isDesktop() {
@@ -450,7 +464,52 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     /**
      * 
      */
-    handleAddAction() {
+    pendingPriceSides = {};
+
+  trackPriceDraft(event) {
+    const { recordId, direction, pending } = event.detail;
+    if (recordId === this.currentStemLineItem?.Id && ['Buy', 'Sell'].includes(direction)) {
+      this.pendingPriceSides = { ...this.pendingPriceSides, [direction]: pending };
+    }
+  }
+
+  async finishReviewedPricing() {
+    const request = this.pricesAfterDetails;
+    this.pricesAfterDetails = undefined;
+    if (!request) return true;
+    this.legacyDraftDirty = false;
+    const editors = [...this.template.querySelectorAll('c-fcos-trade-currency-editor')];
+    try {
+      await submitDisplayedPricing(request, editors);
+      return true;
+    } catch (error) {
+      this.actionExecuting = false;
+      this.dispatchEvent(new ShowToastEvent({ title: 'Line details saved. Review the FX prices before saving again.',
+        variant: 'warning', message: error?.body?.message || error.message }));
+      return false;
+    }
+  }
+
+  async handleAddAction() {
+      if (this.normalSaveDisabled) return;
+      const editors = [...this.template.querySelectorAll('c-fcos-trade-currency-editor')];
+      try {
+        const request = pricingSaveRequest(editors, this.currentStemLineItem?.Id);
+        this.pricesAfterDetails = request && this.legacyDraftDirty ? request : undefined;
+        if (request && !this.pricesAfterDetails) {
+          this.actionExecuting = true;
+          await submitDisplayedPricing(request, editors);
+          this.closeModal();
+          fireEvent(this.pageRef, 'refreshStemLineItemList', true);
+          return;
+        }
+      } catch (error) {
+        this.pricesAfterDetails = undefined;
+        this.actionExecuting = false;
+        this.dispatchEvent(new ShowToastEvent({ title: 'Review pricing before saving', variant: 'error',
+          message: error?.body?.message || error.message }));
+        return;
+      }
       if (this.v2LegacySaveBlocked) return;
       try {
       this.actionExecuting = true;
@@ -460,12 +519,15 @@ export default class FcbEditStemLineItemModal extends LightningElement {
         if (btn) {
           btn.click();
         } else {
-          this.actionExecuting = false;
+          this.pricesAfterDetails = undefined;
+        this.actionExecuting = false;
         }
       } else {
+        this.pricesAfterDetails = undefined;
         this.actionExecuting = false;
       }  
       } catch (error) {
+        this.pricesAfterDetails = undefined;
         this.actionExecuting = false;
         this.showOperationError('Unable to save line item', error);
       }
@@ -490,6 +552,10 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     async handleSubmitForm(event) {
       try {
       event.preventDefault();
+    if (!this.pricesAfterDetails && [...this.template.querySelectorAll('c-fcos-trade-currency-editor')].some(editor => editor.hasFormPriceDraft)) {
+      await this.handleAddAction();
+      return;
+    }
       if (this.v2LegacySaveBlocked) return;
       this.actionExecuting = true;
       let fields = event.detail.fields;
@@ -502,11 +568,12 @@ export default class FcbEditStemLineItemModal extends LightningElement {
         });
       }
       if (this.v2LegacySaveBlocked) {
+        this.pricesAfterDetails = undefined;
         this.actionExecuting = false;
         return;
       }
       if(result){
-        if(this.currentStemLineItem.Original_Supplier__r.Name.includes('**NEW SUPPLIER')
+        if(this.currentStemLineItem.Original_Supplier__r?.Name?.includes('**NEW SUPPLIER')
            && this.savedOriginalSupplier !== fields.Original_Supplier__c){
           this.dispatchEvent(
             new ShowToastEvent({
@@ -515,7 +582,8 @@ export default class FcbEditStemLineItemModal extends LightningElement {
               variant: "error",
             })
           );
-          this.actionExecuting = false;
+          this.pricesAfterDetails = undefined;
+        this.actionExecuting = false;
         } else{
           fields.Unit_Buy_At__c = this.unitBuyAt;
           fields.Unit_Sell_At__c = this.unitSellAt;
@@ -524,9 +592,11 @@ export default class FcbEditStemLineItemModal extends LightningElement {
           this.template.querySelector('lightning-record-edit-form').submit(fields); 
         }
       } else{
+        this.pricesAfterDetails = undefined;
         this.actionExecuting = false;
       }
       } catch (error) {
+        this.pricesAfterDetails = undefined;
         this.actionExecuting = false;
         this.showOperationError('Unable to submit line item', error);
       }
@@ -563,6 +633,7 @@ export default class FcbEditStemLineItemModal extends LightningElement {
     }
   
     handleErrorForm(event) {
+    this.pricesAfterDetails = undefined;
       this.actionExecuting = false;
       this.showOperationError('Stem Line Item was not saved', event);
     }
@@ -608,6 +679,7 @@ export default class FcbEditStemLineItemModal extends LightningElement {
           }
         }
 
+        if (!(await this.finishReviewedPricing())) return;
         this.dispatchEvent(
           new ShowToastEvent({
             title: 'Success',

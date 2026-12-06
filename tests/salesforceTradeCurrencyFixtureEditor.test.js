@@ -265,3 +265,24 @@ test('a refused fixture enrollment never loads or mounts a parent record', async
   assert.equal(wrapper.offerLine, undefined);
   assert.equal(wrapper.bid, undefined);
 });
+
+test('normal FX Save accepts only the currently displayed exact price review', () => {
+  const { editor, calls } = mount();
+  editor.recordId = 'line';
+  editor.direction = 'Buy';
+  editor.normalPriceSave = true;
+  editor.v2OfferHost = true;
+  editor.applyV2Scope({ entryAllowed: true, rows: [{ rowId: 'line', usdUnitPrice: '100' }] });
+  assert.equal(editor.displayedPriceDraft(), null, 'unchanged USD uses ordinary saving');
+  editor.handleV2Currency({ stopPropagation() {}, detail: { value: 'EUR' } });
+  assert.throws(() => editor.displayedPriceDraft(), /Wait for the USD estimate/u);
+  editor.v2Rows = [{ rowId: 'line', unitPrice: '100.00000001' }];
+  editor.v2Review = { fingerprint: 'exact-displayed' };
+  assert.deepEqual(editor.displayedPriceDraft(), {
+    recordId: 'line', direction: 'Buy', currencyCode: 'EUR', reviewedFingerprint: 'exact-displayed',
+    termsJson: '[{"rowId":"line","unitPrice":"100.00000001","minimum":null,"lumpSum":null}]',
+  });
+  editor.invalidateV2Review();
+  assert.throws(() => editor.displayedPriceDraft(), /Wait for the USD estimate/u);
+  assert.equal(calls.length, 0);
+});

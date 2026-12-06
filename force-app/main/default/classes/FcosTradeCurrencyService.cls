@@ -239,25 +239,58 @@ public with sharing class FcosTradeCurrencyService {
     }
 
     public static Id confirmV2(V2PricingRequest proposed, String reviewedFingerprint) {
-        if (String.isBlank(reviewedFingerprint) || managedWrite) {
-            throw new TradeFxException('Review the complete v2 trading side before confirming.');
+        return confirmReviewedSides(new List<V2PricingRequest>{proposed}, new List<String>{reviewedFingerprint})[0];
+    }
+
+    // Resolve every rate before acquiring locks or writing. Both sides of a line
+    // must pass their own displayed review before either is committed.
+    public static List<Id> confirmReviewedSides(List<V2PricingRequest> requests, List<String> fingerprints) {
+        if (managedWrite || requests == null || requests.isEmpty() || requests.size() > 2 ||
+            fingerprints == null || fingerprints.size() != requests.size()) {
+            throw new TradeFxException('Review the trading prices before saving.');
         }
-        Context original = v2Context(proposed);
-        Date confirmationDate = FcosTradeValuation.hongKongDate(System.now());
-        FcosTradeValuation.ApprovedRate approval = FcosCompanyFxRateService.forValuationDate(proposed.currencyCode, confirmationDate);
-        Id scopeId = original.scopeId;
+        Date pricingDate = FcosTradeValuation.hongKongDate(System.now());
+        List<Context> originals = new List<Context>();
+        List<FcosTradeValuation.ApprovedRate> rates = new List<FcosTradeValuation.ApprovedRate>();
+        Set<String> directions = new Set<String>();
+        for (Integer i = 0; i < requests.size(); i++) {
+            V2PricingRequest request = requests[i];
+            Context ctx = v2Context(request);
+            if (String.isBlank(fingerprints[i]) || !directions.add(request.direction) ||
+                request.recordId != requests[0].recordId || (i > 0 && ctx.scopeId != originals[0].scopeId)) {
+                throw new TradeFxException('Review the two sides of the same line before saving.');
+            }
+            originals.add(ctx);
+            rates.add(FcosCompanyFxRateService.forValuationDate(request.currencyCode, pricingDate));
+        }
+        Id scopeId = originals[0].scopeId;
         List<SObject> locked = Database.query('SELECT Id FROM ' + scopeId.getSObjectType().getDescribe().getName() + ' WHERE Id = :scopeId FOR UPDATE');
         if (locked.size() != 1) throw new TradeFxException('The trading side parent is unavailable.');
-        Context ctx = v2Context(proposed);
-        if (!original.key.equals(ctx.key) || original.v2EditRootId != ctx.v2EditRootId
-            || confirmationDate != FcosTradeValuation.hongKongDate(System.now())) {
-            throw new TradeFxException('The trading scope or Hong Kong confirmation date changed. Review again.');
+        List<V2Plan> plans = new List<V2Plan>();
+        for (Integer i = 0; i < requests.size(); i++) {
+            Context ctx = v2Context(requests[i]);
+            if (ctx.key != originals[i].key || ctx.v2EditRootId != originals[i].v2EditRootId ||
+                pricingDate != FcosTradeValuation.hongKongDate(System.now())) {
+                throw new TradeFxException('The trading scope or Hong Kong pricing date changed. Review again.');
+            }
+            V2Plan plan = prepareV2(ctx, requests[i], pricingDate, rates[i], true);
+            if (!fingerprints[i].equals(plan.review.fingerprint)) {
+                throw new TradeFxException('The trading side, prices or approved rate changed. Review again.');
+            }
+            plans.add(plan);
         }
-        V2Plan plan = prepareV2(ctx, proposed, confirmationDate, approval, true);
-        if (!reviewedFingerprint.equals(plan.review.fingerprint)) {
-            throw new TradeFxException('The trading side, prices or approved rate changed. Review again.');
+        List<Id> saved = new List<Id>();
+        Savepoint bothSides = plans.size() > 1 ? Database.setSavepoint() : null;
+        try {
+            for (Integer i = 0; i < plans.size(); i++) {
+                plans[i].triggerSideIds.addAll(saved);
+                saved.add(persistV2(plans[i], requests[i]));
+            }
+            return saved;
+        } catch (Exception failure) {
+            if (bothSides != null) Database.rollback(bothSides);
+            throw failure;
         }
-        return persistV2(plan, proposed);
     }
 
     private static Context v2Context(V2PricingRequest proposed) {

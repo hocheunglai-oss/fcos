@@ -1,3 +1,4 @@
+import { pricingSaveRequest, submitDisplayedPricing } from 'c/fcosDisplayedPrices';
 import { LightningElement, api, wire , track } from 'lwc';
 import { CurrentPageReference } from 'lightning/navigation';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
@@ -138,6 +139,9 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   @api
   set currentOfferLineItem(value) {
     if (this._currentOfferLineItem?.Id !== value?.Id) {
+      this.pendingPriceSides = {};
+      this.pricesAfterDetails = undefined;
+      this.offerRequiresReload = false;
       this.offerDraftDirty = false;
       this.v2Confirmation = undefined;
       this.v2Persisted = false;
@@ -203,8 +207,14 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
     this.applyCurrencyReview(event.detail, true);
   }
 
+  get normalSaveDisabled() {
+      const hasPriceDraft = this.pendingPriceSides.Buy || this.pendingPriceSides.Sell;
+      return Boolean(this.actionExecuting || this.v2Confirmation || this.offerRequiresReload ||
+        (this.v2Persisted && (!hasPriceDraft || this.offerDraftDirty)));
+    }
+
   get offerV2Locked() {
-    return Boolean(this.v2Confirmation || this.v2Persisted);
+    return Boolean(this.v2Confirmation || this.v2Persisted || this.offerRequiresReload);
   }
 
   markOfferDraftDirty() {
@@ -500,7 +510,52 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   /**
    * 
    */
-  handleAddAction() {
+  pendingPriceSides = {};
+
+  trackPriceDraft(event) {
+    const { recordId, direction, pending } = event.detail;
+    if (recordId === this.currentOfferLineItem?.Id && ['Buy', 'Sell'].includes(direction)) {
+      this.pendingPriceSides = { ...this.pendingPriceSides, [direction]: pending };
+    }
+  }
+
+  async finishReviewedPricing() {
+    const request = this.pricesAfterDetails;
+    this.pricesAfterDetails = undefined;
+    if (!request) return true;
+    this.offerDraftDirty = false;
+    const editors = [...this.template.querySelectorAll('c-fcos-trade-currency-editor')];
+    try {
+      await submitDisplayedPricing(request, editors);
+      return true;
+    } catch (error) {
+      this.actionExecuting = false;
+      this.dispatchEvent(new ShowToastEvent({ title: 'Line details saved. Review the FX prices before saving again.',
+        variant: 'warning', message: error?.body?.message || error.message }));
+      return false;
+    }
+  }
+
+  async handleAddAction() {
+      if (this.normalSaveDisabled) return;
+      const editors = [...this.template.querySelectorAll('c-fcos-trade-currency-editor')];
+      try {
+        const request = pricingSaveRequest(editors, this.currentOfferLineItem?.Id);
+        this.pricesAfterDetails = request && this.offerDraftDirty ? request : undefined;
+        if (request && !this.pricesAfterDetails) {
+          this.actionExecuting = true;
+          await submitDisplayedPricing(request, editors);
+          this.closeModal();
+          fireEvent(this.pageRef, 'refreshQuoteLineItemsRelateList', true);
+          return;
+        }
+      } catch (error) {
+        this.pricesAfterDetails = undefined;
+        this.actionExecuting = false;
+        this.dispatchEvent(new ShowToastEvent({ title: 'Review pricing before saving', variant: 'error',
+          message: error?.body?.message || error.message }));
+        return;
+      }
     if (this.offerV2Locked) return;
     this.actionExecuting = true;
     let isValid = this.validateInputsAndGetValidationResult();
@@ -510,9 +565,11 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
         console.log(btn)
         btn.click();
       } else {
+        this.pricesAfterDetails = undefined;
         this.actionExecuting = false;
       }
     } else {
+      this.pricesAfterDetails = undefined;
       this.actionExecuting = false;
     }
   }
@@ -539,6 +596,10 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   async handleSubmitForm(event) {
     try {
     event.preventDefault();
+    if (!this.pricesAfterDetails && [...this.template.querySelectorAll('c-fcos-trade-currency-editor')].some(editor => editor.hasFormPriceDraft)) {
+      await this.handleAddAction();
+      return;
+    }
     if (this.offerV2Locked) return;
     let isValid = this.validateQuoteBuyerAndBroker();
     if(isValid){
@@ -555,12 +616,12 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
         if (this.offerV2Locked) return;
         fields.Supplier_Unit_Price__c = this.supplierUnitPrice;
         fields.UnitPrice = this.unitPrice;
-        fields.Validity_Time__c = this._currentOfferLineItem.Validity_Time__c
-        fields.Buyer_Payment_Term__c = 
+        fields.Validity_Time__c = this._currentOfferLineItem.Validity_Time__c;
         fields = { ...fields, ...this._currentOfferLineItem };
         this.stripManagedFxFields(fields);
         this.template.querySelector('lightning-record-edit-form').submit(fields); 
       } else{
+        this.pricesAfterDetails = undefined;
         this.actionExecuting = false;
       }
     } else{
@@ -571,11 +632,14 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
           variant: 'error'
         })
       );
+      this.pricesAfterDetails = undefined;
       this.actionExecuting = false;
     }
     
     } catch (error) {
-      console.error(error)
+      this.pricesAfterDetails = undefined;
+      this.actionExecuting = false;
+      this.dispatchEvent(new ShowToastEvent({ title: 'Unable to submit offer', variant: 'error', message: error?.body?.message || error.message }));
     }
   }
 
@@ -591,24 +655,22 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
   }
 
   handleErrorForm() {
+    this.pricesAfterDetails = undefined;
     this.actionExecuting = false;
   }
 
   async handleQuoteLineItemAdded(event) {
     try {
       let offerLineItemExtraCostsComponent = this.template.querySelector('c-fcb-offer-line-item-extra-costs');
-      this.createQuoteLineItemBuyerBrokers(event.detail.id);
-      offerLineItemExtraCostsComponent.upsertExtraCosts(event.detail.id, this.recordId, event).then(() => {
-        if (this.quote.Status !== 'Closed Won') {
-          console.log(this.currentOfferLineItem);
-          
-          updateOfferLineItemBuyerPartialAmount({quoteId: this.quote.Id, partialCia: this.currentOfferLineItem.Partial_Buyer_CIA__c, 
-            partialAmount: Number(this.currentOfferLineItem.Partial_Lumpsum_Sell_At__c)})
-          updateExistingPaymentTerms({
-            quoteId: this.quote.Id, supplierId: this._currentOfferLineItem.Supplier__c,
-            supplierPaymentTerm: this._currentOfferLineItem.Supplier_Payment_Term__c, buyerPaymentTerm: this._currentOfferLineItem.Buyer_Payment_Term__c
-          });
-        }
+      await this.createQuoteLineItemBuyerBrokers(event.detail.id);
+      await offerLineItemExtraCostsComponent.upsertExtraCosts(event.detail.id, this.recordId, event);
+      if (this.quote.Status !== 'Closed Won') {
+        await updateOfferLineItemBuyerPartialAmount({ quoteId: this.quote.Id, partialCia: this.currentOfferLineItem.Partial_Buyer_CIA__c,
+          partialAmount: Number(this.currentOfferLineItem.Partial_Lumpsum_Sell_At__c) });
+        await updateExistingPaymentTerms({ quoteId: this.quote.Id, supplierId: this._currentOfferLineItem.Supplier__c,
+          supplierPaymentTerm: this._currentOfferLineItem.Supplier_Payment_Term__c, buyerPaymentTerm: this._currentOfferLineItem.Buyer_Payment_Term__c });
+      }
+      if (!(await this.finishReviewedPricing())) return;
         this.dispatchEvent(
           new ShowToastEvent({
             title: 'Success',
@@ -618,28 +680,30 @@ export default class FcbEditOfferLineItemModal extends LightningElement {
         );
         this.closeModal();
         fireEvent(this.pageRef, 'refreshQuoteLineItemsRelateList', true);
-      });  
     } catch (error) {
-      console.error(error)
+      this.pricesAfterDetails = undefined;
+      this.actionExecuting = false;
+      this.offerRequiresReload = true;
+      this.dispatchEvent(new ShowToastEvent({ title: 'Reopen the saved offer to verify related changes', variant: 'error', message: error?.body?.message || error.message }));
     }
     
   }
 
   createQuoteLineItemBuyerBrokers(quoteLineItemId){
-    this.quoteBuyerBrokers.forEach(quoteBuyerBroker => {
+    return Promise.all((this.quoteBuyerBrokers || []).map(quoteBuyerBroker => {
       const fields = {};
       fields["Id"] = quoteBuyerBroker.quoteLineItemBuyerBrokerId;
       fields["Offer_Line_Item__c"] = quoteLineItemId;
       fields["Commission__c"] = quoteBuyerBroker.commission;
       if(quoteBuyerBroker.quoteLineItemBuyerBrokerId){
         const recordInput = { fields };
-        updateRecord(recordInput);
+        return updateRecord(recordInput);
       } else{
         fields["Quote_Buyer_Broker__c"] = quoteBuyerBroker.Id;
         const recordInput = { apiName: 'Quote_Line_Item_Buyer_Broker__c', fields: fields };
-        createRecord(recordInput);
+        return createRecord(recordInput);
       }
       
-    })
+    }));
   }
 }
