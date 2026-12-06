@@ -8,6 +8,7 @@ import { paymentSalesSupportRepairParent, verifyPaymentSalesSupportRepairSource 
 import { verifySalesSupportRepairSource } from './lib/rapid-release/trading-fx-sales-support-source.mjs';
 import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforcePlan } from './deploy-salesforce-reviewed-manifest.mjs';
 import { safeProjectFile } from './lib/salesforce-reviewed-release.mjs';
+import { reporterSourceReviewKind, verifyDedicatedReporterSourceReview } from './lib/rapid-release/trade-fx-reporter-source-review.mjs';
 
 function assertNoIgnoredMetadata(directory) {
   requireCondition(!git(directory, ['ls-files', '--others', '--ignored', '--exclude-standard', '--', 'force-app/main/default']),
@@ -119,7 +120,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const [cwd, candidateSha, manifestFile] = process.argv.slice(2);
     const verifierDirectory = fileURLToPath(new URL('..', import.meta.url));
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
-    console.log(JSON.stringify(verifySalesforceReviewSource({ cwd, candidateSha, manifest, verifierDirectory })));
+    const input = { cwd, candidateSha, manifest, verifierDirectory };
+    const proof = manifest.kind === reporterSourceReviewKind
+      ? await verifyDedicatedReporterSourceReview(input) : verifySalesforceReviewSource(input);
+    console.log(JSON.stringify(proof));
   } catch (error) {
     console.error(error?.code || 'SALESFORCE_REVIEW_SOURCE_VERIFICATION_FAILED');
     process.exitCode = 1;
