@@ -75,7 +75,12 @@ async function fixture({ withPrerequisites = true, existingJob = false } = {}) {
 test('the new activation is part of the native approval and the exact staged deployment enables the staff source', async () => {
   const f = await fixture();
   assert.deepEqual(f.manifest.authorization.actions.slice(-2), ['schedule_staff_payment_reconciliation', 'enable_staff_payment_fx']);
-  const args = tradeFxRuntimeProfileArgs(f.manifest);
+  const manifestHash = digest(f.manifest);
+  const args = tradeFxRuntimeProfileArgs(f.manifest, manifestHash);
+  const key = 'FCOS_STAFF_PAYMENT_MANIFEST_HASH=';
+  assert.deepEqual(args.filter(value => value.startsWith(key)), [key + manifestHash]);
+  assert.equal(args[args.indexOf(key + manifestHash) - 1], '--env');
+  assert.throws(() => tradeFxRuntimeProfileArgs(f.manifest), /STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED/);
   assert.ok(args.includes('FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true'));
   assert.ok(args.includes('FCOS_STAFF_PAYMENT_WORKFLOW_SHA=' + activation.dispatcherSha));
   const result = await ensureStaffPaymentCutover(f);

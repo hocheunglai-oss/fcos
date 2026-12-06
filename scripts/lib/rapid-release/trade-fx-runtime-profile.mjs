@@ -175,9 +175,13 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
 }
 
 /** These values belong to the staged deployment. No project environment write is required. */
-export function tradeFxRuntimeProfileArgs(manifest) {
+export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
   if (manifest.runtimeProfile === undefined) return [];
   const { environment, runtimeDigest } = runtimeIdentity(manifest);
+  const staffPaymentActivation = activatesStaffPaymentReporter(manifest);
+  if (staffPaymentActivation) {
+    enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
+  }
   return [
     ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
     '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,
@@ -186,8 +190,9 @@ export function tradeFxRuntimeProfileArgs(manifest) {
       '--env', 'FCOS_TRADE_FX_REPORTER_ACTOR_HASH=' + manifest.reportingActorHash,
       '--meta', 'fcosRapidTradeFxReporterDigest=' + reporterDigest(manifest),
     ] : []),
-    ...(activatesStaffPaymentReporter(manifest) ? [
+    ...(staffPaymentActivation ? [
       '--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true',
+      '--env', 'FCOS_STAFF_PAYMENT_MANIFEST_HASH=' + manifestHash,
       '--env', 'FCOS_STAFF_PAYMENT_WORKFLOW_SHA=' + manifest.prerequisites.plan.staffPaymentOption1.activation.dispatcherSha,
     ] : usesStaffPaymentReporterSuccessor(manifest) ? ['--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=false'] : []),
   ];
