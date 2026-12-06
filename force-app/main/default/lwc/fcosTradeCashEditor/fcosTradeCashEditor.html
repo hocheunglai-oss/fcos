@@ -1,5 +1,5 @@
 <template>
-    <lightning-quick-action-panel header="Native Cash">
+    <lightning-quick-action-panel header="FX cash history and adjustments">
         <template lwc:if={isLoading}>
             <lightning-spinner alternative-text="Loading native cash review" size="small"></lightning-spinner>
         </template>
@@ -52,12 +52,17 @@
         <template lwc:if={showCashForm}>
             <div class="slds-m-top_medium">
                 <template lwc:if={showPayment}>
+                    <template lwc:if={showPaymentInputs}>
                     <div class="slds-box slds-theme_shade slds-m-bottom_small">
                         <p class="slds-text-title_bold">Record an actual bank cash event</p>
                         <p class="slds-text-body_small slds-m-top_x-small">
                             This records cash independently of invoices and proformas. Planned deposit amounts are not treated as paid.
                         </p>
                     </div>
+                    </template>
+                    <template lwc:else>
+                        <p class="slds-m-bottom_small">Record new buyer receipts and supplier payments in Salesforce Payments.</p>
+                    </template>
                     <lightning-combobox
                         class="cash-input"
                         label="Confirmed trading side"
@@ -137,6 +142,7 @@
                     </lightning-combobox>
                 </template>
 
+                <template lwc:if={showPaymentInputs}>
                 <div class="slds-grid slds-wrap slds-gutters_small slds-m-top_x-small">
                     <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
                         <lightning-input class="cash-input" type="number" label={cashNativeLabel} value={nativeAmount}
@@ -205,6 +211,7 @@
                             onclick={handleRecordCash} disabled={cashCommitDisabled}>
                         </lightning-button>
                     </section>
+                </template>
                 </template>
             </div>
         </template>

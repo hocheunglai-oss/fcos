@@ -51,6 +51,21 @@ private class FcosTradeProformaServiceTest {
         System.assertEquals(writes, Limits.getDmlStatements(), 'Launcher must not write records.');
         System.assertEquals(callouts, Limits.getCallouts(), 'Launcher must not retrieve an FX rate.');
     }
+    @IsTest static void existingNativeCreationCannotStartAnotherProformaAfterCutover() {
+        System.runAs(actor()) {
+            configure();
+            FcosTradeCurrencyService.v2EntrySettingsOverride =
+                new Fcos_Trading_FX_Setting__c(Valuation_V2_Enabled__c=true, Valuation_V2_Entry_Enabled__c=true);
+            Id stemId = line().STEM__c;
+            Integer before = [SELECT COUNT() FROM Invoice__c WHERE STEM__c = :stemId];
+            Boolean refused = false;
+            try { FcosTradeProformaService.describeContext(stemId); }
+            catch (AuraHandledException expected) { refused = true; }
+            System.assert(refused, 'Direct navigation must not offer duplicate issuance.');
+            System.assertEquals(before, [SELECT COUNT() FROM Invoice__c WHERE STEM__c = :stemId]);
+        }
+    }
+
     @IsTest static void invoiceLauncherHonorsCashAndFxConfiguration() {
         System.runAs(actor()) {
             configure();

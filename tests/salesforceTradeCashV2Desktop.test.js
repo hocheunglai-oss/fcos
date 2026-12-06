@@ -18,6 +18,10 @@ test('V2-only cash entry offers the cash form without legacy allocation and refu
     assert.deepEqual(Array.from(cash.modeOptions, option => option.value), ['payment']);
     cash.context = { legacyCashEnabled: true, versionedCashEnabled: false };
     assert.deepEqual(Array.from(cash.modeOptions, option => option.value), ['payment', 'refund', 'allocation']);
+    cash.context.staffPaymentEntryEnabled = true;
+    assert.deepEqual(Array.from(cash.modeOptions, option => option.value), ['history', 'refund', 'allocation']);
+    cash.context.legacyCashEnabled = false;
+    assert.deepEqual(Array.from(cash.modeOptions, option => option.value), ['history']);
 });
 
 test('the cash form waits for the Lightning record context before rendering date fields', () => {

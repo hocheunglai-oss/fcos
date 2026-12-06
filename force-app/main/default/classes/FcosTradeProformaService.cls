@@ -134,7 +134,10 @@ public with sharing class FcosTradeProformaService {
 
         // No date or amount. This checks existing settlement evidence without a rate callout.
         try {
-            Decimal remaining = FcosTradePaymentService.previewAllocation(recordId, null, null).remainingNative;
+            Decimal remaining;
+            if (!FcosStaffPaymentFxService.enabled()) {
+                remaining = FcosTradePaymentService.previewAllocation(recordId, null, null).remainingNative;
+            }
             if (remaining != null && remaining != 0) {
                 actions.add('Record_HKD_Payment');
             }
@@ -155,7 +158,13 @@ public with sharing class FcosTradeProformaService {
         requireAccess();
         if(recordId==null) throw new AuraHandledException('Open this action from a STEM or proforma.');
         Context result=new Context();
-        if(recordId.getSObjectType()==STEM__c.SObjectType) {result.mode='CREATE';result.stemId=recordId;result.documentDate=Date.today();return result;}
+        if (recordId.getSObjectType() == STEM__c.SObjectType) {
+            requireOriginalProformaEntry();
+            result.mode = 'CREATE';
+            result.stemId = recordId;
+            result.documentDate = Date.today();
+            return result;
+        }
         Boolean buyer=recordId.getSObjectType()==Invoice__c.SObjectType;
         if(!buyer && recordId.getSObjectType()!=Supplier_Invoice__c.SObjectType) throw new AuraHandledException('Open this action from a STEM or proforma.');
         String amountField=buyer?'Amount__c':'Invoice_Amount__c';
@@ -190,7 +199,16 @@ public with sharing class FcosTradeProformaService {
     @AuraEnabled
     public static Review previewProforma(Id stemId,String direction,Id supplierId,List<Id> lineIds,String reference,
         Date documentDate,Date deliveryDate,Date dueDate,Decimal depositNative,Date depositDueDate) {
-        requireAccess();return build(null,stemId,direction,supplierId,lineIds,reference,documentDate,deliveryDate,dueDate,depositNative,depositDueDate,null);
+        requireAccess();
+        requireOriginalProformaEntry();
+        return build(null,stemId,direction,supplierId,lineIds,reference,documentDate,deliveryDate,dueDate,depositNative,depositDueDate,null);
+    }
+
+    // Existing operation IDs and finalization of historical proformas remain supported.
+    private static void requireOriginalProformaEntry() {
+        if (FcosTradeCurrencyService.v2SupportEnabled()) {
+            throw new AuraHandledException('Create buyer proformas from Buyer Invoices on the STEM. Retain supplier-issued proformas with the supplier documents.');
+        }
     }
 
     private static SObject operationRecord(String operationId) {
@@ -256,6 +274,7 @@ public with sharing class FcosTradeProformaService {
         Id retry=exactRetry(operationId,requestFingerprint);if(retry!=null)return retry;
         List<STEM__c> lock=[SELECT Id FROM STEM__c WHERE Id=:stemId FOR UPDATE];
         retry=exactRetry(operationId,requestFingerprint);if(retry!=null)return retry;
+        requireOriginalProformaEntry();
         Review review=build(null,stemId,direction,supplierId,lineIds,reference,documentDate,deliveryDate,dueDate,depositNative,depositDueDate,null);
         if(String.isBlank(reviewedFingerprint) || review.fingerprint!=reviewedFingerprint) throw new AuraHandledException('The proforma terms or confirmed trading side changed. Review again.');
         return insertDocument(review,operationId,requestFingerprint,true,null);
@@ -265,7 +284,7 @@ public with sharing class FcosTradeProformaService {
         Boolean buyer=proformaId.getSObjectType()==Invoice__c.SObjectType;
         if(!buyer && proformaId.getSObjectType()!=Supplier_Invoice__c.SObjectType) throw new AuraHandledException('Select a native proforma.');
         String objectName=proformaId.getSObjectType().getDescribe().getName();String amount=buyer?'Amount__c':'Invoice_Amount__c';
-        String supplier=buyer?'':'Supplier__c,';String delivery=buyer?'Delivery_Date__c':'Supplier_Delivery_Date__c';
+        String supplier=buyer?'FX_Valuation_Basis__c,':'Supplier__c,';String delivery=buyer?'Delivery_Date__c':'Supplier_Delivery_Date__c';
         String fileField=buyer?'File__c':'Invoice_File__c';String activeFields=buyer?'Deprecated__c,':'';
         SObject row=Database.query('SELECT Id,STEM__c,'+supplier+'Name,Proforma__c,'+fileField+','+amount+','+delivery+',Document_Currency__c,Document_HKD_Amount__c,'+
             'Document_FX_Rate__c,Document_FX_Revision__c,Document_FX_Confirmed_At__c,Document_FX_Side__c,Document_FX_Fingerprint__c,Document_Presentation_JSON__c,'+
@@ -273,6 +292,8 @@ public with sharing class FcosTradeProformaService {
         if(row.get('Proforma__c')!=true || !FcosTradeDocumentService.isManagedDocument(row) || (buyer && row.get('Deprecated__c')==true)
             || String.isBlank((String)row.get('Document_Operation_Id__c')) || String.isBlank((String)row.get('Document_Request_Fingerprint__c')))
             throw new AuraHandledException('Select an active immutable native proforma.');
+        if (buyer && row.get('FX_Valuation_Basis__c') == FcosTradeValuation.INVOICE_BASIS)
+            throw new AuraHandledException('Finalize this buyer proforma from Buyer Invoices on its STEM.');
         if(String.isBlank((String)row.get(fileField))) throw new AuraHandledException('Generate and retain the immutable proforma before finalizing it.');
         List<SObject> priorFinal=Database.query('SELECT Id FROM '+objectName+' WHERE Final_Of_Proforma__c=:proformaId LIMIT 1');
         if(!priorFinal.isEmpty()) throw new AuraHandledException('This proforma already has its one final document.');

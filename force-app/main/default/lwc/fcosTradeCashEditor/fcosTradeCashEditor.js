@@ -123,6 +123,11 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     get modeOptions() {
+        if (this.context?.staffPaymentEntryEnabled) {
+            const existing = { label: 'Review existing payment valuations', value: 'history' };
+            return this.context.legacyCashEnabled === false ? [existing]
+                : [existing, ...MODE_OPTIONS.filter(option => option.value !== 'payment')];
+        }
         return this.context?.legacyCashEnabled === false
             ? MODE_OPTIONS.filter(option => option.value === 'payment')
             : MODE_OPTIONS;
@@ -176,7 +181,11 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     get showPayment() {
-        return this.mode === 'payment';
+        return this.mode === 'payment' || this.mode === 'history';
+    }
+
+    get showPaymentInputs() {
+        return this.mode === 'refund' || (this.mode === 'payment' && !this.context?.staffPaymentEntryEnabled);
     }
 
     get isV2Payment() {
@@ -451,7 +460,7 @@ export default class FcosTradeCashEditor extends LightningElement {
             const result = await entryContext({ recordId: this.recordId });
             if (sequence !== this.contextSequence) return;
             this.context = result;
-            if (result.legacyCashEnabled === false) this.mode = 'payment';
+            if (!this.modeOptions.some(option => option.value === this.mode)) this.mode = this.modeOptions[0].value;
             if (result.versionedInvoiceId) {
                 this.selectedReportInvoiceId = result.versionedInvoiceId;
                 this.loadInvoiceReport(result, sequence);
@@ -523,6 +532,7 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     handleModeChange(event) {
+        if (!this.modeOptions.some(option => option.value === event.detail.value)) return;
         this.mode = event.detail.value;
         this.selectedCashId = '';
         this.selectedInvoiceId = '';
@@ -690,7 +700,7 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     async handlePreviewCash() {
-        if (this.controlsDisabled || !this.validate('.cash-input')) return;
+        if (!this.showPaymentInputs || this.controlsDisabled || !this.validate('.cash-input')) return;
         if (this.showPayment && !this.selectedSide) {
             this.error = 'Select a confirmed trading side.';
             return;
@@ -716,7 +726,7 @@ export default class FcosTradeCashEditor extends LightningElement {
     }
 
     async handleRecordCash() {
-        if (this.cashCommitDisabled) return;
+        if (!this.showPaymentInputs || this.cashCommitDisabled) return;
         this.isSaving = true;
         this.error = undefined;
         if (!this.pendingCashOperationId) this.pendingCashOperationId = crypto.randomUUID();
