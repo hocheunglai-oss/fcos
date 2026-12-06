@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { exactStaffPaymentActivation } from './staff-payment-cutover-policy.mjs';
+import { exactStaffPaymentActivation, isStaffPaymentBootstrapLocator, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
@@ -120,6 +120,8 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       const scope = plan.staffPaymentOption1;
       const hash = value => /^[a-f0-9]{64}$/u.test(value || '');
       const activation = scope?.activation;
+      const bootstrapSuccessor = releaseId === staffPaymentBootstrapPin.successorReleaseId;
+      const adoption = plan.deveeBootstrapAdoption;
       const exactMode = activation === undefined
         ? Object.keys(scope || {}).sort().join(',') === 'candidateSha,sourceDigest'
           && plan.deferSchemaDependentSmoke === false && plan.deferredModules === undefined
@@ -132,7 +134,9 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && scope.candidateSha === candidate.sha && hash(candidate.sourceDigest) && scope.sourceDigest === candidate.sourceDigest
         && previous?.sha === predecessor.sha && previous.deploymentId === predecessor.deploymentId
         && reportingActorHash === predecessor.reportingActorHash && reporterConfigDigest === predecessor.reporterConfigDigest
-        && releaseId === 'rapid-' + candidate.sha.slice(0,12) + staffPaymentReleaseSuffix
+        && (bootstrapSuccessor ? candidate.sha === staffPaymentBootstrapPin.candidate && activation !== undefined
+          && isStaffPaymentBootstrapLocator(adoption)
+          : releaseId === 'rapid-' + candidate.sha.slice(0,12) + staffPaymentReleaseSuffix && adoption === undefined)
         && prerequisites.adapter === adapter && plan.backwardCompatible === true
         && hash(plan.salesforceFingerprint) && hash(plan.salesforceSourceTreeHash)
         && hash(plan.bootstrapFingerprint) && selection?.salesforce === true && selection.database === false

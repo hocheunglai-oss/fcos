@@ -29,7 +29,7 @@
     {
       "id": "salesforce-reviewed-manifest",
       "status": "qualified",
-      "sourceDigest": "896bd1cacaa0e8d107d87ea6d87705ea2e9c9dba6086addce01824aa29a616df",
+      "sourceDigest": "b46e97b1fd76c9da3c3d4a5a504101b677c2bbf22404bd9995a5a439ed680164",
       "path": "scripts/lib/rapid-release/salesforce-reviewed-adapter.mjs",
       "deferredStageScope": "staff-payment-option1",
       "salesforce": true,

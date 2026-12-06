@@ -5,6 +5,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_MODULE_INVENTORY, normalizeModuleInventory } from './modules.mjs';
 import { FCOS_CONNECTION_POLICY, fcosConnectionIdentifier } from '../../../config/fcosConnections.js';
+import { isStaffPaymentBootstrapLocator, isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
 
 export const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
@@ -120,6 +121,37 @@ export function requiresTradingFxSmoke(manifest) {
   return manifest.prerequisites?.adapter === 'trading-fx-prerequisites';
 }
 
+function assertStaffPaymentBootstrapManifest(manifest) {
+  const original = staffPaymentBootstrapPin;
+  if (manifest.releaseId === original.releaseId) {
+    requireCondition(digest(manifest) === original.manifestHash, 'STAFF_PAYMENT_BOOTSTRAP_ORIGINAL_MANIFEST_CHANGED');
+    return;
+  }
+  const prerequisites = manifest.prerequisites;
+  if (!isStaffPaymentBootstrapSuccessor(manifest)) {
+    requireCondition(manifest.candidate.sha !== original.candidate || !prerequisites?.plan.staffPaymentOption1,
+      'STAFF_PAYMENT_BOOTSTRAP_SUCCESSOR_SCOPE_CHANGED');
+    return;
+  }
+
+  const { deveeBootstrapAdoption, staffPaymentOption1, ...plan } = prerequisites?.plan ?? {};
+  const observedAt = Date.parse(manifest.previous.observedAt);
+  const createdAt = Date.parse(manifest.createdAt);
+  const activation = staffPaymentOption1?.activation;
+  requireCondition(isStaffPaymentBootstrapLocator(deveeBootstrapAdoption)
+    && manifest.controllerSha !== original.controller && prerequisites.adapterDigest !== original.archivedAdapter
+    && isSha(activation?.dispatcherSha) && activation.dispatcherSha !== original.dispatcher
+    && observedAt > Date.parse(original.previousObservedAt) && createdAt >= observedAt
+    && manifest.previous.observedAt === new Date(observedAt).toISOString()
+    && manifest.createdAt === new Date(createdAt).toISOString(), 'STAFF_PAYMENT_BOOTSTRAP_SUCCESSOR_SCOPE_CHANGED');
+  // Reset only the successor-specific bindings before comparing all archived inputs.
+  const archived = { ...manifest, releaseId: original.releaseId, controllerSha: original.controller, createdAt: original.createdAt,
+    previous: { ...manifest.previous, observedAt: original.previousObservedAt },
+    prerequisites: { ...prerequisites, adapterDigest: original.archivedAdapter,
+      plan: { ...plan, staffPaymentOption1: { ...staffPaymentOption1, activation: { ...activation, dispatcherSha: original.dispatcher } } } } };
+  requireCondition(digest(archived) === original.manifestHash, 'STAFF_PAYMENT_BOOTSTRAP_SUCCESSOR_SCOPE_CHANGED');
+}
+
 export function createManifest({ candidate, controllerSha, previous, paths, publicEnvironment, releaseId, prerequisites = null, moduleInventory = DEFAULT_MODULE_INVENTORY, runtimeProfile, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, now = new Date().toISOString() }, { sourcePublicationOnly = false } = {}) {
   requireCondition(isSha(controllerSha) && isSha(candidate?.sha) && isDigest(candidate.sourceDigest) && isDigest(candidate.lockDigest), 'MANIFEST_SOURCE_INVALID');
   requireCondition(/^dpl_[A-Za-z0-9]+$/.test(previous?.deploymentId || '') && isSha(previous.sha)
@@ -141,7 +173,7 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
   }
   const buildId = digest({ sha: candidate.sha, sourceDigest: candidate.sourceDigest, lockDigest: candidate.lockDigest,
     node: process.version, publicEnvironment: buildEnvironment });
-  return { schemaVersion: 1, contract: 'fcos-rapid-release/v1', releaseId, createdAt: now, targets: targets(),
+  const manifest = { schemaVersion: 1, contract: 'fcos-rapid-release/v1', releaseId, createdAt: now, targets: targets(),
     candidate: { sha: candidate.sha, sourceDigest: candidate.sourceDigest, lockDigest: candidate.lockDigest }, controllerSha,
     previous, paths, moduleInventory: modules, selection, prerequisites,
     ...(runtimeProfile === undefined ? {} : { runtimeProfile }),
@@ -152,6 +184,8 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
     authorization: { actions: ['prerequisites', 'promote', 'verify', 'compatible_rollback',
       ...(usesTradeFxSignedRuntime({runtimeProfile}) ? ['assign_reviewed_trade_fx_staff','enable_trade_fx_v2_entry'] : []),
       ...(activatesStaffPaymentReporter({runtimeProfile, prerequisites}) ? ['schedule_staff_payment_reconciliation', 'enable_staff_payment_fx'] : [])], lifetimeSeconds: 86400, financialAuthority: false } };
+  assertStaffPaymentBootstrapManifest(manifest);
+  return manifest;
 }
 export function validateManifest(manifest, options) {
   requireCondition(manifest?.contract === 'fcos-rapid-release/v1' && manifest.schemaVersion === 1 && canonical(manifest.targets) === canonical(targets()), 'MANIFEST_TARGET_INVALID');
