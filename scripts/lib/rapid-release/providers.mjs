@@ -151,7 +151,8 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     return { id: d.id, url: `https://${d.url}`, state: d.readyState, target: d.target,
       sha: d.meta?.githubCommitSha, buildId: d.meta?.fcosRapidBuildId, artifactDigest: d.meta?.fcosRapidArtifactDigest,
       operationId: d.meta?.fcosRapidOperationId, manifestHash: d.meta?.fcosRapidManifestHash,
-      ...(d.meta?.fcosRapidTradeFxRuntimeDigest === undefined ? {} : { tradeFxRuntimeDigest: d.meta.fcosRapidTradeFxRuntimeDigest }) };
+      ...(d.meta?.fcosRapidTradeFxRuntimeDigest === undefined ? {} : { tradeFxRuntimeDigest: d.meta.fcosRapidTradeFxRuntimeDigest }),
+      ...(d.meta?.fcosRapidTradeFxReporterDigest === undefined ? {} : { tradeFxReporterDigest: d.meta.fcosRapidTradeFxReporterDigest }) };
   };
   async function identity() {
     requireCondition(run(['--version']).replace(/^Vercel CLI /, '') === RAPID_VERCEL_CLI_VERSION && run(['whoami']) === pins.vercelAccount, 'VERCEL_ACCOUNT_OR_VERSION_MISMATCH');
@@ -177,6 +178,20 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
         installCommand: project.installCommand, outputDirectory: project.outputDirectory,
         environment: rows.filter(row => row.target?.includes('production')).map(row => ({ id: row.id, key: row.key,
           updatedAt: row.updatedAt, type: row.type, target: row.target.slice().sort() })).sort((a,b) => a.id.localeCompare(b.id)) };
+    },
+    async dedicatedTradeFxReporterConfiguration() {
+      await identity();
+      const keys = ['FCOS_TRADE_FX_REPORTER_CLIENT_ID', 'FCOS_TRADE_FX_REPORTER_PRIVATE_KEY', 'FCOS_TRADE_FX_REPORTER_USERNAME'];
+      const catalog = get(`/v10/projects/${pins.projectId}/env?decrypt=false`);
+      const shared = get(`/v1/env?projectId=${pins.projectId}`);
+      requireCondition(Array.isArray(catalog.envs) && catalog.pagination?.next == null
+        && Array.isArray(shared.data) && shared.data.length === 0 && shared.pagination?.next == null,
+      'TRADE_FX_DEDICATED_REPORTER_CONFIG_UNVERIFIED');
+      const selected = catalog.envs.filter(row => keys.includes(row.key));
+      requireCondition(selected.length === keys.length
+        && selected.every(row => !row.gitBranch && !row.customEnvironmentIds?.length),
+      'TRADE_FX_DEDICATED_REPORTER_CONFIG_UNVERIFIED');
+      return { environment: selected.map(({ id, key, updatedAt, type, target }) => ({ id, key, updatedAt, type, target })) };
     },
     async tradingFxSigningEnvironment({ rows, keys }) {
       await identity();

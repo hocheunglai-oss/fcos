@@ -81,7 +81,8 @@ export function nativeCompatibilityReader({ provider, env = process.env, createC
     requireCondition(/^[a-f0-9]{64}$/.test(schemaDigest || ''),'NATIVE_SCHEMA_FINGERPRINT_REQUIRED');
     const configuration=await provider.nativeConfiguration(), current=await provider.currentProduction();
     return {deploymentId:previous.deploymentId,currentDeploymentId:current.id,sha:current.sha,schemaDigest,configurationDigest:digest(configuration),observedAt:new Date().toISOString(),
-      ...(current.tradeFxRuntimeDigest === undefined ? {} : {tradeFxRuntimeDigest:current.tradeFxRuntimeDigest})};
+      ...(current.tradeFxRuntimeDigest === undefined ? {} : {tradeFxRuntimeDigest:current.tradeFxRuntimeDigest}),
+      ...(current.tradeFxReporterDigest === undefined ? {} : {tradeFxReporterDigest:current.tradeFxReporterDigest})};
   });
 }
 export async function verifyNativeHandoverDatabase(db, handover) {

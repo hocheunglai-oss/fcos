@@ -7,6 +7,7 @@ import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
 export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
 export const TRADE_FX_CONTINUATION_RUNTIME_PROFILE = 'eur-hkd-signed-continuation-v1';
+export const TRADE_FX_DEDICATED_REPORTER_PROFILE = 'eur-hkd-dedicated-reporter-v1';
 const continuationCandidate = '61b883c04f0e7699fb9f9eb4109e6fc30d3a1ead';
 const continuationDeployment = 'dpl_6rNAoPh7S6VpdUobRYgvpy2A8nxG';
 const foundationSha = 'bd667b5bedad905101f31a7e2152ee15d1dd26a8';
@@ -46,10 +47,19 @@ export function usesTradeFxRuntimeContinuation(manifest) {
   return manifest.runtimeProfile === TRADE_FX_CONTINUATION_RUNTIME_PROFILE;
 }
 
+export function usesTradeFxDedicatedReporter(manifest) {
+  return manifest.runtimeProfile === TRADE_FX_DEDICATED_REPORTER_PROFILE;
+}
+
+function reporterDigest(manifest) {
+  return createHash('sha256').update(JSON.stringify({ profile: TRADE_FX_DEDICATED_REPORTER_PROFILE,
+    enabled: true, actorHash: manifest.reportingActorHash, configDigest: manifest.reporterConfigDigest })).digest('hex');
+}
+
 function runtimeIdentity(manifest) {
   validateTradeFxRuntimeProfile(manifest.runtimeProfile, manifest);
   // Continuation carries the exact previously signed runtime configuration.
-  const profile = usesTradeFxRuntimeContinuation(manifest) ? TRADE_FX_SIGNED_RUNTIME_PROFILE : manifest.runtimeProfile;
+  const profile = (usesTradeFxRuntimeContinuation(manifest) || usesTradeFxDedicatedReporter(manifest)) ? TRADE_FX_SIGNED_RUNTIME_PROFILE : manifest.runtimeProfile;
   const environment = runtimeProfiles[profile];
   const runtimeDigest = createHash('sha256').update(JSON.stringify({ profile, environment })).digest('hex');
   return { environment, runtimeDigest };
@@ -59,14 +69,24 @@ function enforce(proof, code) {
   if (!proof) throw Object.assign(new Error(code), { code });
 }
 
-export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, prerequisites, reportingActorHash, reviewedRateCases, staffAccessDigest, releaseId, paths }) {
-  enforce(profile === TRADE_FX_SIGNED_RUNTIME_PROFILE ? /^[a-f0-9]{64}$/u.test(reportingActorHash) : reportingActorHash === undefined,
+export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths }) {
+  enforce((profile === TRADE_FX_SIGNED_RUNTIME_PROFILE || profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) ? /^[a-f0-9]{64}$/u.test(reportingActorHash) : reportingActorHash === undefined,
     'TRADE_FX_REPORTING_ACTOR_BINDING_INVALID');
   enforce(profile === TRADE_FX_SIGNED_RUNTIME_PROFILE ? /^[a-f0-9]{64}$/u.test(staffAccessDigest) : staffAccessDigest === undefined,
     'TRADE_FX_STAFF_ACCESS_BINDING_INVALID');
   if (profile === TRADE_FX_SIGNED_RUNTIME_PROFILE) validateReviewedTradeFxRateDigests(reviewedRateCases);
   else enforce(reviewedRateCases === undefined,'TRADE_FX_REVIEWED_RATE_CASES_OUT_OF_SCOPE');
+  enforce(profile === TRADE_FX_DEDICATED_REPORTER_PROFILE ? /^[a-f0-9]{64}$/u.test(reporterConfigDigest) : reporterConfigDigest === undefined,
+    'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
   if (profile === undefined) return;
+  if (profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) {
+    enforce(candidate?.sha === '36a13b88687d6308d607ba8d29ddb597b2489990'
+      && previous?.sha === continuationCandidate && previous.deploymentId === 'dpl_CkxdTEzypv6R7L7HumJW6YvLrrAE'
+      && releaseId === 'rapid-36a13b88687d-fx-dedicated-reporter'
+      && Array.isArray(paths) && prerequisites === null && !selection?.salesforce && !selection?.database
+      && selection?.normalRole && selection.modules.includes('markets'), 'TRADE_FX_DEDICATED_REPORTER_SCOPE_INVALID');
+    return;
+  }
   if (profile === TRADE_FX_CONTINUATION_RUNTIME_PROFILE) {
     enforce(candidate.sha === continuationCandidate && previous.sha === continuationCandidate
       && previous.deploymentId === continuationDeployment && releaseId === 'rapid-61b883c04f0e-fx-runtime-continuation'
@@ -95,38 +115,48 @@ export function tradeFxRuntimeProfileArgs(manifest) {
   return [
     ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
     '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,
+    ...(usesTradeFxDedicatedReporter(manifest) ? [
+      '--env', 'FCOS_TRADE_FX_DEDICATED_REPORTER=true',
+      '--env', 'FCOS_TRADE_FX_REPORTER_ACTOR_HASH=' + manifest.reportingActorHash,
+      '--meta', 'fcosRapidTradeFxReporterDigest=' + reporterDigest(manifest),
+    ] : []),
   ];
 }
 
 export function tradeFxRuntimeProfileBinding(manifest) {
   if (manifest.runtimeProfile === undefined) return {};
-  return { tradeFxRuntimeDigest:runtimeIdentity(manifest).runtimeDigest };
+  return { tradeFxRuntimeDigest:runtimeIdentity(manifest).runtimeDigest,
+    ...(usesTradeFxDedicatedReporter(manifest) ? { tradeFxReporterDigest:reporterDigest(manifest) } : {}) };
 }
 
 export function assertTradeFxRuntimeDeployment(manifest, observed) {
   if (manifest.runtimeProfile === undefined) return;
-  const { tradeFxRuntimeDigest } = tradeFxRuntimeProfileBinding(manifest);
-  enforce(observed?.tradeFxRuntimeDigest === tradeFxRuntimeDigest, 'TRADE_FX_RUNTIME_DEPLOYMENT_BINDING_MISMATCH');
+  const { tradeFxRuntimeDigest, tradeFxReporterDigest } = tradeFxRuntimeProfileBinding(manifest);
+  enforce(observed?.tradeFxRuntimeDigest === tradeFxRuntimeDigest
+    && (tradeFxReporterDigest === undefined || observed?.tradeFxReporterDigest === tradeFxReporterDigest), 'TRADE_FX_RUNTIME_DEPLOYMENT_BINDING_MISMATCH');
 }
 
 export function assertTradeFxRuntimeContinuity(manifest, current) {
-  if (current.tradeFxRuntimeDigest === undefined) return;
-  const { tradeFxRuntimeDigest } = tradeFxRuntimeProfileBinding(manifest);
-  enforce(tradeFxRuntimeDigest === current.tradeFxRuntimeDigest, 'TRADE_FX_ACTIVE_RUNTIME_WOULD_BE_LOST');
+  const binding = tradeFxRuntimeProfileBinding(manifest);
+  if (current.tradeFxRuntimeDigest !== undefined)
+    enforce(binding.tradeFxRuntimeDigest === current.tradeFxRuntimeDigest, 'TRADE_FX_ACTIVE_RUNTIME_WOULD_BE_LOST');
+  if (current.tradeFxReporterDigest !== undefined)
+    enforce(binding.tradeFxReporterDigest === current.tradeFxReporterDigest, 'TRADE_FX_ACTIVE_REPORTER_WOULD_BE_LOST');
 }
 
 export async function requireTradeFxRuntimeAdmission({ manifest, manifestHash, phase, verify, staged }) {
   if (manifest.runtimeProfile === undefined) return;
   enforce(typeof verify === 'function', 'TRADE_FX_RUNTIME_ACTIVATION_NOT_ADMITTED');
   const proof = await verify({ manifest, manifestHash, phase, ...(staged ? { staged } : {}) });
-  const { tradeFxRuntimeDigest } = tradeFxRuntimeProfileBinding(manifest);
+  const { tradeFxRuntimeDigest, tradeFxReporterDigest } = tradeFxRuntimeProfileBinding(manifest);
   const observedAt = Date.parse(proof?.observedAt);
   const age = Date.now() - observedAt;
   enforce(manifestHash && proof?.manifestHash === manifestHash
     && Number.isFinite(observedAt) && age >= 0 && age <= 60_000
     && proof.phase === phase && proof.profile === manifest.runtimeProfile && proof.tradeFxRuntimeDigest === tradeFxRuntimeDigest
     && proof.candidateSha === manifest.candidate.sha && proof.buildId === manifest.build.buildId
-    && proof.previousDeploymentId === manifest.previous.deploymentId && proof.businessWrites === 0,
+    && proof.previousDeploymentId === manifest.previous.deploymentId && proof.businessWrites === 0
+    && (tradeFxReporterDigest === undefined || proof.tradeFxReporterDigest === tradeFxReporterDigest),
   'TRADE_FX_RUNTIME_ACTIVATION_NOT_ADMITTED');
   if (phase !== 'reporting-readiness') return;
   const { query, settings } = proof;
@@ -171,7 +201,7 @@ export async function collectTradeFxStagedDenials({ manifest, staged, fetchImpl 
       });
       return { status:response.status, code:(await response.json())?.code };
     };
-    const callbackRequest = usesTradeFxSignedRuntime(manifest) || usesTradeFxRuntimeContinuation(manifest)
+    const callbackRequest = usesTradeFxSignedRuntime(manifest) || usesTradeFxRuntimeContinuation(manifest) || usesTradeFxDedicatedReporter(manifest)
       ? { version:3, purpose:'reporting-readiness', deploymentId:staged.id, buildId:manifest.build.buildId, actorHash:'0'.repeat(64) }
       : { purpose:'preview' };
     const [callback, cashReport] = await Promise.all([
@@ -197,6 +227,14 @@ export function requireTradeFxStageDenials(manifest, proof) {
 
 export function verifyTradeFxCanonicalActivation(manifest, live, staged, manifestHash, stagedDenials) {
   if (manifest.runtimeProfile === undefined) return live;
+  if (usesTradeFxDedicatedReporter(manifest)) {
+    const proof = live.tradeFxDedicatedReporter;
+    enforce(proof?.manifestHash === manifestHash && proof.deploymentId === staged.id
+      && proof.buildId === staged.buildId && proof.actorHash === manifest.reportingActorHash
+      && proof.signedReadVerified === true && proof.businessWrites === 0,
+    'TRADE_FX_DEDICATED_REPORTER_LIVE_UNVERIFIED');
+    return live;
+  }
   if (usesTradeFxRuntimeContinuation(manifest)) {
     const proof = live.tradeFxRuntimeContinuation;
     enforce(proof?.manifestHash === manifestHash && proof.deploymentId === staged.id
