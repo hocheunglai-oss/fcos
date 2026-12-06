@@ -1,6 +1,7 @@
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { isDeploymentReadOnly } from './_deploymentReadOnly.js';
 import { getAccessToken, getApiVersion, getInstanceUrl, sfRequest } from './_salesforce.js';
+import { dedicatedTradeFxReporterEnabled, tradeFxReportingClient } from './_tradeFxReportingSalesforce.js';
 import {
   CASH_COMPLETION_FIELDS, CASH_COMPLETION_OBJECT, CASH_COMPLETION_RELATIONSHIP, CASH_DATE_BASIS,
   projectTradeCashValuationReport, tradeCashReportCalendarDay,
@@ -166,7 +167,7 @@ async function readCashEvents(scope, request, options, apiVersion, includeComple
 
 /** The shared handler grants the existing Cashflow Bank module and reconciliation capability. */
 export async function loadTradeCashValuationReport(input, {
-  profile, interoffice, request = requestPinnedProduction, env = process.env, apiVersion = getApiVersion(),
+  profile, interoffice, request, env = process.env, apiVersion = getApiVersion(), reportingClient = tradeFxReportingClient,
 } = {}) {
   if (!tradeCashValuationReportEnabled(env) || isDeploymentReadOnly(env)) {
     throw reportError(404, 'TRADE_CASH_REPORT_UNAVAILABLE', 'The trade cash valuation report is unavailable.');
@@ -174,7 +175,8 @@ export async function loadTradeCashValuationReport(input, {
   if (profile?.active !== true || interoffice !== false) {
     throw reportError(403, 'TRADE_CASH_REPORT_SCOPE_DENIED', 'This cash report requires standard Cashflow Bank access.');
   }
-  return readTradeCashValuationProjection(input,{ request, env, apiVersion });
+  const read = request ?? (dedicatedTradeFxReporterEnabled(env) ? reportingClient.request : requestPinnedProduction);
+  return readTradeCashValuationProjection(input,{ request:read, env, apiVersion });
 }
 
 // Internal callers must already have verified their own authentication boundary.
