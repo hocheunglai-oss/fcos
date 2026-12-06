@@ -143,6 +143,68 @@ private class FcosBuyerInvoiceValuationV2Test {
 
         }
     }
+    @IsTest static void ordinaryUsdProformaLinksToTheNormalFinalInvoice() {
+        User actor = [SELECT Id FROM User WHERE LastName='Buyer invoice v2 review test' LIMIT 1];
+        STEM_Line_Item__c selected = [SELECT Id, STEM__c FROM STEM_Line_Item__c
+            WHERE Cancelled__c=false AND Master_Contract_Source__c=false ORDER BY Id LIMIT 1];
+        System.runAs(actor) {
+            FcosBuyerInvoiceValuationV2.Request details = request();
+            details.stemId=selected.STEM__c;
+            details.lineIds=new List<Id>{selected.Id};
+            details.proforma=true;
+            details.deliveryDate=null;
+            Test.startTest();
+            FcosBuyerInvoiceValuationV2.Review full = FcosBuyerInvoiceValuationV2.review(details);
+            System.assertEquals('USD', full.currencyCode);
+            System.assertEquals(full.nativeAmount, full.accountingUsd);
+            System.assertEquals(null, full.depositNative);
+            System.assertEquals(null, full.approvedRate);
+            details.depositNative=0.01;
+            details.depositDueDate=details.invoiceDate.addDays(7);
+            FcosBuyerInvoiceValuationV2.Review reviewed = FcosBuyerInvoiceValuationV2.review(details);
+            System.assertNotEquals(full.intentFingerprint, reviewed.intentFingerprint);
+            String operationId = '00000000-abcd-4123-8123-000000000218';
+            Id proformaId = FcosBuyerInvoiceValuationV2.record(details, reviewed.fxFingerprint, reviewed.intentFingerprint, operationId);
+            System.assertEquals(proformaId, FcosBuyerInvoiceValuationV2.record(details, reviewed.fxFingerprint, reviewed.intentFingerprint, operationId));
+            String proformaPdf = FcosBuyerInvoicePdfV2.attach(proformaId);
+            System.assertEquals(proformaPdf, FcosBuyerInvoicePdfV2.attach(proformaId));
+            STEM_Line_Item__c unclaimed = [SELECT Buyer_Invoice__c FROM STEM_Line_Item__c WHERE Id=:selected.Id];
+            System.assertEquals(null, unclaimed.Buyer_Invoice__c);
+            PageReference proformaPage = Page.FcosNativeInvoice;
+            Test.setCurrentPage(proformaPage);
+            proformaPage.getParameters().put('id', String.valueOf(proformaId));
+            FcosNativeInvoiceController document = new FcosNativeInvoiceController();
+            System.assertEquals('PROFORMA INVOICE', document.title);
+            System.assertEquals('0.01', document.depositRequested);
+            System.assertEquals(details.depositDueDate, document.depositDueDate);
+            System.enqueueJob(new IssueOrdinaryUsdFinal(details, proformaId, proformaPdf));
+            Test.stopTest();
+        }
+    }
+
+    private class IssueOrdinaryUsdFinal implements Queueable {
+        private FcosBuyerInvoiceValuationV2.Request details;
+        private Id proformaId;
+        private String proformaPdf;
+        IssueOrdinaryUsdFinal(FcosBuyerInvoiceValuationV2.Request details, Id proformaId, String proformaPdf) {
+            this.details=details;
+            this.proformaId=proformaId;
+            this.proformaPdf=proformaPdf;
+        }
+        public void execute(QueueableContext context) {
+            Invoice__c finalInvoice = InvoiceController.saveFinalBuyerInvoicePdf(details.stemId,
+                new List<String>{String.valueOf(details.lineIds[0])}, details.invoiceDate.addDays(8),
+                details.invoiceDate.addDays(3), details.invoiceDueDate, EncodingUtil.base64Encode(Blob.valueOf('synthetic PDF')));
+            Invoice__c issued = [SELECT Proforma__c, Final_Of_Proforma__c, FX_Valuation_Basis__c, File__c FROM Invoice__c WHERE Id=:finalInvoice.Id WITH SYSTEM_MODE];
+            System.assertEquals(proformaId, issued.Final_Of_Proforma__c);
+            System.assertEquals(false, issued.Proforma__c);
+            System.assertEquals(null, issued.FX_Valuation_Basis__c);
+            System.assertNotEquals(null, issued.File__c);
+            Database.SaveResult unauthorized = Database.update(new Invoice__c(Id=issued.Id, Final_Of_Proforma__c=null), false);
+            System.assertEquals(false, unauthorized.isSuccess());
+            System.assertEquals(proformaPdf, [SELECT File__c FROM Invoice__c WHERE Id=:proformaId].File__c);
+        }
+    }
     @IsTest static void recordsLegacyUsdWithEurChargeAndAttachesReviewedPdf() {
         User actor = [SELECT Id FROM User WHERE LastName='Buyer invoice v2 review test' LIMIT 1];
         STEM_Line_Item__c selected = [SELECT Id, STEM__c FROM STEM_Line_Item__c

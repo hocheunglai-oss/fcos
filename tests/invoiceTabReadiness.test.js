@@ -26,6 +26,14 @@ test('final invoice actions fail closed while proforma and credit actions retain
   assert.equal(tab.invoiceActionDisabled, true);
 });
 
+test('the buyer tab can open the proforma in the existing form while final buyer approval is pending', async () => {
+  const tab = await createTab();
+  tab.invoiceReadiness = { ready: false, pendingBuyerApproval: true };
+  tab.buyerProformaAccess = { data: true };
+  assert.equal(tab.invoiceActionDisabled, false);
+  assert.equal(tab.lastInvoiceActionDisabled, true);
+});
+
 test('reminder serializes requests and reuses its key after an uncertain failure', async () => {
   let rejectFirst;
   const requests = [];

@@ -74,7 +74,8 @@ public with sharing class FcosBuyerInvoicePdfV2 {
         if (visible.isEmpty()) throw new PdfException('The buyer invoice is not visible to this user.');
         List<Invoice__c> records = Database.query(HEADER_QUERY + (lockInvoice ? ' FOR UPDATE' : ''));
         if (records.size() != 1) throw new PdfException('The saved buyer invoice is unavailable.');
-        requireFinalV2(records[0]);
+        if (records[0].Proforma__c == true) requireProformaV2(records[0]);
+        else requireFinalV2(records[0]);
         return records[0];
     }
 
@@ -82,7 +83,8 @@ public with sharing class FcosBuyerInvoicePdfV2 {
         if (String.isBlank(invoice.Document_Request_Fingerprint__c)) {
             throw new PdfException('The exact recorded buyer invoice operation is required.');
         }
-        return 'FCOS buyer invoice v2 ' + invoice.Id + ' ' + invoice.Document_Request_Fingerprint__c
+        String kind = invoice.Proforma__c == true ? 'proforma' : 'invoice';
+        return 'FCOS buyer ' + kind + ' v2 ' + invoice.Id + ' ' + invoice.Document_Request_Fingerprint__c
             + ' ' + invoice.Document_FX_Fingerprint__c;
     }
 
@@ -132,6 +134,19 @@ public with sharing class FcosBuyerInvoicePdfV2 {
         if (!authorizesFileOnlyChange(current, previous)) return false;
         inFlightFileLinks.remove(current.Id);
         return true;
+    }
+
+    private static void requireProformaV2(Invoice__c invoice) {
+        if (String.isBlank(invoice.Name) || invoice.FX_Valuation_Basis__c != 'invoice-date-v2'
+            || !new Set<String>{'USD', 'EUR', 'HKD'}.contains(invoice.FX_Native_Currency__c)
+            || invoice.Invoice_Date__c == null || invoice.FX_Valuation_Date__c != invoice.Invoice_Date__c
+            || invoice.Document_FX_Confirmed_At__c == null || String.isBlank(invoice.Document_FX_Fingerprint__c)
+            || (invoice.Document_FX_Side__c == null && invoice.FX_Native_Currency__c != 'USD')
+            || invoice.Deprecated__c == true || invoice.Final_Of_Proforma__c != null
+            || invoice.Original_Invoice__c != null || invoice.Reissue_Of_Invoice__c != null
+            || invoice.Legacy_USD_Charge_Proof__c != null) {
+            throw new PdfException('A saved, active buyer proforma with an exact reviewed snapshot is required.');
+        }
     }
 
     @TestVisible private static void requireFinalV2(Invoice__c invoice) {

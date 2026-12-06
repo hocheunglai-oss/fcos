@@ -21,6 +21,8 @@ import getVariableChargeInvoiceReadiness from "@salesforce/apex/InvoiceControlle
 import getTradeDocument from "@salesforce/apex/InvoiceController.previewTradingDocument";
 import buyerUsesInvoiceDateRates from "@salesforce/apex/InvoiceController.buyerUsesInvoiceDateRates";
 import reviewBuyerInvoiceV2 from "@salesforce/apex/InvoiceController.reviewBuyerInvoiceV2";
+import reviewBuyerProformaV2 from "@salesforce/apex/InvoiceController.reviewBuyerProformaV2";
+import recordBuyerProformaV2 from "@salesforce/apex/InvoiceController.recordBuyerProformaV2";
 import recordBuyerInvoiceV2 from "@salesforce/apex/InvoiceController.recordBuyerInvoiceV2";
 import attachBuyerInvoicePdfV2 from "@salesforce/apex/InvoiceController.attachBuyerInvoicePdfV2";
 import loadInvoiceDraft from "@salesforce/apex/FcosTradeDocumentService.loadInvoiceDraft";
@@ -95,7 +97,7 @@ export default class FcbInvoiceForm extends LightningElement {
     }
 
     @api
-    async openModal(stemId, products, proforma, isProductLineItemExisting, lastInvoiceForm, managedReadiness = false) {
+    async openModal(stemId, products, proforma, isProductLineItemExisting, lastInvoiceForm, managedReadiness = false, proformaOptions = {}) {
         const loadSequence = ++this.invoiceFormLoadSequence;
         let loadingPaymentTerm = false;
         try {
@@ -111,6 +113,8 @@ export default class FcbInvoiceForm extends LightningElement {
             this.tradeDocument = undefined;
             this.tradeDocumentError = undefined;
             this.buyerV2 = false;
+            this.buyerV2Proforma = false;
+            this.buyerV2ProformaAvailable = false;
             this.buyerV2Dates = null;
             this.buyerV2Review = null;
             this.buyerV2Pending = null;
@@ -134,13 +138,17 @@ export default class FcbInvoiceForm extends LightningElement {
             this.isCreditNote = products.length > 0 && products.every(product => product.total < 0);
             const lineIds = products.map(product => product.id)
                 .filter(id => typeof id === 'string' && id.length > 7).sort();
-            if (!proforma && !this.isCreditNote && lineIds.length) {
+            if (!this.isCreditNote && lineIds.length) {
                 const versioned = await buyerUsesInvoiceDateRates({ stemId, lineIds });
                 if (loadSequence !== this.invoiceFormLoadSequence) return;
-                if (versioned) {
-                    this.openBuyerV2(stemId, lineIds);
-                    await this.loadBuyerV2Draft(loadSequence);
-                    return;
+                this.buyerV2ProformaAvailable = versioned || proformaOptions.available === true;
+                if (this.buyerV2ProformaAvailable) {
+                    this.openBuyerV2(stemId, lineIds, versioned, proformaOptions.defaultToProforma);
+                    if (versioned) {
+                        await this.loadBuyerV2Draft(loadSequence);
+                        return;
+                    }
+                    if (this.buyerV2Proforma && (this.proforma || this.buyerV2Pending)) return;
                 }
             }
             if (!lastInvoiceForm || this.hasPartialCiaPaymentTerm) {
@@ -178,11 +186,13 @@ export default class FcbInvoiceForm extends LightningElement {
         }
     }
 
-    openBuyerV2(stemId, lineIds) {
-        this.buyerV2 = true;
+    openBuyerV2(stemId, lineIds, versioned = true, defaultToProforma = false) {
+        this.buyerV2 = versioned;
         this.buyerV2DraftLoaded = false;
         this.buyerV2DraftRevision = null;
         this.buyerV2DraftStatus = '';
+        this.buyerV2Proforma = Boolean(this.proforma || defaultToProforma);
+        this.buyerV2Deposit = { depositNative: null, depositDueDate: null };
         this.buyerV2StorageKey = `fcos:buyer-invoice-v2:${userId}:${stemId}:${lineIds.join(',')}`;
         const stored = sessionStorage.getItem(this.buyerV2StorageKey);
         if (stored) {
@@ -193,6 +203,11 @@ export default class FcbInvoiceForm extends LightningElement {
                 throw new Error('The saved invoice recovery request is invalid.');
             }
             this.buyerV2Pending = pending;
+            this.buyerV2Proforma = pending.proforma === true;
+            this.buyerV2Deposit = {
+                depositNative: pending.depositNative || null,
+                depositDueDate: pending.depositDueDate || null
+            };
         }
         const pending = this.buyerV2Pending;
         this.buyerV2Dates = {
@@ -209,7 +224,7 @@ export default class FcbInvoiceForm extends LightningElement {
     }
 
     async loadBuyerV2Draft(sequence) {
-        if (this.buyerV2Pending) return;
+        if (this.buyerV2Pending || this.proforma) return;
         try {
             const draft = await loadInvoiceDraft(this.buyerV2DraftScope);
             if (sequence !== this.invoiceFormLoadSequence) return;
@@ -258,7 +273,35 @@ export default class FcbInvoiceForm extends LightningElement {
     }
 
     get buyerV2DeliveryDated() {
-        return this.stem?.Mailing_Requirement__c?.includes('-3') === true;
+        return !this.buyerV2Proforma && this.stem?.Mailing_Requirement__c?.includes('-3') === true;
+    }
+
+    get buyerV2CanSaveDraft() {
+        return !this.buyerV2Proforma;
+    }
+
+    get buyerV2CanChooseProforma() {
+        return (this.buyerV2ProformaAvailable || this.buyerV2) && !this.proforma && !this.formLoadError;
+    }
+
+    get legacyTradeDocumentError() {
+        return !this.usesReviewedBuyerForm && this.tradeDocumentError;
+    }
+
+    get usesReviewedBuyerForm() {
+        return this.buyerV2 || this.buyerV2Proforma;
+    }
+
+    get buyerV2Title() {
+        return this.buyerV2Proforma ? 'Buyer proforma' : 'Buyer invoice';
+    }
+
+    get buyerV2DocumentDateLabel() {
+        return this.buyerV2Proforma ? 'Proforma date' : 'Invoice date';
+    }
+
+    get buyerV2ReviewLabel() {
+        return this.buyerV2Proforma ? 'Review proforma' : 'Review invoice';
     }
 
     get buyerV2DatesLocked() {
@@ -270,12 +313,14 @@ export default class FcbInvoiceForm extends LightningElement {
     }
 
     get buyerV2ReviewDisabled() {
-        return this.buyerV2DatesLocked || Boolean(this.formLoadError) || !this.buyerV2Dates?.invoiceDate || !this.buyerV2Dates?.invoiceDueDate;
+        return this.buyerV2DatesLocked || Boolean(this.formLoadError)
+            || !this.buyerV2Dates?.invoiceDate || !this.buyerV2Dates?.invoiceDueDate
+            || (this.buyerV2Proforma && Boolean(this.buyerV2Deposit.depositNative) !== Boolean(this.buyerV2Deposit.depositDueDate));
     }
 
     get buyerV2ActionDisabled() {
         return !this.actionExecuted || Boolean(this.formLoadError)
-            || (!this.buyerV2Pending && (this.buyerV2Review?.accountingUsd == null || this.buyerV2Review?.requiresSettlementEvidence || this.isFinalInvoiceBlocked));
+            || (!this.buyerV2Pending && (this.buyerV2Review?.accountingUsd == null || this.buyerV2Review?.requiresSettlementEvidence || (!this.buyerV2Proforma && this.isFinalInvoiceBlocked)));
     }
 
     get buyerV2RateMissing() {
@@ -287,7 +332,26 @@ export default class FcbInvoiceForm extends LightningElement {
     }
 
     get buyerV2ActionLabel() {
+        if (this.buyerV2Proforma) return this.buyerV2Pending ? 'Recover proforma and PDF' : 'Record proforma and save PDF';
         return this.buyerV2Pending ? 'Recover invoice and PDF' : 'Issue invoice and save PDF';
+    }
+
+    handleBuyerV2Proforma(event) {
+        if (this.buyerV2DatesLocked || !this.buyerV2CanChooseProforma) return;
+        this.buyerV2Proforma = event.target.checked;
+        if (this.buyerV2DeliveryDated) {
+            this.buyerV2Dates = { ...this.buyerV2Dates, invoiceDate: this.stem.Delivery_Date__c };
+        }
+        this.buyerV2Review = null;
+        this.buyerV2DraftStatus = '';
+        this.generationError = null;
+    }
+
+    handleBuyerV2Deposit(event) {
+        if (this.buyerV2DatesLocked || !this.buyerV2Proforma) return;
+        this.buyerV2Deposit = { ...this.buyerV2Deposit, [event.target.dataset.field]: event.detail.value || null };
+        this.buyerV2Review = null;
+        this.generationError = null;
     }
 
     handleBuyerV2Date(event) {
@@ -306,7 +370,9 @@ export default class FcbInvoiceForm extends LightningElement {
         this.generationError = null;
         this.actionExecuted = false;
         try {
-            const review = await reviewBuyerInvoiceV2(this.buyerV2Dates);
+            const review = this.buyerV2Proforma
+                ? await reviewBuyerProformaV2({ ...this.buyerV2Dates, ...this.buyerV2Deposit })
+                : await reviewBuyerInvoiceV2(this.buyerV2Dates);
             if (sequence === this.invoiceFormLoadSequence) this.buyerV2Review = review;
         } catch (error) {
             if (sequence === this.invoiceFormLoadSequence) {
@@ -327,11 +393,13 @@ export default class FcbInvoiceForm extends LightningElement {
             if (!this.buyerV2Pending) {
                 const pending = { ...this.buyerV2Dates, operationId: globalThis.crypto.randomUUID(),
                     reviewedFx: this.buyerV2Review.fxFingerprint, reviewedIntent: this.buyerV2Review.intentFingerprint };
+                if (this.buyerV2Proforma) Object.assign(pending, { ...this.buyerV2Deposit, proforma: true });
                 // Record intent before making either request so a reload can recover an uncertain result.
                 sessionStorage.setItem(storageKey, JSON.stringify(pending));
                 this.buyerV2Pending = pending;
             }
-            const result = await recordBuyerInvoiceV2(this.buyerV2Pending);
+            const { proforma, ...request } = this.buyerV2Pending;
+            const result = proforma ? await recordBuyerProformaV2(request) : await recordBuyerInvoiceV2(request);
             if (result?.state === 'review_required') {
                 sessionStorage.removeItem(storageKey);
                 if (sequence === this.invoiceFormLoadSequence) {
@@ -386,7 +454,7 @@ export default class FcbInvoiceForm extends LightningElement {
     }
 
     get isFinalInvoiceBlocked() {
-        if (this.proforma || this.isCreditNote) return false;
+        if (this.proforma || this.buyerV2Proforma || this.isCreditNote) return false;
         return !this.variableChargeReadiness || (this.variableChargeReadiness.requiresVariableChargeReview && !this.variableChargeReadiness.ready);
     }
 
@@ -415,7 +483,7 @@ export default class FcbInvoiceForm extends LightningElement {
     }
 
     get invoicePrerequisiteError() {
-        return this.formLoadError || (!this.buyerV2 && (this.tradeDocumentError || this.pdfLibraryError || this.partialCiaPaymentTermValidationError));
+        return this.formLoadError || (!this.usesReviewedBuyerForm && (this.tradeDocumentError || this.pdfLibraryError || this.partialCiaPaymentTermValidationError));
     }
 
     get partialCiaPaymentTermValidationError() {

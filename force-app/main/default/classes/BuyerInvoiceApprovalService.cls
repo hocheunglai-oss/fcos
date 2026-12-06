@@ -158,7 +158,7 @@ public without sharing class BuyerInvoiceApprovalService {
         List<String> fxFields = optionalQueryFields(FX_INVOICE_FIELDS, Invoice__c.SObjectType);
         List<String> markers = new List<String>(fxFields);
         markers.addAll(optionalQueryFields(new List<String>{
-            'Document_FX_Fingerprint__c', 'Reissue_Of_Invoice__c', 'Original_Invoice__c', 'Final_Of_Proforma__c'
+            'Document_FX_Fingerprint__c', 'Reissue_Of_Invoice__c', 'Original_Invoice__c'
         }, Invoice__c.SObjectType));
         List<String> columns = new List<String>{'Id', 'Buyer_Charge_Snapshot__c'};
         columns.addAll(markers);

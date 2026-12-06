@@ -185,6 +185,81 @@ public class FcosBuyerInvoiceForeignV2Fixtures {
             System.assertEquals(expected, lines[0].Accounting_USD__c);
         }
     }
+    public static void exerciseProformaAndFinal(String currencyCode) {
+        User actor=[SELECT Id FROM User WHERE LastName='Foreign buyer invoice v2' LIMIT 1];
+        STEM_Line_Item__c source=[SELECT Id, STEM__c FROM STEM_Line_Item__c
+            WHERE Cancelled__c=false AND Master_Contract_Source__c=false ORDER BY Id LIMIT 1];
+        System.runAs(actor) {
+            Date proformaDate=INVOICE_DATE.addDays(-2);
+            RateResponse rates=new RateResponse(currencyCode, false);
+            rates.expectedDate=proformaDate;
+            Test.setMock(HttpCalloutMock.class, rates);
+            Test.startTest();
+            FcosBuyerInvoiceValuationV2.Request proforma=buyerDocument(source, proformaDate);
+            proforma.proforma=true;
+            proforma.deliveryDate=null;
+            FcosBuyerInvoiceValuationV2.Review preview=FcosBuyerInvoiceValuationV2.review(proforma);
+            System.assertEquals(currencyCode, preview.currencyCode);
+            Id proformaId=FcosBuyerInvoiceValuationV2.record(proforma, preview.fxFingerprint, preview.intentFingerprint,
+                '00000000-abcd-4123-8123-000000000304');
+            String originalPdf=FcosBuyerInvoicePdfV2.attach(proformaId);
+            System.assertEquals(originalPdf, FcosBuyerInvoicePdfV2.attach(proformaId));
+            rates=new RateResponse(currencyCode, true);
+            rates.rateId='33333333-3333-4333-8333-333333333333';
+            rates.agreedRate=currencyCode=='EUR' ? '1.30' : '7.75';
+            Test.setMock(HttpCalloutMock.class, rates);
+            System.enqueueJob(new IssueFinalFromProforma(source, proformaId, originalPdf, preview.accountingUsd, preview.approvedRate));
+            Test.stopTest();
+        }
+    }
+
+    private static FcosBuyerInvoiceValuationV2.Request buyerDocument(STEM_Line_Item__c source, Date dateValue) {
+        FcosBuyerInvoiceValuationV2.Request request=new FcosBuyerInvoiceValuationV2.Request();
+        request.stemId=source.STEM__c;
+        request.lineIds=new List<Id>{source.Id};
+        request.invoiceDate=dateValue;
+        request.deliveryDate=INVOICE_DATE.addDays(-1);
+        request.invoiceDueDate=INVOICE_DATE.addDays(30);
+        return request;
+    }
+
+    private class IssueFinalFromProforma implements Queueable, Database.AllowsCallouts {
+        private STEM_Line_Item__c source;
+        private Id proformaId;
+        private String originalPdf;
+        private Decimal originalUsd;
+        private Decimal originalRate;
+        IssueFinalFromProforma(STEM_Line_Item__c source, Id proformaId, String originalPdf, Decimal originalUsd, Decimal originalRate) {
+            this.source=source;
+            this.proformaId=proformaId;
+            this.originalPdf=originalPdf;
+            this.originalUsd=originalUsd;
+            this.originalRate=originalRate;
+        }
+        public void execute(QueueableContext context) {
+            FcosBuyerInvoiceValuationV2.Request finalRequest=buyerDocument(source, INVOICE_DATE);
+            FcosBuyerInvoiceValuationV2.Review reviewed=FcosBuyerInvoiceValuationV2.review(finalRequest);
+            System.assertNotEquals(originalRate, reviewed.approvedRate);
+            System.assertNotEquals(originalUsd, reviewed.accountingUsd);
+            String operationId='00000000-abcd-4123-8123-000000000305';
+            Id finalId=FcosBuyerInvoiceValuationV2.record(finalRequest, reviewed.fxFingerprint, reviewed.intentFingerprint, operationId);
+            System.assertEquals(finalId, FcosBuyerInvoiceValuationV2.record(finalRequest, reviewed.fxFingerprint, reviewed.intentFingerprint, operationId));
+            Invoice__c issued=[SELECT Amount__c, FX_Valuation_Date__c, Document_FX_Rate__c, Final_Of_Proforma__c
+                FROM Invoice__c WHERE Id=:finalId WITH SYSTEM_MODE];
+            Invoice__c retained=[SELECT Name, File__c, Amount__c, FX_Valuation_Date__c, Document_FX_Rate__c
+                FROM Invoice__c WHERE Id=:proformaId WITH SYSTEM_MODE];
+            System.assertEquals(retained.Name, reviewed.proformaReference);
+            System.assertEquals(proformaId, issued.Final_Of_Proforma__c);
+            System.assertEquals(INVOICE_DATE, issued.FX_Valuation_Date__c);
+            System.assertEquals(reviewed.approvedRate, issued.Document_FX_Rate__c);
+            System.assertEquals(reviewed.accountingUsd, issued.Amount__c);
+            System.assertEquals(INVOICE_DATE.addDays(-2), retained.FX_Valuation_Date__c);
+            System.assertEquals(originalRate, retained.Document_FX_Rate__c);
+            System.assertEquals(originalUsd, retained.Amount__c);
+            System.assertEquals(originalPdf, retained.File__c);
+        }
+    }
+
     public static void exerciseMixedSupplier() {
         User actor=[SELECT Id FROM User WHERE LastName='Foreign buyer invoice v2' LIMIT 1];
         STEM_Line_Item__c source=[SELECT Id, STEM__c, Original_Supplier__c FROM STEM_Line_Item__c

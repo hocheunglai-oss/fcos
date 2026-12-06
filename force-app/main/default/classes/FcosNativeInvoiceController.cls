@@ -18,6 +18,7 @@ public with sharing class FcosNativeInvoiceController {
     public Boolean isForeign {get {return currencyCode=='HKD' || currencyCode=='EUR';}}
     public String rateLabel {get {return currencyCode=='EUR' ? 'USD per EUR' : 'HKD per USD';}}
     public Boolean isProforma {get;private set;}
+    public String documentDateLabel {get {return isProforma ? 'Proforma date' : 'Invoice date';}}
     public String depositRequested {get;private set;}
     public String depositUsdEquivalent {get;private set;}
     public String depositDisclosure {get;private set;}
@@ -52,7 +53,16 @@ public with sharing class FcosNativeInvoiceController {
         companyRate=decimalText(invoice.Document_FX_Rate__c,6);
         isProforma=invoice.Proforma__c==true;depositDueDate=invoice.Deposit_Due_Date__c;
         Decimal deposit=isHkd?invoice.Deposit_Requested_HKD__c:invoice.Deposit_Requested_USD__c;
-        showDeposit=invoice.Deposit_Due_Date__c!=null;depositRequested=decimalText(deposit,2);depositUsdEquivalent=decimalText(invoice.Deposit_Requested_USD__c,2);
+        Decimal depositUsd=invoice.Deposit_Requested_USD__c;
+        if (isProforma && invoice.FX_Valuation_Basis__c=='invoice-date-v2' && depositDueDate!=null) {
+            deposit=Decimal.valueOf(presentation.get('depositNative'));
+            if (deposit<=0 || deposit>invoice.Document_Native_Amount__c) {
+                throw new NativeInvoiceException('The saved proforma deposit does not match the immutable document total.');
+            }
+            depositUsd=currencyCode=='EUR' ? deposit*invoice.Document_FX_Rate__c
+                : isHkd ? deposit/invoice.Document_FX_Rate__c : deposit;
+        }
+        showDeposit=depositDueDate!=null;depositRequested=decimalText(deposit,2);depositUsdEquivalent=decimalText(depositUsd,2);
         depositDisclosure=isProforma?'This proforma is a payment request. It is not evidence that cash was received or allocated.':'The gross invoice amount is shown above. Any actual deposit allocation is recorded separately.';
         finalFromProforma=invoice.Final_Of_Proforma__c!=null;proformaReference=finalFromProforma?invoice.Final_Of_Proforma__r.Name:null;
         title=isProforma?'PROFORMA INVOICE':invoice.Amount__c<0?'CREDIT NOTE':'INVOICE';
@@ -145,7 +155,7 @@ public with sharing class FcosNativeInvoiceController {
             && fields.get('FX_Native_Currency__c') == null && fields.get('FX_Valuation_Date__c') == null
             && fields.get('Document_Native_Amount__c') == null && fields.get('Proforma__c') != true
             && fields.get('Deprecated__c') != true && fields.get('Original_Invoice__c') == null
-            && fields.get('Reissue_Of_Invoice__c') == null && fields.get('Final_Of_Proforma__c') == null;
+            && fields.get('Reissue_Of_Invoice__c') == null;
     }
     @TestVisible private static List<DisplayLine> project(Invoice__c document,List<Trade_Document_Line__c> evidence) {
         Boolean legacy = isLegacyUsdChargeProof(document);
@@ -157,10 +167,11 @@ public with sharing class FcosNativeInvoiceController {
         String nativeCurrency=v2?document.FX_Native_Currency__c:document.Document_Currency__c;
         Boolean v2Foreign=v2 && (nativeCurrency=='HKD' || nativeCurrency=='EUR');
         Boolean v2Usd=v2 && nativeCurrency=='USD';
+        Boolean ordinaryUsdProforma=v2Usd && document.Proforma__c==true && document.Document_FX_Side__c==null;
         Boolean managedUsd=!v2 && document.Document_Currency__c=='USD' && document.Document_FX_Side__c!=null
             && document.Document_FX_Confirmed_At__c!=null && !String.isBlank(document.Document_FX_Fingerprint__c);
         if((!v2 && !hkd && !managedUsd && !legacy) || (v2 && !v2Foreign && !v2Usd) || document.Amount__c==null
-            || (v2 && (document.Document_Currency__c!='USD' || document.Document_Native_Amount__c==null || document.FX_Valuation_Date__c!=document.Invoice_Date__c || String.isBlank(document.Document_FX_Fingerprint__c) || document.Document_FX_Side__c==null))
+            || (v2 && (document.Document_Currency__c!='USD' || document.Document_Native_Amount__c==null || document.FX_Valuation_Date__c!=document.Invoice_Date__c || String.isBlank(document.Document_FX_Fingerprint__c) || (document.Document_FX_Side__c==null && !ordinaryUsdProforma)))
             || (v2Foreign && (document.Document_FX_Rate__c==null || document.Document_FX_Rate__c<=0 || String.isBlank(document.Document_FX_Revision__c)))
             || (v2Usd && (document.Document_FX_Rate__c!=null || document.Document_FX_Revision__c!=null))
             || (hkd && (document.Document_HKD_Amount__c==null || document.Document_FX_Rate__c==null || document.Document_FX_Rate__c<=0 || String.isBlank(document.Document_FX_Revision__c)))
@@ -184,7 +195,7 @@ public with sharing class FcosNativeInvoiceController {
                 display.pricingBasis='Excluded from this trading side';
             } else if (line.Pricing_Mode__c == 'ConvertedCharge' && versionedLines) {
                 display.pricingBasis='Converted charge at the approved invoice-date rate';
-            } else if (legacy && line.Pricing_Mode__c == 'ExistingUSD') {
+            } else if ((legacy || ordinaryUsdProforma) && line.Pricing_Mode__c == 'ExistingUSD') {
                 display.pricingBasis='Recorded USD amount';
             } else if(line.Pricing_Mode__c=='Unit') display.pricingBasis='Quantity × agreed unit price';
             else throw new NativeInvoiceException('The immutable pricing basis is missing or unsupported.');

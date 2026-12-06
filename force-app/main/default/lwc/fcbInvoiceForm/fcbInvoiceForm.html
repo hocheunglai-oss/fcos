@@ -26,17 +26,21 @@
                             <a class="slds-m-left_small" href={variableChargeFcosUrl} target="_blank" rel="noopener">Open FCOS task</a>
                         </div>
                     </template>
-                    <template if:true={tradeDocumentError}>
+                    <template if:true={legacyTradeDocumentError}>
                         <div class="slds-notify slds-notify_alert slds-alert_error slds-m-bottom_small" role="alert">
                             <span>{tradeDocumentError}</span>
                         </div>
                     </template>
-                    <template lwc:if={buyerV2}>
+                    <template lwc:if={buyerV2CanChooseProforma}>
+                        <lightning-input class="slds-m-bottom_small" type="checkbox" label="Create proforma"
+                            checked={buyerV2Proforma} disabled={buyerV2DatesLocked} onchange={handleBuyerV2Proforma}></lightning-input>
+                    </template>
+                    <template lwc:if={usesReviewedBuyerForm}>
                         <template lwc:if={buyerV2Dates}>
-                            <h2 class="slds-text-heading_small slds-m-bottom_small">Buyer invoice</h2>
+                            <h2 class="slds-text-heading_small slds-m-bottom_small">{buyerV2Title}</h2>
                             <div class="slds-grid slds-gutters slds-wrap">
                                 <lightning-input class="slds-col slds-size_4-of-12" type="date"
-                                    data-field="invoiceDate" value={buyerV2Dates.invoiceDate} label="Invoice date"
+                                    data-field="invoiceDate" value={buyerV2Dates.invoiceDate} label={buyerV2DocumentDateLabel}
                                     onchange={handleBuyerV2Date} disabled={buyerV2InvoiceDateLocked} required></lightning-input>
                                 <lightning-input class="slds-col slds-size_4-of-12" type="date"
                                     data-field="deliveryDate" value={buyerV2Dates.deliveryDate} label="Delivery date"
@@ -45,6 +49,17 @@
                                     data-field="invoiceDueDate" value={buyerV2Dates.invoiceDueDate} label="Due date"
                                     onchange={handleBuyerV2Date} disabled={buyerV2DatesLocked} required></lightning-input>
                             </div>
+                            <template lwc:if={buyerV2Proforma}>
+                                <div class="slds-grid slds-gutters slds-wrap slds-m-top_small">
+                                    <lightning-input class="slds-col slds-size_4-of-12" type="number" min="0.01" step="0.01"
+                                        data-field="depositNative" value={buyerV2Deposit.depositNative} label="Deposit amount (optional)"
+                                        field-level-help="Enter amounts in the confirmed trading currency. Leave both deposit fields blank to request the full value."
+                                        onchange={handleBuyerV2Deposit} disabled={buyerV2DatesLocked}></lightning-input>
+                                    <lightning-input class="slds-col slds-size_4-of-12" type="date"
+                                        data-field="depositDueDate" value={buyerV2Deposit.depositDueDate} label="Deposit due date"
+                                        onchange={handleBuyerV2Deposit} disabled={buyerV2DatesLocked}></lightning-input>
+                                </div>
+                            </template>
                             <template lwc:if={buyerV2DraftStatus}>
                                 <p class="slds-m-top_small" role="status">{buyerV2DraftStatus}</p>
                             </template>
@@ -52,8 +67,16 @@
                                 <dl class="slds-list_horizontal slds-wrap slds-m-top_medium">
                                     <dt class="slds-item_label slds-truncate">Invoice number</dt>
                                     <dd class="slds-item_detail">{buyerV2Review.invoiceName}</dd>
-                                    <dt class="slds-item_label slds-truncate">Invoice total</dt>
+                                    <template lwc:if={buyerV2Review.proformaReference}>
+                                        <dt class="slds-item_label slds-truncate">Final of proforma</dt>
+                                        <dd class="slds-item_detail">{buyerV2Review.proformaReference}</dd>
+                                    </template>
+                                    <dt class="slds-item_label slds-truncate">Document total</dt>
                                     <dd class="slds-item_detail">{buyerV2Review.currencyCode} {buyerV2Review.nativeAmount}</dd>
+                                    <template lwc:if={buyerV2Review.depositNative}>
+                                        <dt class="slds-item_label slds-truncate">Deposit requested</dt>
+                                        <dd class="slds-item_detail">{buyerV2Review.currencyCode} {buyerV2Review.depositNative}, due {buyerV2Review.depositDueDate}</dd>
+                                    </template>
                                     <dt class="slds-item_label slds-truncate">USD reporting total</dt>
                                     <dd class="slds-item_detail"><template lwc:if={buyerV2RateMissing}>Pending Finance rate approval</template>
                                         <template lwc:else>USD {buyerV2Review.accountingUsd}</template>
@@ -170,9 +193,11 @@
                 </div>
 
                 <footer class="slds-modal__footer">
-                    <template lwc:if={buyerV2}>
-                        <lightning-button label="Save draft" onclick={handleSaveBuyerV2Draft} disabled={buyerV2SaveDraftDisabled}></lightning-button>
-                        <lightning-button class="slds-m-left_x-small" label="Review invoice" onclick={handleReviewBuyerV2} disabled={buyerV2ReviewDisabled}></lightning-button>
+                    <template lwc:if={usesReviewedBuyerForm}>
+                        <template lwc:if={buyerV2CanSaveDraft}>
+                            <lightning-button label="Save draft" onclick={handleSaveBuyerV2Draft} disabled={buyerV2SaveDraftDisabled}></lightning-button>
+                        </template>
+                        <lightning-button class="slds-m-left_x-small" label={buyerV2ReviewLabel} onclick={handleReviewBuyerV2} disabled={buyerV2ReviewDisabled}></lightning-button>
                         <lightning-button class="slds-m-left_x-small" label={buyerV2ActionLabel} variant="brand"
                             onclick={handleIssueBuyerV2} disabled={buyerV2ActionDisabled}></lightning-button>
                     </template>

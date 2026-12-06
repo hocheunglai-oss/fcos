@@ -8,4 +8,7 @@ private class FcosBuyerInvoiceEurV2Test {
         FcosBuyerInvoiceForeignV2Fixtures.exerciseMixedSupplier();
     }
 
+    @IsTest static void reviewedProformaAndFinalUseTheirOwnFinanceDates() {
+        FcosBuyerInvoiceForeignV2Fixtures.exerciseProformaAndFinal('EUR');
+    }
 }

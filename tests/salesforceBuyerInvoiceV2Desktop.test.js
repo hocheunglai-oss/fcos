@@ -7,8 +7,8 @@ const url = new URL('../force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm
 const source = readFileSync(url, 'utf8');
 const methods = source.slice(source.indexOf('    openBuyerV2('), source.indexOf('    loadVariableChargeReadiness('));
 
-function fixture({ storage = new Map(), record, attach, review, loadDraft, saveDraft } = {}) {
-    const calls = { records: [], attachments: [], refreshes: 0, savedDrafts: [] };
+function fixture({ storage = new Map(), record, attach, review, loadDraft, saveDraft, versioned = true } = {}) {
+    const calls = { records: [], proformaReviews: [], proformaRecords: [], attachments: [], refreshes: 0, savedDrafts: [] };
     const Form = runInNewContext(`(class BuyerInvoice { ${methods} })`, {
         sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
             removeItem: key => storage.delete(key) },
@@ -16,6 +16,15 @@ function fixture({ storage = new Map(), record, attach, review, loadDraft, saveD
         crypto: { randomUUID: () => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
         reviewBuyerInvoiceV2: review || (async () => ({ fxFingerprint: 'a'.repeat(64), intentFingerprint: 'b'.repeat(64),
             currencyCode: 'EUR', nativeAmount: 80, accountingUsd: 100 })),
+        reviewBuyerProformaV2: async request => {
+            calls.proformaReviews.push(JSON.stringify(request));
+            return { fxFingerprint: 'c'.repeat(64), intentFingerprint: 'd'.repeat(64),
+                currencyCode: 'HKD', nativeAmount: 780, accountingUsd: 100 };
+        },
+        recordBuyerProformaV2: async request => {
+            calls.proformaRecords.push(JSON.stringify(request));
+            return record ? record() : { state: 'recorded', invoiceId: 'proforma' };
+        },
         loadInvoiceDraft: loadDraft || (async () => null),
         saveInvoiceDraft: async request => {
             calls.savedDrafts.push(request);
@@ -32,9 +41,10 @@ function fixture({ storage = new Map(), record, attach, review, loadDraft, saveD
         fireEvent: () => calls.refreshes++,
     });
     const form = Object.assign(new Form(), { invoiceFormLoadSequence: 1, actionExecuted: true, isFinalInvoiceBlocked: false,
+        buyerV2ProformaAvailable: true,
         stem: { Delivery_Date__c: '2026-11-30', Invoice_Due_Date__c: '2026-12-31' },
         closeModal() { this.invoiceFormLoadSequence++; } });
-    form.openBuyerV2('synthetic-stem', ['line-a', 'line-b']);
+    form.openBuyerV2('synthetic-stem', ['line-a', 'line-b'], versioned);
     return { form, calls };
 }
 
@@ -129,4 +139,63 @@ test('late buyer draft reads do not overwrite the reopened form', async () => {
     assert.equal(stale.form.buyerV2Dates.stemId, 'another-stem');
     assert.equal(stale.form.buyerV2Dates.invoiceDate, null);
     assert.equal(stale.form.buyerV2DraftRevision, null);
+});
+
+test('the buyer form reviews either a full-value proforma or paired deposit terms', async () => {
+    const { form, calls } = fixture();
+    form.isFinalInvoiceBlocked = true;
+    form.handleBuyerV2Proforma({ target: { checked: true } });
+    setDate(form, '2026-12-01');
+    await form.handleReviewBuyerV2();
+    const fullValue = JSON.parse(calls.proformaReviews[0]);
+    assert.equal(fullValue.depositNative, null);
+    assert.equal(fullValue.depositDueDate, null);
+    assert.equal(form.buyerV2ActionDisabled, false);
+
+    form.handleBuyerV2Deposit({ target: { dataset: { field: 'depositNative' } }, detail: { value: '80.50' } });
+    assert.equal(form.buyerV2ReviewDisabled, true);
+    assert.equal(form.buyerV2ActionDisabled, true);
+    form.handleBuyerV2Deposit({ target: { dataset: { field: 'depositDueDate' } }, detail: { value: '2026-12-07' } });
+    await form.handleReviewBuyerV2();
+    const deposit = JSON.parse(calls.proformaReviews[1]);
+    assert.equal(deposit.depositNative, '80.50');
+    assert.equal(deposit.depositDueDate, '2026-12-07');
+    assert.equal(form.buyerV2ActionDisabled, false);
+    assert.equal(form.buyerV2CanSaveDraft, false);
+});
+
+test('ordinary USD uses its existing final form and can review a proforma without switching the trade side', async () => {
+    const { form, calls } = fixture({ versioned: false });
+    assert.equal(form.usesReviewedBuyerForm, false);
+    assert.equal(form.buyerV2CanChooseProforma, true);
+    form.handleBuyerV2Proforma({ target: { checked: true } });
+    setDate(form, '2026-12-01');
+    await form.handleReviewBuyerV2();
+    assert.equal(form.usesReviewedBuyerForm, true);
+    assert.equal(calls.proformaReviews.length, 1);
+    form.handleBuyerV2Proforma({ target: { checked: false } });
+    assert.equal(form.usesReviewedBuyerForm, false);
+    assert.equal(form.buyerV2Review, null);
+});
+
+test('a lost proforma PDF response recovers the original document with the same deposit and intent', async () => {
+    const storage = new Map();
+    const first = fixture({ storage, attach: () => { throw new Error('PDF response lost'); } });
+    first.form.handleBuyerV2Proforma({ target: { checked: true } });
+    setDate(first.form, '2026-12-01');
+    first.form.handleBuyerV2Deposit({ target: { dataset: { field: 'depositNative' } }, detail: { value: '80.50' } });
+    first.form.handleBuyerV2Deposit({ target: { dataset: { field: 'depositDueDate' } }, detail: { value: '2026-12-07' } });
+    await first.form.handleReviewBuyerV2();
+    await first.form.handleIssueBuyerV2();
+    assert.deepEqual(first.calls.attachments, ['proforma']);
+    assert.equal(storage.size, 1);
+
+    const retry = fixture({ storage });
+    assert.equal(retry.form.buyerV2DatesLocked, true);
+    assert.equal(retry.form.buyerV2ActionLabel, 'Recover proforma and PDF');
+    await retry.form.handleIssueBuyerV2();
+    assert.deepEqual(retry.calls.proformaRecords, first.calls.proformaRecords);
+    assert.deepEqual(retry.calls.attachments, ['proforma']);
+    assert.equal(retry.calls.records.length, 0);
+    assert.equal(storage.size, 0);
 });

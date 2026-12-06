@@ -10,24 +10,53 @@ public class InvoiceController {
         return FcosTradeDocumentValuationV2.buyerUsesInvoiceDateRates(stemId, lineIds);
     }
 
+    @AuraEnabled(cacheable=true)
+    public static Boolean buyerReviewedProformaAvailable() {
+        return FcosTradeCurrencyService.v2EntryAllowed();
+    }
+
     @AuraEnabled
     public static Map<String,Object> reviewBuyerInvoiceV2(Id stemId, List<Id> lineIds,
         Date invoiceDate, Date deliveryDate, Date invoiceDueDate) {
         FcosBuyerInvoiceValuationV2.Review reviewed = FcosBuyerInvoiceValuationV2.review(
             buyerV2Request(stemId, lineIds, invoiceDate, deliveryDate, invoiceDueDate));
+        return buyerV2ReviewResponse(reviewed);
+    }
+
+    @AuraEnabled
+    public static Map<String,Object> reviewBuyerProformaV2(Id stemId, List<Id> lineIds,
+        Date invoiceDate, Date deliveryDate, Date invoiceDueDate, Decimal depositNative, Date depositDueDate) {
+        return buyerV2ReviewResponse(FcosBuyerInvoiceValuationV2.review(
+            buyerProformaV2Request(stemId, lineIds, invoiceDate, deliveryDate, invoiceDueDate, depositNative, depositDueDate)));
+    }
+
+    private static Map<String,Object> buyerV2ReviewResponse(FcosBuyerInvoiceValuationV2.Review reviewed) {
         return new Map<String,Object>{'fxFingerprint'=>reviewed.fxFingerprint, 'intentFingerprint'=>reviewed.intentFingerprint,
             'invoiceName'=>reviewed.invoiceName, 'invoiceDate'=>reviewed.invoiceDate, 'currencyCode'=>reviewed.currencyCode,
             'nativeAmount'=>reviewed.nativeAmount, 'accountingUsd'=>reviewed.accountingUsd, 'approvedRate'=>reviewed.approvedRate,
             'approvedRateId'=>reviewed.approvedRateId, 'lines'=>reviewed.lines,
-            'requiresSettlementEvidence'=>reviewed.requiresSettlementEvidence};
+            'requiresSettlementEvidence'=>reviewed.requiresSettlementEvidence, 'proformaReference'=>reviewed.proformaReference,
+            'depositNative'=>reviewed.depositNative, 'depositDueDate'=>reviewed.depositDueDate};
     }
 
     @AuraEnabled
     public static Map<String,Object> recordBuyerInvoiceV2(Id stemId, List<Id> lineIds, Date invoiceDate, Date deliveryDate,
         Date invoiceDueDate, String reviewedFx, String reviewedIntent, String operationId) {
+        return recordBuyerV2(buyerV2Request(stemId, lineIds, invoiceDate, deliveryDate, invoiceDueDate),
+            reviewedFx, reviewedIntent, operationId);
+    }
+
+    @AuraEnabled
+    public static Map<String,Object> recordBuyerProformaV2(Id stemId, List<Id> lineIds, Date invoiceDate, Date deliveryDate,
+        Date invoiceDueDate, Decimal depositNative, Date depositDueDate, String reviewedFx, String reviewedIntent, String operationId) {
+        return recordBuyerV2(buyerProformaV2Request(stemId, lineIds, invoiceDate, deliveryDate, invoiceDueDate, depositNative, depositDueDate),
+            reviewedFx, reviewedIntent, operationId);
+    }
+
+    private static Map<String,Object> recordBuyerV2(FcosBuyerInvoiceValuationV2.Request request,
+        String reviewedFx, String reviewedIntent, String operationId) {
         try {
-            Id invoiceId = FcosBuyerInvoiceValuationV2.record(buyerV2Request(stemId, lineIds, invoiceDate, deliveryDate, invoiceDueDate),
-                reviewedFx, reviewedIntent, operationId);
+            Id invoiceId = FcosBuyerInvoiceValuationV2.record(request, reviewedFx, reviewedIntent, operationId);
             return new Map<String,Object>{'state'=>'recorded', 'invoiceId'=>invoiceId};
         } catch (FcosBuyerInvoiceValuationV2.BuyerInvoiceReviewRequiredException changed) {
             // The record path already resolved the original operation under its lock and made no writes.
@@ -48,6 +77,15 @@ public class InvoiceController {
         request.invoiceDate = invoiceDate;
         request.deliveryDate = deliveryDate;
         request.invoiceDueDate = invoiceDueDate;
+        return request;
+    }
+
+    private static FcosBuyerInvoiceValuationV2.Request buyerProformaV2Request(Id stemId, List<Id> lineIds,
+        Date invoiceDate, Date deliveryDate, Date invoiceDueDate, Decimal depositNative, Date depositDueDate) {
+        FcosBuyerInvoiceValuationV2.Request request = buyerV2Request(stemId, lineIds, invoiceDate, deliveryDate, invoiceDueDate);
+        request.proforma = true;
+        request.depositNative = depositNative;
+        request.depositDueDate = depositDueDate;
         return request;
     }
 
@@ -308,7 +346,7 @@ public class InvoiceController {
 
     @AuraEnabled
     public static Invoice__c createInvoice(String stemId, List<String> extraIds, Boolean createProforma, Boolean isCreditNote, Date invoiceDate, Date deliveryDate, Date invoiceDueDate){
-        return createInvoiceFromSelection(stemId,extraIds,createProforma,isCreditNote,invoiceDate,deliveryDate,invoiceDueDate,null);
+        return createInvoiceFromSelection(stemId,extraIds,createProforma,isCreditNote,invoiceDate,deliveryDate,invoiceDueDate,null,false);
     }
 
     @AuraEnabled
@@ -342,8 +380,8 @@ public class InvoiceController {
         // The locked STEM serializes issuance. An exception rolls back the invoice, file and line updates together.
         Savepoint beforeInvoice = Database.setSavepoint();
         try {
-            Invoice__c invoice = createInvoice(String.valueOf(stemId), extraIds, false, false,
-                invoiceDate, deliveryDate, invoiceDueDate);
+            Invoice__c invoice = createInvoiceFromSelection(String.valueOf(stemId), extraIds, false, false,
+                invoiceDate, deliveryDate, invoiceDueDate, null, true);
             attachInvoicePdf(invoice.Id, invoice.Name, extraIds, body, false, null, true);
             return invoice;
         } catch (Exception error) {
@@ -362,10 +400,10 @@ public class InvoiceController {
     @AuraEnabled
     public static Invoice__c createReviewedInvoice(String stemId, List<String> extraIds, Boolean createProforma, Boolean isCreditNote, Date invoiceDate, Date deliveryDate, Date invoiceDueDate, String reviewedFxFingerprint){
         if(String.isBlank(reviewedFxFingerprint)) throw new AuraHandledException('Review the exact native invoice lines before creating the invoice.');
-        return createInvoiceFromSelection(stemId,extraIds,createProforma,isCreditNote,invoiceDate,deliveryDate,invoiceDueDate,reviewedFxFingerprint);
+        return createInvoiceFromSelection(stemId,extraIds,createProforma,isCreditNote,invoiceDate,deliveryDate,invoiceDueDate,reviewedFxFingerprint,false);
     }
 
-    private static Invoice__c createInvoiceFromSelection(String stemId, List<String> extraIds, Boolean createProforma, Boolean isCreditNote, Date invoiceDate, Date deliveryDate, Date invoiceDueDate, String reviewedFxFingerprint){
+    private static Invoice__c createInvoiceFromSelection(String stemId, List<String> extraIds, Boolean createProforma, Boolean isCreditNote, Date invoiceDate, Date deliveryDate, Date invoiceDueDate, String reviewedFxFingerprint, Boolean linkReviewedProforma){
         Id sourceStemId=Id.valueOf(stemId);
         STEM__c lockedStem=[SELECT Id FROM STEM__c WHERE Id=:sourceStemId FOR UPDATE];
         Boolean managedSelection=FcosTradeDocumentService.buyerSideIsManaged(lockedStem.Id)
@@ -421,6 +459,7 @@ public class InvoiceController {
             invoice.Document_Presentation_JSON__c=JSON.serialize(presentation);
             FcosTradeDocumentService.applySnapshot(invoice,nativeReview);
         }
+        if (linkReviewedProforma && nativeReview == null) FcosBuyerInvoiceValuationV2.stageLegacyFinalLink(invoice, extraIds);
         insert invoice;
         if(nativeReview!=null) FcosTradeDocumentLineService.persist(invoice,nativeReview);
         createAcknowledgeReceiptTask(stem, invoice);
@@ -435,6 +474,10 @@ public class InvoiceController {
     /** Caller locks the STEM before using this numbering for a write. */
     public static InvoiceNumber nextFinalBuyerInvoiceNumber(STEM__c stem) {
         return nextInvoiceNumber(stem, false, false);
+    }
+
+    public static InvoiceNumber nextBuyerProformaNumber(STEM__c stem) {
+        return nextInvoiceNumber(stem, true, false);
     }
 
     private static InvoiceNumber nextInvoiceNumber(STEM__c stem, Boolean createProforma, Boolean isCreditNote) {
@@ -593,8 +636,8 @@ public class InvoiceController {
 
     private static void attachInvoicePdf(String invoiceId, String invoiceVersionName, List<String> extraIds,
         String body, Boolean createProforma, String reviewedFxFingerprint, Boolean justCreatedUnderLock) {
-        Invoice__c sourceInvoice=[SELECT Id,STEM__c,Document_Currency__c,Document_FX_Fingerprint__c,Document_FX_Side__c,Document_FX_Confirmed_At__c,Reissue_Of_Invoice__c,Original_Invoice__c,Final_Of_Proforma__c,Proforma__c,File__c,Legacy_USD_Charge_Proof__c FROM Invoice__c WHERE Id=:invoiceId];
-        if (sourceInvoice.Legacy_USD_Charge_Proof__c != null) {
+        Invoice__c sourceInvoice=[SELECT Id,STEM__c,Document_Currency__c,Document_FX_Fingerprint__c,Document_FX_Side__c,Document_FX_Confirmed_At__c,Reissue_Of_Invoice__c,Original_Invoice__c,Final_Of_Proforma__c,Proforma__c,File__c,Legacy_USD_Charge_Proof__c,FX_Valuation_Basis__c FROM Invoice__c WHERE Id=:invoiceId];
+        if (FcosTradeDocumentValuationV2.hasEvidence(sourceInvoice)) {
             throw new AuraHandledException('Use the reviewed server-generated PDF for this invoice.');
         }
         Boolean managedDocument=FcosTradeDocumentService.isManagedDocument(sourceInvoice);

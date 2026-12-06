@@ -14,7 +14,7 @@ public without sharing class FcosTradeDocumentLineStore {
         if (documentIds == null || documentIds.isEmpty()) return new List<Trade_Document_Line__c>();
         Schema.SObjectType documentType = documentType(documentIds);
         String parentField = FcosTradeDocumentLineService.parentField(documentType);
-        String query = 'SELECT ' + EVIDENCE_FIELDS + ' FROM Trade_Document_Line__c WHERE ' + parentField
+        String query = 'SELECT ' + EVIDENCE_FIELDS + ',' + parentField + ' FROM Trade_Document_Line__c WHERE ' + parentField
             + ' IN :documentIds' + (lockRows ? ' FOR UPDATE' : ' ORDER BY Id');
         List<Trade_Document_Line__c> results = new List<Trade_Document_Line__c>();
         for (SObject row : Database.queryWithBinds(query, new Map<String, Object>{'documentIds' => documentIds}, AccessLevel.SYSTEM_MODE)) {

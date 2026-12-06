@@ -19,7 +19,12 @@ public with sharing class FcosTradeDocumentLineService {
      * insert the header and persist its lines in the same transaction and propagate failures.
      */
     public static void stageV2InvoiceAndLines(SObject document, String reviewedFingerprint) {
-        FcosTradeDocumentValuationV2.Review reviewed = FcosTradeDocumentValuationV2.stagePreparedInvoice(document, reviewedFingerprint);
+        stageV2InvoiceAndLines(document, reviewedFingerprint, null);
+    }
+
+    public static void stageV2InvoiceAndLines(SObject document, String reviewedFingerprint, Id linkedProformaId) {
+        FcosTradeDocumentValuationV2.Review reviewed = FcosTradeDocumentValuationV2.stagePreparedInvoice(
+            document, reviewedFingerprint, linkedProformaId);
         StagedLines staged = new StagedLines();
         staged.document = document;
         staged.headerProof = v2HeaderProof(document);
@@ -67,7 +72,7 @@ public with sharing class FcosTradeDocumentLineService {
         List<SObject> admitted = Database.query(
             'SELECT Id, STEM__c, Invoice_Date__c, FX_Valuation_Basis__c, FX_Native_Currency__c, FX_Valuation_Date__c,' +
             ' Document_Currency__c, Document_Native_Amount__c, Document_FX_Rate__c, Document_FX_Revision__c, Document_FX_Side__c,' +
-            ' Document_FX_Fingerprint__c, Legacy_USD_Charge_Proof__c, Proforma__c,' + (supplier
+            ' Document_FX_Fingerprint__c, Legacy_USD_Charge_Proof__c, Proforma__c, Final_Of_Proforma__c,' + (supplier
                 ? 'Supplier__c, Invoice_Amount__c, Original_Supplier_Invoice__c'
                 : 'Amount__c, Deprecated__c, Original_Invoice__c') + ', ' + reissueField(supplier) +
             ' FROM ' + objectName + ' WHERE Id = :documentId',
@@ -91,7 +96,7 @@ public with sharing class FcosTradeDocumentLineService {
             fields.get('Document_Currency__c'),
             scaled((Decimal)fields.get('Document_Native_Amount__c'), 2), scaled((Decimal)fields.get('Document_FX_Rate__c'), 6),
             fields.get('Document_FX_Revision__c'), fields.get('Document_FX_Side__c'), fields.get('Document_FX_Fingerprint__c'),
-            fields.get('Legacy_USD_Charge_Proof__c'), fields.get('Proforma__c') == true, !supplier && fields.get('Deprecated__c') == true,
+            fields.get('Legacy_USD_Charge_Proof__c'), fields.get('Proforma__c') == true, fields.get('Final_Of_Proforma__c'), !supplier && fields.get('Deprecated__c') == true,
             fields.get(supplier ? 'Original_Supplier_Invoice__c' : 'Original_Invoice__c'),
             fields.get(reissueField(supplier)),
             supplier ? fields.get('Supplier__c') : null, scaled((Decimal)fields.get(supplier ? 'Invoice_Amount__c' : 'Amount__c'), 2)});

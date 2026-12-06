@@ -1,6 +1,7 @@
 /** Internal review and snapshot for a new invoice on an already-confirmed v2 trading side. */
 public with sharing class FcosTradeDocumentValuationV2 {
     public static final String GO_ACTION = 'finalize-invoice-v2';
+    private static final String PROFORMA_ACTION = 'record-buyer-proforma-v2';
     private static final String BASIS = FcosTradeValuation.INVOICE_BASIS;
     private static final Set<String> NATIVE_VALUES = new Set<String>{'USD', 'EUR', 'HKD'};
     private static final List<String> V2_FIELDS = new List<String>{
@@ -45,14 +46,23 @@ public with sharing class FcosTradeDocumentValuationV2 {
         public String direction;
         public Trade_Currency_Side__c marker;
         public Boolean legacyUsd = false;
+        public Boolean proforma = false;
         public List<FcosTradeDocumentService.Line> lines = new List<FcosTradeDocumentService.Line>();
         public Map<Id,STEM_Extra_Cost__c> independentCharges = new Map<Id,STEM_Extra_Cost__c>();
     }
 
     public static Review review(Id stemId, String direction, Id supplierId, List<Id> lineIds, Date invoiceDate) {
+        return review(stemId, direction, supplierId, lineIds, invoiceDate, false);
+    }
+
+    public static Review reviewBuyerProforma(Id stemId, List<Id> lineIds, Date proformaDate) {
+        return review(stemId, 'Sell', null, lineIds, proformaDate, true);
+    }
+
+    private static Review review(Id stemId, String direction, Id supplierId, List<Id> lineIds, Date invoiceDate, Boolean proforma) {
         requireEnabled();
         requireRequest(stemId, direction, supplierId, lineIds, invoiceDate);
-        Scope source = readScope(stemId, direction, supplierId, lineIds, false);
+        Scope source = readScope(stemId, direction, supplierId, lineIds, false, proforma);
         FcosTradeValuation.ApprovedRate settlementRate = fetchApproval(source, invoiceDate);
         return project(source, invoiceDate, settlementRate, fetchChargeRates(source, invoiceDate));
     }
@@ -63,20 +73,32 @@ public with sharing class FcosTradeDocumentValuationV2 {
      */
     public static void prepareFinalization(Id stemId, String direction, Id supplierId,
         List<Id> lineIds, Date invoiceDate, String reviewedAction, String reviewedFingerprint) {
+        if (!GO_ACTION.equals(reviewedAction)) {
+            throw new InvoiceValuationException('Review the exact invoice before confirming finalization.');
+        }
+        prepare(stemId, direction, supplierId, lineIds, invoiceDate, reviewedFingerprint, false);
+    }
+
+    public static void prepareBuyerProforma(Id stemId, List<Id> lineIds, Date proformaDate, String reviewedFingerprint) {
+        prepare(stemId, 'Sell', null, lineIds, proformaDate, reviewedFingerprint, true);
+    }
+
+    private static void prepare(Id stemId, String direction, Id supplierId, List<Id> lineIds, Date invoiceDate,
+        String reviewedFingerprint, Boolean proforma) {
         requireEnabled();
         requireRequest(stemId, direction, supplierId, lineIds, invoiceDate);
-        if (!GO_ACTION.equals(reviewedAction) || String.isBlank(reviewedFingerprint)) {
+        if (String.isBlank(reviewedFingerprint)) {
             throw new InvoiceValuationException('Review the exact invoice before confirming finalization.');
         }
         if (Limits.getDmlStatements() != 0) {
             throw new InvoiceValuationException('Verify the approved invoice rate before starting document writes.');
         }
-        Scope observed = readScope(stemId, direction, supplierId, lineIds, false);
+        Scope observed = readScope(stemId, direction, supplierId, lineIds, false, proforma);
         FcosTradeValuation.ApprovedRate approval = fetchApproval(observed, invoiceDate);
         Map<String,FcosTradeValuation.ApprovedRate> chargeRates = fetchChargeRates(observed, invoiceDate);
         requireReviewed(project(observed, invoiceDate, approval, chargeRates), reviewedFingerprint);
 
-        Scope locked = readScope(stemId, direction, supplierId, lineIds, true);
+        Scope locked = readScope(stemId, direction, supplierId, lineIds, true, proforma);
         if (locked.legacyUsd != observed.legacyUsd) {
             throw new InvoiceValuationException('The confirmed invoice settlement scope changed.');
         }
@@ -87,11 +109,15 @@ public with sharing class FcosTradeDocumentValuationV2 {
 
     /** The caller retains its own readiness checks and owns atomic document and line persistence. */
     public static Review stagePreparedInvoice(SObject invoice, String reviewedFingerprint) {
+        return stagePreparedInvoice(invoice, reviewedFingerprint, null);
+    }
+
+    public static Review stagePreparedInvoice(SObject invoice, String reviewedFingerprint, Id linkedProformaId) {
         requireEnabled();
         String key = preparedKey(reviewedFingerprint);
         Review accepted = preparedFinalizations.get(key);
         if (accepted == null) throw new InvoiceValuationException('The approved invoice was not prepared in this transaction.');
-        stageSnapshot(invoice, accepted);
+        stageSnapshot(invoice, accepted, linkedProformaId);
         preparedFinalizations.remove(key);
         return accepted;
     }
@@ -144,7 +170,7 @@ public with sharing class FcosTradeDocumentValuationV2 {
         return false;
     }
 
-    private static Scope readScope(Id stemId, String direction, Id supplierId, List<Id> lineIds, Boolean lockScope) {
+    private static Scope readScope(Id stemId, String direction, Id supplierId, List<Id> lineIds, Boolean lockScope, Boolean proforma) {
         List<STEM__c> visible = [SELECT Id FROM STEM__c WHERE Id = :stemId WITH USER_MODE];
         if (visible.size() != 1) throw new InvoiceValuationException('The selected STEM is unavailable.');
         // This with-sharing class reads the internal terms only for the already visible STEM.
@@ -156,7 +182,7 @@ public with sharing class FcosTradeDocumentValuationV2 {
         STEM__c stem = (STEM__c)parents[0];
         Boolean buy = 'Buy'.equals(direction);
         Id partyId = buy ? supplierId : stem.Account__c;
-        if (partyId == null || stem.Port__c == null || (!buy && stem.Partial_CIA__c == true)) {
+        if (partyId == null || stem.Port__c == null || (!buy && !proforma && stem.Partial_CIA__c == true)) {
             throw new InvoiceValuationException('A single invoice counterparty, port and eligible cash terms are required.');
         }
         List<SObject> rows = new List<SObject>();
@@ -173,7 +199,7 @@ public with sharing class FcosTradeDocumentValuationV2 {
         String key = 'STEM:' + stemId + ':' + stem.Port__c + ':' + direction + ':' + partyId;
         Trade_Currency_Side__c marker = new ScopedMarkerReader().readMarker(markerId, key, lockScope);
         Boolean legacyUsd = false;
-        if (marker == null && markerId == null && independentSelection) {
+        if (marker == null && markerId == null && (independentSelection || proforma)) {
             Trade_Currency_Side__c canonical = FcosTradeEvidenceStore.lineageTargets(new Set<String>{key}).get(key);
             if (canonical != null) marker = new ScopedMarkerReader().readMarker(canonical.Id, key, lockScope);
             if (marker == null) {
@@ -184,7 +210,9 @@ public with sharing class FcosTradeDocumentValuationV2 {
             }
         }
         if (!legacyUsd) verifyMarker(marker, stem, partyId, direction);
-        if (marker.FX_Native_Currency__c != 'USD') FcosTradeDocumentService.requireReconciledPrepayments(stemId, direction, partyId);
+        if (!proforma && marker.FX_Native_Currency__c != 'USD') {
+            FcosTradeDocumentService.requireReconciledPrepayments(stemId, direction, partyId);
+        }
 
         Scope scope = new Scope();
         scope.stemId = stemId;
@@ -192,6 +220,7 @@ public with sharing class FcosTradeDocumentValuationV2 {
         scope.direction = direction;
         scope.marker = marker;
         scope.legacyUsd = legacyUsd;
+        scope.proforma = proforma;
         for (SObject row : rows) {
             Boolean independent = hasIndependentCharge(row, direction);
             if (independent) scope.independentCharges.put(row.Id, (STEM_Extra_Cost__c)row);
@@ -350,7 +379,7 @@ public with sharing class FcosTradeDocumentValuationV2 {
         Map<String,FcosTradeValuation.ApprovedRate> chargeRates
     ) {
         Review result = new Review();
-        result.action = GO_ACTION;
+        result.action = scope.proforma ? PROFORMA_ACTION : GO_ACTION;
         result.stemId = scope.stemId;
         result.counterpartyId = scope.partyId;
         result.sideId = scope.marker.Id;
@@ -358,7 +387,7 @@ public with sharing class FcosTradeDocumentValuationV2 {
         result.nativeCurrency = scope.marker.FX_Native_Currency__c;
         result.invoiceDate = invoiceDate;
         result.requiresSettlementEvidence = false;
-        result.legacyUsdSettlement = scope.legacyUsd;
+        result.legacyUsdSettlement = scope.legacyUsd && !scope.proforma;
         if (result.nativeCurrency == 'USD' && approval != null) {
             throw new InvoiceValuationException('A USD invoice cannot inherit a foreign exchange rate.');
         }
@@ -374,12 +403,12 @@ public with sharing class FcosTradeDocumentValuationV2 {
         Decimal native = 0;
         Boolean chargePending = false;
         List<Object> evidence = new List<Object>{
-            BASIS, GO_ACTION, UserInfo.getUserId(), scope.stemId, scope.partyId, scope.direction, scope.marker.Id,
+            BASIS, result.action, UserInfo.getUserId(), scope.stemId, scope.partyId, scope.direction, scope.marker.Id,
             scope.marker.Port__c, scope.marker.Version__c, scope.marker.Review_Fingerprint__c, scope.marker.Confirmed_At__c,
             scope.marker.FX_Valuation_Date__c, scope.marker.FX_Rate__c, scope.marker.FX_Revision__c, result.nativeCurrency, invoiceDate,
             approval == null ? null : new List<Object>{approval.pair, approval.rateId, approval.rate, approval.effectiveFrom, approval.effectiveTo}
         };
-        if (scope.legacyUsd) evidence.add('legacy-usd-charge-invoice');
+        if (scope.legacyUsd) evidence.add(scope.proforma ? 'legacy-usd-proforma' : 'legacy-usd-charge-invoice');
         for (Id lineId : ordered) {
             FcosTradeDocumentService.Line line = byId.get(lineId);
             STEM_Extra_Cost__c charge = scope.independentCharges.get(lineId);
@@ -451,11 +480,21 @@ public with sharing class FcosTradeDocumentValuationV2 {
     }
 
     @TestVisible private static void stageSnapshot(SObject invoice, Review accepted) {
+        stageSnapshot(invoice, accepted, null);
+    }
+
+    private static void stageSnapshot(SObject invoice, Review accepted, Id linkedProformaId) {
         requireFreshDocument(invoice, accepted.stemId, accepted.direction,
             accepted.direction == 'Buy' ? accepted.counterpartyId : null, accepted.invoiceDate);
         assertBuyerAccount(invoice, accepted);
         requireReviewed(accepted, accepted.fingerprint);
-        invoice.put('Proforma__c', false);
+        Boolean proforma = PROFORMA_ACTION.equals(accepted.action);
+        if (linkedProformaId != null && (proforma || accepted.direction != 'Sell'
+            || linkedProformaId.getSObjectType() != Invoice__c.SObjectType)) {
+            throw new InvoiceValuationException('The final buyer invoice requires an eligible proforma link.');
+        }
+        invoice.put('Proforma__c', proforma);
+        if (linkedProformaId != null) invoice.put('Final_Of_Proforma__c', linkedProformaId);
         if (accepted.direction == 'Sell') invoice.put('Deprecated__c', false);
         FcosTradeCurrencyService.setUsdPrincipal(invoice);
         invoice.put('Document_Currency__c', 'USD');

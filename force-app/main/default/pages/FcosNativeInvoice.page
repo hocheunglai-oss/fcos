@@ -18,7 +18,7 @@
 <p><strong>Attention: </strong><apex:outputText value="{!presentation['attention']}"/></p>
 <table>
 <tr><td>Vessel / IMO</td><td><apex:outputText value="{!presentation['vessel']}"/> / <apex:outputText value="{!presentation['imo']}"/></td><td>Port</td><td><apex:outputText value="{!presentation['port']}"/></td></tr>
-<tr><td>Invoice date</td><td><apex:outputText value="{0,date,dd MMM yyyy}"><apex:param value="{!invoice.Invoice_Date__c}"/></apex:outputText></td><td>Due date</td><td><apex:outputText value="{0,date,dd MMM yyyy}"><apex:param value="{!invoice.Invoice_Due_Date__c}"/></apex:outputText></td></tr>
+<tr><td><apex:outputText value="{!documentDateLabel}"/></td><td><apex:outputText value="{0,date,dd MMM yyyy}"><apex:param value="{!invoice.Invoice_Date__c}"/></apex:outputText></td><td>Due date</td><td><apex:outputText value="{0,date,dd MMM yyyy}"><apex:param value="{!invoice.Invoice_Due_Date__c}"/></apex:outputText></td></tr>
 <tr><td>Delivery date</td><td><apex:outputText value="{0,date,dd MMM yyyy}"><apex:param value="{!invoice.Delivery_Date__c}"/></apex:outputText></td><td>Reference / PO</td><td><apex:outputText value="{!presentation['reference']}"/> / <apex:outputText value="{!presentation['customerPo']}"/></td></tr>
 </table>
 <table>
@@ -31,7 +31,7 @@
     <apex:outputPanel rendered="{!isForeign}"><apex:outputText value="Confirmed company rate: {0} {1}."><apex:param value="{!companyRate}"/><apex:param value="{!rateLabel}"/></apex:outputText><br/></apex:outputPanel>
     <apex:outputText value="Settlement currency: {0}."><apex:param value="{!currencyCode}"/></apex:outputText>
 </div>
-<apex:outputPanel rendered="{!showDeposit}"><p><strong>Deposit requested: </strong>{!currencyCode} <apex:outputText value="{!depositRequested}"/><apex:outputPanel rendered="{!isHkd}"> (USD accounting equivalent <apex:outputText value="{!depositUsdEquivalent}"/>)</apex:outputPanel>, due <apex:outputText value="{0,date,dd MMM yyyy}"><apex:param value="{!depositDueDate}"/></apex:outputText>.</p><p><apex:outputText value="{!depositDisclosure}"/></p></apex:outputPanel>
+<apex:outputPanel rendered="{!showDeposit}"><p><strong>Deposit requested: </strong>{!currencyCode} <apex:outputText value="{!depositRequested}"/><apex:outputPanel rendered="{!isForeign}"> (USD accounting equivalent <apex:outputText value="{!depositUsdEquivalent}"/>)</apex:outputPanel>, due <apex:outputText value="{0,date,dd MMM yyyy}"><apex:param value="{!depositDueDate}"/></apex:outputText>.</p><p><apex:outputText value="{!depositDisclosure}"/></p></apex:outputPanel>
 <p><strong>Payment term: </strong><apex:outputText value="{!presentation['paymentTerm']}"/></p>
 <p><apex:outputText value="{!presentation['paymentInstruction']}"/></p>
 <p class="text"><strong>Beneficiary bank: </strong><apex:outputText value="{!presentation['beneficiaryBank']}"/></p>

@@ -1,3 +1,4 @@
+import buyerReviewedProformaAvailable from "@salesforce/apex/InvoiceController.buyerReviewedProformaAvailable";
 import getBuyerInvoiceTabReadiness from "@salesforce/apex/InvoiceController.getBuyerInvoiceTabReadiness";
 import sendBuyerChargeReminder from "@salesforce/apex/InvoiceController.sendBuyerChargeReminder";
 import { LightningElement, api, wire, track } from "lwc";
@@ -174,7 +175,13 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
     return this.selectedProducts.length > 0 && this.selectedProducts.every(product => product.total < 0);
   }
   get readinessApplies() { return this.invoiceButtonLabel !== PROFORMA_INVOICE_LABEL && !this.isCreditSelection; }
-  get invoiceActionDisabled() { return this.createInvoiceDisabled || this.savingInvoiceDetails || (this.readinessApplies && this.finalReadinessBlocked); }
+  get canReviewProforma() {
+    return this.buyerProformaAccess?.data === true && !this.isCreditSelection;
+  }
+  get invoiceActionDisabled() {
+    return this.createInvoiceDisabled || this.savingInvoiceDetails
+      || (this.readinessApplies && this.finalReadinessBlocked && !this.canReviewProforma);
+  }
   get lastInvoiceActionDisabled() { return this.disabledLastInvoiceForm || this.savingInvoiceDetails || (this.readinessApplies && this.finalReadinessBlocked); }
   get readinessMessage() { return this.invoiceReadiness?.reason || (this.invoiceReadiness?.pendingBuyerApproval ? 'Buyer approval is pending.' : 'Checking final Buyer Invoice readiness.'); }
   get readinessUrl() { return this.invoiceReadiness?.fcosUrl; }
@@ -319,6 +326,8 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
   stemBuyerBrokersToDelete = [];
 
   @track showMessage = false;
+
+  @wire(buyerReviewedProformaAvailable) buyerProformaAccess;
 
   @wire(CurrentPageReference) pageRef;
 
@@ -1115,10 +1124,17 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
     try {
       await this.persistInvoiceDetails();
       const readiness = await this.refreshInvoiceReadiness();
-      if (this.readinessApplies && (!readiness || readiness.ready !== true || readiness.pendingBuyerApproval === true)) return;
-      const products = buttonName === 'lastInvoiceForm' ? this.selectedProducts : this.template.querySelector('.product-info').getSelectedRows();
+      const lastSaved = buttonName === 'lastInvoiceForm';
+      const finalBlocked = this.readinessApplies && (!readiness || readiness.ready !== true || readiness.pendingBuyerApproval === true);
+      if (finalBlocked && (!this.canReviewProforma || lastSaved)) return;
+      const products = lastSaved ? this.selectedProducts : this.template.querySelector('.product-info').getSelectedRows();
       this.selectedProducts = products;
-      this.template.querySelector('c-fcb-invoice-form').openModal(this.recordId, products, this.invoiceButtonLabel === PROFORMA_INVOICE_LABEL, this.isProductLineItemExisting, buttonName === 'lastInvoiceForm' ? this.lastInvoiceForm : null, true);
+      this.template.querySelector('c-fcb-invoice-form').openModal(this.recordId, products,
+        this.invoiceButtonLabel === PROFORMA_INVOICE_LABEL, this.isProductLineItemExisting,
+        lastSaved ? this.lastInvoiceForm : null, true, {
+          available: this.canReviewProforma,
+          defaultToProforma: finalBlocked
+        });
     } catch (error) {
       this.dispatchEvent(new ShowToastEvent({ title: 'Invoice details could not be saved', message: getErrorMessage(error), variant: 'error', mode: 'sticky' }));
       await this.refreshInvoiceReadiness();

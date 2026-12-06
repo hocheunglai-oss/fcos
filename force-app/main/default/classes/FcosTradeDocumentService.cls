@@ -26,9 +26,9 @@ public with sharing class FcosTradeDocumentService {
         if(values.get('Document_Currency__c')=='HKD') return true;
         if(values.get('Document_Currency__c')=='USD' && values.get('Document_FX_Side__c')!=null
             && values.get('Document_FX_Confirmed_At__c')!=null && !String.isBlank((String)values.get('Document_FX_Fingerprint__c'))) return true;
-        for(String field:new List<String>{'Reissue_Of_Invoice__c','Reissue_Of_Supplier_Invoice__c','Original_Invoice__c','Original_Supplier_Invoice__c','Final_Of_Proforma__c'})
+        for(String field:new List<String>{'Reissue_Of_Invoice__c','Reissue_Of_Supplier_Invoice__c','Original_Invoice__c','Original_Supplier_Invoice__c'})
             if(values.get(field)!=null) return true;
-        return false;
+        return row.getSObjectType() == Supplier_Invoice__c.SObjectType && values.get('Final_Of_Proforma__c') != null;
     }
     private static Map<String,String> authorizedSnapshots=new Map<String,String>();
     private static final List<String> SNAPSHOT_FIELDS=new List<String>{'Document_Currency__c','Document_HKD_Amount__c','Document_FX_Rate__c','Document_FX_Revision__c','Document_FX_Confirmed_At__c','Document_FX_Side__c','Document_FX_Fingerprint__c'};
@@ -51,7 +51,16 @@ public with sharing class FcosTradeDocumentService {
             }
             Boolean hkd=row.get('Document_Currency__c')=='HKD' || (oldRow!=null && oldRow.get('Document_Currency__c')=='HKD');
             Boolean managedDocument=hkd || isManagedDocument(row) || isManagedDocument(oldRow);
-            if(!managedDocument) continue;
+            if(!managedDocument) {
+                if (!deleting && row.getSObjectType() == Invoice__c.SObjectType) {
+                    Id previousProforma = oldRow == null ? null : (Id)oldRow.get('Final_Of_Proforma__c');
+                    if (row.get('Final_Of_Proforma__c') != previousProforma
+                        && (oldRow != null || !FcosBuyerInvoiceValuationV2.consumesLegacyFinalLink((Invoice__c)row))) {
+                        row.addError('The final invoice proforma link must come from the reviewed buyer workflow.');
+                    }
+                }
+                continue;
+            }
             if(row.getSObjectType()==Nomination__c.SObjectType) {
                 Boolean contentChanged=oldRow==null;
                 if(oldRow!=null) for(String field:new List<String>{'Saved_Inputs__c','Saved_Remarks__c','Document_Content_Fingerprint__c'}) if(row.get(field)!=oldRow.get(field)) contentChanged=true;
