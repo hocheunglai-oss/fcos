@@ -218,12 +218,24 @@ private class FcosStaffPaymentFxServiceTest {
     }
 
     @IsTest static void reporterCannotRunValuationSweep() {
+        Payment__c pending;
+        System.runAs(actor(FINANCE)) {
+            pending = payment('Receivable','HKD',780,'reporter-cannot-value');
+            Boolean previous = ContextManager.avoidPaymentFiring;
+            ContextManager.avoidPaymentFiring = true;
+            try { insert pending; }
+            finally { ContextManager.avoidPaymentFiring = previous; }
+        }
+        Integer before = [SELECT COUNT() FROM AsyncApexJob WHERE ApexClass.Name='FcosStaffPaymentRateReconciliation'];
         System.runAs(actor(REPORTER)) {
+            System.assertEquals(false,FeatureManagement.checkPermission('Fcos_Trading_FX_Settlement'));
             FcosStaffPaymentRateReconciliation sweep = new FcosStaffPaymentRateReconciliation();
             System.assertEquals(false,sweep.start(null).iterator().hasNext());
             sweep.execute((SchedulableContext)null);
-            System.assertEquals(0,Limits.getQueueableJobs());
+            sweep.execute(null,new List<SObject>{pending});
         }
+        System.assertEquals(before,[SELECT COUNT() FROM AsyncApexJob WHERE ApexClass.Name='FcosStaffPaymentRateReconciliation']);
+        System.assertEquals(null,[SELECT Payment_Date_USD__c FROM Payment__c WHERE Id=:pending.Id].Payment_Date_USD__c);
     }
 
     @IsTest static void retiresOnlyNewNativeCashWhileStaffEntryIsOn() {
