@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { assertAuthorization, digest, isDigest, isSha, requireCondition as check, targets, validateManifest } from './contract.mjs';
@@ -52,6 +51,7 @@ export const failedTerminalClosureWriter = Object.freeze({
   source: '762378359d412510e3771cc331066f565724f189',
 });
 const failedTerminalClosureJob = 146121713954;
+const failedTerminalClosureLogBytes = 14881;
 const failedTerminalClosureLogDigest = 'b4b81ad9a9593aa7f1114bac8f85f00d0db7c78b9d295fa2e29c0c42340f949e';
 const failedTerminalClosureBlobs = Object.freeze({
   [terminalClosureWorkflow]: '87ff1fa123a52006452a71fdeddeb847684d320d',
@@ -243,22 +243,56 @@ export async function verifyFailedTerminalClosurePredecessor(github, readLogDige
   // The pinned append step emitted WRITER_CHANGED. The reviewed source can emit it
   // after submission only after readback finds the exact durable receipt. A lost
   // acknowledgement with no visible receipt instead emits APPEND_OUTCOME_UNCERTAIN.
-  check(logDigest === failedTerminalClosureLogDigest && Object.values(failedTerminalClosureBlobs)
-    .every((sha, index) => blobs[index]?.type === 'file' && blobs[index].sha === sha),
-  'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
+  check(logDigest === failedTerminalClosureLogDigest, 'STAFF_PAYMENT_TERMINAL_LOG_DIGEST_CHANGED');
+  check(Object.values(failedTerminalClosureBlobs).every((sha, index) => blobs[index]?.type === 'file' && blobs[index].sha === sha),
+    'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
 }
 
-export function readFailedTerminalClosureLogDigest(jobId, env, execute = execFileSync) {
-  check(jobId === failedTerminalClosureJob, 'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
+async function fetchClosureLog(fetchImpl, url, options, code) {
   try {
-    const bytes = execute('gh', ['api', '--method', 'GET', `${repository}/actions/jobs/${jobId}/logs`], {
-      env: { ...env, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' },
-      stdio: ['ignore', 'pipe', 'pipe'], timeout: 25000, maxBuffer: 2 * 1024 * 1024,
-    });
-    return createHash('sha256').update(bytes).digest('hex');
+    return await fetchImpl(url, options);
   } catch {
-    check(false, 'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
+    check(false, code);
   }
+}
+
+export async function readFailedTerminalClosureLogDigest(jobId, env = process.env, fetchImpl = fetch) {
+  check(jobId === failedTerminalClosureJob, 'STAFF_PAYMENT_TERMINAL_LOG_JOB_CHANGED');
+  const token = env.FCOS_CLOSURE_LOG_READ_TOKEN;
+  check(typeof token === 'string' && token.length > 10 && !/\s/u.test(token), 'STAFF_PAYMENT_TERMINAL_LOG_CREDENTIAL_REQUIRED');
+  const request = { method: 'GET', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20000) };
+  const upstream = await fetchClosureLog(fetchImpl, `https://api.github.com${repository}/actions/jobs/${jobId}/logs`, {
+    ...request, redirect: 'manual', headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json',
+      'x-github-api-version': '2022-11-28' },
+  }, 'STAFF_PAYMENT_TERMINAL_LOG_API_UNAVAILABLE');
+  check(upstream.status === 302 && !upstream.redirected, 'STAFF_PAYMENT_TERMINAL_LOG_API_REFUSED');
+  const location = upstream.headers.get('location');
+  check(URL.canParse(location), 'STAFF_PAYMENT_TERMINAL_LOG_REDIRECT_INVALID');
+  const download = new URL(location);
+  check(download.protocol === 'https:' && /^productionresultssa[0-9]+\.blob\.core\.windows\.net$/u.test(download.hostname)
+    && !download.port && !download.username && !download.password && !download.hash && download.search,
+  'STAFF_PAYMENT_TERMINAL_LOG_REDIRECT_INVALID');
+  // The signed URL carries its own authorization. Keep the GitHub token on the API request.
+  const response = await fetchClosureLog(fetchImpl, download, { ...request, redirect: 'error' },
+    'STAFF_PAYMENT_TERMINAL_LOG_DOWNLOAD_UNAVAILABLE');
+  check(response.status === 200 && !response.redirected && response.body
+    && response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'text/plain',
+  'STAFF_PAYMENT_TERMINAL_LOG_DOWNLOAD_REFUSED');
+  const reportedLength = response.headers.get('content-length');
+  check(reportedLength === null || reportedLength === String(failedTerminalClosureLogBytes), 'STAFF_PAYMENT_TERMINAL_LOG_SIZE_CHANGED');
+  const hash = createHash('sha256');
+  let bytes = 0;
+  try {
+    for await (const chunk of response.body) {
+      bytes += chunk.byteLength;
+      if (bytes > failedTerminalClosureLogBytes) break;
+      hash.update(chunk);
+    }
+  } catch {
+    check(false, 'STAFF_PAYMENT_TERMINAL_LOG_DOWNLOAD_UNAVAILABLE');
+  }
+  check(bytes === failedTerminalClosureLogBytes, 'STAFF_PAYMENT_TERMINAL_LOG_SIZE_CHANGED');
+  return hash.digest('hex');
 }
 
 export async function readStaffPaymentTerminalHistory(github, { executingWriter } = {}) {

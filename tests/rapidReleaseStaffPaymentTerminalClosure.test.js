@@ -138,25 +138,69 @@ test('one entered predecessor is safe only with its exact terminal job, source, 
     return 'b4b81ad9a9593aa7f1114bac8f85f00d0db7c78b9d295fa2e29c0c42340f949e';
   };
   await verifyFailedTerminalClosurePredecessor(prior, nativeLogDigest);
-  await assert.rejects(verifyFailedTerminalClosurePredecessor(prior, () => 'f'.repeat(64)), /APPEND_OUTCOME_UNCERTAIN/u);
+  await assert.rejects(verifyFailedTerminalClosurePredecessor(prior, () => 'f'.repeat(64)), /LOG_DIGEST_CHANGED/u);
   blobs.delete(terminalClosureWorkflow);
   await assert.rejects(verifyFailedTerminalClosurePredecessor(prior, nativeLogDigest), /APPEND_OUTCOME_UNCERTAIN/u);
   job.id = 12;
   await assert.rejects(verifyFailedTerminalClosurePredecessor(prior, () => assert.fail('wrong job read')), /APPEND_OUTCOME_UNCERTAIN/u);
 });
 
-test('predecessor log digest reads raw bytes from the one pinned GitHub GET endpoint', () => {
-  const env = { PATH: '/somewhere' };
-  const bytes = Buffer.from([0x61, 0x0a, 0xc3, 0xa9]);
-  const actual = readFailedTerminalClosureLogDigest(146121713954, env, (command, args, options) => {
-    assert.equal(command, 'gh');
-    assert.deepEqual(args, ['api', '--method', 'GET', '/repos/hocheunglai-oss/fcos/actions/jobs/146121713954/logs']);
-    assert.deepEqual(options.env, { ...env, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' });
-    assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
-    return bytes;
+const logEnvironment = { FCOS_CLOSURE_LOG_READ_TOKEN: 'test-actions-read-credential' };
+const logJob = 146121713954;
+const logDownload = 'https://productionresultssa30.blob.core.windows.net/logs/fixture.txt?signature=test';
+const logRedirect = (location = logDownload) => new Response(null, { status: 302, headers: { location } });
+
+test('predecessor log reader hashes exact raw bytes with auth confined to the pinned GitHub API', async () => {
+  const bytes = Buffer.alloc(14881, 0x61);
+  Buffer.from([0xef, 0xbb, 0xbf, 0x1b, 0x5b, 0x30, 0x6d]).copy(bytes);
+  let originalSignal;
+  const actual = await readFailedTerminalClosureLogDigest(logJob, logEnvironment, async (url, options) => {
+    assert.equal(options.method, 'GET');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.cache, 'no-store');
+    if (!originalSignal) {
+      assert.equal(url, `https://api.github.com/repos/hocheunglai-oss/fcos/actions/jobs/${logJob}/logs`);
+      assert.equal(options.redirect, 'manual');
+      assert.equal(options.headers.authorization, `Bearer ${logEnvironment.FCOS_CLOSURE_LOG_READ_TOKEN}`);
+      assert.ok(options.signal instanceof AbortSignal);
+      originalSignal = options.signal;
+      return logRedirect();
+    }
+    assert.equal(String(url), logDownload);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.signal, originalSignal);
+    assert.equal(options.headers, undefined);
+    return new Response(bytes, { headers: { 'content-type': 'text/plain; charset=utf-8', 'content-length': String(bytes.length) } });
   });
   assert.equal(actual, createHash('sha256').update(bytes).digest('hex'));
-  assert.throws(() => readFailedTerminalClosureLogDigest(12, env, () => assert.fail('wrong job read')), /APPEND_OUTCOME_UNCERTAIN/u);
-  assert.throws(() => readFailedTerminalClosureLogDigest(146121713954, env, () => { throw Error('private transport error'); }),
-    /^Error: STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN$/u);
+});
+
+test('predecessor log read requires the pinned job, separate credential and trusted direct redirect', async () => {
+  const noFetch = () => assert.fail('unexpected network call');
+  await assert.rejects(readFailedTerminalClosureLogDigest(12, logEnvironment, noFetch), /LOG_JOB_CHANGED/u);
+  await assert.rejects(readFailedTerminalClosureLogDigest(logJob, { FCOS_RAPID_CLOSURE_GITHUB_TOKEN: 'test-owner-credential' }, noFetch),
+    /LOG_CREDENTIAL_REQUIRED/u);
+  await assert.rejects(readFailedTerminalClosureLogDigest(logJob, logEnvironment, () => new Response(null, { status: 403 })),
+    /LOG_API_REFUSED/u);
+  let calls = 0;
+  await assert.rejects(readFailedTerminalClosureLogDigest(logJob, logEnvironment, () => {
+    calls++;
+    return logRedirect('https://productionresultssa30.blob.core.windows.net.example.com/log.txt?signature=test');
+  }), /LOG_REDIRECT_INVALID/u);
+  assert.equal(calls, 1);
+});
+
+test('predecessor log read rejects incomplete or oversized bodies and keeps transport details out of errors', async () => {
+  await assert.rejects(readFailedTerminalClosureLogDigest(logJob, logEnvironment, () => { throw Error('private transport details'); }),
+    /^Error: STAFF_PAYMENT_TERMINAL_LOG_API_UNAVAILABLE$/u);
+  const responseOf = body => (url => url instanceof URL ? new Response(body, { headers: { 'content-type': 'text/plain' } }) : logRedirect());
+  await assert.rejects(readFailedTerminalClosureLogDigest(logJob, logEnvironment, responseOf(Buffer.alloc(14880))), /LOG_SIZE_CHANGED/u);
+  let cancelled = false;
+  const oversized = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(14882)); }, cancel() { cancelled = true; } });
+  await assert.rejects(readFailedTerminalClosureLogDigest(logJob, logEnvironment, responseOf(oversized)), /LOG_SIZE_CHANGED/u);
+  assert.equal(cancelled, true);
+  await assert.rejects(readFailedTerminalClosureLogDigest(logJob, logEnvironment, url => {
+    if (url instanceof URL) throw Error('private signed download URL');
+    return logRedirect();
+  }), /^Error: STAFF_PAYMENT_TERMINAL_LOG_DOWNLOAD_UNAVAILABLE$/u);
 });
