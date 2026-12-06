@@ -40,7 +40,7 @@ export default function CompanyFxHistory() {
       <h3 className="font-semibold">Company USD/HKD rate history</h3>
       <Button type="button" variant="outline" size="sm" onClick={load} disabled={loading || saving}>Refresh</Button>
     </div>
-    <p className="text-sm text-slate-600">HKD payments use the approved company rate effective on their payment date in Hong Kong. Recorded rates and payment snapshots are permanent.</p>
+    <p className="text-sm text-slate-600">This history preserves earlier company USD/HKD rates. For new Salesforce Payments, Finance manages payment-date rates under Finance settings → Trade FX rates.</p>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
     {loading ? <p className="text-sm">Loading rate history…</p> : <div className="max-h-64 overflow-auto">

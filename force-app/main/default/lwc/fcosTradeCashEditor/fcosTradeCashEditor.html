@@ -73,7 +73,7 @@
                         disabled={controlsDisabled}>
                     </lightning-combobox>
                     <template lwc:if={isV2Payment}>
-                        <p class="slds-text-body_small slds-m-top_small">Record actual cash in the same currency and amount as the bank statement. USD reporting uses the payment date; a missing approved rate leaves the event pending.</p>
+                        <p class="slds-text-body_small slds-m-top_small">USD reporting uses the payment date. The USD value stays pending until Finance approves a rate for that date.</p>
                         <template lwc:if={hasV2ReportRows}>
                             <section class="slds-box slds-m-top_small" aria-label="Recorded cash event valuations">
                                 <p class="slds-text-title_bold">Recorded cash event valuations</p>
