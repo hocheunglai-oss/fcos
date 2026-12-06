@@ -1,6 +1,7 @@
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { canonical, digest, isDigest, requireCondition, targets } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
+import { STAFF_PAYMENT_REPORTER_PREDECESSOR, usesStaffPaymentReporterSuccessor, validateTradeFxRuntimeProfile, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
 const native = {
   repositoryId: 1278654816, ownerId: 265701760, botId: 41898282,
@@ -208,12 +209,67 @@ function verifyPermissionScope(scope, now = Date.now()) {
       fields: expectedFieldNames.map(name => ({ name, readable: true, editable: false })) }) };
 }
 
+export async function verifyStaffPaymentReporterPredecessor({ github, manifest }) {
+  validateTradeFxRuntimeProfile(manifest.runtimeProfile, manifest);
+  requireCondition(usesStaffPaymentReporterSuccessor(manifest), lineageError);
+  const original = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+  const { repository, account } = targets();
+  const endpoint = '/repos/' + repository;
+  const [run, records] = await Promise.all([
+    github.read(endpoint + '/actions/runs/47611847764'),
+    github.pages(`${endpoint}/deployments?environment=${journalEnvironment}&sha=${original.sha}&per_page=100`),
+  ]);
+  requireCondition(run?.id === 47611847764 && run.repository?.id === native.repositoryId
+    && run.actor?.login === account && run.actor.id === native.ownerId && run.head_branch === 'main'
+    && run.head_sha === 'd60dd605d13f7d1b36263c4ba6f7cfeea239ba4a' && run.event === 'workflow_dispatch'
+    && run.path === '.github/workflows/fcos-rapid-release.yml' && run.run_attempt === 1
+    && run.display_title === `FCOS rapid resume ${original.manifestHash} ${original.sha}`
+    && run.status === 'completed' && run.conclusion === 'success', lineageError);
+  const owned = records.filter(row => row.payload?.releaseId === original.releaseId);
+  const chain = validateChain(owned, original.manifestHash, original.releaseId);
+  requireCondition(owned.length === chain.length && !pendingOperations(chain).length, lineageError);
+  function event(id, name) {
+    const row = chain.find(item => item.id === id);
+    requireCondition(row?.payload.event === name && row.sha === original.sha && row.ref === original.sha
+      && row.creator?.id === native.botId && row.creator.login === 'github-actions[bot]'
+      && row.environment === journalEnvironment && row.task === 'fcos-release-journal'
+      && row.repository_url === 'https://api.github.com/repos/' + repository, lineageError);
+    return row.payload.data;
+  }
+  const approval = event(8321258436, 'approval.accepted');
+  const promotion = event(8321262264, 'promote.result');
+  const live = event(8321318771, 'live.passed');
+  const complete = event(8321318861, 'release.complete');
+  const config = tradeFxRuntimeProfileBinding(manifest);
+  const exact = proof => proof?.deploymentId === original.deploymentId && proof.buildId === original.buildId;
+  requireCondition(exact(approval) && approval.candidateSha === original.sha && approval.nativeReviewVerified === true
+    && approval.manifestHash === original.manifestHash && approval.reviewer === account && approval.runId === run.id
+    && approval.environment === 'fcos-production-release' && promotion.outcome === 'applied'
+    && promotion.operationId === original.releaseId + '-promote' && promotion.result?.state === 'READY'
+    && promotion.result.target === 'production' && promotion.result.id === original.deploymentId
+    && promotion.result.sha === original.sha && promotion.result.buildId === original.buildId
+    && promotion.result.manifestHash === original.manifestHash
+    && promotion.result.tradeFxRuntimeDigest === config.tradeFxRuntimeDigest
+    && promotion.result.tradeFxReporterDigest === config.tradeFxReporterDigest
+    && exact(live) && live.observationMs >= 300000 && live.businessWrites === 0
+    && complete.deploymentId === original.deploymentId, lineageError);
+  const reporter = live.tradeFxDedicatedReporter;
+  requireCondition(exact(reporter) && reporter.phase === 'live' && reporter.orgId === production.orgId
+    && reporter.manifestHash === original.manifestHash && reporter.candidateSha === original.sha
+    && reporter.actorHash === original.reportingActorHash && reporter.permissionScopeDigest === original.permissionScopeDigest
+    && reporter.signedReadVerified === true && reporter.permissionsReadOnlyVerified === true
+    && reporter.reportReadComplete === true && reporter.businessWrites === 0, lineageError);
+  return { predecessorReleaseId: original.releaseId, predecessorManifestHash: original.manifestHash,
+    predecessorLiveReceipt: 8321318771, predecessorCompletionReceipt: 8321318861 };
+}
+
 export async function verifyDedicatedReporterPermissionHistory({ github, productionManifest }) {
-  requireCondition(productionManifest?.candidate?.sha === cutoverSha && productionManifest.candidate.sourceDigest === cutoverSource
+  const successor = productionManifest?.runtimeProfile && usesStaffPaymentReporterSuccessor(productionManifest);
+  requireCondition(successor || (productionManifest?.candidate?.sha === cutoverSha && productionManifest.candidate.sourceDigest === cutoverSource
     && productionManifest.candidate.lockDigest === cutoverLock && productionManifest.previous?.sha === previousSha
     && productionManifest.previous.deploymentId === previousDeploymentId && isDigest(productionManifest.build?.buildId)
     && productionManifest.authorization?.financialAuthority === false && productionManifest.selection?.salesforce === false
-    && productionManifest.selection.database === false && productionManifest.prerequisites === null, lineageError);
+    && productionManifest.selection.database === false && productionManifest.prerequisites === null), lineageError);
   const { repository, account } = targets();
   const { repo, user } = await github.identity();
   requireCondition(repo?.id === native.repositoryId && repo.full_name === repository && repo.owner?.id === native.ownerId
@@ -228,15 +284,17 @@ export async function verifyDedicatedReporterPermissionHistory({ github, product
     ]);
     return { run, ...verifyNativeRun({ run, jobs, reviews, workflow, account, pin, conclusion }) };
   }
-  const [original, resumed, records] = await Promise.all([
+  const [original, resumed, records, predecessor] = await Promise.all([
     readRun(native, 'failure'), readRun(recoveryRun, 'success'),
     github.pages(`${endpoint}/deployments?environment=${journalEnvironment}&sha=${native.candidateSha}&per_page=100`),
+    successor ? verifyStaffPaymentReporterPredecessor({ github, manifest: productionManifest }) : undefined,
   ]);
   const history = verifyPermissionHistory(records, { run: original.run, deployment: original.deployment,
     recovery: resumed.run, resumeDeployment: resumed.deployment, account });
   const proof = {
     kind: 'fcos-trade-fx-dedicated-permission-history/v1', manifestHash: digest(productionManifest),
-    candidateSha: cutoverSha, buildId: productionManifest.build.buildId, orgId: production.orgId, permissionSetName,
+    candidateSha: productionManifest.candidate.sha, buildId: productionManifest.build.buildId, orgId: production.orgId, permissionSetName,
+    ...predecessor,
     metadataCandidateSha: native.candidateSha, metadataManifestHash: native.manifestHash, fingerprint: native.fingerprint,
     sourceTreeHash: native.tree, runId: recoveryRun.runId, runAttempt: 1, qualificationJobId: resumed.qualification.id,
     promotionJobId: resumed.deployment.id, originalRunId: native.runId, ...history, businessWrites: 0,
@@ -249,6 +307,9 @@ export async function verifyDedicatedReporterPermissionLineage({ github, product
   requireCondition(typeof readCurrentPermissionScope === 'function', scopeError);
   const history = await verifyDedicatedReporterPermissionHistory({ github, productionManifest });
   const scope = verifyPermissionScope(await readCurrentPermissionScope({ orgId: production.orgId, permissionSetName }));
+  if (productionManifest?.runtimeProfile && usesStaffPaymentReporterSuccessor(productionManifest)) {
+    requireCondition(scope.scopeDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.permissionScopeDigest, scopeError);
+  }
   const proof = { ...history, kind: 'fcos-trade-fx-dedicated-permission-lineage/v1', ...scope, permissionsReadOnlyVerified: true };
   return { ...proof, proofDigest: digest(proof) };
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { validateTradeFxRuntimeProfile, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
+import { validateTradeFxRuntimeProfile, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -150,7 +150,8 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
     ...(staffAccessDigest === undefined ? {} : { staffAccessDigest }),
     ...(reviewedRateCases === undefined ? {} : { reviewedRateCases }), build: { buildId, node: process.version, publicEnvironment: buildEnvironment },
     authorization: { actions: ['prerequisites', 'promote', 'verify', 'compatible_rollback',
-      ...(usesTradeFxSignedRuntime({runtimeProfile}) ? ['assign_reviewed_trade_fx_staff','enable_trade_fx_v2_entry'] : [])], lifetimeSeconds: 86400, financialAuthority: false } };
+      ...(usesTradeFxSignedRuntime({runtimeProfile}) ? ['assign_reviewed_trade_fx_staff','enable_trade_fx_v2_entry'] : []),
+      ...(activatesStaffPaymentReporter({runtimeProfile, prerequisites}) ? ['schedule_staff_payment_reconciliation', 'enable_staff_payment_fx'] : [])], lifetimeSeconds: 86400, financialAuthority: false } };
 }
 export function validateManifest(manifest, options) {
   requireCondition(manifest?.contract === 'fcos-rapid-release/v1' && manifest.schemaVersion === 1 && canonical(manifest.targets) === canonical(targets()), 'MANIFEST_TARGET_INVALID');

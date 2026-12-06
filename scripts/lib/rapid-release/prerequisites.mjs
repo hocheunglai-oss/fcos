@@ -5,6 +5,7 @@ import { assertAuthorization, digest, git, isDigest, requireCondition, requiresT
 import { assertSalesSupportRepairBinding, verifySalesSupportRepairSource } from './trading-fx-sales-support-source.mjs';
 import { assertPaymentSalesSupportRepairBinding, verifyPaymentSalesSupportRepairSource } from './trading-fx-payment-profile-repair.mjs';
 import { assertPreBootstrapProof } from './engine.mjs';
+import { activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
 import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
 
 function signingConfigurationReader(provider) {
@@ -170,6 +171,7 @@ export async function runPrerequisites({ manifest, approval, staged, journal, pr
   });
   return { passed: true, manifestHash: digest(manifest), backwardCompatible: true, completedOperations: operations,
     ...(result.salesforce ? { salesforce: { order: result.salesforce.order, mirrorVerified: true, sourceTreeHash: result.salesforce.sourceTreeHash,
+      ...(activatesStaffPaymentReporter(manifest) ? { fingerprint: result.salesforce.fingerprint } : {}),
       ...(repair ? { correction: result.salesforce.correction } : {}) } } : {}),
     ...(result.database ? { database: { destructiveRollback: false, readbackVerified: true,
       ...(databaseWriter ? { schemaDigest: result.database.schemaDigest } : {}) } } : {}) };
@@ -180,7 +182,8 @@ export async function runPrerequisites({ manifest, approval, staged, journal, pr
 export async function verifyBeforeBootstrap({ manifest, staged, controllerDirectory, env = process.env, load, provider }) {
   const { adapter, entry, root, descriptor } = await qualifiedAdapter({ manifest, controllerDirectory, load });
   requireCondition(descriptor.plan.deferSchemaDependentSmoke === true && /^[a-f0-9]{64}$/.test(descriptor.plan.bootstrapFingerprint || '')
-    && entry.supportsDeferredStage === true && typeof adapter.verifyPreBootstrapStage === 'function', 'QUALIFIED_PREBOOTSTRAP_VERIFIER_REQUIRED');
+    && (entry.supportsDeferredStage === true || entry.deferredStageScope === 'staff-payment-option1' && activatesStaffPaymentReporter(manifest))
+    && typeof adapter.verifyPreBootstrapStage === 'function', 'QUALIFIED_PREBOOTSTRAP_VERIFIER_REQUIRED');
   const salesforceCandidateDirectory = verifiedSalesforceCandidate({ manifest, root, env });
   const proof = await adapter.verifyPreBootstrapStage({ manifest, staged, plan: descriptor.plan, controllerDirectory: root,
     salesforceCandidateDirectory, correctionDirectory: verifiedCorrectionCandidate({ manifest, root, env }), env, provider: signingConfigurationReader(provider) });
@@ -190,5 +193,6 @@ export async function verifyBeforeBootstrap({ manifest, staged, controllerDirect
     manifestHash: proof.manifestHash, isolationVerified: true, businessWrites: 0,
     completedChecks: proof.completedChecks, completedModules: proof.completedModules, deferredChecks: proof.deferredChecks,
     bootstrapFingerprint: descriptor.plan.bootstrapFingerprint, ...(proof.normalRole === true ? { normalRole: true } : {}),
+    ...(proof.tradeFxStagedDenials ? { tradeFxStagedDenials: proof.tradeFxStagedDenials } : {}),
     ...(requiresTradingFxSmoke(manifest) ? { tradingFx: { restrictedVerified: true, normalVerified: true, desktopVerified: true } } : {}) };
 }

@@ -11,7 +11,7 @@ import { preflightSharedMirrorPublication } from '../../sync-salesforce-shared-r
 import { openSalesforcePromotionJournal } from '../salesforce-promotion-journal.mjs';
 import { assertReviewedMirror, assertReviewedJobReport, matchesSalesforceCheckpoint, reviewedJobExpectations, runReviewedSalesforceRelease, safeProjectFile, verifyReviewedOrgInventory } from '../salesforce-reviewed-release.mjs';
 import { assertHostedSalesforceRunner, authenticateHostedSalesforce } from './salesforce-hosted-auth.mjs';
-import { assertAuthorization, digest, git, isDigest, requireCondition, targets, validateManifest } from './contract.mjs';
+import { assertAuthorization, digest, git, isDigest, requireCondition, sourceSnapshot, targets, validateManifest } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
 import { awaitLocalMirrorReceipt, createLocalMirrorRequest, LOCAL_MIRROR_ENVIRONMENT, readLocalMirrorDeployments,
   recordLocalMirrorDeployment, usesLocalCollaboratorMirror } from './local-mirror-handoff.mjs';
@@ -29,6 +29,7 @@ import { runPreBootstrapSmoke } from './smoke.mjs';
 import { recoverStemChargeDeveeBootstrap, stemChargeOriginal } from './stem-charge-bootstrap-recovery.mjs';
 import { isStemProductionSuccessor, readStemProductionRecovery } from './stem-production-resumption.mjs';
 import { stemProductionReadbackPlan } from './stem-production-profile-baseline.mjs';
+import { usesStaffPaymentReporterSuccessor } from './trade-fx-runtime-profile.mjs';
 
 const policy = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
 
@@ -427,8 +428,11 @@ function hostedReviewedPlan(cwd, plan) {
   const reviewed = loadReviewedSalesforcePlan({ cwd, policy, manifestPath: plan.salesforceManifestPath, reviewPath: plan.salesforceReviewPath });
   requireCondition(reviewed.fingerprint === plan.salesforceFingerprint
     && reviewed.binding.sourceTreeHash === plan.salesforceSourceTreeHash, 'SALESFORCE_HOSTED_PLAN_MISMATCH');
+  const paymentLayout = reviewed.paymentLayoutPlacement;
+  requireCondition(Boolean(plan.staffPaymentOption1) === Boolean(paymentLayout), 'STAFF_PAYMENT_SALESFORCE_PLAN_REQUIRED');
+  const placementFiles = Object.values(paymentLayout || {}).flatMap(record => [record.before.path, record.after.path]);
   const inputs = [reviewed.reviewAbsolute, reviewed.manifestAbsolute, reviewed.baselineWorkflowAbsolute, reviewed.bootstrapAbsolute]
-    .filter(Boolean).map(file => relative(cwd, file));
+    .filter(Boolean).map(file => relative(cwd, file)).concat(placementFiles);
   git(cwd, ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', 'sfdx-project.json', ...inputs]);
   return reviewed;
 }
@@ -439,6 +443,20 @@ function reviewedBootstrapFingerprint(reviewed, plan) {
   const fingerprint = digest({ salesforceFingerprint: reviewed.fingerprint, bootstrapSha256: reviewed.binding.bootstrapSha256 });
   requireCondition(fingerprint === plan.bootstrapFingerprint, 'SALESFORCE_HOSTED_BOOTSTRAP_PLAN_MISMATCH');
   return fingerprint;
+}
+
+/** Capture the exact reviewed metadata contract before issuing the Vercel stage upload. */
+export function verifyStaffPaymentStagePlan({ manifest, candidateDirectory: cwd }) {
+  validateManifest(manifest);
+  requireCondition(usesStaffPaymentReporterSuccessor(manifest), 'STAFF_PAYMENT_SALESFORCE_PLAN_REQUIRED');
+  const source = sourceSnapshot(cwd);
+  requireCondition(source.sha === manifest.candidate.sha && source.sourceDigest === manifest.candidate.sourceDigest
+    && source.lockDigest === manifest.candidate.lockDigest, 'SALESFORCE_CANDIDATE_SOURCE_MISMATCH');
+  const plan = manifest.prerequisites.plan;
+  const reviewed = hostedReviewedPlan(cwd, plan);
+  reviewedBootstrapFingerprint(reviewed, plan);
+  assertSalesforceProductionSettingCompatibility(cwd, reviewed, policy);
+  return { fingerprint: reviewed.fingerprint, reviewedPaymentPlacement: true, businessWrites: 0 };
 }
 
 export async function verifyPreBootstrapStage({ manifest, staged, plan, salesforceCandidateDirectory: cwd, env }, { withDatabase = false } = {}) {

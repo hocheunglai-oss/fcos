@@ -23,7 +23,7 @@ import { isSafeSmokeBrowserDiagnostic } from './lib/rapid-release/smoke-policy.m
 import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-rates.mjs';
 import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
 import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, TRADE_FX_DEDICATED_REPORTER_PROFILE,
-  usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter,
+  usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, staffPaymentReleaseSuffix,
   tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
@@ -70,15 +70,17 @@ async function rapidReleaseCommand(argv, env, runtime) {
     requireCondition([undefined, TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, TRADE_FX_DEDICATED_REPORTER_PROFILE].includes(opts['runtime-profile']),
       'TRADE_FX_NEW_RELEASE_PROFILE_UNSUPPORTED');
     const candidate = resolve(opts.candidate), baseline = read(opts.baseline), snapshot = sourceSnapshot(candidate);
+    const prerequisites = opts.prerequisites ? read(opts.prerequisites) : null;
     const manifest = createManifest({ candidate: snapshot, controllerSha: git(controller, ['rev-parse', 'HEAD']), previous: baseline,
-      paths: changedPaths(candidate, baseline.sha), moduleInventory: readCandidateModuleInventory(candidate), publicEnvironment: read(opts['public-environment']), prerequisites: opts.prerequisites ? read(opts.prerequisites) : null,
+      paths: changedPaths(candidate, baseline.sha), moduleInventory: readCandidateModuleInventory(candidate), publicEnvironment: read(opts['public-environment']), prerequisites,
       runtimeProfile: opts['runtime-profile'], reportingActorHash: opts['reporting-actor-hash'], reporterConfigDigest: opts['reporter-config-digest'],
       staffAccessDigest: opts['reviewed-fx-staff'] ? bindTradeFxStaffAccess(read(opts['reviewed-fx-staff'])) : undefined,
       reviewedRateCases:opts['reviewed-fx-rate-cases'] ? bindReviewedTradeFxRates(read(opts['reviewed-fx-rate-cases'])) : undefined,
       releaseId: opts['runtime-profile'] === TRADE_FX_CONTINUATION_RUNTIME_PROFILE
         ? 'rapid-61b883c04f0e-fx-runtime-continuation'
         : opts['runtime-profile'] === TRADE_FX_DEDICATED_REPORTER_PROFILE
-          ? 'rapid-36a13b88687d-fx-dedicated-reporter' : `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
+          ? (prerequisites?.plan?.staffPaymentOption1 ? 'rapid-' + snapshot.sha.slice(0,12) + staffPaymentReleaseSuffix
+            : 'rapid-36a13b88687d-fx-dedicated-reporter') : `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
     write(opts.output, manifest); return { state: 'prepared', releaseId: manifest.releaseId, selection: manifest.selection, manifestHash: digest(manifest) };
   }
   if (command === 'handover-audit') {
@@ -95,9 +97,16 @@ async function rapidReleaseCommand(argv, env, runtime) {
   runtime.manifest = manifest;
   if (command === 'quality') {
     requireCondition(!isFxBuildAdoption(manifest), 'FX_BUILD_ADOPTION_REUSE_REQUIRED');
-    if (manifest.selection.salesforce || manifest.selection.database) await qualifiedAdapter({ manifest, controllerDirectory: controller });
     requireCondition(opts.candidate && opts.output, 'QUALITY_ARGUMENTS_REQUIRED');
-    const result = qualityAndBuild({ manifest, controllerDirectory: controller, candidateDirectory: resolve(opts.candidate), env });
+    const candidateDirectory = resolve(opts.candidate);
+    if (manifest.selection.salesforce || manifest.selection.database) {
+      const { adapter } = await qualifiedAdapter({ manifest, controllerDirectory: controller });
+      if (usesStaffPaymentReporterSuccessor(manifest)) {
+        requireCondition(typeof adapter.verifyStaffPaymentStagePlan === 'function', 'STAFF_PAYMENT_SALESFORCE_PLAN_REQUIRED');
+        await adapter.verifyStaffPaymentStagePlan({ manifest, candidateDirectory });
+      }
+    }
+    const result = qualityAndBuild({ manifest, controllerDirectory: controller, candidateDirectory, env });
     write(opts.output, result); return result;
   }
   const { github, journal } = await context(manifest, env);
@@ -252,7 +261,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
       beforeBootstrap: values => verifyBeforeBootstrap({ ...values, controllerDirectory: controller, env, provider }) });
     // Keep successful stage receipts on a retry, but stop before GitHub offers
     // a first-time approval that the frozen controller cannot accept.
-    if (!result.waiting) {
+    if (!result.waiting && (!usesStaffPaymentReporterSuccessor(manifest) || activatesStaffPaymentReporter(manifest))) {
       const saved = records.find(record => record.payload.event === 'approval.accepted')?.payload.data;
       const disposition = freshApprovalDisposition({ run: execution.run, manifest, saved });
       requireCondition(disposition === 'reuse_original_approval'
@@ -288,7 +297,19 @@ async function rapidReleaseCommand(argv, env, runtime) {
         const { collectCashWitness } = await import('./lib/rapid-release/trade-fx-cash-witness.mjs');
         return collectCashWitness({ ...values, provider, env });
       } : undefined;
+    const staffPaymentActivation = activatesStaffPaymentReporter(manifest) ? manifest.prerequisites.plan.staffPaymentOption1.activation : undefined;
+    const withStaffPayment = staffPaymentActivation ? async work => {
+      requireCondition(execution.run.head_sha === staffPaymentActivation.dispatcherSha && env.GITHUB_SHA === staffPaymentActivation.dispatcherSha,
+        'STAFF_PAYMENT_DISPATCHER_SHA_MISMATCH');
+      const { withStaffPaymentCutoverNative } = await import('./lib/rapid-release/staff-payment-cutover-native.mjs');
+      return withStaffPaymentCutoverNative({ activation: staffPaymentActivation, env, cwd: controller }, work);
+    } : undefined;
     result = await promoteRelease({ manifest, journal, provider, approval, smoke, publishReleaseLabel,
+      preflightStaffPaymentCutover: withStaffPayment && (() => withStaffPayment(native => native.verifyActor())),
+      verifyStaffPaymentCutover: withStaffPayment && (({ staged }) => withStaffPayment(async native => {
+        const { ensureStaffPaymentCutover } = await import('./lib/rapid-release/staff-payment-cutover.mjs');
+        return ensureStaffPaymentCutover({ manifest, approval, staged, journal, provider, native, env });
+      })),
       verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness, observe: async values => {
         if (verifyDedicatedAdmission) {
           const observation = await observeLive({ ...values, env });
