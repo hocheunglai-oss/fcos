@@ -45,9 +45,7 @@ async function assertNoEarlierAppend(github, earlierRuns, env) {
   await Promise.all(earlierRuns.map(async run => {
     check(run.status === 'completed' && run.run_attempt === 1, 'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
     if (run.id === failedTerminalClosureWriter.runId) {
-      await verifyFailedTerminalClosurePredecessor(github, jobId => readFailedTerminalClosureLogDigest(jobId, {
-        PATH: env.PATH, HOME: env.HOME, GH_CONFIG_DIR: env.RUNNER_TEMP, GH_TOKEN: env.FCOS_RAPID_CLOSURE_GITHUB_TOKEN,
-      }));
+      await verifyFailedTerminalClosurePredecessor(github, jobId => readFailedTerminalClosureLogDigest(jobId, env));
       return;
     }
     const response = await github.read(`${repository}/actions/runs/${run.id}/attempts/1/jobs?per_page=100`);
