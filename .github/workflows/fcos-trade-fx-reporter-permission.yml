@@ -23,7 +23,7 @@ jobs:
       github.repository_id == '1278654816' &&
       ((github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.pull_request.head.ref == 'codex/fcos-trading-fx-reporter-controller' &&
+        github.event.pull_request.head.ref == 'codex/fcos-reporter-permission-mirror-recovery' &&
         github.event.pull_request.user.login == github.repository_owner) ||
        (github.event_name == 'workflow_dispatch' &&
         github.ref_name == github.event.repository.default_branch &&
@@ -111,7 +111,7 @@ jobs:
           process.env.FCOS_CA, {flag: "wx", mode: 0o600})'
         env:
           FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
-      - name: Verify exact approval and release the reviewed permission set
+      - name: Recover the original mirror receipt and continue the reviewed permission release
         run: node scripts/release-trade-fx-reporter-permission.mjs apply
         env:
           GITHUB_TOKEN: ${{ github.token }}

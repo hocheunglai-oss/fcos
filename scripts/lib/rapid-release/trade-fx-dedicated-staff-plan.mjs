@@ -47,7 +47,7 @@ function records(result) {
   return result.records;
 }
 
-function readPreimage(snapshot, now) {
+export function readDedicatedTradeFxStaffPreimage(snapshot, now, assignmentCount = 3) {
   requireCondition(snapshot?.complete === true && recent(snapshot.observedAt, now), preimageError);
   const organizations = records(snapshot.organization);
   requireCondition(organizations.length === 1 && organizations[0]?.Id === production.orgId
@@ -77,8 +77,8 @@ function readPreimage(snapshot, now) {
     return { Id: row.Id, AssigneeId: row.AssigneeId, PermissionSetId: row.PermissionSetId,
       PermissionSetGroupId: row.PermissionSetGroupId, IsActive: row.IsActive, ExpirationDate: row.ExpirationDate };
   }).sort(byId);
-  requireCondition(assignments.length === 3 && new Set(assignments.map(row => row.Id)).size === 3
-    && new Set(assignments.map(assignmentKey)).size === 3, preimageError);
+  requireCondition(assignments.length === assignmentCount && new Set(assignments.map(row => row.Id)).size === assignmentCount
+    && new Set(assignments.map(assignmentKey)).size === assignmentCount, preimageError);
   return { orgId: production.orgId, isSandbox: false, actors, sets, assignments };
 }
 
@@ -99,26 +99,10 @@ export function planDedicatedTradeFxStaffGrants({ snapshot, liveReporterProof, e
     && liveReporterProof.reportReadComplete === true && liveReporterProof.businessWrites === 0
     && recent(liveReporterProof.observedAt, now) && digest(liveReporterProof) === expected.reporterProofDigest, proofError);
 
-  const preimage = readPreimage(snapshot, now);
+  const { preimage, preimageDigest, missing } = previewDedicatedTradeFxStaffGrants({ snapshot, now });
   const staffIds = [...preimage.actors.map(row => row.Id), ...preimage.assignments.map(row => row.AssigneeId)];
   requireCondition(staffIds.every(id => tradeFxRuntimeActorHash(id) !== expected.actorHash), proofError);
-  const preimageDigest = digest({ kind: 'trade-fx-dedicated-staff-preimage/v1', ...preimage });
   requireCondition(isDigestString(expected.staffPreimageDigest) && preimageDigest === expected.staffPreimageDigest, preimageError);
-
-  const actorIds = new Map(preimage.actors.map(row => [row.Username, row.Id]));
-  const permissionSetIds = new Map(preimage.sets.map(row => [row.Name, row.Id]));
-  const assignments = new Set(preimage.assignments.map(assignmentKey));
-  const accountsId = actorIds.get(accounts);
-  const missing = plannedGrants.map(([username, name]) => ({
-    AssigneeId: actorIds.get(username),
-    PermissionSetId: permissionSetIds.get(name),
-  }));
-  requireCondition([entrySet, settlementSet].every(name => assignments.has(
-    assignmentKey({ AssigneeId: accountsId, PermissionSetId: permissionSetIds.get(name) })))
-    && preimage.assignments.some(row => row.AssigneeId !== accountsId && row.AssigneeId !== actorIds.get(vincent)
-      && row.PermissionSetId === permissionSetIds.get(entrySet))
-    && missing.every(row => !assignments.has(assignmentKey(row))), preimageError);
-
   const scope = {
     deploymentId: expected.deploymentId,
     candidateSha: expected.candidateSha,
@@ -129,4 +113,27 @@ export function planDedicatedTradeFxStaffGrants({ snapshot, liveReporterProof, e
     missingCount: missing.length,
   };
   return { scope, preimage, missing };
+}
+
+export function previewDedicatedTradeFxStaffGrants({ snapshot, now = Date.now(), allowSatisfied = false }) {
+  const assignmentCount = allowSatisfied ? snapshot.assignments?.totalSize : 3;
+  requireCondition(Number.isSafeInteger(assignmentCount) && assignmentCount >= 3 && assignmentCount <= 7, preimageError);
+  const preimage = readDedicatedTradeFxStaffPreimage(snapshot, now, assignmentCount);
+  const preimageDigest = digest({ kind: 'trade-fx-dedicated-staff-preimage/v1', ...preimage });
+  const actorIds = new Map(preimage.actors.map(row => [row.Username, row.Id]));
+  const permissionSetIds = new Map(preimage.sets.map(row => [row.Name, row.Id]));
+  const assignments = new Set(preimage.assignments.map(assignmentKey));
+  const accountsId = actorIds.get(accounts);
+  const desired = plannedGrants.map(([username, permissionSet]) => ({
+    username, permissionSet, AssigneeId: actorIds.get(username), PermissionSetId: permissionSetIds.get(permissionSet),
+  }));
+  const absent = desired.filter(row => !assignments.has(assignmentKey(row)));
+  const missing = absent.map(({ AssigneeId, PermissionSetId }) => ({ AssigneeId, PermissionSetId }));
+  requireCondition([entrySet, settlementSet].every(name => assignments.has(
+    assignmentKey({ AssigneeId: accountsId, PermissionSetId: permissionSetIds.get(name) })))
+    && preimage.assignments.some(row => row.AssigneeId !== accountsId && row.AssigneeId !== actorIds.get(vincent)
+      && row.PermissionSetId === permissionSetIds.get(entrySet))
+    && assignmentCount + missing.length === 7, preimageError);
+
+  return { preimage, preimageDigest, missing, changes: absent.map(({ username, permissionSet }) => ({ username, permissionSet })) };
 }

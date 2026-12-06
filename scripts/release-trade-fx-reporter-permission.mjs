@@ -16,6 +16,20 @@ const environment = 'fcos-production-release';
 const environmentId = 23178773471;
 const approvalWindowMs = 86_400_000;
 const releaseId = 'metadata-8d4529cc-trade-fx-reporter-permission';
+const original = Object.freeze({
+  runId: 47597245084,
+  dispatcher: '0eeca84f184a48f1e7e3ce780d0b7a629337a4e7',
+  manifestHash: 'fd3c5e83f864b2729c0c93c0ea39a10ad43dd209bd0e22f51115586d07771dbd',
+  approvalId: 8319354890,
+  intentId: 8319355057,
+  deveeValidationId: 8319388834,
+  deveeDeploymentId: 8319398916,
+  mirrorIntentId: 8319407077,
+  lastId: 8319418328,
+  deploymentJob: '0AfHF000007N7ZR0A0',
+  validationJob: '0AfHF000007N7Xp0AK',
+  mirror: { commit: '8ce22beeb2648986e70c8dfc07fb9f7011e37e6c', pullRequest: 9 },
+});
 const candidatePin = {
   sha: '8d4529ccefe9b15ddab2bcaa93c4f633555f860f',
   sourceDigest: 'ec577e67f2f6ae2c53612f663eb650a5880bc5a11b4c947aa627569c9b9412ec',
@@ -34,7 +48,7 @@ const baseline = {
 const salesforceManifestPath = 'manifest/trade-fx-dedicated-cash-reporter/reader.xml';
 const salesforceReviewPath = 'manifest/trade-fx-dedicated-cash-reporter/review.json';
 const adapterId = 'salesforce-reviewed-manifest';
-const stageOrder = ['devee', 'qat', 'production'];
+const writableStages = ['qat', 'production'];
 const requiredProviderOperations = [
   'devee:validation', 'devee:deployment', 'shared_mirror:publication',
   'qat:validation', 'qat:deployment', 'production:validation', 'production:deployment',
@@ -79,21 +93,48 @@ export function requireReporterPermissionBaseline(chain, pendingOperations) {
 
 export function isReporterPermissionOperation(binding, plan, orgIds) {
   return binding.fingerprint === plan.salesforceFingerprint
-    && stageOrder.includes(binding.stage) && !!orgIds[binding.stage] && binding.orgId === orgIds[binding.stage]
-    && (['validation', 'deployment'].includes(binding.operation)
-      || binding.stage === 'devee' && binding.operation === 'shared-publication');
+    && writableStages.includes(binding.stage) && binding.orgId === orgIds[binding.stage]
+    && ['validation', 'deployment'].includes(binding.operation);
 }
 
 function assertReporterCheckpoint({ fingerprint, stage, operation }, plan) {
   assert.ok(fingerprint === plan.salesforceFingerprint
     && (requiredProviderOperations.includes(`${stage}:${operation}`)
-      || stageOrder.includes(stage) && operation === 'inventory-checkpoint'
+      || ['devee', ...writableStages].includes(stage) && operation === 'inventory-checkpoint'
       || stage === 'production' && ['preparation', 'restoration-checkpoint'].includes(operation)),
   'REPORTER_SALESFORCE_CHECKPOINT_OUT_OF_SCOPE');
 }
 
-export function assertUnstartedReporterRelease(chain) {
-  assert.equal(chain.length, 0, 'REPORTER_ORIGINAL_OPERATION_READBACK_REQUIRED');
+export function requireOriginalReporterMirrorRecovery(chain, run, pendingOperations) {
+  const locate = id => chain.find(item => item.id === id)?.payload;
+  const approval = locate(original.approvalId);
+  const intent = locate(original.intentId);
+  const deveeValidation = locate(original.deveeValidationId)?.data;
+  const deveeDeployment = locate(original.deveeDeploymentId)?.data;
+  const publication = locate(original.mirrorIntentId);
+  assert.ok(run.id === original.runId && run.head_sha === original.dispatcher && run.run_attempt === 1
+    && run.repository?.id === repositoryId && run.head_repository?.id === repositoryId
+    && run.path?.split('@')[0] === workflow && run.event === 'workflow_dispatch'
+    && run.status === 'completed' && run.conclusion === 'failure'
+    && run.actor?.login === 'hocheunglai-oss' && run.actor?.id === 265701760
+    && run.triggering_actor?.id === run.actor.id && run.triggering_actor?.login === run.actor.login,
+  'REPORTER_RECOVERY_ORIGINAL_RUN_CHANGED');
+  assert.ok(chain[0]?.id === original.approvalId && chain[1]?.id === original.intentId
+    && chain.at(-1)?.id === original.lastId && chain.every(row => row.payload.manifestHash === original.manifestHash)
+    && approval?.event === 'approval.accepted' && approval.data.runId === original.runId
+    && approval.data.runAttempt === 1 && approval.data.nativeReviewVerified === true
+    && intent?.event === 'prerequisites.intent' && intent.data.runId === original.runId
+    && deveeValidation?.stage === 'devee' && deveeValidation.operation === 'validation'
+    && deveeValidation.outcome === 'resolved' && deveeValidation.job?.id === original.validationJob
+    && deveeDeployment?.stage === 'devee' && deveeDeployment.operation === 'deployment'
+    && deveeDeployment.outcome === 'resolved' && deveeDeployment.job?.id === original.deploymentJob
+    && deveeDeployment.job.validationId === original.validationJob
+    && publication?.event === 'salesforce.checkpoint' && publication.data.stage === 'shared_mirror'
+    && publication.data.operation === 'publication' && publication.data.outcome === 'pending',
+  'REPORTER_RECOVERY_ORIGINAL_JOURNAL_CHANGED');
+  const pending = pendingOperations(chain);
+  assert.deepEqual(pending, [intent, publication].map(({ event, data }) => ({ event, data })),
+    'REPORTER_RECOVERY_PENDING_SCOPE_CHANGED');
 }
 
 function verifyReporterPermissionResult(result, { manifestHash, plan }) {
@@ -175,17 +216,24 @@ export async function main(mode, env) {
   assert.equal(handoverWorkflow.sha, nativeReview.workflowBlobSha, 'REPORTER_HANDOVER_WORKFLOW_MISMATCH');
   requireReporterPermissionBaseline(liveChain, journals.pendingOperations);
 
+  const originalWorkflow = await github.read(endpoint + '/contents/' + workflow + '?ref=' + original.dispatcher);
+  assert.ok(originalWorkflow.type === 'file' && /^[a-f0-9]{40}$/u.test(originalWorkflow.sha),
+    'REPORTER_RECOVERY_ORIGINAL_WORKFLOW_MISMATCH');
   const manifest = {
     kind: 'fcos-reviewed-trade-fx-reporter-permission/v1', releaseId, candidate, controllerSha, handoverId,
-    baseline, dispatcher, workflow, workflowBlob, environmentId, selection: { salesforce: true, database: false },
+    baseline, dispatcher: original.dispatcher, workflow, workflowBlob: originalWorkflow.sha, environmentId, selection: { salesforce: true, database: false },
     prerequisites: { adapter: adapterId, plan },
     effect: 'deploy-reporter-permission-metadata-only',
   };
   const manifestHash = digest(manifest);
   const journal = new journals.DeploymentJournal({ ...journalActors, github, releaseId, manifestHash });
-  assertUnstartedReporterRelease(await journal.read());
+  assert.equal(manifestHash, original.manifestHash, 'REPORTER_RECOVERY_MANIFEST_CHANGED');
+  const originalRun = await github.read(endpoint + '/actions/runs/' + original.runId);
+  const verifyOriginal = chain => requireOriginalReporterMirrorRecovery(chain, originalRun, journals.pendingOperations);
+  verifyOriginal(await journal.read());
+  const scopeDigest = digest({ manifestHash, dispatcher, workflowBlob, original });
   if (mode === 'qualify') {
-    appendFileSync(env.GITHUB_OUTPUT, `scope_digest=${manifestHash}\n`);
+    appendFileSync(env.GITHUB_OUTPUT, `scope_digest=${scopeDigest}\n`);
     console.log(`Qualified ${qualification.component} at ${candidate.sha} with scope ${manifestHash}.`);
     return;
   }
@@ -193,7 +241,7 @@ export async function main(mode, env) {
   assert.ok(env.GITHUB_JOB === 'go-live' && env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_REF_PROTECTED === 'true'
     && env.GITHUB_WORKFLOW_REF === `${pins.repository}/${workflow}@refs/heads/main` && env.GITHUB_WORKFLOW_SHA === dispatcher
     && env.GITHUB_RUN_ATTEMPT === '1' && env.FCOS_RAPID_RELEASE_ENABLED === 'true'
-    && env.FCOS_RAPID_RELEASE_HANDOVER_ID === String(handoverId) && env.TRADE_FX_REPORTER_QUALIFIED_SCOPE === manifestHash,
+    && env.FCOS_RAPID_RELEASE_HANDOVER_ID === String(handoverId) && env.TRADE_FX_REPORTER_QUALIFIED_SCOPE === scopeDigest,
   'REPORTER_PROTECTED_DISPATCH_REQUIRED');
   const runId = Number(env.GITHUB_RUN_ID);
   assert.ok(/^[1-9][0-9]*$/u.test(env.GITHUB_RUN_ID) && Number.isSafeInteger(runId), 'REPORTER_RUN_ID_MISMATCH');
@@ -232,23 +280,40 @@ export async function main(mode, env) {
       assert.equal(observedApproval, approvedAt, 'REPORTER_NATIVE_APPROVAL_CHANGED');
     };
     await Promise.all([assertCurrent(), journal.assertNoUnresolvedOtherRelease()]);
-    assertUnstartedReporterRelease(await journal.read());
-    try {
-      mirror.preflightSharedMirrorPublication();
-    } catch (error) {
-      // The CLI error can contain private material. Preserve the blocked phase in Actions.
-      throw Object.assign(new Error('REPORTER_HOSTED_MIRROR_PREFLIGHT_FAILED', { cause: error }),
-        { code: 'REPORTER_HOSTED_MIRROR_PREFLIGHT_FAILED' });
-    }
+    const chainBeforeRecovery = await journal.read();
+    verifyOriginal(chainBeforeRecovery);
     const operationId = `${releaseId}-salesforce`;
-    const approvalRecord = await journal.append('approval.accepted', approval, { expectedPreviousHash: null });
-    const intent = await journal.append('prerequisites.intent', { operationId, runId, runAttempt: 1,
-      fingerprint: plan.salesforceFingerprint, sourceTreeHash: plan.salesforceSourceTreeHash },
-    { expectedPreviousHash: approvalRecord.payload.recordHash });
+    const intent = chainBeforeRecovery[1];
+    const recovery = { originalRunId: original.runId, originalMirrorIntentId: original.mirrorIntentId,
+      runId, runAttempt: 1, authorizedAt: approvedAt, scopeDigest };
+    let mirrorProof;
+    try {
+      mirrorProof = mirror.executeSharedMirror({
+        mode: 'check',
+        metadataRoot: resolve(candidateDirectory, 'force-app/main/default'),
+        expectedHead: original.mirror,
+        proofResolver(inventory) {
+          assert.equal(inventory.sourceTreeHash, plan.salesforceSourceTreeHash);
+          return { releaseMode: 'reviewed-manifest-incremental-v1', deploymentJobId: original.deploymentJob };
+        },
+      });
+    } catch {
+      throw Object.assign(new Error('REPORTER_ORIGINAL_MIRROR_READBACK_FAILED'), { code: 'REPORTER_ORIGINAL_MIRROR_READBACK_FAILED' });
+    }
+    assert.ok(mirrorProof.commit === original.mirror.commit && mirrorProof.pullRequest?.number === original.mirror.pullRequest
+      && mirrorProof.changed === false, 'REPORTER_ORIGINAL_MIRROR_CHANGED');
+    await assertCurrent();
+    verifyOriginal(await journal.read());
+    // This receipt adopts the already-observed draft head. The pinned adapter
+    // rechecks both DEVEE jobs and the mirror before it can operate on QAT.
+    await journal.checkpoint({ fingerprint: plan.salesforceFingerprint, stage: 'shared_mirror', operation: 'publication',
+      record: { status: 'Succeeded', result: mirrorProof, verifiedAt: new Date().toISOString(), recovery },
+    });
     const salesforce = {
       ownership: {
         async assert(binding) {
-          assert.ok(isReporterPermissionOperation(binding, plan, reviewed.binding.orgIds), 'REPORTER_PROVIDER_OPERATION_OUT_OF_SCOPE');
+          assert.ok(isReporterPermissionOperation(binding, plan, reviewed.binding.orgIds),
+            'REPORTER_PROVIDER_OPERATION_OUT_OF_SCOPE');
           await assertCurrent();
           return { ...binding, receiptId: digest({ ...binding, runId, manifestHash, intentId: intent.id }),
             expiresAt: new Date(Math.min(Date.parse(approvedAt) + approvalWindowMs, Date.now() + 300_000)).toISOString() };
@@ -271,7 +336,7 @@ export async function main(mode, env) {
     const pending = journals.pendingOperations(chain);
     assert.ok(chain[1]?.id === intent.id && pending.length === 1 && pending[0].event === 'prerequisites.intent'
       && pending[0].data.operationId === operationId, 'REPORTER_OPERATION_OUTCOME_UNCERTAIN');
-    const completed = await journal.append('prerequisites.result', { operationId, outcome: 'applied', result },
+    const completed = await journal.append('prerequisites.result', { operationId, outcome: 'applied', result, recovery },
       { expectedPreviousHash: chain.at(-1).payload.recordHash });
     writeFileSync('trade-fx-reporter-permission-result.json', JSON.stringify({ runId, manifestHash,
       completionReceiptId: completed.id, result, baseline }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });

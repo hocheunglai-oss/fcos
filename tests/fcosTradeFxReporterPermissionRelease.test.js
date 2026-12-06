@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import {
-  assertUnstartedReporterRelease, isReporterPermissionOperation, requireReporterPermissionApproval,
+  requireOriginalReporterMirrorRecovery, isReporterPermissionOperation, requireReporterPermissionApproval,
   requireReporterPermissionBaseline,
 } from '../scripts/release-trade-fx-reporter-permission.mjs';
 import { pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
@@ -82,29 +82,49 @@ test('requires the exact completed live release and published label with no unfi
   assert.throws(() => requireReporterPermissionBaseline(pending, pendingOperations), /REPORTER_LIVE_OPERATION_UNRESOLVED/u);
 });
 
-test('limits provider operations to the exact Salesforce orgs, jobs, and DEVEE mirror publication', () => {
+test('limits all provider mutations to the reviewed QAT and Production jobs', () => {
   const stages = ['devee', 'qat', 'production'];
   const plan = { salesforceFingerprint: 'a'.repeat(64) };
   const orgIds = Object.fromEntries(stages.map(stage => [stage, fcosSalesforceEnvironment(stage).orgId]));
   const permits = (stage, operation, orgId = orgIds[stage], fingerprint = plan.salesforceFingerprint) =>
     isReporterPermissionOperation({ stage, operation, orgId, fingerprint }, plan, orgIds);
   for (const stage of stages) {
-    assert.equal(permits(stage, 'validation'), true);
-    assert.equal(permits(stage, 'deployment'), true);
+    assert.equal(permits(stage, 'validation'), stage !== 'devee');
+    assert.equal(permits(stage, 'deployment'), stage !== 'devee');
     assert.equal(permits(stage, 'bootstrap'), false);
     assert.equal(permits(stage, 'permission:Fcos_Trading_FX_Cash_Report_Reader'), false);
     assert.equal(permits(stage, 'app-assignment'), false);
   }
-  assert.equal(permits('devee', 'shared-publication'), true);
+  assert.equal(permits('devee', 'shared-publication'), false);
   assert.equal(permits('qat', 'shared-publication'), false);
   assert.equal(permits('production', 'deployment', orgIds.devee), false);
   assert.equal(permits('production', 'deployment', undefined, 'b'.repeat(64)), false);
   assert.equal(permits('supabase', 'deployment'), false);
 });
 
-test('refuses to rerun after any native journal record', () => {
-  assert.doesNotThrow(() => assertUnstartedReporterRelease([]));
-  for (const event of ['approval.accepted', 'prerequisites.intent', 'prerequisites.result']) {
-    assert.throws(() => assertUnstartedReporterRelease([{ payload: { event } }]), /REPORTER_ORIGINAL_OPERATION_READBACK_REQUIRED/u);
-  }
+test('adopts only the exact terminal run and its original pending mirror operation', () => {
+  const run = { ...nativeApproval().run, id: 47597245084, status: 'completed', conclusion: 'failure',
+    head_sha: '0eeca84f184a48f1e7e3ce780d0b7a629337a4e7' };
+  const record = (id, event, data) => ({ id, payload: { event, data,
+    manifestHash: 'fd3c5e83f864b2729c0c93c0ea39a10ad43dd209bd0e22f51115586d07771dbd' } });
+  const job = (operation, id, validationId = null) => ({
+    stage: 'devee', operation, outcome: 'resolved', job: { id, validationId },
+  });
+  const chain = [
+    record(8319354890, 'approval.accepted', { runId: run.id, runAttempt: 1, nativeReviewVerified: true }),
+    record(8319355057, 'prerequisites.intent', { runId: run.id, operationId: 'reporter-permission' }),
+    record(8319388834, 'salesforce.checkpoint', job('validation', '0AfHF000007N7Xp0AK')),
+    record(8319398916, 'salesforce.checkpoint', job('deployment', '0AfHF000007N7ZR0A0', '0AfHF000007N7Xp0AK')),
+    record(8319407077, 'salesforce.checkpoint', { stage: 'shared_mirror', operation: 'publication', outcome: 'pending' }),
+    record(8319418328, 'salesforce.checkpoint', { stage: 'production', operation: 'restoration-checkpoint', outcome: 'evidence' }),
+  ];
+  requireOriginalReporterMirrorRecovery(chain, run, pendingOperations);
+  assert.throws(() => requireOriginalReporterMirrorRecovery(chain, { ...run, conclusion: 'success' }, pendingOperations),
+    /REPORTER_RECOVERY_ORIGINAL_RUN_CHANGED/u);
+  assert.throws(() => requireOriginalReporterMirrorRecovery(chain.slice(0, -1), run, pendingOperations),
+    /REPORTER_RECOVERY_ORIGINAL_JOURNAL_CHANGED/u);
+  const extraIntent = record(1, 'salesforce.checkpoint', { stage: 'qat', operation: 'validation', outcome: 'pending' });
+  const overlapping = [...chain.slice(0, -1), extraIntent, chain.at(-1)];
+  assert.throws(() => requireOriginalReporterMirrorRecovery(overlapping, run, pendingOperations),
+    /REPORTER_RECOVERY_PENDING_SCOPE_CHANGED/u);
 });
