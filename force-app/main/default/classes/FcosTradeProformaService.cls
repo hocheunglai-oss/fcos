@@ -284,7 +284,7 @@ public with sharing class FcosTradeProformaService {
         Boolean buyer=proformaId.getSObjectType()==Invoice__c.SObjectType;
         if(!buyer && proformaId.getSObjectType()!=Supplier_Invoice__c.SObjectType) throw new AuraHandledException('Select a native proforma.');
         String objectName=proformaId.getSObjectType().getDescribe().getName();String amount=buyer?'Amount__c':'Invoice_Amount__c';
-        String supplier=buyer?'FX_Valuation_Basis__c,':'Supplier__c,';String delivery=buyer?'Delivery_Date__c':'Supplier_Delivery_Date__c';
+        String supplier=buyer?'':'Supplier__c,';String delivery=buyer?'Delivery_Date__c':'Supplier_Delivery_Date__c';
         String fileField=buyer?'File__c':'Invoice_File__c';String activeFields=buyer?'Deprecated__c,':'';
         SObject row=Database.query('SELECT Id,STEM__c,'+supplier+'Name,Proforma__c,'+fileField+','+amount+','+delivery+',Document_Currency__c,Document_HKD_Amount__c,'+
             'Document_FX_Rate__c,Document_FX_Revision__c,Document_FX_Confirmed_At__c,Document_FX_Side__c,Document_FX_Fingerprint__c,Document_Presentation_JSON__c,'+
@@ -292,7 +292,10 @@ public with sharing class FcosTradeProformaService {
         if(row.get('Proforma__c')!=true || !FcosTradeDocumentService.isManagedDocument(row) || (buyer && row.get('Deprecated__c')==true)
             || String.isBlank((String)row.get('Document_Operation_Id__c')) || String.isBlank((String)row.get('Document_Request_Fingerprint__c')))
             throw new AuraHandledException('Select an active immutable native proforma.');
-        if (buyer && row.get('FX_Valuation_Basis__c') == FcosTradeValuation.INVOICE_BASIS)
+        // The legacy actor can read this proforma without field access to its internal routing marker.
+        // Check only the already-visible invoice and do not expose the marker or any other invoice.
+        if (buyer && [SELECT COUNT() FROM Invoice__c WHERE Id = :proformaId
+                AND FX_Valuation_Basis__c = :FcosTradeValuation.INVOICE_BASIS WITH SYSTEM_MODE] > 0)
             throw new AuraHandledException('Finalize this buyer proforma from Buyer Invoices on its STEM.');
         if(String.isBlank((String)row.get(fileField))) throw new AuraHandledException('Generate and retain the immutable proforma before finalizing it.');
         List<SObject> priorFinal=Database.query('SELECT Id FROM '+objectName+' WHERE Final_Of_Proforma__c=:proformaId LIMIT 1');
