@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
-import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforcePlan } from './deploy-salesforce-reviewed-manifest.mjs';
 
 const reviewedCandidate = '8d4529ccefe9b15ddab2bcaa93c4f633555f860f';
 const productionBaseline = '61b883c04f0e7699fb9f9eb4109e6fc30d3a1ead';
@@ -41,6 +40,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   assert.ok(candidateDirectory && process.argv.length === 3, 'Pass the frozen candidate worktree.');
   const cwd = resolve(candidateDirectory);
   const { execFileSync } = await import('node:child_process');
+  const { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforcePlan }
+    = await import('./deploy-salesforce-reviewed-manifest.mjs');
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
   assert.equal(git('status', '--porcelain'), '', 'Reporter candidate worktree must be clean.');
   const manifestPath = reviewDirectory + '/reader.xml';
