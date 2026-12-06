@@ -105,7 +105,8 @@ export async function recordDedicatedCashWitness({ original, history, verifyLive
 export async function runDedicatedCashContinuation({ github, writer, provider, closeoutRunId, env,
   verifyAdmission, withPublicationLock }) {
   const journal = new DeploymentJournal({ github: { ...github, candidateSha: pin.sha, write: writer.write },
-    actorIds: [pin.botId], releaseId: pin.releaseId, manifestHash: pin.manifestHash });
+    actorIds: [pin.botId], otherReleaseActorIds: [pin.ownerId, pin.botId],
+    releaseId: pin.releaseId, manifestHash: pin.manifestHash });
   const reread = async () => readDedicatedCashHistory(await journal.read());
   await verifyAdmission();
   const [original, history] = await Promise.all([readOriginalTradeFxCashActivation(github), reread()]);
