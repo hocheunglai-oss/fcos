@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { exactStaffPaymentActivation } from './staff-payment-cutover-policy.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
@@ -11,6 +12,31 @@ export const TRADE_FX_DEDICATED_REPORTER_PROFILE = 'eur-hkd-dedicated-reporter-v
 const continuationCandidate = '61b883c04f0e7699fb9f9eb4109e6fc30d3a1ead';
 const continuationDeployment = 'dpl_6rNAoPh7S6VpdUobRYgvpy2A8nxG';
 const foundationSha = 'bd667b5bedad905101f31a7e2152ee15d1dd26a8';
+export const STAFF_PAYMENT_REPORTER_PREDECESSOR = Object.freeze({
+  sha: '36a13b88687d6308d607ba8d29ddb597b2489990',
+  deploymentId: 'dpl_6LuBZVCMTCxB2CgpibgTqj1K7LNB',
+  buildId: 'a767cee6aabb7c868e761601b80a27897189cc9a888b18ea19d28e554c5554a0',
+  releaseId: 'rapid-36a13b88687d-fx-dedicated-reporter',
+  manifestHash: 'd755ebc1db1af5a4684a2025e1228189a4484f6bfe04d65141d1649092465075',
+  reportingActorHash: '6336db0227a6d7366a2e51387ba63d55d16374610c36045e39edc842180eebd5',
+  reporterConfigDigest: 'a7955f547531688982d328e2afc47ed9e2038736cbc2dbaecce5e240dcb94c14',
+  permissionScopeDigest: 'fafa39b53ec2a9d40f6a15633a59fd78368f74a81723e66e48001b17593dc291',
+});
+export const staffPaymentReleaseSuffix = '-fx-staff-payment';
+const staffPaymentPaths = [
+  'api/_tradeCashValuationReportService.js',
+  'api/_tradeFxReportingSalesforce.js',
+  'force-app/main/default/classes/FcosStaffPaymentReportRest.cls',
+  'force-app/main/default/layouts/Payment__c-Payment Layout.layout-meta.xml',
+  'force-app/main/default/triggers/PaymentTrigger.trigger',
+];
+
+const staffPaymentActivationPaths = [
+  'api/internal/staff-payment-readiness.js',
+  'force-app/main/default/classes/FcosStaffPaymentRateReconciliation.cls',
+  'force-app/main/default/objects/Fcos_Trading_FX_Setting__c/fields/Staff_Payment_FX_Enabled__c.field-meta.xml',
+];
+
 const nativePdfSuccessor = Object.freeze({
   sha: '20e5035ca645e20eeffb08614baa32de7c004aaf',
   salesforceFingerprint: '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa',
@@ -51,6 +77,14 @@ export function usesTradeFxDedicatedReporter(manifest) {
   return manifest.runtimeProfile === TRADE_FX_DEDICATED_REPORTER_PROFILE;
 }
 
+export function usesStaffPaymentReporterSuccessor(manifest) {
+  return usesTradeFxDedicatedReporter(manifest) && Boolean(manifest.prerequisites?.plan?.staffPaymentOption1);
+}
+
+export function activatesStaffPaymentReporter(manifest) {
+  return usesStaffPaymentReporterSuccessor(manifest) && Boolean(manifest.prerequisites.plan.staffPaymentOption1.activation);
+}
+
 function reporterDigest(manifest) {
   return createHash('sha256').update(JSON.stringify({ profile: TRADE_FX_DEDICATED_REPORTER_PROFILE,
     enabled: true, actorHash: manifest.reportingActorHash, configDigest: manifest.reporterConfigDigest })).digest('hex');
@@ -80,6 +114,34 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
   if (profile === undefined) return;
   if (profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) {
+    const plan = prerequisites?.plan;
+    if (plan?.staffPaymentOption1 !== undefined) {
+      const predecessor = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+      const scope = plan.staffPaymentOption1;
+      const hash = value => /^[a-f0-9]{64}$/u.test(value || '');
+      const activation = scope?.activation;
+      const exactMode = activation === undefined
+        ? Object.keys(scope || {}).sort().join(',') === 'candidateSha,sourceDigest'
+          && plan.deferSchemaDependentSmoke === false && plan.deferredModules === undefined
+        : Object.keys(scope || {}).sort().join(',') === 'activation,candidateSha,sourceDigest'
+          && exactStaffPaymentActivation(activation) && plan.deferSchemaDependentSmoke === true
+          && Array.isArray(plan.deferredModules) && plan.deferredModules.length === 1
+          && plan.deferredModules[0] === 'cashflow_forecast';
+      enforce(exactMode
+        && /^[a-f0-9]{40}$/u.test(candidate?.sha || '') && candidate.sha !== predecessor.sha
+        && scope.candidateSha === candidate.sha && hash(candidate.sourceDigest) && scope.sourceDigest === candidate.sourceDigest
+        && previous?.sha === predecessor.sha && previous.deploymentId === predecessor.deploymentId
+        && reportingActorHash === predecessor.reportingActorHash && reporterConfigDigest === predecessor.reporterConfigDigest
+        && releaseId === 'rapid-' + candidate.sha.slice(0,12) + staffPaymentReleaseSuffix
+        && prerequisites.adapter === adapter && plan.backwardCompatible === true
+        && hash(plan.salesforceFingerprint) && hash(plan.salesforceSourceTreeHash)
+        && hash(plan.bootstrapFingerprint) && selection?.salesforce === true && selection.database === false
+        && selection.normalRole === true && selection.modules.includes('markets')
+        && Array.isArray(paths) && staffPaymentPaths.every(path => paths.includes(path))
+        && (activation === undefined || staffPaymentActivationPaths.every(path => paths.includes(path))),
+      'TRADE_FX_STAFF_PAYMENT_SUCCESSOR_SCOPE_INVALID');
+      return;
+    }
     enforce(candidate?.sha === '36a13b88687d6308d607ba8d29ddb597b2489990'
       && previous?.sha === continuationCandidate && previous.deploymentId === 'dpl_CkxdTEzypv6R7L7HumJW6YvLrrAE'
       && releaseId === 'rapid-36a13b88687d-fx-dedicated-reporter'
@@ -120,6 +182,10 @@ export function tradeFxRuntimeProfileArgs(manifest) {
       '--env', 'FCOS_TRADE_FX_REPORTER_ACTOR_HASH=' + manifest.reportingActorHash,
       '--meta', 'fcosRapidTradeFxReporterDigest=' + reporterDigest(manifest),
     ] : []),
+    ...(activatesStaffPaymentReporter(manifest) ? [
+      '--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true',
+      '--env', 'FCOS_STAFF_PAYMENT_WORKFLOW_SHA=' + manifest.prerequisites.plan.staffPaymentOption1.activation.dispatcherSha,
+    ] : usesStaffPaymentReporterSuccessor(manifest) ? ['--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=false'] : []),
   ];
 }
 

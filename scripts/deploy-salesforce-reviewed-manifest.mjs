@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertInvoiceAppPlacementReadback, readInvoiceAppPlacement } from './lib/salesforce-invoice-app-placement.mjs';
+import { PAYMENT_LAYOUT_PATH, readPaymentLayoutPlacement, reviewedInlineLayoutIds } from './lib/salesforce-payment-layout-placement.mjs';
 import { parseDocument } from 'htmlparser2';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { openSalesforcePromotionJournal, salesforcePromotionHash } from './lib/salesforce-promotion-journal.mjs';
@@ -204,6 +205,12 @@ export function loadReviewedSalesforcePlan({ cwd = ROOT, manifestPath, reviewPat
     baselineWorkflow, baselineInventory, orgBaselineInventories, finalInventory: readReviewedInventory(sourceRoot), policy };
   const plan = createReviewedSalesforcePlan(inputs);
   assertLegacySalesforceDocumentAdmission(cwd, plan, policy.publication.sourceRoot);
+  for (const [key, descriptor] of Object.entries(plan.paymentLayoutPlacement || {})) {
+    const { after } = readPaymentLayoutPlacement(descriptor, relative => safeProjectFile(cwd, relative));
+    if (key === 'devee' && salesforcePromotionHash(after) !== plan.finalInventory.files[PAYMENT_LAYOUT_PATH]?.sha256) {
+      throw new Error('The canonical Payment layout must be the exact reviewed DEVEE postimage.');
+    }
+  }
   for (const [key, descriptor] of Object.entries(plan.invoiceAppPlacement || {})) {
     readInvoiceAppPlacement(descriptor, key, relative => safeProjectFile(cwd, relative));
   }
@@ -212,6 +219,9 @@ export function loadReviewedSalesforcePlan({ cwd = ROOT, manifestPath, reviewPat
 }
 
 export function assertReviewedInputsUnchanged(plan, { cwd = ROOT, policy = POLICY } = {}) {
+  for (const descriptor of Object.values(plan.paymentLayoutPlacement || {})) {
+    readPaymentLayoutPlacement(descriptor, relative => safeProjectFile(cwd, relative));
+  }
   for (const [key, descriptor] of Object.entries(plan.invoiceAppPlacement || {})) {
     readInvoiceAppPlacement(descriptor, key, relative => safeProjectFile(cwd, relative));
   }
@@ -323,16 +333,17 @@ export function equivalentNativeApexApiVersion(source, native) {
   return equivalentNativeSerialization(normalize(source), normalize(native), 'ApexClass', []);
 }
 
-function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPaths, query }) {
+function verifyNativeMetadataProjection({ root, inlineRoot, inlineLayoutPaths, paymentLayoutPostimage, sourceRoot, plan, projectionPaths, query }) {
   const permissionSets = [];
   const formulaWitnesses = [];
   const koreaDeskHistory = isKoreaDeskHistoryCheckpoint(plan, projectionPaths);
   for (const name of projectionPaths) {
-    const source = readFileSync(safeProjectFile(sourceRoot, name));
-    const native = readFileSync(safeProjectFile(root, name));
-    if (salesforcePromotionHash(source) !== plan.finalInventory.files[name]?.sha256) {
+    const canonicalSource = readFileSync(safeProjectFile(sourceRoot, name));
+    const native = readFileSync(safeProjectFile(inlineLayoutPaths.has(name) ? inlineRoot : root, name));
+    if (salesforcePromotionHash(canonicalSource) !== plan.finalInventory.files[name]?.sha256) {
       throw new Error(`Reviewed Salesforce source changed before native comparison: ${name}`);
     }
+    const source = name === PAYMENT_LAYOUT_PATH && paymentLayoutPostimage ? paymentLayoutPostimage : canonicalSource;
     const normalizeLineEndings = bytes => bytes.toString('utf8').replace(/\r\n/gu, '\n');
     const local = normalizeLineEndings(source);
     const observed = normalizeLineEndings(native);
@@ -600,7 +611,7 @@ function inspectNativeSupplementalFiles(root, reviewed, { allowObjectShells = fa
 
 export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = localCommand, adapter = {}, adapterPath, commandEnvironment } = {}) {
   const sf = (args, directory = cwd) => run('sf', args, directory, { env: commandEnvironment });
-  function preparePackage(plan, { operation, manifestPath, manifestSha256, components, command, invoiceApplication }) {
+  function preparePackage(plan, { operation, manifestPath, manifestSha256, components, command, invoiceApplication, paymentLayoutPostimage }) {
     const manifest = readFileSync(safeProjectFile(cwd, manifestPath));
     if (salesforcePromotionHash(manifest) !== manifestSha256) throw new Error(`Salesforce ${operation} manifest changed.`);
     const versions = [...manifest.toString('utf8').matchAll(/<version>\s*(\d+\.0)\s*<\/version>/gu)];
@@ -628,7 +639,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         }
         const destination = path.join(project, relative);
         mkdirSync(path.dirname(destination), { recursive: true });
-        writeFileSync(destination, bytes, { mode: 0o600 });
+        writeFileSync(destination, name === PAYMENT_LAYOUT_PATH && paymentLayoutPostimage ? paymentLayoutPostimage : bytes, { mode: 0o600 });
       }
       if (invoiceApplication) {
         const destination = path.join(project, policy.publication.sourceRoot, appFile);
@@ -693,7 +704,9 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
       const descriptor = environment.key === 'devee' ? undefined : plan.invoiceAppPlacement?.[environment.key];
       const invoiceApplication = descriptor && { app: descriptor.app,
         bytes: readInvoiceAppPlacement(descriptor, environment.key, relative => safeProjectFile(cwd, relative)).after };
-      return preparePackage(plan, { operation: 'validation', manifestPath: plan.manifestPath, invoiceApplication,
+      const layout = plan.paymentLayoutPlacement?.[environment.key];
+      const paymentLayoutPostimage = layout && readPaymentLayoutPlacement(layout, relative => safeProjectFile(cwd, relative)).after;
+      return preparePackage(plan, { operation: 'validation', manifestPath: plan.manifestPath, invoiceApplication, paymentLayoutPostimage,
         manifestSha256: plan.binding.manifestSha256, components: plan.manifest, command });
     },
     validate(environment, plan) {
@@ -757,28 +770,31 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
       if (salesforcePromotionHash(bytes) !== manifest.sha256) throw new Error('Salesforce inventory retrieval manifest digest mismatch.');
       const presentComponents = parseReviewedPackage(bytes.toString('utf8'), { inventory: true });
       const stableMembers = new Set(presentComponents);
-      const inlineLayouts = plan.review.nativeProjection === 'schema-free-layout';
+      const reviewedComponents = plan.review.components || [];
+      const inlineLayoutIds = reviewedInlineLayoutIds(plan.review, reviewedComponents.map(({ id }) => id));
+      const inlineLayoutPaths = new Set(reviewedComponents.filter(({ id }) => inlineLayoutIds.has(id)).flatMap(({ files }) => files));
       const supplementalManifest = nativeBootstrap ? manifest.metadata : manifest.apex;
       const presentReviewed = nativeExport
         ? plan.review.components.filter(({ id }) => !expectedAbsentComponents.includes(id)) : [];
       const missingBundleFiles = new Set(expectedMissingBundleFiles);
-      const supplementalFiles = presentReviewed.map(component => ({ ...component,
+      const supplementalReviewed = presentReviewed.filter(({ id }) => !inlineLayoutIds.has(id));
+      const supplementalFiles = supplementalReviewed.map(component => ({ ...component,
         files: component.files.filter(name => !missingBundleFiles.has(name)) }));
       let supplementalBytes;
       if (nativeExport) {
         const supplementalLabel = nativeBootstrap ? 'metadata' : 'Apex';
-        if (inlineLayouts) {
-          if (supplementalManifest || presentReviewed.some(({ id }) => !stableMembers.has(id))) {
-            throw new Error('Layout inventory must retrieve every reviewed layout together with its profile assignments.');
-          }
-        } else if (plan.review.components.some(({ id }) => presentComponents.includes(id)) || Boolean(supplementalManifest) !== Boolean(presentReviewed.length)) {
+        if (presentReviewed.some(({ id }) => inlineLayoutIds.has(id) && !stableMembers.has(id))) {
+          throw new Error('Layout inventory must retrieve every reviewed layout together with its profile assignments.');
+        }
+        if (plan.review.components.some(({ id }) => !inlineLayoutIds.has(id) && stableMembers.has(id))
+            || Boolean(supplementalManifest) !== Boolean(supplementalReviewed.length)) {
           throw new Error(`Stable native retrieval must keep the reviewed ${supplementalLabel} package separate.`);
         }
         if (supplementalManifest) {
           supplementalBytes = readFileSync(safeProjectFile(cwd, supplementalManifest.path));
           const members = parseReviewedPackage(supplementalBytes.toString('utf8'));
           if (salesforcePromotionHash(supplementalBytes) !== supplementalManifest.sha256
-            || JSON.stringify(members) !== JSON.stringify(presentReviewed.map(({ id }) => id).sort())) {
+            || JSON.stringify(members) !== JSON.stringify(supplementalReviewed.map(({ id }) => id).sort())) {
             throw new Error(`Native ${supplementalLabel} retrieval manifest does not match the reviewed checkpoint.`);
           }
           presentComponents.push(...members);
@@ -915,9 +931,12 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
           throw error;
         }
         if (verifyApexProjection) verifyNativeApexProjection({ root: supplementalRoot, sourceRoot: path.join(cwd, policy.publication.sourceRoot), plan });
+        const layout = plan.paymentLayoutPlacement?.[environment.key];
+        const paymentLayoutPostimage = layout && projectionPaths.includes(PAYMENT_LAYOUT_PATH)
+          ? readPaymentLayoutPlacement(layout, relative => safeProjectFile(cwd, relative)).after : undefined;
         const metadataEvidence = nativeBootstrap && projectionPaths.length
-          ? verifyNativeMetadataProjection({ root: inlineLayouts ? root : supplementalRoot, sourceRoot: path.join(cwd, policy.publication.sourceRoot),
-            plan, projectionPaths, query: soql => sf(['data', 'query', '--target-org', environment.alias, '--api-version', '67.0',
+          ? verifyNativeMetadataProjection({ root: supplementalRoot, inlineRoot: root, inlineLayoutPaths, paymentLayoutPostimage,
+            sourceRoot: path.join(cwd, policy.publication.sourceRoot), plan, projectionPaths, query: soql => sf(['data', 'query', '--target-org', environment.alias, '--api-version', '67.0',
               '--query', soql, '--json'], project) }) : null;
         const absence = expectedAbsentComponents.length ? proveSalesforceInventoryAbsence({ expectedAbsentComponents,
           presentComponents: [...presentComponents, ...(plan.review.inventoryCatalogControls?.[environment.key] || [])],

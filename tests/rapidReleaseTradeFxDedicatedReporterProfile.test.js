@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
+import { verifyStaffPaymentReporterPredecessor } from '../scripts/lib/rapid-release/trade-fx-dedicated-permission-lineage.mjs';
 import { fixture as canonicalFixture } from './helpers/tradeFxCanonicalActivation.js';
-import { targets } from '../scripts/lib/rapid-release/contract.mjs';
+import { promoteRelease } from '../scripts/lib/rapid-release/engine.mjs';
+import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import {
-  TRADE_FX_DEDICATED_REPORTER_PROFILE as profile, TRADE_FX_SIGNED_RUNTIME_PROFILE,
+  TRADE_FX_DEDICATED_REPORTER_PROFILE as profile, TRADE_FX_SIGNED_RUNTIME_PROFILE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
   validateTradeFxRuntimeProfile, tradeFxRuntimeProfileArgs, tradeFxRuntimeProfileBinding,
   assertTradeFxRuntimeDeployment, assertTradeFxRuntimeContinuity, verifyTradeFxCanonicalActivation,
   usesTradeFxSignedRuntime, usesTradeFxDedicatedReporter, collectTradeFxStagedDenials,
@@ -19,6 +22,25 @@ const fixture = () => ({
   releaseId:'rapid-36a13b88687d-fx-dedicated-reporter',
   reportingActorHash:'a'.repeat(64), reporterConfigDigest:'b'.repeat(64),
 });
+
+const staffPaymentSuccessorFixture = () => {
+  const predecessor = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+  const candidate = { sha: '9'.repeat(40), sourceDigest: 'b'.repeat(64) };
+  return {
+    ...fixture(), candidate, previous: { sha: predecessor.sha, deploymentId: predecessor.deploymentId },
+    reportingActorHash: predecessor.reportingActorHash, reporterConfigDigest: predecessor.reporterConfigDigest,
+    releaseId: 'rapid-999999999999-fx-staff-payment',
+    paths: ['api/_tradeCashValuationReportService.js', 'api/_tradeFxReportingSalesforce.js',
+      'force-app/main/default/classes/FcosStaffPaymentReportRest.cls',
+      'force-app/main/default/layouts/Payment__c-Payment Layout.layout-meta.xml', 'force-app/main/default/triggers/PaymentTrigger.trigger'],
+    selection: { ...fixture().selection, salesforce: true },
+    prerequisites: { adapter: 'salesforce-reviewed-manifest', plan: {
+      staffPaymentOption1: { candidateSha: candidate.sha, sourceDigest: candidate.sourceDigest },
+      backwardCompatible: true, deferSchemaDependentSmoke: false, salesforceFingerprint: 'c'.repeat(64),
+      salesforceSourceTreeHash: 'd'.repeat(64), bootstrapFingerprint: 'e'.repeat(64),
+    } },
+  };
+};
 
 test('dedicated cutover retains exact three-flag digest and binds separate nonsecret reporter configuration', () => {
   const m=fixture();
@@ -72,4 +94,74 @@ test('dedicated stage probes version 3 reporting readiness', async () => {
     return {status:denials.cashReport.status,json:async()=>({code:denials.cashReport.code})};
   }});
   assert.deepEqual(actual,denials);
+});
+
+test('staff Payment successor retains the exact reporter lineage and keeps the additive report entry closed', () => {
+  const m = staffPaymentSuccessorFixture();
+  const binding = tradeFxRuntimeProfileBinding(m);
+  assert.doesNotThrow(() => validateTradeFxRuntimeProfile(profile, m));
+  assert.equal(binding.tradeFxReporterDigest, '1684bb98a1dbe7b4fd34895f575409da8b1b8a52bc1e21108863a0abe314e000');
+  assert.ok(tradeFxRuntimeProfileArgs(m).includes('FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=false'));
+  for (const change of [
+    { previous: { ...m.previous, deploymentId: 'dpl_wrong' } },
+    { reportingActorHash: 'f'.repeat(64) },
+    { reporterConfigDigest: 'f'.repeat(64) },
+    { releaseId: 'rapid-incorrect' },
+    { paths: m.paths.slice(1) },
+    { selection: { ...m.selection, database: true } },
+    { prerequisites: { ...m.prerequisites, plan: { ...m.prerequisites.plan, deferSchemaDependentSmoke: true } } },
+    { prerequisites: { ...m.prerequisites, plan: { ...m.prerequisites.plan, staffPaymentOption1: { candidateSha: m.candidate.sha } } } },
+  ]) assert.throws(() => validateTradeFxRuntimeProfile(profile, { ...m, ...change }), /STAFF_PAYMENT_SUCCESSOR_SCOPE_INVALID/u);
+});
+
+test('staff Payment continuation requires the original completed native reporter cutover and signed read', async () => {
+  const m = staffPaymentSuccessorFixture();
+  const original = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+  const run = { id: 47611847764, repository: { id: 1278654816 }, actor: { id: 265701760, login: targets().account },
+    head_branch: 'main', head_sha: 'd60dd605d13f7d1b36263c4ba6f7cfeea239ba4a', event: 'workflow_dispatch',
+    path: '.github/workflows/fcos-rapid-release.yml', run_attempt: 1, status: 'completed', conclusion: 'success',
+    display_title: `FCOS rapid resume ${original.manifestHash} ${original.sha}` };
+  const identity = { deploymentId: original.deploymentId, buildId: original.buildId };
+  const events = [
+    [8321258436, 'approval.accepted', { ...identity, candidateSha: original.sha, manifestHash: original.manifestHash,
+      reviewer: targets().account, runId: run.id, nativeReviewVerified: true, environment: 'fcos-production-release' }],
+    [8321262264, 'promote.result', { outcome: 'applied', operationId: original.releaseId + '-promote',
+      result: { id: original.deploymentId, sha: original.sha, buildId: original.buildId, manifestHash: original.manifestHash,
+        target: 'production', state: 'READY', ...tradeFxRuntimeProfileBinding(m) } }],
+    [8321318771, 'live.passed', { ...identity, observationMs: 300000, businessWrites: 0, tradeFxDedicatedReporter: {
+      ...identity, phase: 'live', orgId: fcosSalesforceEnvironment('production').orgId, manifestHash: original.manifestHash,
+      candidateSha: original.sha, actorHash: original.reportingActorHash, permissionScopeDigest: original.permissionScopeDigest,
+      signedReadVerified: true, permissionsReadOnlyVerified: true, reportReadComplete: true, businessWrites: 0,
+    } }],
+    [8321318861, 'release.complete', { deploymentId: original.deploymentId }],
+  ];
+  function records(values) {
+    let previousHash = null;
+    return values.map(([id, event, data], sequence) => {
+      const content = { schemaVersion: 1, kind: 'fcos_rapid_release_event', manifestHash: original.manifestHash,
+        releaseId: original.releaseId, sequence, previousHash, event, data };
+      previousHash = digest(content);
+      return { id, payload: { ...content, recordHash: previousHash }, sha: original.sha, ref: original.sha,
+        creator: { id: 41898282, login: 'github-actions[bot]' }, environment: 'fcos-release-journal-v1',
+        task: 'fcos-release-journal', repository_url: 'https://api.github.com/repos/' + targets().repository };
+    });
+  }
+  const read = (values, nativeRun = run) => verifyStaffPaymentReporterPredecessor({
+    manifest: m, github: { read: async () => nativeRun, pages: async () => records(values) },
+  });
+  assert.equal((await read(events)).predecessorCompletionReceipt, 8321318861);
+  await assert.rejects(read(events.slice(0, -1)), /DEDICATED_PERMISSION_LINEAGE_UNVERIFIED/u);
+  await assert.rejects(read(events, { ...run, conclusion: 'failure' }), /DEDICATED_PERMISSION_LINEAGE_UNVERIFIED/u);
+  const altered = structuredClone(events);
+  altered[2][2].tradeFxDedicatedReporter.reportReadComplete = false;
+  await assert.rejects(read(altered), /DEDICATED_PERMISSION_LINEAGE_UNVERIFIED/u);
+});
+
+
+test('compatibility staging cannot enter the promotion engine', async () => {
+  const manifest = staffPaymentSuccessorFixture();
+  let reads = 0;
+  await assert.rejects(promoteRelease({ manifest, journal: { read() { reads++; } } }),
+    /STAFF_PAYMENT_COMPATIBILITY_STAGE_ONLY/u);
+  assert.equal(reads, 0);
 });
