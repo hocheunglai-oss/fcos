@@ -143,9 +143,7 @@ function cacheSalesforceToken(data = {}) {
   cachedTokenExpiresAt = baseTime + 50 * 60 * 1000;
 }
 
-function createJwtBearerAssertion() {
-  const { clientId, username, privateKey } = jwtBearerConfig();
-  const loginUrl = process.env.SALESFORCE_LOGIN_URL || 'https://login.salesforce.com';
+function createJwtBearerAssertion({ clientId, username, privateKey, loginUrl }) {
   const header = { alg: 'RS256', typ: 'JWT' };
   const payload = {
     iss: clientId,
@@ -161,21 +159,28 @@ function createJwtBearerAssertion() {
   return `${unsigned}.${base64Url(signature)}`;
 }
 
-async function jwtBearerAccessToken() {
-  const loginUrl = process.env.SALESFORCE_LOGIN_URL || 'https://login.salesforce.com';
+export async function requestSalesforceJwtToken({ clientId, username, privateKey, loginUrl, fetchImpl = fetch, signal }) {
   const body = new URLSearchParams({
     grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-    assertion: createJwtBearerAssertion(),
+    assertion: createJwtBearerAssertion({ clientId, username, privateKey, loginUrl }),
   });
 
-  const res = await fetch(`${loginUrl}/services/oauth2/token`, {
+  const res = await fetchImpl(`${loginUrl}/services/oauth2/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body,
+    redirect: 'error',
+    ...(signal ? { signal } : {}),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error_description || data.error || 'Salesforce JWT bearer token request failed');
+  return data;
+}
 
+async function jwtBearerAccessToken() {
+  const data = await requestSalesforceJwtToken({
+    ...jwtBearerConfig(), loginUrl: process.env.SALESFORCE_LOGIN_URL || 'https://login.salesforce.com',
+  });
   cacheSalesforceToken(data);
   return cachedToken;
 }

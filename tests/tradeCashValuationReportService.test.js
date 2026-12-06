@@ -57,6 +57,23 @@ const pending = (number, changes = {}) => row(number, {
   Cash_Native_Amount__c: '1.50', Cash_USD_Amount__c: null, ...changes,
 });
 
+test('routes authenticated cash reads to the dedicated reporter only when enabled', async () => {
+  const calls = [];
+  const reportingClient = { async request(path) {
+    calls.push(path);
+    if (path === DESCRIBE) return schema();
+    return { totalSize: 0, done: true, records: [] };
+  } };
+  const env = { ...COMPLETE_SCOPE, FCOS_ENABLE_TRADE_CASH_COMPLETION_READ: 'false', FCOS_TRADE_FX_DEDICATED_REPORTER: 'true' };
+  await loadTradeCashValuationReport(INPUT, { ...SCOPE, env, reportingClient });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0], DESCRIBE);
+  assert.match(calls[1], /^\/query\/\?q=/u);
+  await assert.rejects(loadTradeCashValuationReport(INPUT, { ...SCOPE, interoffice: true, env, reportingClient }),
+    /standard Cashflow Bank access/u);
+  assert.equal(calls.length, 2);
+});
+
 test('reads a fixed describe and bounded actual-payment-date query across validated pages', async () => {
   const calls = [];
   const request = async (path, options) => {
