@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
+import { createFinanceSalesforceTransport } from '../scripts/salesforce-finance-assignment.mjs';
 import { executeTradeFxAssignmentOnly } from '../scripts/lib/rapid-release/trade-fx-assignment-only.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { tradeFxRuntimeActorHash } from '../scripts/lib/rapid-release/trade-fx-signed-runtime-readiness.mjs';
@@ -214,6 +215,37 @@ test('checks the live reporter again and reads back the four assignments after o
     code: 'TRADE_FX_ASSIGNMENT_ONLY_SCOPE_UNVERIFIED',
   });
   assert.equal(writes, 1);
+});
+
+test('sends four assignments as JSON on stdin and checks the raw Salesforce REST results', () => {
+  const org = fcosSalesforceEnvironment('production');
+  const { missing } = planDedicatedTradeFxStaffGrants(fixture());
+  const calls = [];
+  const results = missing.map((_, index) => ({ id: `0Pa00000000000${4 + index}AAA`, success: true, errors: [] }));
+  const transport = createFinanceSalesforceTransport((command, args, options) => {
+    calls.push({ command, args, options });
+    if (args[0] === 'org') {
+      return JSON.stringify({ status: 0, result: [{
+        alias: org.alias, orgId: org.orgId, username: org.username, instanceUrl: org.instanceUrl,
+      }] });
+    }
+    return JSON.stringify(results);
+  });
+  const scope = { allOrNone: true, expectedOrgId: org.orgId };
+  transport.insertAssignments(missing, scope);
+  assert.deepEqual(calls.map(({ command, args }) => [command, ...args]), [
+    ['sf', 'org', 'list', 'auth', '--json'],
+    ['sf', 'api', 'request', 'rest', '/services/data/v67.0/composite/sobjects',
+      '--target-org', org.alias, '--method', 'POST', '--body', '-'],
+  ]);
+  assert.equal(calls[1].options.stdio[0], 'pipe');
+  assert.deepEqual(JSON.parse(calls[1].options.input), {
+    allOrNone: true,
+    records: missing.map(row => ({ attributes: { type: 'PermissionSetAssignment' }, ...row })),
+  });
+
+  results[0] = { success: false, errors: [{ statusCode: 'ALL_OR_NONE_OPERATION_ROLLED_BACK' }] };
+  assert.throws(() => transport.insertAssignments(missing, scope), { code: 'FINANCE_ASSIGNMENT_NATIVE_BATCH_UNVERIFIED' });
 });
 
 test('stops before the durable intent when the reporter identity changes', async () => {
