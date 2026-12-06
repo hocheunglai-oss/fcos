@@ -31,6 +31,7 @@
       "status": "qualified",
       "sourceDigest": "896bd1cacaa0e8d107d87ea6d87705ea2e9c9dba6086addce01824aa29a616df",
       "path": "scripts/lib/rapid-release/salesforce-reviewed-adapter.mjs",
+      "deferredStageScope": "staff-payment-option1",
       "salesforce": true,
       "database": false
     },

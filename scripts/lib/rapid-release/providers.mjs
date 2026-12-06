@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { assertTradeFxRuntimeDeployment, tradeFxRuntimeProfileArgs } from './trade-fx-runtime-profile.mjs';
+import { assertTradeFxRuntimeDeployment, activatesStaffPaymentReporter, tradeFxRuntimeProfileArgs } from './trade-fx-runtime-profile.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { handoverDigest } from './handover.mjs';

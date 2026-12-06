@@ -238,7 +238,7 @@ jobs:
   go-live:
     name: go-live
     needs: stage-and-smoke
-    if: inputs.mode != 'qualify' && vars.FCOS_RAPID_RELEASE_ENABLED == 'true' && fromJSON(inputs.manifest_json).prerequisites.plan.staffPaymentOption1 == null
+    if: inputs.mode != 'qualify' && vars.FCOS_RAPID_RELEASE_ENABLED == 'true' && (fromJSON(inputs.manifest_json).prerequisites.plan.staffPaymentOption1 == null || fromJSON(inputs.manifest_json).prerequisites.plan.staffPaymentOption1.activation != null)
     runs-on: ubuntu-24.04
     # Salesforce promotion serializes three validations and the live observation.
     timeout-minutes: ${{ fromJSON(inputs.manifest_json).selection.salesforce == true && 45 || 20 }}

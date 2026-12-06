@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { exactStaffPaymentActivation } from './staff-payment-cutover-policy.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
@@ -28,6 +29,12 @@ const staffPaymentPaths = [
   'force-app/main/default/classes/FcosStaffPaymentReportRest.cls',
   'force-app/main/default/layouts/Payment__c-Payment Layout.layout-meta.xml',
   'force-app/main/default/triggers/PaymentTrigger.trigger',
+];
+
+const staffPaymentActivationPaths = [
+  'api/internal/staff-payment-readiness.js',
+  'force-app/main/default/classes/FcosStaffPaymentRateReconciliation.cls',
+  'force-app/main/default/objects/Fcos_Trading_FX_Setting__c/fields/Staff_Payment_FX_Enabled__c.field-meta.xml',
 ];
 
 const nativePdfSuccessor = Object.freeze({
@@ -74,6 +81,10 @@ export function usesStaffPaymentReporterSuccessor(manifest) {
   return usesTradeFxDedicatedReporter(manifest) && Boolean(manifest.prerequisites?.plan?.staffPaymentOption1);
 }
 
+export function activatesStaffPaymentReporter(manifest) {
+  return usesStaffPaymentReporterSuccessor(manifest) && Boolean(manifest.prerequisites.plan.staffPaymentOption1.activation);
+}
+
 function reporterDigest(manifest) {
   return createHash('sha256').update(JSON.stringify({ profile: TRADE_FX_DEDICATED_REPORTER_PROFILE,
     enabled: true, actorHash: manifest.reportingActorHash, configDigest: manifest.reporterConfigDigest })).digest('hex');
@@ -108,17 +119,26 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       const predecessor = STAFF_PAYMENT_REPORTER_PREDECESSOR;
       const scope = plan.staffPaymentOption1;
       const hash = value => /^[a-f0-9]{64}$/u.test(value || '');
-      enforce(scope && Object.keys(scope).sort().join(',') === 'candidateSha,sourceDigest'
+      const activation = scope?.activation;
+      const exactMode = activation === undefined
+        ? Object.keys(scope || {}).sort().join(',') === 'candidateSha,sourceDigest'
+          && plan.deferSchemaDependentSmoke === false && plan.deferredModules === undefined
+        : Object.keys(scope || {}).sort().join(',') === 'activation,candidateSha,sourceDigest'
+          && exactStaffPaymentActivation(activation) && plan.deferSchemaDependentSmoke === true
+          && Array.isArray(plan.deferredModules) && plan.deferredModules.length === 1
+          && plan.deferredModules[0] === 'cashflow_forecast';
+      enforce(exactMode
         && /^[a-f0-9]{40}$/u.test(candidate?.sha || '') && candidate.sha !== predecessor.sha
         && scope.candidateSha === candidate.sha && hash(candidate.sourceDigest) && scope.sourceDigest === candidate.sourceDigest
         && previous?.sha === predecessor.sha && previous.deploymentId === predecessor.deploymentId
         && reportingActorHash === predecessor.reportingActorHash && reporterConfigDigest === predecessor.reporterConfigDigest
         && releaseId === 'rapid-' + candidate.sha.slice(0,12) + staffPaymentReleaseSuffix
-        && prerequisites.adapter === adapter && plan.backwardCompatible === true && plan.deferSchemaDependentSmoke === false
-        && plan.deferredModules === undefined && hash(plan.salesforceFingerprint) && hash(plan.salesforceSourceTreeHash)
+        && prerequisites.adapter === adapter && plan.backwardCompatible === true
+        && hash(plan.salesforceFingerprint) && hash(plan.salesforceSourceTreeHash)
         && hash(plan.bootstrapFingerprint) && selection?.salesforce === true && selection.database === false
         && selection.normalRole === true && selection.modules.includes('markets')
-        && Array.isArray(paths) && staffPaymentPaths.every(path => paths.includes(path)),
+        && Array.isArray(paths) && staffPaymentPaths.every(path => paths.includes(path))
+        && (activation === undefined || staffPaymentActivationPaths.every(path => paths.includes(path))),
       'TRADE_FX_STAFF_PAYMENT_SUCCESSOR_SCOPE_INVALID');
       return;
     }
@@ -162,7 +182,10 @@ export function tradeFxRuntimeProfileArgs(manifest) {
       '--env', 'FCOS_TRADE_FX_REPORTER_ACTOR_HASH=' + manifest.reportingActorHash,
       '--meta', 'fcosRapidTradeFxReporterDigest=' + reporterDigest(manifest),
     ] : []),
-    ...(usesStaffPaymentReporterSuccessor(manifest) ? ['--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=false'] : []),
+    ...(activatesStaffPaymentReporter(manifest) ? [
+      '--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true',
+      '--env', 'FCOS_STAFF_PAYMENT_WORKFLOW_SHA=' + manifest.prerequisites.plan.staffPaymentOption1.activation.dispatcherSha,
+    ] : usesStaffPaymentReporterSuccessor(manifest) ? ['--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=false'] : []),
   ];
 }
 

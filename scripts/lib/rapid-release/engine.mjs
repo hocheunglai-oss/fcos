@@ -1,7 +1,7 @@
 import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBuild, stemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor } from './trade-fx-runtime-profile.mjs';
+import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -159,7 +159,7 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
       await journal.append(acceptanceEvent, proof);
     });
   } else await withStageOwnership(verifyStageBaseline);
-  return { state: usesStaffPaymentReporterSuccessor(manifest) ? 'compatibility_staged'
+  return { state: usesStaffPaymentReporterSuccessor(manifest) && !activatesStaffPaymentReporter(manifest) ? 'compatibility_staged'
     : deferred ? 'awaiting_authorized_bootstrap' : 'ready_for_decision', deferredChecks: deferred ? manifest.prerequisites.plan.deferredModules : [], manifestHash: digest(manifest), staged: ready,
     conditionalPrerequisites: manifest.selection.salesforce || manifest.selection.database };
 }
@@ -211,8 +211,11 @@ async function recordProductionActivation({ manifest, journal, provider, staged 
     if (saved.length !== 1 || digest(saved[0].data) !== digest(stamp)) throw error;
   }
 }
-export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe, publishReleaseLabel, verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness }) {
-  requireCondition(!usesStaffPaymentReporterSuccessor(manifest), 'STAFF_PAYMENT_COMPATIBILITY_STAGE_ONLY');
+export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe, publishReleaseLabel, verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness, preflightStaffPaymentCutover, verifyStaffPaymentCutover }) {
+  const staffPayment = activatesStaffPaymentReporter(manifest);
+  requireCondition(!usesStaffPaymentReporterSuccessor(manifest) || staffPayment, 'STAFF_PAYMENT_COMPATIBILITY_STAGE_ONLY');
+  requireCondition(!staffPayment || typeof preflightStaffPaymentCutover === 'function' && typeof verifyStaffPaymentCutover === 'function',
+    'STAFF_PAYMENT_PREALIAS_VERIFIER_REQUIRED');
   validateManifest(manifest);
   const runtimeContinuation = usesTradeFxRuntimeContinuation(manifest);
   const dedicatedReporter = usesTradeFxDedicatedReporter(manifest);
@@ -266,6 +269,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   else if (!all.some(event => event.event === 'approval.accepted')) await journal.append('approval.accepted', approval);
   let signingRateDigest, reusedPrerequisites;
   if (manifest.selection.salesforce || manifest.selection.database) {
+    if (staffPayment) await preflightStaffPaymentCutover();
     await journal.assertNoUnresolvedOtherRelease();
     await provider.assertOwnership({ phase: 'prerequisites', manifest, manifestHash: digest(manifest) });
     requireCondition(typeof prerequisites === 'function', 'APPROVED_PREREQUISITES_REQUIRED');
@@ -349,6 +353,13 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
       requireCondition(reportingReadiness,'TRADE_FX_REPORTING_READINESS_UNVERIFIED');
     }
   }
+  if (staffPayment) {
+    const proof = await verifyStaffPaymentCutover({ staged });
+    if (proof?.waiting) return proof;
+    requireCondition(proof?.manifestHash === digest(manifest) && proof.deploymentId === staged.id && proof.buildId === staged.buildId
+      && proof.hourlyJobVerified === true && proof.flagVerified === true && proof.reporterGetVerified === true
+      && proof.reporterUnauthenticatedGetDenied === true && proof.businessWrites === 0, 'STAFF_PAYMENT_PREALIAS_READINESS_UNVERIFIED');
+  }
   const promoted = await executeOperation({ phase: 'promote', manifest, journal, provider,
     request: { deploymentId: staged.id, previousDeploymentId: manifest.previous.deploymentId, buildId: manifest.build.buildId },
     submit: context => provider.promote({ manifest, staged, approval, ...context }) });
@@ -402,6 +413,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     const stillCurrent = await provider.currentProduction();
     if (stillCurrent.id !== staged.id) return { state: 'intervention_required', code: 'NEWER_PRODUCTION_PRESERVED' };
     if (runtimeContinuation) return { state: 'intervention_required', code: 'TRADE_FX_RUNTIME_CONTINUATION_LIVE_UNVERIFIED', deploymentId: staged.id };
+    if (staffPayment) return { state: 'intervention_required', code: 'STAFF_PAYMENT_LIVE_VERIFICATION_UNVERIFIED', deploymentId: staged.id };
     if (financeCheckpoint) return {state:'intervention_required', code:'TRADE_FX_FINANCE_RECHECK_REQUIRED', deploymentId:staged.id};
     const compatibility = await provider.rollbackCompatibility({ manifest, previous: manifest.previous });
     if (compatibility?.compatible !== true || compatibility.deploymentId !== manifest.previous.deploymentId)
