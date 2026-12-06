@@ -525,7 +525,7 @@ export default class FcbStemExtraCosts extends  NavigationMixin(LightningElement
                         cost.validateUnitPrice();
                         break;
                     case 'unitOfMeasure':
-                        cost[attribute] = value;
+                        if (!cost.fixedCost) cost.unitOfMeasure = value;
                         break;
                     case 'fixedCost':
                         cost[attribute] = event.target.checked;
@@ -634,7 +634,7 @@ export default class FcbStemExtraCosts extends  NavigationMixin(LightningElement
                 value: sell ? sell.original.unitPrice : (record ? record.Unit_Price__c : null),
                 className: 'slds-input'
             },
-            unitOfMeasure: record ? record.Unit_of_Measure__c : '1.',
+            unitOfMeasure: !record || record.Fixed__c ? '1.' : record.Unit_of_Measure__c,
             fixedCost: record ? record.Fixed__c : true,
             isFixedCostDisabled: record ? !record.Fixed__c : false,
             minimumBuyAt: {

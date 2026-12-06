@@ -52,7 +52,8 @@
                                 <template if:true={unitOfMeasureOptions}>
                                     <div class="charge-field"><span class="charge-label">Unit</span>
                                         <lightning-combobox data-id={extraCost.uniqueIndex} name="unitOfMeasure" label="Unit" variant="label-hidden"
-                                            value={extraCost.unitOfMeasure} options={unitOfMeasureOptions} onchange={handleChange}></lightning-combobox>
+                                            value={extraCost.unitOfMeasure} options={unitOfMeasureOptions} disabled={extraCost.fixedCost}
+                                            onchange={handleChange}></lightning-combobox>
                                     </div>
                                 </template>
                                 <label class="charge-fixed"><input type="checkbox" name="fixedCost" data-id={extraCost.uniqueIndex}
