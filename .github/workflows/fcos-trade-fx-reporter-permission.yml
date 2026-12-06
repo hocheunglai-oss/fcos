@@ -53,7 +53,12 @@ jobs:
           node-version: 24.18.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: controller
-      - run: node --test tests/fcosTradeFxReporterPermissionRelease.test.js
+      - name: Run focused tests using the frozen dependency install
+        run: |
+          cmp package.json controller/package.json
+          cmp package-lock.json controller/package-lock.json
+          ln -s controller/node_modules node_modules
+          node --test tests/fcosTradeFxReporterPermissionRelease.test.js
       - id: scope
         run: node scripts/release-trade-fx-reporter-permission.mjs qualify
         env:
