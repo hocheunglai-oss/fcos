@@ -343,12 +343,12 @@ public without sharing class FcosStaffPaymentFxService {
         public void execute(QueueableContext context) { valuePending(ids); }
     }
 
-    @TestVisible private static void valuePending(Set<Id> ids) {
-        if (!enabled() || ids == null || ids.isEmpty()) return;
+    public static void valuePending(Set<Id> ids) {
+        if (!enabled() || !FeatureManagement.checkPermission('Fcos_Trading_FX_Settlement') || ids == null || ids.isEmpty()) return;
         String basis = FcosTradeValuation.CASH_BASIS;
         List<Payment__c> pending = [
             SELECT Id,Date__c,FX_Native_Currency__c,Payment_Native_Amount__c FROM Payment__c
-            WHERE Id IN :ids AND Remittance__c = null AND FX_Native_Currency__c IN ('EUR','HKD')
+            WHERE Id IN :ids AND Remittance__c = null AND Cash_Event__c = null AND FX_Native_Currency__c IN ('EUR','HKD')
             AND Staff_Cash_Recorded__c = true AND FX_Valuation_Basis__c = :basis AND Payment_Date_USD__c = null
             WITH SYSTEM_MODE ORDER BY Id
         ];

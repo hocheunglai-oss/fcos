@@ -194,6 +194,38 @@ private class FcosStaffPaymentFxServiceTest {
         }
     }
 
+    @IsTest static void approvedRateCompletesPendingPaymentWithoutAnotherStaffSave() {
+        System.runAs(actor(FINANCE)) {
+            Payment__c receipt = payment('Receivable','HKD',780,'approved-after-receipt');
+            Boolean previous = ContextManager.avoidPaymentFiring;
+            ContextManager.avoidPaymentFiring = true;
+            try { insert receipt; }
+            finally { ContextManager.avoidPaymentFiring = previous; }
+            System.assertEquals(null, [SELECT Payment_Date_USD__c FROM Payment__c WHERE Id=:receipt.Id].Payment_Date_USD__c);
+            System.assert(new FcosStaffPaymentRateReconciliation().start(null).iterator().hasNext());
+            Test.setMock(HttpCalloutMock.class,new Rates(false));
+            Test.startTest();
+            Database.executeBatch(new FcosStaffPaymentRateReconciliation(), 70);
+            Test.stopTest();
+            Payment__c valued = [SELECT Date__c,Payment_Native_Amount__c,Payment_Date_USD__c,Payment_FX_Revision__c
+                FROM Payment__c WHERE Id=:receipt.Id];
+            System.assertEquals(PAYMENT_DATE,valued.Date__c);
+            System.assertEquals(780,valued.Payment_Native_Amount__c);
+            System.assertEquals(100,valued.Payment_Date_USD__c);
+            System.assertEquals(RATE_ID,valued.Payment_FX_Revision__c);
+            System.assertEquals(false,new FcosStaffPaymentRateReconciliation().start(null).iterator().hasNext());
+        }
+    }
+
+    @IsTest static void reporterCannotRunValuationSweep() {
+        System.runAs(actor(REPORTER)) {
+            FcosStaffPaymentRateReconciliation sweep = new FcosStaffPaymentRateReconciliation();
+            System.assertEquals(false,sweep.start(null).iterator().hasNext());
+            sweep.execute((SchedulableContext)null);
+            System.assertEquals(0,Limits.getQueueableJobs());
+        }
+    }
+
     @IsTest static void retiresOnlyNewNativeCashWhileStaffEntryIsOn() {
         System.runAs(actor(FINANCE)) {
             FcosStaffPaymentFxService.requireLegacyCapture(true);
