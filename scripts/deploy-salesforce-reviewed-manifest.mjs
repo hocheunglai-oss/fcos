@@ -46,6 +46,22 @@ export function equivalentInvoiceBootstrapField(fingerprint, name, source, nativ
   return invoiceTestProfileFingerprints.has(fingerprint) && !!pin
     && salesforcePromotionHash(source) === pin[0] && salesforcePromotionHash(native) === pin[1];
 }
+
+// DEVEE bootstrap readback: check-only job 0AfHF000007NAnR0AW exercised
+// five synthetic status cases without payment DML. These pins admit only the
+// exact reviewed source and exact native exports, not arbitrary XML changes.
+const staffPaymentBootstrapFingerprint = '78f342612c60278290572b211811f0e7820e3c75059c15db8284656c4639f372';
+const staffPaymentBootstrapSerializations = new Map([
+  ['objects/Fcos_Trading_FX_Setting__c/fields/Staff_Payment_FX_Enabled__c.field-meta.xml',
+    ['692e5a3ec08babd8a46d4687acf7dc7ad77cd67ed1d16639da8f59e9f04d5b46', '8837d9bcd4247b57e45143145522841216904ab15679ab8287300a06788cfeca']],
+  ['objects/Payment__c/fields/Cash_Valuation_Status__c.field-meta.xml',
+    ['c81521e0d961b4ea7a6e8691a5283457066eac68975b80cb1d9b0a28afee4ceb', '9f491c913539578a9b0c493c71e34ad90aa23fc5c2cbcb5cfa0e789316014ee6']],
+]);
+export function equivalentStaffPaymentBootstrapField(fingerprint, name, source, native) {
+  const pin = staffPaymentBootstrapSerializations.get(name);
+  return fingerprint === staffPaymentBootstrapFingerprint && !!pin
+    && salesforcePromotionHash(source) === pin[0] && salesforcePromotionHash(native) === pin[1];
+}
 const invoiceTestClass = 'FcosNativeInvoiceControllerTest';
 const disabledInvoiceTestAccess = '    <classAccesses>\n        <apexClass>FcosNativeInvoiceControllerTest</apexClass>\n        <enabled>false</enabled>\n    </classAccesses>\n';
 
@@ -393,7 +409,8 @@ function verifyNativeMetadataProjection({ root, inlineRoot, inlineLayoutPaths, p
         continue;
       }
     }
-    if (equivalentInvoiceBootstrapField(plan.fingerprint, name, source, native)) continue;
+    if (equivalentInvoiceBootstrapField(plan.fingerprint, name, source, native)
+      || equivalentStaffPaymentBootstrapField(plan.fingerprint, name, source, native)) continue;
     if (falseFlags) {
       if (equivalentNativeSerialization(local, observed, 'CustomField', falseFlags.map(flag => [flag, 'false']))) continue;
       throw new Error(`Native CustomField serialization differs from the exact reviewed source: ${name}`);
