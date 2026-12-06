@@ -1,4 +1,5 @@
 import { invoiceAppPlacementDescriptors } from './salesforce-invoice-app-placement.mjs';
+import { PAYMENT_LAYOUT_PROJECTION, paymentLayoutPlacementDescriptors, reviewedInlineLayoutIds } from './salesforce-payment-layout-placement.mjs';
 import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { digest as digestCheckpoint } from './rapid-release/contract.mjs';
@@ -163,7 +164,7 @@ function reviewedProjectedInventories(review, policy, baselineInventory, orgBase
         || name.split('/').some(part => !part || part === '.' || part === '..') || Object.hasOwn(finalInventory.files, name))))) {
     failCoverage('Native projection context must name exact unowned object XML paths for every org.');
   }
-  const inlineLayouts = review.nativeProjection === 'schema-free-layout';
+  const inlineLayoutIds = reviewedInlineLayoutIds(review, components.map(component => component.id));
   const bootstrapComponents = new Set(review.bootstrap?.components || []);
   const bootstrapFiles = new Set(components.filter(({ id }) => bootstrapComponents.has(id)).flatMap(({ files }) => files));
   const releaseFiles = new Set(components.flatMap(({ files }) => files));
@@ -188,7 +189,8 @@ function reviewedProjectedInventories(review, policy, baselineInventory, orgBase
       failCoverage('Native projected checkpoint contains a partially present component.');
     }
     if (descriptor.inventoryHash !== inventoryHash || !validManifest(retrieval) || retrieval.apex !== undefined
-      || (present.length && !inlineLayouts ? !validManifest(retrieval.metadata) : retrieval.metadata !== undefined)) {
+      || (present.some(({ id }) => !inlineLayoutIds.has(id))
+        ? !validManifest(retrieval.metadata) : retrieval.metadata !== undefined)) {
       failCoverage('Native projected checkpoint lacks its exact retrieval manifest.');
     }
     return { files: ordered, inventoryHash, nativeExport: true, nativeBootstrap: true,
@@ -385,6 +387,7 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
   if (baselineMode === INVENTORY_BASELINE_MODE && (baselineWorkflow || review.baselineWorkflowPath)) failCoverage('Read-only inventory baselines cannot claim complete-tree deployment proof.');
   const manifest = parseReviewedPackage(manifestBytes.toString('utf8'));
   const invoiceAppPlacement = invoiceAppPlacementDescriptors(review, manifest);
+  const paymentLayoutPlacement = paymentLayoutPlacementDescriptors(review, manifest);
   const components = review.components;
   if (!Array.isArray(components) || !same(sorted(components.map(({ id }) => id)), manifest) || components.length !== manifest.length) failCoverage('Manifest component/dependency coverage is incomplete.');
   const coveredFiles = new Set();
@@ -499,7 +502,8 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
         && same(sorted(review.nativeInventories[key].presentComponents), exactPackage))) {
       failCoverage('Korea Desk maintenance requires the existing Buyer lookup and both guard components in one atomic package, with no bootstrap or permission assignments.');
     }
-  } else if (nativeProjection !== undefined && (nativeProjection !== 'schema-free-apex-lightning' || bootstrap
+  } else if (nativeProjection !== undefined && nativeProjection !== PAYMENT_LAYOUT_PROJECTION
+    && (nativeProjection !== 'schema-free-apex-lightning' || bootstrap
     || !review.nativeInventories || components.some(({ id }) => id !== editorFixtureTrigger
       && !(invoiceAppPlacement && id.startsWith('FlexiPage:')) && !/^(?:ApexClass|LightningComponentBundle):/u.test(id))
     || !components.some(({ id }) => id.startsWith('LightningComponentBundle:')))) {
@@ -540,7 +544,7 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
     ...(orgBaselines ? { orgBaselines } : {}),
   };
   return { fingerprint: hash(binding), binding, review, manifest, changedFiles: changed, finalInventory,
-    baselineInventory, orgBaselineInventories, nativeInventories, baselineWorkflow, invoiceAppPlacement };
+    baselineInventory, orgBaselineInventories, nativeInventories, baselineWorkflow, invoiceAppPlacement, paymentLayoutPlacement };
 }
 
 export function reviewedJobExpectations(plan, environment, operation) {

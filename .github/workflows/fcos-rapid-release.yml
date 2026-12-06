@@ -173,8 +173,8 @@ jobs:
           path: controller
           ref: ${{ steps.admit-controller.outputs.controller_sha }}
           persist-credentials: false
-      - name: Check out exact Salesforce metadata for deferred staging
-        if: fromJSON(inputs.manifest_json).selection.salesforce && fromJSON(inputs.manifest_json).prerequisites.plan.deferSchemaDependentSmoke == true
+      - name: Check out exact Salesforce metadata for staging review
+        if: fromJSON(inputs.manifest_json).selection.salesforce && (fromJSON(inputs.manifest_json).prerequisites.plan.deferSchemaDependentSmoke == true || fromJSON(inputs.manifest_json).prerequisites.plan.staffPaymentOption1 != null)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ fromJSON(inputs.manifest_json).candidate.sha }}
@@ -238,7 +238,7 @@ jobs:
   go-live:
     name: go-live
     needs: stage-and-smoke
-    if: inputs.mode != 'qualify' && vars.FCOS_RAPID_RELEASE_ENABLED == 'true'
+    if: inputs.mode != 'qualify' && vars.FCOS_RAPID_RELEASE_ENABLED == 'true' && fromJSON(inputs.manifest_json).prerequisites.plan.staffPaymentOption1 == null
     runs-on: ubuntu-24.04
     # Salesforce promotion serializes three validations and the live observation.
     timeout-minutes: ${{ fromJSON(inputs.manifest_json).selection.salesforce == true && 45 || 20 }}
