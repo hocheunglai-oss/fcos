@@ -5,7 +5,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_MODULE_INVENTORY, normalizeModuleInventory } from './modules.mjs';
 import { FCOS_CONNECTION_POLICY, fcosConnectionIdentifier } from '../../../config/fcosConnections.js';
-import { isStaffPaymentBootstrapLocator, isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
+import { isStaffPaymentStageRecovery, staffPaymentStageRecovery, isStaffPaymentBootstrapLocator, isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
 
 export const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
@@ -128,6 +128,26 @@ function assertStaffPaymentBootstrapManifest(manifest) {
     return;
   }
   const prerequisites = manifest.prerequisites;
+  if (isStaffPaymentStageRecovery(manifest)) {
+    const pin = staffPaymentStageRecovery;
+    const { staffPaymentPrerequisitesAdoptionReceiptId: closure, staffPaymentOption1, ...plan } = prerequisites?.plan ?? {};
+    const activation = staffPaymentOption1?.activation;
+    const observed = Date.parse(manifest.previous.observedAt);
+    const created = Date.parse(manifest.createdAt);
+    requireCondition(Number.isSafeInteger(closure) && closure > 0
+      && activation?.dispatcherSha === manifest.controllerSha && manifest.controllerSha !== pin.originalController
+      && prerequisites.adapterDigest !== pin.originalAdapter && plan.deferSchemaDependentSmoke === false
+      && !Object.hasOwn(plan, 'deferredModules') && observed > Date.parse(pin.originalObservedAt) && created >= observed
+      && manifest.previous.observedAt === new Date(observed).toISOString() && manifest.createdAt === new Date(created).toISOString(),
+    'STAFF_PAYMENT_STAGE_RECOVERY_SCOPE_CHANGED');
+    const originalManifest = { ...manifest, releaseId: original.successorReleaseId, controllerSha: pin.originalController,
+      createdAt: pin.originalCreatedAt, previous: { ...manifest.previous, observedAt: pin.originalObservedAt },
+      prerequisites: { ...prerequisites, adapterDigest: pin.originalAdapter, plan: { ...plan, deferSchemaDependentSmoke: true,
+        deferredModules: ['cashflow_forecast'], staffPaymentOption1: { ...staffPaymentOption1,
+          activation: { ...activation, dispatcherSha: pin.originalController } } } } };
+    requireCondition(digest(originalManifest) === pin.originalManifest, 'STAFF_PAYMENT_STAGE_RECOVERY_SCOPE_CHANGED');
+    return;
+  }
   if (!isStaffPaymentBootstrapSuccessor(manifest)) {
     requireCondition(manifest.candidate.sha !== original.candidate || !prerequisites?.plan.staffPaymentOption1,
       'STAFF_PAYMENT_BOOTSTRAP_SUCCESSOR_SCOPE_CHANGED');

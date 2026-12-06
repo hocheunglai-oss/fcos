@@ -203,7 +203,7 @@ export async function recordLocalMirrorDeployment({ github, candidateSha, actorI
 // The hosted job retains the production concurrency slot while the operator
 // publishes or rechecks the mirror through its isolated local GitHub session.
 export async function awaitLocalMirrorReceipt({ github, request, reviewed, workflowActorId, publisherId,
-  now = Date.now, pause = sleep }) {
+  now = Date.now, pause = sleep, includeReceipt = false }) {
   const requestDeployment = await recordLocalMirrorDeployment({
     github, candidateSha: request.candidateSha, actorId: workflowActorId, payload: request,
   });
@@ -213,9 +213,10 @@ export async function awaitLocalMirrorReceipt({ github, request, reviewed, workf
       && record.payload?.kind === 'fcos_local_mirror_receipt' && record.payload.requestId === requestDeployment.id);
     requireCondition(receipts.length <= 1, 'LOCAL_MIRROR_RECEIPT_DUPLICATE');
     if (receipts.length) {
-      return verifyLocalMirrorReceipt({
+      const proof = verifyLocalMirrorReceipt({
         request, requestDeployment, receiptDeployment: receipts[0], reviewed, workflowActorId, publisherId, now: now(),
       });
+      return includeReceipt ? { proof, requestId: requestDeployment.id, receiptId: receipts[0].id } : proof;
     }
     const remaining = Date.parse(request.expiresAt) - now();
     if (remaining > 0) await pause(Math.min(5000, remaining));

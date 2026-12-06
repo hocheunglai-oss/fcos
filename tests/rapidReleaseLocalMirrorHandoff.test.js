@@ -98,7 +98,7 @@ test('mirror request binds the approved run attempt, DEVEE job pair and exact so
   }
 });
 
-test('only the designated publisher can answer the exact native request within its window', () => {
+test('only the designated publisher can answer the exact native request within its window', async () => {
   const request = createLocalMirrorRequest(options);
   const workflowActorId = 41898282;
   const publisherId = 265701760;
@@ -118,6 +118,11 @@ test('only the designated publisher can answer the exact native request within i
     sha: request.candidateSha, created_at: iso(now - 1000), payload };
   const input = { request, requestDeployment, receiptDeployment, reviewed, workflowActorId, publisherId, now };
   assert.deepEqual(verifyLocalMirrorReceipt(input), report);
+  const github = { pages: async () => [requestDeployment, receiptDeployment] };
+  const waiting = { github, request, reviewed, workflowActorId, publisherId, now: () => now };
+  assert.deepEqual(await awaitLocalMirrorReceipt(waiting), report);
+  assert.deepEqual(await awaitLocalMirrorReceipt({ ...waiting, includeReceipt: true }),
+    { proof: report, requestId: requestDeployment.id, receiptId: receiptDeployment.id });
   for (const changed of [
     { creator: { id: workflowActorId } },
     { created_at: iso(now - 3000) },

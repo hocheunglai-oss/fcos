@@ -28,7 +28,7 @@ import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE,
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
 import { tradeFxReportingReadinessVerifier, collectTradeFxProductionEntrySettings } from './lib/rapid-release/trade-fx-reporting-readiness.mjs';
-import { isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './lib/rapid-release/staff-payment-cutover-policy.mjs';
+import { isStaffPaymentStageRecovery, staffPaymentStageRecovery, isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './lib/rapid-release/staff-payment-cutover-policy.mjs';
 import { readStaffPaymentBootstrapAdoption } from './lib/rapid-release/staff-payment-bootstrap-adoption.mjs';
 
 const read = path => JSON.parse(readFileSync(resolve(path), 'utf8'));
@@ -73,7 +73,8 @@ async function rapidReleaseCommand(argv, env, runtime) {
       'TRADE_FX_NEW_RELEASE_PROFILE_UNSUPPORTED');
     const candidate = resolve(opts.candidate), baseline = read(opts.baseline), snapshot = sourceSnapshot(candidate);
     const prerequisites = opts.prerequisites ? read(opts.prerequisites) : null;
-    const staffPaymentReleaseId = prerequisites?.plan?.deveeBootstrapAdoption
+    const staffPaymentReleaseId = prerequisites?.plan?.staffPaymentPrerequisitesAdoptionReceiptId
+      ? staffPaymentStageRecovery.releaseId : prerequisites?.plan?.deveeBootstrapAdoption
       ? staffPaymentBootstrapPin.successorReleaseId : 'rapid-' + snapshot.sha.slice(0, 12) + staffPaymentReleaseSuffix;
     const manifest = createManifest({ candidate: snapshot, controllerSha: git(controller, ['rev-parse', 'HEAD']), previous: baseline,
       paths: changedPaths(candidate, baseline.sha), moduleInventory: readCandidateModuleInventory(candidate), publicEnvironment: read(opts['public-environment']), prerequisites,
@@ -119,7 +120,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const run = await github.read(`/repos/${targets().repository}/actions/runs/${env.FCOS_RAPID_BUILD_RUN_ID}`);
     const sourceManifest = read('resume-artifact/manifest.json');
     const crossManifest = digest(sourceManifest) !== digest(manifest);
-    if (isStemProductionSuccessor(manifest) || usesTradeFxRuntimeContinuation(manifest)) requireCondition(crossManifest && run.id === fxBuildAdoptionRunId(manifest),
+    if (isStaffPaymentStageRecovery(manifest) || isStemProductionSuccessor(manifest) || usesTradeFxRuntimeContinuation(manifest)) requireCondition(crossManifest && run.id === fxBuildAdoptionRunId(manifest),
       'PRIOR_QUALITY_MANIFEST_MISMATCH');
     const path = `/repos/${targets().repository}/actions/runs/${run.id}`;
     const jobs = await github.read(crossManifest ? path + '/attempts/1/jobs?per_page=100' : path + '/jobs?filter=all&per_page=100');
@@ -179,6 +180,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
   const { runStagedSmoke, observeLive } = await import('./lib/rapid-release/smoke.mjs');
   const smoke = values => runStagedSmoke({ ...values, env });
   const records = await journal.read(), staged = phaseResult(records, 'stage')?.result;
+  requireCondition(!records.some(record => record.payload.event === 'release.terminated'), 'RELEASE_TERMINATED');
   const readCompatibility = nativeCompatibilityReader({ provider, env });
   const compatibility = await readCompatibility({ manifest });
   assertTradeFxRuntimeContinuity(manifest, compatibility);
@@ -247,11 +249,11 @@ async function rapidReleaseCommand(argv, env, runtime) {
     requireCondition(jobs.jobs?.some(job => job.name === 'quality' && job.conclusion === 'success'), 'NATIVE_QUALITY_JOB_REQUIRED');
     if (manifest.selection.salesforce || manifest.selection.database) {
       const { adapter } = await qualifiedAdapter({ manifest, controllerDirectory: controller });
-      if (isStaffPaymentBootstrapSuccessor(manifest)) {
+      if (isStaffPaymentBootstrapSuccessor(manifest) || isStaffPaymentStageRecovery(manifest)) {
         const candidate = env.FCOS_RAPID_SALESFORCE_CANDIDATE;
         requireCondition(candidate && typeof adapter.verifyStaffPaymentStagePlan === 'function', 'STAFF_PAYMENT_SALESFORCE_PLAN_REQUIRED');
-        await adapter.verifyStaffPaymentStagePlan({ manifest, candidateDirectory: resolve(candidate) });
-        await readStaffPaymentBootstrapAdoption({ github, manifest, dispatcherSha: execution.run.head_sha });
+        await adapter.verifyStaffPaymentStagePlan({ manifest, candidateDirectory: resolve(candidate), env, github, dispatcherSha: execution.run.head_sha });
+        if (isStaffPaymentBootstrapSuccessor(manifest)) await readStaffPaymentBootstrapAdoption({ github, manifest, dispatcherSha: execution.run.head_sha });
       }
     }
     const withStageOwnership = async work => withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {

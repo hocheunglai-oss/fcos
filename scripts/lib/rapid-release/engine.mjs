@@ -1,3 +1,4 @@
+import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-payment-cutover-policy.mjs';
 import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBuild, stemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
@@ -12,6 +13,7 @@ export function phaseResult(records, phase) { return events(records).filter(even
 export async function executeOperation({ phase, manifest, journal, provider, request, submit }) {
   requireCondition(phase !== 'stage' || !isStemProductionSuccessor(manifest), 'STEM_PRODUCTION_STAGE_ADOPTION_REQUIRED');
   const manifestHash = validateManifest(manifest), records = events(await journal.read());
+  requireCondition(!records.some(event => event.event === 'release.terminated'), 'RELEASE_TERMINATED');
   const result = records.filter(event => event.event === `${phase}.result`).at(-1)?.data;
   if (result) {
     requireCondition(result.outcome === 'applied', 'PRIOR_OPERATION_FAILED');
@@ -69,6 +71,15 @@ function existingDraftSmokeVerified(proof, manifest) {
 }
 export function assertSmokeProof(proof, manifest, staged) {
   requireTradeFxStageDenials(manifest, proof);
+  if (isStaffPaymentStageRecovery(manifest)) {
+    requireCondition(proof?.staffPaymentBinding?.deploymentId === staged.id
+      && proof.staffPaymentBinding.manifestHash === digest(manifest) && proof.staffPaymentBinding.httpStatus === 401,
+    'STAFF_PAYMENT_STAGE_BINDING_UNVERIFIED');
+    const forecast = proof?.normalRoleEvidence?.reads?.filter(row => row.module === 'cashflow_forecast');
+    requireCondition(staged.id !== staffPaymentStageRecovery.originalDeployment && forecast?.length === 1
+      && forecast[0].path === '/api/functions/cashflowForecast' && forecast[0].authenticated === true && forecast[0].status === 200 && forecast[0].dataVerified === true,
+    'STAFF_PAYMENT_RECOVERY_FORECAST_REQUIRED');
+  }
   requireCondition(proof?.passed === true && proof.deploymentId === staged.id && proof.buildId === manifest.build.buildId
     && proof.login === true && proof.restrictedAccess === true && proof.businessWrites === 0
     && manifest.selection.modules.every(module => proof.modules?.includes(module))
@@ -108,6 +119,7 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
   const staged = await withStageOwnership(async () => {
     await provider.assertOwnership({ phase: 'stage', manifest, manifestHash: digest(manifest) });
     const records = await journal.read();
+    requireCondition(!events(records).some(event => event.event === 'release.terminated'), 'RELEASE_TERMINATED');
     if (!events(records).some(event => event.event === 'release.prepared')) await journal.append('release.prepared', { manifest });
     if (!events(records).some(event => event.event === 'build.passed')) await journal.append('build.passed', build);
     if (adoptStemStage) {
@@ -144,7 +156,7 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
   const existing = events(records).find(event => event.event === acceptanceEvent && event.data.deploymentId === ready.id);
   if (existing) requireTradeFxStageDenials(manifest, existing.data);
   if (existing && deferred) assertPreBootstrapProof(existing.data, manifest, ready);
-  if (existing && (adoptStemStage || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
+  if (existing && (adoptStemStage || isStaffPaymentStageRecovery(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest))) assertSmokeProof(existing.data, manifest, ready);
   if (!existing) {
     const live = await provider.currentProduction();
@@ -225,6 +237,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     && typeof withTradeFxEntrySettings === 'function' && typeof verifyTradeFxCashWitness === 'function',
   'TRADE_FX_SIGNED_RUNTIME_READINESS_UNVERIFIED');
   const records = await journal.read(), all = events(records), stage = phaseResult(records, 'stage');
+  requireCondition(!all.some(event => event.event === 'release.terminated'), 'RELEASE_TERMINATED');
   const adoptedStemStage = isStemProductionSuccessor(manifest);
   const stagedReference = adoptedStemStage ? assertStemProductionStageReceipt(manifest, stage) : stage?.result;
   const preBootstrap = all.find(event => event.event === 'stage.pre_bootstrap_passed' && event.data.deploymentId === stagedReference?.id)?.data;
@@ -235,7 +248,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   const acceptance = deferred ? preBootstrap : fullStage?.data;
   requireTradeFxStageDenials(manifest, acceptance);
   if (deferred) assertPreBootstrapProof(preBootstrap, manifest, stagedReference);
-  if (adoptedStemStage || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
+  if (adoptedStemStage || isStaffPaymentStageRecovery(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest)) assertSmokeProof(fullStage?.data, manifest, stagedReference);
   assertBuildReceipt(build, manifest);
   if (!usesTradeFxSignedRuntime(manifest) && all.some(event => event.event === 'release.complete') && publishReleaseLabel) {
@@ -320,6 +333,11 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   const current = await provider.currentProduction();
   requireCondition(current.id === manifest.previous.deploymentId || previousResult?.result?.id === current.id
     || events(await journal.read()).some(event => event.event === 'promote.intent') && current.id === staged.id, 'PRODUCTION_BASELINE_CHANGED');
+  if (reusedPrerequisites && current.id === manifest.previous.deploymentId && isStaffPaymentStageRecovery(manifest)) {
+    const readback = await prerequisites({ manifest, approval });
+    requireCondition(readback?.passed === true && readback.manifestHash === digest(manifest)
+      && readback.backwardCompatible === true, 'STAFF_PAYMENT_RECOVERY_PREREQUISITES_CHANGED');
+  }
   if (reusedPrerequisites && current.id === manifest.previous.deploymentId
     && manifest.prerequisites?.plan?.tradingFxProductionBootstrapRecoveryReceiptId !== undefined) {
     requireCondition(typeof reverifyPrerequisites === 'function', 'TRADING_FX_SALES_SUPPORT_READBACK_REQUIRED');
