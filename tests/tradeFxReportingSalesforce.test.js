@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
-import { createTradeFxReportingClient } from '../api/_tradeFxReportingSalesforce.js';
+import { createTradeFxReportingClient, STAFF_PAYMENT_REPORT_PATH } from '../api/_tradeFxReportingSalesforce.js';
 import { verifyTradeFxApplicationRuntime } from '../api/_tradeFxReleaseReadiness.js';
 
 const org=fcosSalesforceEnvironment('production');
@@ -42,6 +42,7 @@ function fixture({ configuration=env, responseOrg=org.instanceUrl, identity=user
     }
     assert.equal(options.method,'GET');
     assert.match(options.headers.authorization,/^Bearer reporter-session-/u);
+    if (url.pathname===STAFF_PAYMENT_REPORT_PATH) return {status:200,json:async()=>({ok:true,version:1,records:[]})};
     if(firstQueryExpired && ++queries===1) return {status:401};
     return {status:200,json:async()=>empty};
   }});
@@ -98,4 +99,18 @@ test('signed verification uses the reporter and fails closed on actor mismatch',
   assert.equal(proof.actorHash,actorHash);
   assert.equal(proof.completeEmptyProjection,true);
   assert.equal(proof.businessWrites,0);
+});
+
+test('staff Payment projection uses a fixed GET path and is included in signed runtime readiness',async()=>{
+  const {client,calls}=fixture();
+  await assert.rejects(client.request(STAFF_PAYMENT_REPORT_PATH+'?fromDate=2026-11-01&toDate=2026-11-30&id=123'));
+  await assert.rejects(client.request(STAFF_PAYMENT_REPORT_PATH+'?fromDate=2026-11-01&toDate=2026-11-30',{method:'POST'}));
+  assert.deepEqual(calls,[]);
+  const runtime={...env,FCOS_ENABLE_TRADE_FX_RANGES:'true',FCOS_ENABLE_TRADE_CASH_COMPLETION_READ:'true',
+    FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ:'true',VERCEL_ENV:'production',VERCEL_DEPLOYMENT_ID:'dpl_fixtureStaffReporter'};
+  const payload={deploymentId:runtime.VERCEL_DEPLOYMENT_ID,buildId:'exact',actorHash};
+  const result=await verifyTradeFxApplicationRuntime(payload,{env:runtime,reportingClient:client,
+    buildIdentity:()=>({commit:'a'.repeat(40),buildId:'exact'})});
+  assert.equal(result.completeEmptyProjection,true);
+  assert.deepEqual(calls.at(-1),[org.instanceUrl,STAFF_PAYMENT_REPORT_PATH,'GET']);
 });

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Payment_FX_Effective_From__c</fullName>
+    <description>Start of the exact approved rate range used to value the payment.</description>
+    <label>Payment FX Effective From</label>
+    <type>Date</type>
+</CustomField>

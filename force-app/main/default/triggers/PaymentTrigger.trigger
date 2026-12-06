@@ -1,8 +1,11 @@
 trigger PaymentTrigger on Payment__c (before insert, before update, after insert, after update, before delete, after delete) {
     if (Trigger.isBefore && Trigger.isDelete) FcosTradePaymentService.guardDelete(Trigger.old);
     if (Trigger.isBefore && (Trigger.isInsert || Trigger.isUpdate)) {
+        FcosStaffPaymentFxService.beforeSave(Trigger.new, Trigger.isUpdate ? Trigger.oldMap : null);
         FcosTradePaymentService.guard(Trigger.new,Trigger.isUpdate ? Trigger.oldMap : null);
     }
+
+    if (Trigger.isAfter && (Trigger.isInsert || Trigger.isUpdate)) FcosStaffPaymentFxService.enqueuePending(Trigger.new);
 
     if (ContextManager.skipTriggers) return;
     if(!ContextManager.avoidPaymentFiring){

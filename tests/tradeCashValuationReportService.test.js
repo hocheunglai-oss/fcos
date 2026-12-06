@@ -414,3 +414,76 @@ for (const [label,change] of [
   change(x);
   await assert.rejects(verifyTradeFxApplicationCashWitness(x.payload,x.options));
 });
+
+const STAFF_SCOPE = { ...COMPLETE_SCOPE, FCOS_TRADE_FX_DEDICATED_REPORTER: 'true', FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ: 'true' };
+const staffRow = (number, changes = {}) => ({
+  Id: 'a99' + String(number).padStart(12, '0'),
+  RecordType: { DeveloperName: 'Receivable' },
+  Date__c: '2026-11-29', Cash_Event__c: null, Remittance__c: null, Staff_Cash_Recorded__c: true,
+  FX_Valuation_Basis__c: 'cash-date-v2', FX_Native_Currency__c: 'EUR', Payment_Native_Amount__c: '100.00',
+  Payment_Date_USD__c: null, Payment_FX_Rate__c: null, Payment_FX_Revision__c: null,
+  Payment_FX_Effective_From__c: null, Payment_FX_Effective_To__c: null,
+  ...changes,
+});
+
+function staffReportReader(staffRows, calls, existing = [row(1, { CashValuations__r: null })]) {
+  return async (path, options) => {
+    calls.push(path);
+    assert.equal(options.readOnly, true);
+    if (path === DESCRIBE) return schema();
+    if (path === CHILD_DESCRIBE) return childSchema();
+    if (path.startsWith('/query/?q=')) return { totalSize: existing.length, done: true, records: existing };
+    assert.match(path, /^\/services\/apexrest\/fcos\/trade-fx\/staff-payment-report\?fromDate=2026-11-01&toDate=2026-11-30(?:&direction=Sell)?$/u);
+    return Array.isArray(staffRows) ? { ok: true, version: 1, records: staffRows } : staffRows;
+  };
+}
+
+test('projects new Payment receipts and remittance refunds with legacy cash and original currency preserved', async () => {
+  const calls = [];
+  const approved = staffRow(2, {
+    RecordType: { DeveloperName: 'Payable_Remittance' }, FX_Native_Currency__c: 'HKD', Payment_Native_Amount__c: '-780.00',
+    Payment_Date_USD__c: '-100.00', Payment_FX_Rate__c: '7.800000', Payment_FX_Revision__c: '11111111-1111-4111-8111-111111111111',
+    Payment_FX_Effective_From__c: '2026-11-27', Payment_FX_Effective_To__c: '2026-12-03',
+  });
+  const usd = staffRow(3, {
+    FX_Native_Currency__c: 'USD', Payment_Native_Amount__c: '4.50', Payment_Date_USD__c: '4.50',
+  });
+  const result = await loadTradeCashValuationReport(INPUT, {
+    ...SCOPE, env: STAFF_SCOPE, request: staffReportReader([staffRow(1), approved, usd], calls),
+  });
+  assert.equal(calls.length, 4);
+  assert.deepEqual(result.events.map(event => [event.kind, event.nativeCurrency, event.nativeCashFlow, event.usdCashFlow]), [
+    ['Refund', 'HKD', '780.00', '100.00'],
+    ['Payment', 'EUR', '100.00', null],
+    ['Payment', 'USD', '4.50', '4.50'],
+    ['Payment', 'USD', '1.00', '1.00'],
+  ]);
+  assert.equal(result.totals.valuedUsdCashFlow, '105.50');
+  assert.equal(result.totals.usdCashFlow, null);
+});
+
+test('fails closed for remittance allocations, native-ledger links, missing fields, and invalid payment FX range', async () => {
+  const rows = [
+    staffRow(1, { Remittance__c: 'a99000000000000' }),
+    staffRow(1, { Cash_Event__c: 'a00000000000000' }),
+    staffRow(1, { Security_Field__c: 'not expected' }),
+    staffRow(1, { Staff_Cash_Recorded__c: false }),
+    staffRow(1, { Date__c: '2026-12-01' }),
+    staffRow(1, {
+      Payment_Date_USD__c: '125.00', Payment_FX_Rate__c: '1.25',
+      Payment_FX_Revision__c: '11111111-1111-4111-8111-111111111111',
+      Payment_FX_Effective_From__c: '2026-11-15', Payment_FX_Effective_To__c: '2026-11-27',
+    }),
+  ];
+  for (const row of rows) {
+    await assert.rejects(loadTradeCashValuationReport(INPUT, {
+      ...SCOPE, env: STAFF_SCOPE, request: staffReportReader([row], []),
+    }), { code: 'TRADE_CASH_REPORT_INCOMPLETE' });
+  }
+  await assert.rejects(loadTradeCashValuationReport(INPUT, {
+    ...SCOPE, env: STAFF_SCOPE, request: staffReportReader({ ok: false, limit: true }, []),
+  }), { code: 'TRADE_CASH_REPORT_LIMIT' });
+  await assert.rejects(loadTradeCashValuationReport(INPUT, {
+    ...SCOPE, env: { ...STAFF_SCOPE, FCOS_TRADE_FX_DEDICATED_REPORTER: 'false' }, request: staffReportReader([], []),
+  }), { code: 'TRADE_CASH_REPORT_SALESFORCE_SCOPE' });
+});

@@ -42,6 +42,23 @@ private class FcosTradePaymentServiceTest {
             RecordTypeId=Payment__c.SObjectType.getDescribe().getRecordTypeInfosByDeveloperName().get('Payable').getRecordTypeId());
         validate(payable,null,new Set<Id>{stemId});System.assertEquals(false,payable.hasErrors(),'A supplier USD side is independent from an HKD buyer side.');
     }
+    @IsTest static void ordinaryPaymentCannotLinkVersionedProforma() {
+        Id buyerId = fakeId(Invoice__c.SObjectType);
+        Id supplierId = fakeId(Supplier_Invoice__c.SObjectType);
+        Map<Id,Invoice__c> buyers = new Map<Id,Invoice__c>{buyerId=>new Invoice__c(Id=buyerId,
+            Proforma__c=true,FX_Valuation_Basis__c=FcosTradeValuation.INVOICE_BASIS)};
+        Map<Id,Supplier_Invoice__c> suppliers = new Map<Id,Supplier_Invoice__c>{supplierId=>new Supplier_Invoice__c(Id=supplierId,
+            Proforma__c=true,FX_Valuation_Basis__c=FcosTradeValuation.INVOICE_BASIS)};
+        List<Payment__c> rows = new List<Payment__c>{
+            new Payment__c(Buyer_Invoice__c=buyerId,Amount__c=100,Payment_Currency__c='USD'),
+            new Payment__c(Supplier_Invoice__c=supplierId,Amount__c=100,Payment_Currency__c='USD')
+        };
+        FcosTradePaymentService.validateRows(rows,null,buyers,suppliers,new Set<Id>());
+        for (Payment__c row : rows) {
+            System.assert(row.hasErrors());
+            System.assertEquals('Link payment allocations only to issued final invoices.',row.getErrors()[0].getMessage());
+        }
+    }
     @IsTest static void oldInvoiceReferenceIsStillProtectedAfterItIsCleared() {
         Id invoiceId=fakeId(Invoice__c.SObjectType);
         Payment__c original=hkdPayment();original.Payment_Currency__c='USD';original.Buyer_Invoice__c=invoiceId;

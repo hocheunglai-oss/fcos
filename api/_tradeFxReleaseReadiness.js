@@ -4,7 +4,7 @@ import { publicReleaseIdentity } from './release-identity.js';
 import { marketCronDeploymentId } from './_marketCronIngress.js';
 import { getAccessToken, getInstanceUrl, getApiVersion } from './_salesforce.js';
 import { salesforceUserInfoEnvelope } from './_salesforceCurrency.js';
-import { dedicatedTradeFxReporterEnabled, parseSalesforceReportingActorHash, tradeFxReportingClient } from './_tradeFxReportingSalesforce.js';
+import { dedicatedTradeFxReporterEnabled, parseSalesforceReportingActorHash, STAFF_PAYMENT_REPORT_PATH, tradeFxReportingClient } from './_tradeFxReportingSalesforce.js';
 import { readTradeCashValuationProjection, tradeCashReadinessPath } from './_tradeCashValuationReportService.js';
 import { matchesCashDateUsd } from './_tradeCashValuationReport.js';
 
@@ -61,6 +61,13 @@ export async function verifyTradeFxApplicationRuntime(payload, options) {
   const result=await query(tradeCashReadinessPath());
   if (result.done !== true || result.totalSize !== 0 || !Array.isArray(result.records) || result.records.length !== 0
       || result.nextRecordsUrl) throw new Error('Exact empty reporting projection could not be verified.');
+  if ((options?.env ?? process.env).FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ === 'true') {
+    if (!dedicatedTradeFxReporterEnabled(options?.env)) throw new Error('Staff Payment projection requires the dedicated reporter.');
+    const staff = await query(STAFF_PAYMENT_REPORT_PATH+'?fromDate=2099-12-31&toDate=2099-12-31');
+    if (staff?.ok !== true || staff.version !== 1 || !Array.isArray(staff.records) || staff.records.length !== 0) {
+      throw new Error('The bounded staff Payment projection could not be verified.');
+    }
+  }
   return { ...identity,completeEmptyProjection:true,businessWrites:0 };
 }
 

@@ -37,6 +37,7 @@ public with sharing class FcosTradePaymentService {
     @AuraEnabled
     public static PaymentAllocationReview previewAllocation(Id invoiceId,Decimal nativeAmount,Date paymentDate) {
         requireEntry();
+        if(nativeAmount != null) FcosStaffPaymentFxService.requireLegacyCapture(nativeAmount < 0);
         if(paymentDate!=null) validateActualPaymentDate(paymentDate);
         FcosCompanyFxRateService.Snapshot rate;
         if(invoiceId==null || (invoiceId.getSObjectType()!=Invoice__c.SObjectType && invoiceId.getSObjectType()!=Supplier_Invoice__c.SObjectType)) throw new AuraHandledException('Select a buyer or supplier invoice.');
@@ -88,6 +89,7 @@ public with sharing class FcosTradePaymentService {
         String requestFingerprint=paymentRequestFingerprint(invoiceId,nativeAmount,paymentDate,reviewedRateId,bankName,bankCurrencyCode,bankNativeAmount,bankEvidence);
         Id priorOperation=findOperation(operationId,requestFingerprint);
         if(priorOperation!=null) return priorOperation;
+        FcosStaffPaymentFxService.requireLegacyCapture(nativeAmount < 0);
         FcosCompanyFxRateService.Snapshot rate = FcosCompanyFxRateService.forPaymentDate(paymentDate);
         if (rate.rateId != reviewedRateId) throw new AuraHandledException('The payment-date company rate changed. Review this payment again.');
         Boolean supplier = invoiceId.getSObjectType() == Supplier_Invoice__c.SObjectType;
@@ -158,6 +160,7 @@ public with sharing class FcosTradePaymentService {
         if(bankCurrencyCode=='USD' && bankNativeAmount!=nativeAmount.abs()) throw new AuraHandledException('The USD bank amount must equal the allocation magnitude. Record bank fees separately.');
         String fingerprint=paymentRequestFingerprint(invoiceId,nativeAmount,paymentDate,'USD',bankName,bankCurrencyCode,bankNativeAmount,bankEvidence);
         Id prior=findOperation(operationId,fingerprint);if(prior!=null) return prior;
+        FcosStaffPaymentFxService.requireLegacyCapture(nativeAmount < 0);
         Boolean supplier=invoiceId.getSObjectType()==Supplier_Invoice__c.SObjectType;
         String amountField=supplier?'Invoice_Amount__c':'Amount__c',invoiceField=supplier?'Supplier_Invoice__c':'Buyer_Invoice__c';
         String details=supplier?'Proforma__c,Supplier__c,Invoice_File__c,Reissue_Of_Supplier_Invoice__c,Original_Supplier_Invoice__c':'File__c,Proforma__c,Deprecated__c,Reissue_Of_Invoice__c,Original_Invoice__c';
@@ -271,7 +274,7 @@ public with sharing class FcosTradePaymentService {
         preventUnmanagedV2Evidence(rows, oldRows);
         if (managedWrite) return;
         List<Payment__c> remaining=new List<Payment__c>();
-        for(Payment__c row:rows) if(!row.hasErrors() && !FcosTradeCashService.isAuthorizedPayment(row)) remaining.add(row);
+        for(Payment__c row:rows) if(!row.hasErrors() && !FcosStaffPaymentFxService.isStaffRecord(row) && !FcosTradeCashService.isAuthorizedPayment(row)) remaining.add(row);
         rows=remaining;if(rows.isEmpty()) return;
         for(Payment__c row:rows) {
             Payment__c previous=oldRows==null?null:oldRows.get(row.Id);
@@ -309,9 +312,9 @@ public with sharing class FcosTradePaymentService {
             if(buyerAllocation(row) && row.Buyer_Invoice__c==null && row.STEM__c!=null) stemIds.add(row.STEM__c);
         }
         Map<Id,Invoice__c> buyers=new Map<Id,Invoice__c>();
-        if(!buyerIds.isEmpty()) buyers=new Map<Id,Invoice__c>([SELECT Id,Document_Currency__c,Document_FX_Side__c,Document_FX_Confirmed_At__c,Document_FX_Fingerprint__c,Final_Of_Proforma__c,Reissue_Of_Invoice__c,Original_Invoice__c FROM Invoice__c WHERE Id IN :buyerIds]);
+        if(!buyerIds.isEmpty()) buyers=new Map<Id,Invoice__c>([SELECT Id,Document_Currency__c,Document_FX_Side__c,Document_FX_Confirmed_At__c,Document_FX_Fingerprint__c,Final_Of_Proforma__c,Reissue_Of_Invoice__c,Original_Invoice__c,Proforma__c,FX_Valuation_Basis__c FROM Invoice__c WHERE Id IN :buyerIds]);
         Map<Id,Supplier_Invoice__c> suppliers=new Map<Id,Supplier_Invoice__c>();
-        if(!supplierIds.isEmpty()) suppliers=new Map<Id,Supplier_Invoice__c>([SELECT Id,Document_Currency__c,Document_FX_Side__c,Document_FX_Confirmed_At__c,Document_FX_Fingerprint__c,Final_Of_Proforma__c,Reissue_Of_Supplier_Invoice__c,Original_Supplier_Invoice__c FROM Supplier_Invoice__c WHERE Id IN :supplierIds]);
+        if(!supplierIds.isEmpty()) suppliers=new Map<Id,Supplier_Invoice__c>([SELECT Id,Document_Currency__c,Document_FX_Side__c,Document_FX_Confirmed_At__c,Document_FX_Fingerprint__c,Final_Of_Proforma__c,Reissue_Of_Supplier_Invoice__c,Original_Supplier_Invoice__c,Proforma__c,FX_Valuation_Basis__c FROM Supplier_Invoice__c WHERE Id IN :supplierIds]);
         Set<Id> hkdStems=new Set<Id>();
         if(!stemIds.isEmpty()) {
             for(Invoice__c invoice:[SELECT STEM__c FROM Invoice__c WHERE STEM__c IN :stemIds AND (Document_Currency__c='HKD' OR Document_FX_Side__c!=null) AND Deprecated__c=false AND Proforma__c=false]) hkdStems.add(invoice.STEM__c);
@@ -329,8 +332,9 @@ public with sharing class FcosTradePaymentService {
     private static void preventUnmanagedV2Evidence(List<Payment__c> rows, Map<Id,Payment__c> oldRows) {
         for (Payment__c row : rows) {
             Payment__c previous = oldRows == null ? null : oldRows.get(row.Id);
+            if (row.hasErrors() || FcosStaffPaymentFxService.isStaffRecord(row)) continue;
             if (!hasV2PaymentEvidence(row) && !hasV2PaymentEvidence(previous)) continue;
-            // No existing payment entry point is authorized to create or amend v2 settlement evidence.
+            // Ordinary changes must pass the staff Payment admission or retain the exact existing evidence.
             if (previous == null || v2PaymentChanged(row, previous)) {
                 row.addError('Use the reviewed native settlement workflow for versioned payment evidence.');
             }
@@ -351,10 +355,20 @@ public with sharing class FcosTradePaymentService {
             || (suppliers.containsKey(row.Supplier_Invoice__c) && FcosTradeDocumentService.isManagedDocument(suppliers.get(row.Supplier_Invoice__c)))
             || (buyerAllocation(row) && row.Buyer_Invoice__c==null && hkdStems.contains(row.STEM__c)));
     }
+    private static Boolean versionedProforma(SObject invoice) {
+        if (invoice == null) return false;
+        Map<String,Object> values = invoice.getPopulatedFieldsAsMap();
+        return values.get('Proforma__c') == true && FcosTradeValuation.INVOICE_BASIS.equals((String)values.get('FX_Valuation_Basis__c'));
+    }
     @TestVisible private static void validateRows(List<Payment__c> rows,Map<Id,Payment__c> oldRows,Map<Id,Invoice__c> buyers,Map<Id,Supplier_Invoice__c> suppliers,Set<Id> hkdStems) {
         Map<String,Schema.SObjectField> fields=Payment__c.SObjectType.getDescribe().fields.getMap();
         for (Payment__c row : rows) {
             Payment__c oldRow=oldRows == null ? null : oldRows.get(row.Id);
+            if (((oldRow == null || oldRow.Buyer_Invoice__c != row.Buyer_Invoice__c) && versionedProforma(buyers.get(row.Buyer_Invoice__c)))
+                || ((oldRow == null || oldRow.Supplier_Invoice__c != row.Supplier_Invoice__c) && versionedProforma(suppliers.get(row.Supplier_Invoice__c)))) {
+                row.addError('Link payment allocations only to issued final invoices.');
+                continue;
+            }
             if (!touchesHkd(row,buyers,suppliers,hkdStems) && !touchesHkd(oldRow,buyers,suppliers,hkdStems)) continue;
             if (oldRow == null) { row.addError('Use the reviewed HKD payment action to lock the payment-date rate and invoice allocation.'); continue; }
             if(fields.containsKey('CurrencyIsoCode') && row.get('CurrencyIsoCode')!='USD') { row.addError('Salesforce principal payment currency must remain USD.'); continue; }

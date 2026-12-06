@@ -128,7 +128,7 @@ public class PaymentTriggerHandler {
                 if(balanceMap.get(key) == null){
                     balanceMap.put(key, 0);
                 }
-                balanceMap.put(key, balanceMap.get(key) - payment.Amount__c);
+                balanceMap.put(key, balanceMap.get(key) - (payment.Amount__c == null ? 0 : payment.Amount__c));
                 if(balanceMap.get(key) <= fixedAmountForLastPayment){
                     payment.Is_Last__c = true;
                 } else{
@@ -173,13 +173,13 @@ public class PaymentTriggerHandler {
                 remittance.Amount__c = 0;
                 if(!remittance.Receivable_Payments__r.isEmpty()){
                     for(Payment__c payment: remittance.Receivable_Payments__r){
-                        remittance.Amount__c += payment.Amount__c;
+                        remittance.Amount__c += payment.Amount__c == null ? 0 : payment.Amount__c;
                     }   
                 } else{
                     remittance.Amount__c = 0;
                 } 
             }
-            update remittances;
+            FcosStaffPaymentFxService.updateRemittanceCarrying(remittances);
         }
     }
     

@@ -2,8 +2,13 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Payment_Native_Amount__c</fullName>
     <description>Payment amount in the v2 native currency. Leave blank for legacy records.</description>
-    <label>Payment Native Amount</label>
+    <externalId>false</externalId>
+    <inlineHelpText>Enter the actual bank amount or the portion applied to this invoice. Use a negative amount for bank cash returned.</inlineHelpText>
+    <label>Actual Cash Amount</label>
     <precision>18</precision>
+    <required>false</required>
     <scale>2</scale>
+    <trackTrending>false</trackTrending>
     <type>Number</type>
+    <unique>false</unique>
 </CustomField>

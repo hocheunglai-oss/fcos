@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Payment_Date_USD__c</fullName>
+    <description>Signed USD valuation of recorded bank cash at the actual payment date. Blank while a foreign currency rate is pending.</description>
+    <label>Payment Date USD</label>
+    <precision>14</precision>
+    <scale>2</scale>
+    <type>Number</type>
+</CustomField>

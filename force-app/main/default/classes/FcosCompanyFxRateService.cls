@@ -144,6 +144,14 @@ public with sharing class FcosCompanyFxRateService {
         return fetchValuationDate(currencyCode, valuationDate);
     }
 
+    /** Called by the Payment queue only after resolving persisted, immutable staff cash evidence. */
+    public static FcosTradeValuation.ApprovedRate forStaffPaymentDate(String currencyCode, Date valuationDate) {
+        if (!FcosStaffPaymentFxService.enabled() || !FeatureManagement.checkPermission('Fcos_Trading_FX_Settlement')) {
+            throw new FxException('Staff payment valuation requires the settlement setting and permission.');
+        }
+        return fetchValuationDate(currencyCode, valuationDate);
+    }
+
     private static FcosTradeValuation.ApprovedRate fetchValuationDate(String currencyCode, Date valuationDate) {
         if (valuationDate == null) {
             throw new FxException('The Hong Kong valuation date is required.');

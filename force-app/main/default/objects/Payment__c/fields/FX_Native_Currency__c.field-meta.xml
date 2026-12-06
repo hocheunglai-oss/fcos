@@ -2,7 +2,10 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>FX_Native_Currency__c</fullName>
     <description>Native currency for guarded v2 trade valuation. Leave blank for legacy records.</description>
-    <label>FX Native Currency</label>
+    <inlineHelpText>Choose the actual bank currency, or the parent remittance currency for an allocation.</inlineHelpText>
+    <label>Actual Cash Currency</label>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
     <type>Picklist</type>
     <valueSet>
         <restricted>true</restricted>

@@ -1,10 +1,10 @@
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { isDeploymentReadOnly } from './_deploymentReadOnly.js';
 import { getAccessToken, getApiVersion, getInstanceUrl, sfRequest } from './_salesforce.js';
-import { dedicatedTradeFxReporterEnabled, tradeFxReportingClient } from './_tradeFxReportingSalesforce.js';
+import { dedicatedTradeFxReporterEnabled, STAFF_PAYMENT_REPORT_PATH, tradeFxReportingClient } from './_tradeFxReportingSalesforce.js';
 import {
   CASH_COMPLETION_FIELDS, CASH_COMPLETION_OBJECT, CASH_COMPLETION_RELATIONSHIP, CASH_DATE_BASIS,
-  projectTradeCashValuationReport, tradeCashReportCalendarDay,
+  matchesCashDateUsd, projectTradeCashValuationReport, tradeCashReportCalendarDay,
 } from './_tradeCashValuationReport.js';
 
 export const TRADE_CASH_VALUATION_REPORT_HANDLER = 'tradeCashValuationReport';
@@ -17,6 +17,14 @@ const FIELDS = [
   'Id', 'Payment_Date__c', 'Direction__c', 'Kind__c', 'Currency__c', 'Cash_HKD_Amount__c', 'Cash_USD_Amount__c',
   'FX_Valuation_Basis__c', 'FX_Native_Currency__c', 'Cash_Native_Amount__c', 'FX_Rate__c', 'FX_Revision__c',
 ];
+const PAYMENT_FIELDS = [
+  'Id', 'RecordType', 'Date__c', 'Cash_Event__c', 'Remittance__c', 'Staff_Cash_Recorded__c',
+  'FX_Native_Currency__c', 'Payment_Native_Amount__c', 'Payment_Date_USD__c', 'Payment_FX_Rate__c',
+  'Payment_FX_Revision__c', 'Payment_FX_Effective_From__c', 'Payment_FX_Effective_To__c', 'FX_Valuation_Basis__c',
+];
+const PAYMENT_DIRECTIONS = Object.freeze({
+  Payable: 'Buy', Payable_Remittance: 'Buy', Receivable: 'Sell', Receivable_Remittance: 'Sell',
+});
 const QUERY_CURSOR = /^\/services\/data\/(v\d+\.\d+)(\/query\/[a-zA-Z0-9-]+)$/;
 
 function reportError(status, code, message) {
@@ -139,6 +147,10 @@ async function readCashEvents(scope, request, options, apiVersion, includeComple
     direction === null ? '' : `AND Direction__c = '${direction}'`,
     `ORDER BY Payment_Date__c ASC, Id ASC LIMIT ${TRADE_CASH_REPORT_MAX_EVENTS + 1}`,
   ].filter(Boolean).join(' ');
+  return readReportRows(soql, row => isCompleteEventRow(row, scope), request, options, apiVersion);
+}
+
+async function readReportRows(soql, complete, request, options, apiVersion) {
   let response = await request(`/query/?q=${encodeURIComponent(soql)}`, options);
   const total = response?.totalSize;
   if (!Number.isSafeInteger(total) || total < 0) throw incomplete();
@@ -148,7 +160,7 @@ async function readCashEvents(scope, request, options, apiVersion, includeComple
   for (;;) {
     if (!Array.isArray(response?.records) || typeof response.done !== 'boolean'
         || (response.totalSize != null && response.totalSize !== total)
-        || response.records.some(row => !isCompleteEventRow(row, scope))) throw incomplete();
+        || response.records.some(row => !complete(row))) throw incomplete();
     records.push(...response.records);
     if (records.length > total) throw incomplete();
     if (response.done) {
@@ -163,6 +175,64 @@ async function readCashEvents(scope, request, options, apiVersion, includeComple
     cursors.add(cursor[2]);
     response = await request(cursor[2], options);
   }
+}
+
+function signedDecimal(value) {
+  if (!['string', 'number'].includes(typeof value)) throw incomplete();
+  const parsed = /^(-?)(\d{1,12})(?:\.(\d{1,2}))?$/u.exec(String(value));
+  if (!parsed) throw incomplete();
+  const [, sign, whole, fraction] = parsed;
+  return { negative: sign === '-', zero: Number(whole) === 0 && Number(fraction || 0) === 0,
+    magnitude: `${whole}.${(fraction || '').padEnd(2, '0')}` };
+}
+
+function staffPaymentEvent(row, includeCompletions) {
+  const currency = row.FX_Native_Currency__c;
+  const native = signedDecimal(row.Payment_Native_Amount__c);
+  const id = row.Id;
+  const fxRate = row.Payment_FX_Rate__c;
+  const revision = row.Payment_FX_Revision__c;
+  const from = row.Payment_FX_Effective_From__c;
+  const to = row.Payment_FX_Effective_To__c;
+  const usd = row.Payment_Date_USD__c === null ? null : signedDecimal(row.Payment_Date_USD__c);
+  if (native.zero || !['USD', 'EUR', 'HKD'].includes(currency)) throw incomplete();
+  if (currency === 'USD') {
+    if (usd?.negative !== native.negative || usd?.magnitude !== native.magnitude
+        || [fxRate, revision, from, to].some(value => value !== null)) throw incomplete();
+  } else if (usd === null) {
+    if ([fxRate, revision, from, to].some(value => value !== null)) throw incomplete();
+  } else if ((!usd.zero && usd.negative !== native.negative)
+      || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(revision || '')
+      || tradeCashReportCalendarDay(from) === null || tradeCashReportCalendarDay(to) === null
+      || row.Date__c < from || row.Date__c > to || !matchesCashDateUsd({
+        id, nativeCurrency: currency, nativeAmount: native.magnitude, usdAmount: usd.magnitude, fxRate,
+      })) throw incomplete();
+  return {
+    Id: id, Payment_Date__c: row.Date__c, Direction__c: PAYMENT_DIRECTIONS[row.RecordType.DeveloperName],
+    Kind__c: native.negative ? 'Refund' : 'Payment', Currency__c: currency, Cash_HKD_Amount__c: null,
+    Cash_USD_Amount__c: usd?.magnitude ?? null, FX_Valuation_Basis__c: CASH_DATE_BASIS,
+    FX_Native_Currency__c: currency, Cash_Native_Amount__c: native.magnitude, FX_Rate__c: fxRate, FX_Revision__c: revision,
+    ...(includeCompletions ? { [CASH_COMPLETION_RELATIONSHIP]: null } : {}),
+  };
+}
+
+async function readStaffPaymentEvents({ fromDate, toDate, direction }, request, options, includeCompletions) {
+  const params = new URLSearchParams({ fromDate, toDate });
+  if (direction !== null) params.set('direction', direction);
+  const envelope = await request(`${STAFF_PAYMENT_REPORT_PATH}?${params}`, options);
+  if (envelope?.ok === false && envelope.limit === true) throw tooLarge();
+  if (envelope?.ok !== true || envelope.version !== 1 || !Array.isArray(envelope.records)) throw incomplete();
+  if (envelope.records.length > TRADE_CASH_REPORT_MAX_EVENTS) throw tooLarge();
+  return envelope.records.map(row => {
+    if (!row || PAYMENT_FIELDS.some(name => !Object.hasOwn(row, name))
+        || Object.keys(row).length !== PAYMENT_FIELDS.length
+        || tradeCashReportCalendarDay(row.Date__c) === null || row.Date__c < fromDate || row.Date__c > toDate
+        || !Object.hasOwn(PAYMENT_DIRECTIONS, row.RecordType?.DeveloperName)
+        || (direction !== null && PAYMENT_DIRECTIONS[row.RecordType.DeveloperName] !== direction)
+        || row.Remittance__c !== null || row.Cash_Event__c !== null || row.Staff_Cash_Recorded__c !== true
+        || row.FX_Valuation_Basis__c !== CASH_DATE_BASIS) throw incomplete();
+    return staffPaymentEvent(row, includeCompletions);
+  });
 }
 
 /** The shared handler grants the existing Cashflow Bank module and reconciliation capability. */
@@ -196,6 +266,14 @@ export async function readTradeCashValuationProjection(input, { request, env, ap
     const records = await readCashEvents(scope, request, options, apiVersion, includeCompletions);
     if (!includeCompletions && records.some(row => row.FX_Valuation_Basis__c === CASH_DATE_BASIS
         && row.Cash_USD_Amount__c === null)) throw completionScopeUnavailable();
+    if (env.FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ === 'true') {
+      if (!dedicatedTradeFxReporterEnabled(env)) {
+        throw reportError(503, 'TRADE_CASH_REPORT_SALESFORCE_SCOPE', 'The dedicated Salesforce Payment report connection is unavailable.');
+      }
+      const staffPayments = await readStaffPaymentEvents(scope, request, options, includeCompletions);
+      if (staffPayments.length + records.length > TRADE_CASH_REPORT_MAX_EVENTS) throw tooLarge();
+      records.push(...staffPayments);
+    }
     return projectTradeCashValuationReport(records, scope, { includeCompletions });
   } catch (failure) {
     if (['TRADE_CASH_REPORT_SCHEMA_UNAVAILABLE', 'TRADE_CASH_REPORT_COMPLETION_SCOPE_UNAVAILABLE', 'TRADE_CASH_REPORT_SALESFORCE_SCOPE', 'TRADE_CASH_REPORT_INCOMPLETE', 'TRADE_CASH_REPORT_LIMIT'].includes(failure?.code)) {

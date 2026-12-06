@@ -8,6 +8,7 @@ const nativeOrg = fcosSalesforceEnvironment('production');
 const loginUrl = 'https://login.salesforce.com';
 const tokenLifetimeMs = 10 * 60_000;
 const requestTimeoutMs = 12_000;
+export const STAFF_PAYMENT_REPORT_PATH = '/services/apexrest/fcos/trade-fx/staff-payment-report';
 const describes = new Set([
   '/sobjects/Trade_Cash_Event__c/describe/',
   '/sobjects/Trade_Cash_Valuation__c/describe/',
@@ -43,8 +44,13 @@ export function parseSalesforceReportingActorHash(xml) {
   return createHash('sha256').update(actor.slice(0,15)).digest('hex');
 }
 
+function staffPaymentReportPath(path) {
+  return typeof path === 'string' && path.startsWith(STAFF_PAYMENT_REPORT_PATH)
+    && /^\?fromDate=\d{4}-\d{2}-\d{2}&toDate=\d{4}-\d{2}-\d{2}(?:&direction=(?:Buy|Sell))?$/u.test(path.slice(STAFF_PAYMENT_REPORT_PATH.length));
+}
+
 function requestPath(path) {
-  return typeof path === 'string' && (describes.has(path) || /^\/query\/[A-Za-z0-9-]+$/u.test(path)
+  return typeof path === 'string' && (staffPaymentReportPath(path) || describes.has(path) || /^\/query\/[A-Za-z0-9-]+$/u.test(path)
     || /^\/query\/\?q=[^&#\s]+$/u.test(path));
 }
 
@@ -101,7 +107,7 @@ export function createTradeFxReportingClient({ env = process.env, fetchImpl = fe
         const timeout=AbortSignal.timeout(requestTimeoutMs);
         let response;
         try {
-          response=await fetchImpl(new URL('/services/data/'+session.version+path,nativeOrg.instanceUrl),{
+          response=await fetchImpl(new URL(staffPaymentReportPath(path) ? path : '/services/data/'+session.version+path,nativeOrg.instanceUrl),{
             method:'GET',redirect:'error',credentials:'omit',cache:'no-store',
             headers:{authorization:'Bearer '+session.token},signal:signal?AbortSignal.any([signal,timeout]):timeout,
           });

@@ -134,6 +134,7 @@ public with sharing class FcosTradeCashService {
         @AuraEnabled public Id stemId;
         @AuraEnabled public Id versionedInvoiceId;
         @AuraEnabled public Boolean versionedCashEnabled;
+        @AuraEnabled public Boolean staffPaymentEntryEnabled;
         @AuraEnabled public Boolean legacyCashEnabled;
         @AuraEnabled public String hongKongDate;
         @AuraEnabled public List<SideOption> sides=new List<SideOption>();
@@ -174,6 +175,7 @@ public with sharing class FcosTradeCashService {
         result.stemId = stemId;
         result.versionedInvoiceId = reportInvoiceId;
         result.versionedCashEnabled = versioned;
+        result.staffPaymentEntryEnabled = FcosStaffPaymentFxService.enabled();
         result.legacyCashEnabled = legacy;
         result.hongKongDate = Datetime.now().format('yyyy-MM-dd','Asia/Hong_Kong');
         Map<String,SideOption> choices=new Map<String,SideOption>();Set<String> keys=new Set<String>();
@@ -267,6 +269,7 @@ public with sharing class FcosTradeCashService {
         requireEntry();return cashReview(parse(requestJson),false,null,null);
     }
     private static CashReview cashReview(CashRequest request,Boolean lockOriginal,String operationId,String requestFingerprint) {
+        FcosStaffPaymentFxService.requireLegacyCapture(request.kind == 'Refund');
         CashReview review=new CashReview();review.kind=request.kind;review.nativeAmount=request.nativeAmount;
         String sourceFingerprint;
         Trade_Cash_Event__c original;
@@ -422,6 +425,7 @@ public with sharing class FcosTradeCashService {
     }
 
     public static FcosTradeCashValuationV2.Capture previewV2Cash(V2CaptureRequest request) {
+        FcosStaffPaymentFxService.requireLegacyCapture(false);
         v2CaptureStem(request);
         return prepareV2Capture(request);
     }
@@ -462,6 +466,7 @@ public with sharing class FcosTradeCashService {
             request.bankCurrencyCode, request.bankNativeAmount, request.bankEvidence, reviewedFingerprint});
         Trade_Cash_Event__c prior = FcosTradeCashStore.v2Operation(stemId, operation, requestFingerprint);
         if (prior != null) return prior.Id;
+        FcosStaffPaymentFxService.requireLegacyCapture(false);
 
         FcosTradeCashValuationV2.Capture capture = prepareV2Capture(request);
         lockStem(stemId);
