@@ -80,9 +80,9 @@ export async function verifyStaffPaymentClosureWriter(github, writer, { running 
   'STAFF_PAYMENT_BOOTSTRAP_CLOSURE_WRITER_CHANGED');
   const step = job.steps?.find(item => item.name === staffPaymentBootstrapClosureAppendStep);
   check(running ? run.status === 'in_progress' && job.status === 'in_progress'
-    : run.status === 'completed' && ['success', 'failure'].includes(run.conclusion)
+    : run.status === 'completed' && ['success', 'failure', 'cancelled'].includes(run.conclusion)
       && job.status === 'completed' && step?.status === 'completed'
-      && ['success', 'failure'].includes(step.conclusion), 'STAFF_PAYMENT_BOOTSTRAP_CLOSURE_WRITER_CHANGED');
+      && ['success', 'failure', 'cancelled'].includes(step.conclusion), 'STAFF_PAYMENT_BOOTSTRAP_CLOSURE_WRITER_CHANGED');
   return { run, job, step };
 }
 
@@ -172,11 +172,13 @@ export async function readStaffPaymentBootstrapHistory(github, { executingWriter
   if (receipt) {
     const writer = receipt.payload.data.writer;
     const running = Boolean(executingWriter && digest(writer) === digest(executingWriter));
-    const { job: writingJob } = await verifyStaffPaymentClosureWriter(github, writer, { running });
+    const { job: writingJob, step } = await verifyStaffPaymentClosureWriter(github, writer, { running });
     const observedAt = Date.parse(receipt.payload.data.evidence.observedAt);
     const createdAt = Date.parse(receipt.created_at);
     check(Date.parse(writingJob.started_at) <= observedAt && observedAt <= createdAt + 1000
-      && (running || createdAt <= Date.parse(writingJob.completed_at)), 'STAFF_PAYMENT_BOOTSTRAP_CLOSURE_WRITER_WINDOW_CHANGED');
+      && (running || (Date.parse(step.started_at) <= observedAt && createdAt <= Date.parse(step.completed_at)
+        && Date.parse(step.completed_at) <= Date.parse(writingJob.completed_at))),
+    'STAFF_PAYMENT_BOOTSTRAP_CLOSURE_WRITER_WINDOW_CHANGED');
   }
   return { manifest, job, stage, receipt, completedAt: terminal.completed_at };
 }

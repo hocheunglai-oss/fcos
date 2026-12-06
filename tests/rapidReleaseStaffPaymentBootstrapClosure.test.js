@@ -119,6 +119,8 @@ test('closure adoption verifies exact protected native writer and its append ste
     return run;
   } };
   assert.equal((await verifyStaffPaymentClosureWriter(github, writer)).job, job);
+  run.conclusion = step.conclusion = 'cancelled';
+  assert.equal((await verifyStaffPaymentClosureWriter(github, writer)).step, step);
   step.conclusion = 'skipped';
   await assert.rejects(verifyStaffPaymentClosureWriter(github, writer), /WRITER_CHANGED/);
   run.status = job.status = 'in_progress';

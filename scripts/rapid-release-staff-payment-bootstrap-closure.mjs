@@ -101,10 +101,9 @@ async function verifyNativeBaseline(env, db, github, history) {
   check(handover.id === original.activePointer && owner(handover.creator), 'STAFF_PAYMENT_BOOTSTRAP_CLOSURE_CONTROLLER_CHANGED');
   await verifyNativeHandoverDatabase(db, assertPermanentHandover(handover, manifest, original.ownerId));
   const provider = vercelProvider({ manifest, env });
-  const [schema, configuration, deployment, live, ready] = await Promise.all([
-    db.query(SCHEMA_FINGERPRINT_SQL), provider.nativeConfiguration(), provider.rawDeployment(stage.id),
-    provider.currentProduction(), provider.ready(stage.id),
-  ]);
+  const [schema, configuration] = await Promise.all([db.query(SCHEMA_FINGERPRINT_SQL), provider.nativeConfiguration()]);
+  const deployment = await provider.rawDeployment(stage.id);
+  const live = await provider.currentProduction();
   const previous = manifest.previous;
   check(live.id === previous.deploymentId && live.sha === previous.sha && live.state === 'READY'
     && digest(configuration) === previous.configurationDigest && schema.rows[0]?.digest === previous.schemaDigest,
@@ -118,7 +117,10 @@ async function verifyNativeBaseline(env, db, github, history) {
     && deployment.meta.fcosRapidBuildId === stage.buildId && deployment.meta.fcosRapidArtifactDigest === stage.artifactDigest
     && deployment.meta.fcosRapidManifestHash === original.manifestHash && deployment.meta.fcosRapidOperationId === stage.operationId
     && `https://${deployment.url}` === stage.url, 'STAFF_PAYMENT_BOOTSTRAP_CLOSURE_STAGE_CHANGED');
-  assertTradeFxRuntimeDeployment(manifest, ready);
+  assertTradeFxRuntimeDeployment(manifest, {
+    tradeFxRuntimeDigest: deployment.meta.fcosRapidTradeFxRuntimeDigest,
+    tradeFxReporterDigest: deployment.meta.fcosRapidTradeFxReporterDigest,
+  });
   return digest(previous);
 }
 
