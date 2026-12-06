@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
+import { executeTradeFxAssignmentOnly } from '../scripts/lib/rapid-release/trade-fx-assignment-only.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { tradeFxRuntimeActorHash } from '../scripts/lib/rapid-release/trade-fx-signed-runtime-readiness.mjs';
 import {
-  dedicatedTradeFxStaffQueries, planDedicatedTradeFxStaffGrants,
+  dedicatedTradeFxStaffQueries, planDedicatedTradeFxStaffGrants, previewDedicatedTradeFxStaffGrants,
 } from '../scripts/lib/rapid-release/trade-fx-dedicated-staff-plan.mjs';
 
 const orgId = fcosSalesforceEnvironment('production').orgId;
@@ -167,4 +168,65 @@ test('rejects drift from the approved three-row graph even if an alternate diges
   input.snapshot.assignments.records[0].AssigneeId = vincentId;
   input.expected.staffPreimageDigest = reviewPreimage(input.snapshot);
   assert.throws(() => planDedicatedTradeFxStaffGrants(input), preimageError);
+});
+
+test('checks the live reporter again and reads back the four assignments after one atomic submission', async () => {
+  const input = fixture();
+  const preimage = structuredClone(input.snapshot);
+  let intent;
+  let writes = 0;
+  let readbacks = 0;
+  let reporterChecks = 0;
+  const run = {
+    expected: input.expected,
+    now: () => now,
+    verifyReporter: async () => { reporterChecks++; return input.liveReporterProof; },
+    readSnapshot: async () => { readbacks++; return input.snapshot; },
+    authorize: async scope => assert.equal(scope.preimageDigest, reviewPreimage(preimage)),
+    persistIntent: async record => { intent = record; },
+    insertAssignments: async (rows, options) => {
+      assert.deepEqual(options, { allOrNone: true, expectedOrgId: orgId });
+      assert.deepEqual(rows, intent.missing);
+      writes++;
+      rows.forEach((row, index) => input.snapshot.assignments.records.push(
+        directAssignment(`0Pa00000000000${4 + index}AAA`, row.AssigneeId, row.PermissionSetId),
+      ));
+      input.snapshot.assignments.totalSize += rows.length;
+      throw new Error('Lost provider acknowledgment');
+    },
+    persistResult: async record => assert.equal(record.paymentWrites, 0),
+  };
+  const verified = await executeTradeFxAssignmentOnly(run);
+  assert.equal(writes, 1);
+  assert.equal(readbacks, 3);
+  assert.equal(reporterChecks, 2);
+  assert.equal(verified.added, 4);
+  assert.equal(verified.recovered, true);
+  assert.deepEqual(previewDedicatedTradeFxStaffGrants({ snapshot: input.snapshot, now, allowSatisfied: true }).changes, []);
+
+  const replay = await executeTradeFxAssignmentOnly({ ...run, priorIntent: intent });
+  assert.equal(replay.added, 4);
+  assert.equal(writes, 1);
+
+  const stale = structuredClone(intent);
+  stale.missing[0].AssigneeId = reporter;
+  await assert.rejects(executeTradeFxAssignmentOnly({ ...run, priorIntent: stale }), {
+    code: 'TRADE_FX_ASSIGNMENT_ONLY_SCOPE_UNVERIFIED',
+  });
+  assert.equal(writes, 1);
+});
+
+test('stops before the durable intent when the reporter identity changes', async () => {
+  const input = fixture();
+  let checks = 0;
+  await assert.rejects(executeTradeFxAssignmentOnly({
+    expected: input.expected,
+    now: () => now,
+    readSnapshot: async () => input.snapshot,
+    authorize: async () => {},
+    verifyReporter: async () => ++checks === 1 ? input.liveReporterProof : { ...input.liveReporterProof, actorHash: '0'.repeat(64) },
+    persistIntent: async () => assert.fail('must not claim submission'),
+    insertAssignments: async () => assert.fail('must not write'),
+    persistResult: async () => assert.fail('must not complete'),
+  }), { code: 'TRADE_FX_ASSIGNMENT_ONLY_SCOPE_UNVERIFIED' });
 });
