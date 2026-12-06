@@ -6,10 +6,11 @@ import { assertFrozenWorkflow, assertPermanentHandover, githubClient, vercelProv
 import { withStaffPaymentCutoverNative } from './lib/rapid-release/staff-payment-cutover-native.mjs';
 import { lockStagingTransition } from './lib/rapid-release/staging-ownership.mjs';
 import {
-  assertTerminalActivationPrestate, assertTerminalClosureBaseline, isFreshTerminalActivationRead, readStaffPaymentTerminalHistory,
+  assertTerminalActivationPrestate, assertTerminalClosureBaseline, failedTerminalClosureWriter, isFreshTerminalActivationRead,
+  readFailedTerminalClosureLogDigest, readStaffPaymentTerminalHistory,
   staffPaymentClosureJournal, staffPaymentTerminalOriginal as original, terminalClosureEnvironment as environment,
   terminalClosureEvent, terminalClosureJob, terminalClosureOwner as owner, terminalClosureReceipt, terminalClosureStep,
-  terminalClosureWorkflow, verifyTerminalClosureWriter,
+  terminalClosureWorkflow, verifyFailedTerminalClosurePredecessor, verifyTerminalClosureWriter,
 } from './lib/rapid-release/staff-payment-terminal-closure.mjs';
 
 const repository = '/repos/' + targets().repository;
@@ -40,9 +41,15 @@ async function verifyExecution(env, github, { preflight }) {
   return { writer, earlierRuns: workflowRuns.workflow_runs.filter(row => row.id !== run.id) };
 }
 
-async function assertNoEarlierAppend(github, earlierRuns) {
+async function assertNoEarlierAppend(github, earlierRuns, env) {
   await Promise.all(earlierRuns.map(async run => {
     check(run.status === 'completed' && run.run_attempt === 1, 'STAFF_PAYMENT_TERMINAL_APPEND_OUTCOME_UNCERTAIN');
+    if (run.id === failedTerminalClosureWriter.runId) {
+      await verifyFailedTerminalClosurePredecessor(github, jobId => readFailedTerminalClosureLogDigest(jobId, {
+        PATH: env.PATH, HOME: env.HOME, GH_CONFIG_DIR: env.RUNNER_TEMP, GH_TOKEN: env.FCOS_RAPID_CLOSURE_GITHUB_TOKEN,
+      }));
+      return;
+    }
     const response = await github.read(`${repository}/actions/runs/${run.id}/attempts/1/jobs?per_page=100`);
     const job = response.jobs?.[0];
     check(response.total_count === 1 && response.jobs?.length === 1 && job.name === terminalClosureJob && job.status === 'completed'
@@ -81,7 +88,7 @@ async function main(env) {
   const history = await readStaffPaymentTerminalHistory(github, { executingWriter: writer });
   const summary = { originalRunId: original.runId, originalRunAttempt: original.attempt, providerWrites: 0, paymentWrites: 0 };
   if (history.receipt) return { ...summary, receiptId: history.receipt.id };
-  await assertNoEarlierAppend(github, earlierRuns);
+  await assertNoEarlierAppend(github, earlierRuns, env);
   const stamp = { writer, originalHead: original.chainHead };
   const stampPath = join(env.RUNNER_TEMP, `staff-payment-terminal-${writer.runId}-1.json`);
   if (preflight) {
