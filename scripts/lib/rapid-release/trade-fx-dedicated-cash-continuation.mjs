@@ -2,7 +2,8 @@ import { digest, requireCondition as check, targets, validateManifest } from './
 import { DeploymentJournal, pendingOperations } from './journal.mjs';
 import { buildCashWitnessApex, readCashWitness } from './trade-fx-cash-witness.mjs';
 import { runCanonicalSalesforceProbe } from './trade-fx-canonical-valuation-probe.mjs';
-import { bindDedicatedReporterConfig } from './trade-fx-dedicated-reporter-read.mjs';
+import { bindDedicatedReporterConfig, readDedicatedReporterPermissionScope } from './trade-fx-dedicated-reporter-read.mjs';
+import { verifyDedicatedReporterPermissionLineage } from './trade-fx-dedicated-permission-lineage.mjs';
 import { assertTradeFxRuntimeDeployment, usesTradeFxDedicatedReporter } from './trade-fx-runtime-profile.mjs';
 import { readOriginalTradeFxCashActivation } from './trade-fx-runtime-continuation-evidence.mjs';
 import { tradeFxRuntimeActorHash } from './trade-fx-signed-runtime-readiness.mjs';
@@ -53,13 +54,14 @@ export function readDedicatedCashHistory(chain) {
     && signed?.phase === 'live' && signed.manifestHash === pin.manifestHash && signed.deploymentId === staged.id
     && signed.buildId === pin.buildId && signed.candidateSha === pin.sha && signed.actorHash === manifest.reportingActorHash
     && signed.signedReadVerified === true && signed.permissionsReadOnlyVerified === true
-    && signed.reportReadComplete === true && signed.businessWrites === 0
+    && signed.reportReadComplete === true && isDigest(signed.permissionScopeDigest) && signed.businessWrites === 0
     && [source, approval, promoted, live, complete].every((row, i, rows) =>
       i === 0 || row.payload.sequence > rows[i - 1].payload.sequence), error);
   assertTradeFxRuntimeDeployment(manifest, staged);
   const receipts = chain.filter(row => row.payload.event === event);
   check(receipts.length <= 1 && (!receipts.length || receipts[0].payload.sequence > complete.payload.sequence), error);
-  return { manifest, staged, cashReceipt: receipts[0], lastHash: chain.at(-1).payload.recordHash };
+  return { manifest, staged, permissionScopeDigest: signed.permissionScopeDigest,
+    cashReceipt: receipts[0], lastHash: chain.at(-1).payload.recordHash };
 }
 
 export async function recordDedicatedCashWitness({ original, history, verifyLive, probe, approve, withPublicationLock,
@@ -69,7 +71,7 @@ export async function recordDedicatedCashWitness({ original, history, verifyLive
   const binding = {
     original, reporterRunId: pin.runId, reporterLiveReceiptId: pin.liveReceiptId,
     manifestHash: digest(manifest), deploymentId: staged.id, buildId: staged.buildId,
-    actorHash: manifest.reportingActorHash, businessWrites: 0,
+    actorHash: manifest.reportingActorHash, permissionScopeDigest: history.permissionScopeDigest, businessWrites: 0,
   };
   const assertReceipt = row => {
     const { witnessDigest, continuationRunId, ...actual } = row.payload.data;
@@ -121,7 +123,10 @@ export async function runDedicatedCashContinuation({ github, writer, provider, c
       && bindDedicatedReporterConfig(config) === manifest.reporterConfigDigest, 'DEDICATED_CASH_REPORTER_DEPLOYMENT_CHANGED');
     assertTradeFxRuntimeDeployment(manifest, live);
   };
-  const probe = async ({ manifest, staged }, openedAt) => {
+  const probe = async ({ manifest, staged, permissionScopeDigest }, openedAt) => {
+    const permissions = await verifyDedicatedReporterPermissionLineage({ github, productionManifest: manifest,
+      readCurrentPermissionScope: () => readDedicatedReporterPermissionScope({ manifest, env, cwd: process.cwd() }) });
+    check(permissions.scopeDigest === permissionScopeDigest, 'DEDICATED_CASH_REPORTER_PERMISSION_CHANGED');
     const expected = { deploymentId: staged.id, buildId: staged.buildId, commit: pin.sha, actorHash: manifest.reportingActorHash };
     const apex = buildCashWitnessApex({ ...expected, reportingActorId: actorId, openedAt });
     return readCashWitness(await runCanonicalSalesforceProbe({ apex, env }), expected);

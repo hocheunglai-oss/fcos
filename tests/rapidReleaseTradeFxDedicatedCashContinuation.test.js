@@ -9,7 +9,7 @@ function fixture(overrides = {}) {
   const original = { runId: 47178379837, activationReceiptId: 8269662663, openedAt: '2026-12-03T21:34:29.973Z' };
   const manifest = { reportingActorHash: 'b'.repeat(64) };
   const staged = { id: 'dpl_Synthetic', buildId: 'c'.repeat(64) };
-  const history = { manifest, staged, lastHash: 'd'.repeat(64) };
+  const history = { manifest, staged, lastHash: 'd'.repeat(64), permissionScopeDigest: 'f'.repeat(64) };
   const calls = [];
   let receipt;
   const input = {
@@ -54,7 +54,7 @@ test('a genuine proof appends only a digest linked to the original entry and the
   assert.equal(data.witnessDigest, witnessDigest);
   assert.equal(data.continuationRunId, 20);
   assert.deepEqual(Object.keys(data).sort(), ['actorHash','buildId','businessWrites','continuationRunId','deploymentId',
-    'manifestHash','original','reporterLiveReceiptId','reporterRunId','witnessDigest']);
+    'manifestHash','original','permissionScopeDigest','reporterLiveReceiptId','reporterRunId','witnessDigest']);
   assert.equal((await recordDedicatedCashWitness({ ...input, history: { ...input.history, cashReceipt: receipt() } })).receiptId, 80);
   assert.equal(calls.filter(call => call === 'probe').length, 1);
   assert.equal(calls.filter(call => call === 'append').length, 1);
