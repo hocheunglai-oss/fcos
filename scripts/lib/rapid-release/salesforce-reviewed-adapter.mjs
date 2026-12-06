@@ -30,9 +30,10 @@ import { recoverStemChargeDeveeBootstrap, stemChargeOriginal } from './stem-char
 import { isStemProductionSuccessor, readStemProductionRecovery } from './stem-production-resumption.mjs';
 import { stemProductionReadbackPlan } from './stem-production-profile-baseline.mjs';
 import { usesStaffPaymentReporterSuccessor } from './trade-fx-runtime-profile.mjs';
-import { isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
+import { isStaffPaymentBootstrapSuccessor, isStaffPaymentStageRecovery, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
 import { assertRetainedStaffPaymentBootstrapReport, assertStaffPaymentBootstrapCheckpoint, readStaffPaymentBootstrapAdoption,
   recoverStaffPaymentDeveeBootstrap } from './staff-payment-bootstrap-adoption.mjs';
+import { readStaffPaymentSalesforceAdoption, verifyRetainedStaffPaymentSalesforce } from './staff-payment-salesforce-adoption.mjs';
 
 const policy = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
 
@@ -451,7 +452,8 @@ function reviewedBootstrapFingerprint(reviewed, plan) {
 }
 
 /** Capture the exact reviewed metadata contract before issuing the Vercel stage upload. */
-export function verifyStaffPaymentStagePlan({ manifest, candidateDirectory: cwd }) {
+export async function verifyStaffPaymentStagePlan({ manifest, candidateDirectory: cwd, env = process.env,
+  github, dispatcherSha = env.GITHUB_SHA }) {
   validateManifest(manifest);
   requireCondition(usesStaffPaymentReporterSuccessor(manifest), 'STAFF_PAYMENT_SALESFORCE_PLAN_REQUIRED');
   const source = sourceSnapshot(cwd);
@@ -461,6 +463,10 @@ export function verifyStaffPaymentStagePlan({ manifest, candidateDirectory: cwd 
   const reviewed = hostedReviewedPlan(cwd, plan);
   reviewedBootstrapFingerprint(reviewed, plan);
   assertSalesforceProductionSettingCompatibility(cwd, reviewed, policy);
+  if (isStaffPaymentStageRecovery(manifest)) {
+    await readStaffPaymentSalesforceAdoption({ manifest, reviewed, dispatcherSha,
+      github: github ?? githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha, actions: true }) });
+  }
   return { fingerprint: reviewed.fingerprint, reviewedPaymentPlacement: true, businessWrites: 0 };
 }
 
@@ -515,6 +521,12 @@ export function prepareReviewedSalesforcePrerequisites({
   requireCondition(adoption === undefined || (!withDatabase && schemaBootstrap && reviewed.nativeInventories?.devee?.bootstrap
     && adoption && Object.keys(adoption).length === 2 && Number.isSafeInteger(adoption.receiptId) && adoption.receiptId > 0
     && /^0Af[A-Za-z0-9]{15}$/u.test(adoption.jobId || '')), 'SALESFORCE_DEVEE_BOOTSTRAP_ADOPTION_INVALID');
+  if (isStaffPaymentStageRecovery(manifest)) {
+    requireCondition(!withDatabase && !editorPreflight && !desktopCaseSet && schemaBootstrap && localMirror
+      && adoption?.jobId === staffPaymentBootstrapPin.deveeJob && digest(plan) === digest(manifest.prerequisites.plan),
+    'STAFF_PAYMENT_SALESFORCE_ADOPTION_SCOPE_CHANGED');
+    return () => applyRetainedStaffPaymentSalesforce({ manifest, approval, salesforce, cwd, env, reviewed });
+  }
   requireCondition(isStaffPaymentBootstrapSuccessor(manifest) === (adoption?.jobId === staffPaymentBootstrapPin.deveeJob),
     'STAFF_PAYMENT_BOOTSTRAP_EXACT_ADOPTION_REQUIRED');
   const promotionReceiptId = plan.deveePromotionAdoptionReceiptId;
@@ -567,7 +579,24 @@ export function prepareReviewedSalesforcePrerequisites({
     tradingFxProductionBootstrapRecovery, editorPreflight, editorsAdoption, koreaDeskBuyerHistory, invoiceQatFixtureRecoveryReceiptId });
 }
 
-export async function hostedLocalMirrorTransport({ manifest, approval, env, reviewed, salesforce }) {
+async function applyRetainedStaffPaymentSalesforce({ manifest, approval, salesforce, cwd, env, reviewed }) {
+  const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha, actions: true });
+  const retained = await readStaffPaymentSalesforceAdoption({ manifest, reviewed, github, dispatcherSha: env.GITHUB_SHA });
+  requireCondition((await salesforce.journal.readCheckpoints()).length === 0, 'STAFF_PAYMENT_SALESFORCE_REPLACEMENT_CHECKPOINT_CHANGED');
+  const verifyMirror = await hostedLocalMirrorTransport({ manifest, approval, env, reviewed, salesforce, retained });
+  const credentials = mkdtempSync(join(tmpdir(), 'fcos-salesforce-readback-'));
+  try {
+    const commandEnvironment = authenticateHostedSalesforce({ directory: credentials, cwd, env, requireMirrorCredential: false });
+    const provider = cliSalesforceProvider({ cwd, policy, commandEnvironment });
+    return await verifyRetainedStaffPaymentSalesforce({ manifest, reviewed, retained, provider,
+      assertUnchanged: () => assertReviewedInputsUnchanged(reviewed, { cwd, policy }),
+      verifyMirror: deployment => verifyMirror('check', deployment) });
+  } finally {
+    rmSync(credentials, { recursive: true, force: true });
+  }
+}
+
+export async function hostedLocalMirrorTransport({ manifest, approval, env, reviewed, salesforce, retained }) {
   const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha, actions: true });
   const { user, repo } = await github.identity();
   const runAttempt = Number(env.GITHUB_RUN_ATTEMPT);
@@ -577,6 +606,10 @@ export async function hostedLocalMirrorTransport({ manifest, approval, env, revi
   let sequence = 0;
   let verifiedCommit;
   return async (mode, deployment, intent) => {
+    requireCondition(isStaffPaymentStageRecovery(manifest) === Boolean(retained)
+      && (!retained || mode === 'check' && deployment.jobId === retained.jobs.devee.deployment.job.id
+        && deployment.validationJobId === retained.jobs.devee.validation.job.id),
+    'STAFF_PAYMENT_SALESFORCE_MIRROR_CHECK_ONLY');
     const receipt = await salesforce.ownership.assert({
       fingerprint: reviewed.fingerprint, stage: 'devee', orgId: deployment.orgId, operation: 'shared-publication',
     });
@@ -584,7 +617,7 @@ export async function hostedLocalMirrorTransport({ manifest, approval, env, revi
       requireCondition(intent?.status === 'submitting' && intent.receiptId === receipt.receiptId,
         'LOCAL_MIRROR_PUBLICATION_INTENT_REQUIRED');
     }
-    const checkpoint = (await salesforce.journal.readCheckpoints())
+    const checkpoint = retained?.mirror ?? (await salesforce.journal.readCheckpoints())
       .find(item => item.stage === 'shared_mirror' && item.operation === 'publication');
     requireCondition(checkpoint?.outcome === (mode === 'check' ? 'resolved' : 'pending')
       && (mode !== 'publish' || checkpoint.evidenceDigest === digest(intent)), 'LOCAL_MIRROR_PUBLICATION_CHECKPOINT_REQUIRED');
@@ -593,9 +626,10 @@ export async function hostedLocalMirrorTransport({ manifest, approval, env, revi
       manifest, approval, reviewed, deployment, runAttempt, intentHash: checkpoint.evidenceDigest,
       expiresAt, mode, sequence: ++sequence,
     });
-    const proof = await awaitLocalMirrorReceipt({
-      github, request, reviewed, workflowActorId: user.id, publisherId: policy.publication.requiredAccountId,
+    const readback = await awaitLocalMirrorReceipt({
+      github, request, reviewed, workflowActorId: user.id, publisherId: policy.publication.requiredAccountId, includeReceipt: Boolean(retained),
     });
+    const proof = retained ? readback.proof : readback;
     requireCondition((!verifiedCommit || verifiedCommit === proof.commit)
       && (mode !== 'check' || (checkpoint.mirror?.commit === proof.commit && checkpoint.mirror?.pullRequest === proof.pullRequest.number)),
     'LOCAL_MIRROR_HEAD_CHANGED');
@@ -603,7 +637,7 @@ export async function hostedLocalMirrorTransport({ manifest, approval, env, revi
     await salesforce.ownership.assert({
       fingerprint: reviewed.fingerprint, stage: 'devee', orgId: deployment.orgId, operation: 'shared-publication',
     });
-    return proof;
+    return readback;
   };
 }
 

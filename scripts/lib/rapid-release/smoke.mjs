@@ -1,3 +1,4 @@
+import { isStaffPaymentStageRecovery } from './staff-payment-cutover-policy.mjs';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
 import { isReadOnlyHedgeDeskAction } from '../../../api/_deploymentReadActions.js';
@@ -38,6 +39,26 @@ function binding(manifest, staged) {
     && /^[a-f0-9]{64}$/.test(manifest.candidate?.sourceDigest || '')
     && staged.buildId === manifest.build?.buildId && /^[a-zA-Z0-9._:-]{1,160}$/.test(staged.buildId || ''), 'SMOKE_DEPLOYMENT_BINDING_MISMATCH');
   return canonicalFcosE2eCandidateUrl(staged.url);
+}
+
+// A correctly bound request without an assertion reaches the handler's JSON
+// authentication denial. A missing runtime manifest binding returns 404.
+export async function checkStaffPaymentStageBinding({ manifest, staged, fetchImpl, bypass }) {
+  const origin = binding(manifest, staged);
+  const manifestHash = digest(manifest);
+  requireFact(isStaffPaymentStageRecovery(manifest) && staged.manifestHash === manifestHash
+    && (!bypass || /^[a-zA-Z0-9]{32}$/u.test(bypass)), 'STAFF_PAYMENT_STAGE_BINDING_INVALID');
+  const response = await fetchImpl(new URL('/api/internal/staff-payment-readiness', origin), {
+    method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20000),
+    headers: { 'content-type': 'application/json', ...(bypass ? { 'x-vercel-protection-bypass': bypass } : {}) },
+    body: JSON.stringify({ version: 1, purpose: 'staff-payment-readiness', deploymentId: staged.id,
+      buildId: staged.buildId, manifestHash }),
+  });
+  requireFact(response.status === 401 && response.headers.get('content-type')?.includes('application/json'),
+    'STAFF_PAYMENT_STAGE_BINDING_UNVERIFIED');
+  const body = await response.json();
+  requireFact(exactKeys(body, ['ok']) && body.ok === false, 'STAFF_PAYMENT_STAGE_BINDING_UNVERIFIED');
+  return { deploymentId: staged.id, manifestHash, httpStatus: 401 };
 }
 
 async function publicJson(url, { fetchImpl, bypass, expectedStatus = 200 }) {
@@ -758,6 +779,8 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   requireFact(!normalModules.includes('admin') || normal?.role === 'general_manager', 'NORMAL_ROLE_ADMIN_REQUIRES_APPROVED_GM');
   requireFact(!env.FCOS_E2E_VERCEL_BYPASS || /^[a-zA-Z0-9]{32}$/.test(env.FCOS_E2E_VERCEL_BYPASS), 'SMOKE_PROTECTION_CREDENTIAL_INVALID');
   await verifyIdentity(origin, manifest, fetchImpl, env.FCOS_E2E_VERCEL_BYPASS);
+  const staffPaymentBinding = isStaffPaymentStageRecovery(manifest)
+    ? await checkStaffPaymentStageBinding({ manifest, staged, fetchImpl, bypass: env.FCOS_E2E_VERCEL_BYPASS }) : undefined;
   const launch = browserFactory || (async options => (await import('@playwright/test')).chromium.launch(options));
   let browserRecovery;
   async function runRole(options) {
@@ -781,6 +804,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   const tradeFxStagedDenials = await collectTradeFxStagedDenials({ manifest, staged, fetchImpl, bypass:env.FCOS_E2E_VERCEL_BYPASS });
   return { passed: true, deploymentId: staged.id, buildId: staged.buildId, login: true, restrictedAccess: true, businessWrites: 0,
     modules: unique([...restricted.modules, ...(ordinary?.modules || [])]), restrictedEvidence: restricted,
+    ...(staffPaymentBinding ? { staffPaymentBinding } : {}),
     ...(ordinary ? { normalRole: true, normalRoleEvidence: ordinary } : {}),
     ...(browserRecovery ? { browserRecovery } : {}),
     ...(tradeFxStagedDenials ? { tradeFxStagedDenials } : {}),

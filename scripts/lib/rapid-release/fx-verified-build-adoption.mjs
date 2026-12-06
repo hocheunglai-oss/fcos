@@ -1,3 +1,4 @@
+import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-payment-cutover-policy.mjs';
 import { digest, git, requireCondition as check, targets, validateManifest } from './contract.mjs';
 import { original, verifyOriginal } from './fx-vercel-terminal-closure.mjs';
 import { DeploymentJournal } from './journal.mjs';
@@ -39,6 +40,7 @@ const invoiceProfileBuild = {
 };
 
 export function fxBuildAdoptionRunId(manifest) {
+  if (isStaffPaymentStageRecovery(manifest)) return staffPaymentStageRecovery.qualityRun;
   if (isFxRuntimeContinuationBuildAdoption(manifest)) return stemProductionOriginal.runId;
   if (isStemProductionSuccessor(manifest)) return stemProductionOriginal.runId;
   if (manifest.releaseId === stemChargeSuccessorReleaseId) return stemChargeOriginal.runId;
@@ -49,6 +51,7 @@ export function fxBuildAdoptionRunId(manifest) {
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
 
 export function sameRecoveredFxBuild(receipt, manifest) {
+  if (isStaffPaymentStageRecovery(manifest)) return digest(receipt) === staffPaymentStageRecovery.buildReceiptDigest;
   if (isFxRuntimeContinuationBuildAdoption(manifest)) {
     return digest(receipt) === stemProductionOriginal.buildReceiptDigest
       && receipt.candidateSha === manifest.candidate.sha && receipt.sourceDigest === manifest.candidate.sourceDigest
@@ -88,6 +91,20 @@ export function sameRecoveredFxBuild(receipt, manifest) {
 }
 
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
+  if (isStaffPaymentStageRecovery(manifest)) {
+    const pin = staffPaymentStageRecovery;
+    check(validateManifest(sourceManifest) === pin.originalManifest && validateManifest(manifest)
+      && digest(sourceManifest.build) === digest(manifest.build) && sameRecoveredFxBuild(build, manifest)
+      && git(controller, ['rev-parse', 'HEAD']) === manifest.controllerSha
+      && workflowProof.blobSha === pin.qualityWorkflowBlob && run.id === pin.qualityRun
+      && run.head_sha === pin.originalController && run.run_attempt === 1, 'FX_BUILD_ADOPTION_SOURCE_CHANGED');
+    const archive = await github.read('/repos/' + targets().repository + '/actions/artifacts/' + pin.archiveId);
+    check(archive.id === pin.archiveId && archive.name === 'rapid-build-' + pin.qualityRun
+      && archive.digest === pin.archiveDigest && archive.workflow_run?.id === pin.qualityRun
+      && archive.workflow_run.head_sha === pin.originalController && archive.expired === false
+      && Date.parse(archive.expires_at) > Date.now(), 'FX_BUILD_ADOPTION_NATIVE_ARCHIVE_CHANGED');
+    return;
+  }
   if (isFxRuntimeContinuationBuildAdoption(manifest)) {
     const pinned = stemProductionOriginal;
     check(validateManifest(sourceManifest) === pinned.manifestHash && validateManifest(manifest)

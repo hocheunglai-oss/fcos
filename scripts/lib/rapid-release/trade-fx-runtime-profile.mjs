@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { exactStaffPaymentActivation, isStaffPaymentBootstrapLocator, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
+import { isStaffPaymentStageRecovery, exactStaffPaymentActivation, isStaffPaymentBootstrapLocator, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
@@ -121,20 +121,23 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       const hash = value => /^[a-f0-9]{64}$/u.test(value || '');
       const activation = scope?.activation;
       const bootstrapSuccessor = releaseId === staffPaymentBootstrapPin.successorReleaseId;
+      const stageRecovery = isStaffPaymentStageRecovery({ releaseId });
       const adoption = plan.deveeBootstrapAdoption;
       const exactMode = activation === undefined
         ? Object.keys(scope || {}).sort().join(',') === 'candidateSha,sourceDigest'
           && plan.deferSchemaDependentSmoke === false && plan.deferredModules === undefined
         : Object.keys(scope || {}).sort().join(',') === 'activation,candidateSha,sourceDigest'
-          && exactStaffPaymentActivation(activation) && plan.deferSchemaDependentSmoke === true
+          && exactStaffPaymentActivation(activation) && (stageRecovery
+            ? plan.deferSchemaDependentSmoke === false && plan.deferredModules === undefined
+            : plan.deferSchemaDependentSmoke === true
           && Array.isArray(plan.deferredModules) && plan.deferredModules.length === 1
-          && plan.deferredModules[0] === 'cashflow_forecast';
+          && plan.deferredModules[0] === 'cashflow_forecast');
       enforce(exactMode
         && /^[a-f0-9]{40}$/u.test(candidate?.sha || '') && candidate.sha !== predecessor.sha
         && scope.candidateSha === candidate.sha && hash(candidate.sourceDigest) && scope.sourceDigest === candidate.sourceDigest
         && previous?.sha === predecessor.sha && previous.deploymentId === predecessor.deploymentId
         && reportingActorHash === predecessor.reportingActorHash && reporterConfigDigest === predecessor.reporterConfigDigest
-        && (bootstrapSuccessor ? candidate.sha === staffPaymentBootstrapPin.candidate && activation !== undefined
+        && (bootstrapSuccessor || stageRecovery ? candidate.sha === staffPaymentBootstrapPin.candidate && activation !== undefined
           && isStaffPaymentBootstrapLocator(adoption)
           : releaseId === 'rapid-' + candidate.sha.slice(0,12) + staffPaymentReleaseSuffix && adoption === undefined)
         && prerequisites.adapter === adapter && plan.backwardCompatible === true
@@ -175,9 +178,13 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
 }
 
 /** These values belong to the staged deployment. No project environment write is required. */
-export function tradeFxRuntimeProfileArgs(manifest) {
+export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
   if (manifest.runtimeProfile === undefined) return [];
   const { environment, runtimeDigest } = runtimeIdentity(manifest);
+  const staffPaymentActivation = activatesStaffPaymentReporter(manifest);
+  if (staffPaymentActivation) {
+    enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
+  }
   return [
     ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
     '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,
@@ -186,8 +193,9 @@ export function tradeFxRuntimeProfileArgs(manifest) {
       '--env', 'FCOS_TRADE_FX_REPORTER_ACTOR_HASH=' + manifest.reportingActorHash,
       '--meta', 'fcosRapidTradeFxReporterDigest=' + reporterDigest(manifest),
     ] : []),
-    ...(activatesStaffPaymentReporter(manifest) ? [
+    ...(staffPaymentActivation ? [
       '--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true',
+      '--env', 'FCOS_STAFF_PAYMENT_MANIFEST_HASH=' + manifestHash,
       '--env', 'FCOS_STAFF_PAYMENT_WORKFLOW_SHA=' + manifest.prerequisites.plan.staffPaymentOption1.activation.dispatcherSha,
     ] : usesStaffPaymentReporterSuccessor(manifest) ? ['--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=false'] : []),
   ];

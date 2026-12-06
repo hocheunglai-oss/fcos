@@ -22,6 +22,8 @@ import { assertEditorMirrorCheckpointOrder, createLocalMirrorReceipt, readLocalM
   usesLocalCollaboratorMirror, verifyLocalMirrorRequest } from './lib/rapid-release/local-mirror-handoff.mjs';
 import { requiresDeveeDesktopCheckpoint } from './lib/rapid-release/salesforce-devee-desktop-checkpoint.mjs';
 import { hasEditorPreflightLocator } from './lib/rapid-release/salesforce-editor-preflight-transport.mjs';
+import { isStaffPaymentStageRecovery } from './lib/rapid-release/staff-payment-cutover-policy.mjs';
+import { readStaffPaymentSalesforceAdoption } from './lib/rapid-release/staff-payment-salesforce-adoption.mjs';
 
 const policy = FCOS_CONNECTION_POLICY.providers.find(provider => provider.id === 'salesforce');
 const { publication } = policy;
@@ -129,9 +131,14 @@ async function main() {
   const checkpoints = chain.filter(record => record.creator?.id === bot.id && record.payload.event === 'salesforce.checkpoint'
     && record.payload.data.fingerprint === mirrorReview.fingerprint).map(record => record.payload.data);
   const latest = (stage, operation) => checkpoints.findLast(item => item.stage === stage && item.operation === operation);
-  const validation = latest('devee', 'validation');
-  const deployment = latest('devee', correction ? 'sales-support-correction' : 'deployment');
-  const mirror = latest('shared_mirror', 'publication');
+  let retained;
+  if (isStaffPaymentStageRecovery(manifest)) {
+    requireCondition(request.mode === 'check' && !correction && checkpoints.length === 0, 'STAFF_PAYMENT_SALESFORCE_MIRROR_CHECK_ONLY');
+    retained = await readStaffPaymentSalesforceAdoption({ manifest, reviewed, github, dispatcherSha: run.head_sha });
+  }
+  const validation = retained?.jobs.devee.validation ?? latest('devee', 'validation');
+  const deployment = retained?.jobs.devee.deployment ?? latest('devee', correction ? 'sales-support-correction' : 'deployment');
+  const mirror = retained?.mirror ?? latest('shared_mirror', 'publication');
   if (hasEditorPreflightLocator(plan)) {
     assertEditorMirrorCheckpointOrder({ checkpoints, deployment, mirror, request, plan });
   }
@@ -230,7 +237,18 @@ async function main() {
     },
   };
   let report;
-  if (correction) {
+  if (retained) {
+    await assertCurrent();
+    // The hosted job has just reread the retained DEVEE deployment and current native inventory.
+    // This host verifies the pinned shared mirror head and bytes with its isolated GitHub CLI.
+    report = executeSharedMirror({
+      mode: 'check', metadataRoot: resolve(cwd, publication.sourceRoot), expectedHead: mirror.mirror,
+      proofResolver(inventory) {
+        requireCondition(inventory.sourceTreeHash === reviewed.binding.sourceTreeHash, 'LOCAL_MIRROR_REVIEWED_SOURCE_MISMATCH');
+        return { releaseMode: REVIEWED_SALESFORCE_MODE, deploymentJobId: deployment.job.id };
+      },
+    });
+  } else if (correction) {
     await assertCurrent();
     const assertPublicationCurrent = () => {
       if (mode === 'publish') assertCurrent();
