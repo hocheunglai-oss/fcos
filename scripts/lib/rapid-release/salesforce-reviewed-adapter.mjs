@@ -30,6 +30,9 @@ import { recoverStemChargeDeveeBootstrap, stemChargeOriginal } from './stem-char
 import { isStemProductionSuccessor, readStemProductionRecovery } from './stem-production-resumption.mjs';
 import { stemProductionReadbackPlan } from './stem-production-profile-baseline.mjs';
 import { usesStaffPaymentReporterSuccessor } from './trade-fx-runtime-profile.mjs';
+import { isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
+import { assertRetainedStaffPaymentBootstrapReport, assertStaffPaymentBootstrapCheckpoint, readStaffPaymentBootstrapAdoption,
+  recoverStaffPaymentDeveeBootstrap } from './staff-payment-bootstrap-adoption.mjs';
 
 const policy = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
 
@@ -68,6 +71,8 @@ export async function reconcileHostedSalesforceJob({ environment, jobId, reviewe
 }
 
 export async function recoverReviewedDeveeBootstrap({ adoption, manifest, reviewed, provider, github, now = () => new Date() }) {
+  requireCondition(adoption.jobId !== staffPaymentBootstrapPin.deveeJob && !isStaffPaymentBootstrapSuccessor(manifest),
+    'STAFF_PAYMENT_BOOTSTRAP_EXACT_ADOPTION_REQUIRED');
   if (adoption.jobId === stemChargeOriginal.deveeJob) {
     return recoverStemChargeDeveeBootstrap({ adoption, manifest, reviewed, provider, github, now });
   }
@@ -510,6 +515,8 @@ export function prepareReviewedSalesforcePrerequisites({
   requireCondition(adoption === undefined || (!withDatabase && schemaBootstrap && reviewed.nativeInventories?.devee?.bootstrap
     && adoption && Object.keys(adoption).length === 2 && Number.isSafeInteger(adoption.receiptId) && adoption.receiptId > 0
     && /^0Af[A-Za-z0-9]{15}$/u.test(adoption.jobId || '')), 'SALESFORCE_DEVEE_BOOTSTRAP_ADOPTION_INVALID');
+  requireCondition(isStaffPaymentBootstrapSuccessor(manifest) === (adoption?.jobId === staffPaymentBootstrapPin.deveeJob),
+    'STAFF_PAYMENT_BOOTSTRAP_EXACT_ADOPTION_REQUIRED');
   const promotionReceiptId = plan.deveePromotionAdoptionReceiptId;
   const invoiceFinalDeveeRecovery = manifest.releaseId === 'rapid-20e5035c-fx-uat-native-invoice-replacement-bootstrap-recovery-devee-recovery'
     && manifest.candidate.sha === '20e5035ca645e20eeffb08614baa32de7c004aaf'
@@ -836,6 +843,9 @@ async function applyPreparedSalesforce({ manifest, manifestHash, approval, sales
   adoption, promotionReceiptId, tradingFxRecovery, tradingFxQatRecovery, tradingFxPostQatRecovery, tradingFxProductionBootstrapRecovery,
   editorPreflight, editorsAdoption, koreaDeskBuyerHistory, invoiceQatFixtureRecoveryReceiptId }) {
   const saved = await salesforce.journal.readCheckpoints();
+  const staffPaymentBootstrapSuccessor = isStaffPaymentBootstrapSuccessor(manifest);
+  const staffPaymentHistory = staffPaymentBootstrapSuccessor ? await readStaffPaymentBootstrapAdoption({ manifest,
+    github: githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha, actions: true }), dispatcherSha: env.GITHUB_SHA }) : undefined;
   const sandboxRecovery = invoiceQatFixtureRecoveryReceiptId === undefined ? tradingFxQatRecovery
     : await recoverInvoiceQatFixtureBoundary({ manifest, env, receiptId: invoiceQatFixtureRecoveryReceiptId });
   let editorsRecovery;
@@ -903,9 +913,22 @@ async function applyPreparedSalesforce({ manifest, manifestHash, approval, sales
         };
         provider.prepareValidation = () => requireCondition(false, 'EDITORS_ADOPTION_UNEXPECTED_VALIDATION');
       }
-      if (adoption && !saved.some(item => item.stage === 'devee' && item.operation === 'bootstrap')) {
-        const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha, actions: true });
-        const record = await recoverReviewedDeveeBootstrap({ adoption, manifest, reviewed, provider, github });
+      const existingBootstrap = saved.find(item => item.stage === 'devee' && item.operation === 'bootstrap');
+      if (staffPaymentHistory && existingBootstrap) {
+        assertStaffPaymentBootstrapCheckpoint({ checkpoint: existingBootstrap, history: staffPaymentHistory, reviewed });
+        const readReport = provider.report.bind(provider);
+        provider.report = async (environment, jobId) => {
+          const report = await readReport(environment, jobId);
+          if (environment.key === 'devee' && jobId === staffPaymentHistory.job.id) {
+            assertRetainedStaffPaymentBootstrapReport({ history: staffPaymentHistory, reviewed, report });
+          }
+          return report;
+        };
+      }
+      if (adoption && !existingBootstrap) {
+        const record = staffPaymentHistory ? await recoverStaffPaymentDeveeBootstrap({ history: staffPaymentHistory, reviewed, provider })
+          : await recoverReviewedDeveeBootstrap({ adoption, manifest, reviewed, provider,
+            github: githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha, actions: true }) });
         await assertReviewedInputsUnchanged(reviewed, { cwd, policy });
         const savedBootstrap = journal.update('devee', 'bootstrap', record);
         await salesforce.journal.checkpoint({ fingerprint: reviewed.fingerprint, stage: 'devee', operation: 'bootstrap', record: savedBootstrap });
@@ -1019,6 +1042,8 @@ async function applyPreparedSalesforce({ manifest, manifestHash, approval, sales
       let mirrorPreflightPassed = localMirror;
       const ownership = {
         async assert(binding) {
+          requireCondition(!staffPaymentBootstrapSuccessor || binding.stage !== 'devee' || binding.operation !== 'bootstrap',
+            'STAFF_PAYMENT_BOOTSTRAP_RESUBMISSION_REFUSED');
           if (!mirrorPreflightPassed) {
             preflightSharedMirrorPublication();
             mirrorPreflightPassed = true;

@@ -28,6 +28,8 @@ import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE,
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
 import { tradeFxReportingReadinessVerifier, collectTradeFxProductionEntrySettings } from './lib/rapid-release/trade-fx-reporting-readiness.mjs';
+import { isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './lib/rapid-release/staff-payment-cutover-policy.mjs';
+import { readStaffPaymentBootstrapAdoption } from './lib/rapid-release/staff-payment-bootstrap-adoption.mjs';
 
 const read = path => JSON.parse(readFileSync(resolve(path), 'utf8'));
 const write = (path, value) => { mkdirSync(resolve(path, '..'), { recursive: true }); writeFileSync(resolve(path), `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 }); };
@@ -71,6 +73,8 @@ async function rapidReleaseCommand(argv, env, runtime) {
       'TRADE_FX_NEW_RELEASE_PROFILE_UNSUPPORTED');
     const candidate = resolve(opts.candidate), baseline = read(opts.baseline), snapshot = sourceSnapshot(candidate);
     const prerequisites = opts.prerequisites ? read(opts.prerequisites) : null;
+    const staffPaymentReleaseId = prerequisites?.plan?.deveeBootstrapAdoption
+      ? staffPaymentBootstrapPin.successorReleaseId : 'rapid-' + snapshot.sha.slice(0, 12) + staffPaymentReleaseSuffix;
     const manifest = createManifest({ candidate: snapshot, controllerSha: git(controller, ['rev-parse', 'HEAD']), previous: baseline,
       paths: changedPaths(candidate, baseline.sha), moduleInventory: readCandidateModuleInventory(candidate), publicEnvironment: read(opts['public-environment']), prerequisites,
       runtimeProfile: opts['runtime-profile'], reportingActorHash: opts['reporting-actor-hash'], reporterConfigDigest: opts['reporter-config-digest'],
@@ -79,7 +83,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
       releaseId: opts['runtime-profile'] === TRADE_FX_CONTINUATION_RUNTIME_PROFILE
         ? 'rapid-61b883c04f0e-fx-runtime-continuation'
         : opts['runtime-profile'] === TRADE_FX_DEDICATED_REPORTER_PROFILE
-          ? (prerequisites?.plan?.staffPaymentOption1 ? 'rapid-' + snapshot.sha.slice(0,12) + staffPaymentReleaseSuffix
+          ? (prerequisites?.plan?.staffPaymentOption1 ? staffPaymentReleaseId
             : 'rapid-36a13b88687d-fx-dedicated-reporter') : `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
     write(opts.output, manifest); return { state: 'prepared', releaseId: manifest.releaseId, selection: manifest.selection, manifestHash: digest(manifest) };
   }
@@ -241,7 +245,15 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const build = read(opts.build); assertBuildArtifact(resolve(opts['artifact-directory']), build, manifest);
     const jobs = await github.read(`/repos/${targets().repository}/actions/runs/${env.GITHUB_RUN_ID}/jobs?filter=all&per_page=100`);
     requireCondition(jobs.jobs?.some(job => job.name === 'quality' && job.conclusion === 'success'), 'NATIVE_QUALITY_JOB_REQUIRED');
-    if (manifest.selection.salesforce || manifest.selection.database) await qualifiedAdapter({ manifest, controllerDirectory: controller });
+    if (manifest.selection.salesforce || manifest.selection.database) {
+      const { adapter } = await qualifiedAdapter({ manifest, controllerDirectory: controller });
+      if (isStaffPaymentBootstrapSuccessor(manifest)) {
+        const candidate = env.FCOS_RAPID_SALESFORCE_CANDIDATE;
+        requireCondition(candidate && typeof adapter.verifyStaffPaymentStagePlan === 'function', 'STAFF_PAYMENT_SALESFORCE_PLAN_REQUIRED');
+        await adapter.verifyStaffPaymentStagePlan({ manifest, candidateDirectory: resolve(candidate) });
+        await readStaffPaymentBootstrapAdoption({ github, manifest, dispatcherSha: execution.run.head_sha });
+      }
+    }
     const withStageOwnership = async work => withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {
       await verifyNativeHandoverDatabase(db, execution.handover);
       return work();
