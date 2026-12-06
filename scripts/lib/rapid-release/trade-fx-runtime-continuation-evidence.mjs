@@ -99,12 +99,11 @@ async function readHistoricRelease(github, pin) {
   return { chain, approval, promotion: promotion.result };
 }
 
-function verifyHistoricalActivation(signed, stem, signedDeployment, runtimeDigest) {
+function verifyOriginalCashEntryActivation(signed) {
   const readiness = journalRecord(signed.chain, signedRelease.readinessId, signedRelease, 'trade_fx.live_readiness');
   const reporting = journalRecord(signed.chain, signedRelease.reportingId, signedRelease, 'trade_fx.reporting_readiness');
   const intent = journalRecord(signed.chain, signedRelease.activationIntentId, signedRelease, 'trade_fx.entry_activation.intent');
   const result = journalRecord(signed.chain, signedRelease.activationReceiptId, signedRelease, 'trade_fx.entry_activation.result');
-  const complete = journalRecord(stem.chain, stemRelease.completionId, stemRelease, 'release.complete');
   const exactSigned = value => value.deploymentId === signedRelease.deploymentId && value.buildId === signedRelease.buildId
     && value.manifestHash === signedRelease.manifestHash && value.businessWrites === 0;
   check(exactSigned(reporting) && reporting.reportingActorHash === signedRelease.reportingActorHash
@@ -121,6 +120,19 @@ function verifyHistoricalActivation(signed, stem, signedDeployment, runtimeDiges
     && result.result.legacySettingsPreserved === true && result.result.businessWrites === 0
     && signed.chain.at(-1)?.id === signedRelease.activationReceiptId
     && !signed.chain.some(({ payload }) => ['trade_fx.cash_witness_verified', 'live.passed', 'release.complete'].includes(payload.event)), lineageError);
+  return {
+    runId: signedRelease.runId, deploymentId: signedRelease.deploymentId, manifestHash: signedRelease.manifestHash,
+    activationReceiptId: signedRelease.activationReceiptId, activationDigest: digest(result), openedAt: signedRelease.openedAt,
+  };
+}
+
+export async function readOriginalTradeFxCashActivation(github) {
+  return verifyOriginalCashEntryActivation(await readHistoricRelease(github, signedRelease));
+}
+
+function verifyHistoricalActivation(signed, stem, signedDeployment, runtimeDigest) {
+  verifyOriginalCashEntryActivation(signed);
+  const complete = journalRecord(stem.chain, stemRelease.completionId, stemRelease, 'release.complete');
   check(stem.approval.previousDeploymentId === signedRelease.deploymentId && complete.deploymentId === stemRelease.deploymentId
     && stem.promotion.artifactDigest === stemRelease.artifactDigest && stem.promotion.tradeFxRuntimeDigest === undefined
     && exactDeployment(signedDeployment, signedRelease) && signedDeployment.tradeFxRuntimeDigest === runtimeDigest
