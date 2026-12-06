@@ -24,8 +24,10 @@ export const VERIFIED_DATED_NOTES = [
 
 // Update this copy in the release candidate commit that introduces the changes.
 export const CANDIDATE_NOTES = {
-  title: 'Clearer FCOS Updates timestamps',
+  title: 'Simpler Salesforce FX entry',
   changes: [
-    'Show the running release time and the historical email queue’s last check in Hong Kong time.',
+    'Save buyer and supplier FX prices from the usual quote or STEM line editor.',
+    'Create a buyer proforma from Buyer Invoices and link it to the final invoice.',
+    'Record buyer receipts and supplier payments once in Salesforce Payments. FCOS uses the actual payment date for USD reporting and shows a pending value until Finance approves the rate.',
   ],
 };
