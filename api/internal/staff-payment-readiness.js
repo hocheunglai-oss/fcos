@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { fcosConnectionIdentifier, fcosSalesforceEnvironment } from '../../config/fcosConnections.js';
-import { deploymentRequestSafety } from '../_deploymentReadOnly.js';
+import { deploymentRequestSafety, withDeploymentRequestSafety } from '../_deploymentReadOnly.js';
 import { marketCronDeploymentId } from '../_marketCronIngress.js';
 import { STAFF_PAYMENT_REPORT_PATH, tradeFxReportingClient } from '../_tradeFxReportingSalesforce.js';
 import { publicReleaseIdentity } from '../release-identity.js';
@@ -87,4 +87,4 @@ export function createStaffPaymentReadinessHandler({
   };
 }
 
-export default createStaffPaymentReadinessHandler();
+export default withDeploymentRequestSafety(createStaffPaymentReadinessHandler());
