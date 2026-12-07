@@ -8,6 +8,7 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { requireCondition } from './contract.mjs';
 import { createDeveeCompleteSourceAdapter } from './devee-complete-source-adapter.mjs';
 import { materializeStemFixedSource } from './stem-fixed-source.mjs';
+import { verifyStemFixedBundle } from './stem-fixed-bundle-readback.mjs';
 
 export const stemFixedValidation = Object.freeze({
   fingerprint: 'bec573170e6bb1a5bb978c2abccd9bbff9c81a60bcfa439fbc16e99f0b8a2934',
@@ -26,7 +27,7 @@ const expectedMirrorHead = Object.freeze({
 // Salesforce source is unpacked from the application. The controller executes
 // its own scripts and stores state outside that unpacked tree.
 export async function prepareStemFixedDevee({
-  controllerDirectory, runId, attempt, verifyExecution, journal,
+  controllerDirectory, runId, attempt, verifyExecution, journal, commandEnvironment,
 }) {
   requireCondition(typeof verifyExecution === 'function', 'STEM_FIXED_PROTECTED_EXECUTION_REQUIRED');
   const validation = stemFixedValidation;
@@ -44,6 +45,7 @@ export async function prepareStemFixedDevee({
       prepareDevee: {
         candidateDirectory, fingerprint: validation.fingerprint, sourceTreeHash: validation.sourceTreeHash,
         adapter, expectedMirrorHead,
+        verifyDeployment: ({ environment, sourceRoot }) => verifyStemFixedBundle({ environment, sourceRoot, commandEnvironment }),
       },
     });
   });

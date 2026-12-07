@@ -66,3 +66,13 @@ test('the downstream adapter is qualified by its content and rejects an unbound 
       stemFixedMirrorReceiptId: 7 },
   }), /STEM_FIXED_PROMOTION_SCOPE_INVALID/);
 });
+
+test('Salesforce bundle readback permits only the known final LF difference', async () => {
+  const { verifyStemFixedBundleResources } = await import('../scripts/lib/rapid-release/stem-fixed-bundle-readback.mjs');
+  const files = ['.css', '.html', '.js', '.js-meta.xml'].map(ext => 'fcbStemExtraCosts' + ext);
+  const records = files.map(file => ({ FilePath: 'lwc/fcbStemExtraCosts/' + file, Source: 'expected' }));
+  const exact = read => verifyStemFixedBundleResources(records, read);
+  assert.match(exact(() => 'expected\n'), /^[a-f0-9]{64}$/u);
+  assert.throws(() => exact(() => 'expected \n'), /NATIVE_BUNDLE_DIFFERS/);
+  assert.throws(() => verifyStemFixedBundleResources(records.slice(1), () => 'expected'), /NATIVE_BUNDLE_INCOMPLETE/);
+});

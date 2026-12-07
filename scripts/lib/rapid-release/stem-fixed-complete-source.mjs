@@ -10,6 +10,7 @@ import { authenticateHostedSalesforce } from './salesforce-hosted-auth.mjs';
 import { stemFixedValidation } from './stem-fixed-devee-preparation.mjs';
 import { verifyStemFixedPreparation } from './stem-fixed-preparation-receipt.mjs';
 import { restoreStemFixedPromotionState } from './stem-fixed-promotion-state.mjs';
+import { verifyStemFixedBundle } from './stem-fixed-bundle-readback.mjs';
 import { retainsStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
 
 export async function applyReviewedPrerequisites({
@@ -44,11 +45,16 @@ export async function applyReviewedPrerequisites({
       return native.report(environment, jobId);
     },
   });
+  const bundleProof = new Map();
   const promoted = await completeSalesforceRelease(['--complete-owned-tree', '--resume'], {
     resumePrepared: {
       candidateDirectory: salesforceCandidateDirectory,
       fingerprint, sourceTreeHash, state, adapter: salesforce,
       expectedMirrorHead: { pullRequest: preparation.mirrorPullRequest, commit: preparation.mirrorCommit },
+      verifyDeployment({ environment, sourceRoot }) {
+        native.verifyIdentity(environment);
+        bundleProof.set(environment.key, verifyStemFixedBundle({ environment, sourceRoot, commandEnvironment }));
+      },
       async authorizeProduction(releasePlan) {
         const receipt = await salesforce.ownership.assert({
           fingerprint, stage: production.key, orgId: production.orgId, operation: 'deployment',
@@ -66,12 +72,13 @@ export async function applyReviewedPrerequisites({
   requireCondition(promoted?.mode === 'complete-source-promoted' && promoted.sourceTreeHash === sourceTreeHash
     && promoted.environments?.devee?.deployment?.jobId === preparation.deploymentJobId
     && [qat, production].every(environment => promoted.environments?.[environment.key]?.deployment?.status === 'Succeeded')
-    && promoted.finalMirror?.commit === preparation.mirrorCommit,
+    && promoted.finalMirror?.commit === preparation.mirrorCommit
+    && ['devee', 'qat', 'production'].every(stage => bundleProof.has(stage)),
   'STEM_FIXED_PROMOTION_RESULT_UNVERIFIED');
   const completedOperations = [qat, production].flatMap(environment =>
     ['validation', 'deployment'].map(operation => ({
       operationId: 'salesforce:' + environment.key + ':' + operation,
-      evidenceDigest: digest(promoted.environments[environment.key][operation]), verified: true, intentRecorded: true,
+      evidenceDigest: digest({ job: promoted.environments[environment.key][operation], bundleReadback: bundleProof.get(environment.key) }), verified: true, intentRecorded: true,
     })));
   return { passed: true, manifestHash: digest(manifest), backwardCompatible: true, completedOperations,
     salesforce: { order: 'devee-mirror-qat-production', mirrorVerified: true, sourceTreeHash, fingerprint } };

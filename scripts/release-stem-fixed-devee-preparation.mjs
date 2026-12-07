@@ -96,12 +96,13 @@ async function execute(env = process.env) {
         { expectedPreviousHash: null });
     }
     const keyDirectory = mkdtempSync(join(tmpdir(), 'fcos-stem-fixed-jwt-'));
+    let commandEnvironment;
     try {
-      authenticateHostedSalesforce({ directory: keyDirectory, cwd: directory, env, onlyDeveeForPreparation: true });
+      commandEnvironment = authenticateHostedSalesforce({ directory: keyDirectory, cwd: directory, env, onlyDeveeForPreparation: true });
     } finally {
       rmSync(keyDirectory, { recursive: true, force: true });
     }
-    await prepareStemFixedDevee({ controllerDirectory: directory, runId, attempt: 1, verifyExecution, journal });
+    await prepareStemFixedDevee({ controllerDirectory: directory, runId, attempt: 1, verifyExecution, journal, commandEnvironment });
   });
 }
 

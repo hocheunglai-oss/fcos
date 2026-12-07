@@ -509,18 +509,21 @@ export async function main(argv = process.argv.slice(2), { prepareDevee, resumeP
   await ensureValidation(devee);
   if (stop('devee-validation')) return output('promotion-stopped', 'devee-validation');
   await ensureDeployment(devee);
+  await external?.verifyDeployment?.({ environment: devee, sourceRoot: source.absolute });
   if (stop('devee-deployment')) return output('promotion-stopped', 'devee-deployment');
   await ensurePublication();
   if (stop('shared-publication')) return output('promotion-stopped', 'shared-publication');
   await ensureValidation(qat);
   if (stop('qat-validation')) return output('promotion-stopped', 'qat-validation');
   await ensureDeployment(qat);
+  await external?.verifyDeployment?.({ environment: qat, sourceRoot: source.absolute });
   if (stop('qat-deployment')) return output('promotion-stopped', 'qat-deployment');
   // Re-read the immutable shared draft before the first Production operation.
   await ensurePublication();
   await ensureValidation(production);
   if (stop('production-validation')) return output('promotion-stopped', 'production-validation');
   await ensureDeployment(production);
+  await external?.verifyDeployment?.({ environment: production, sourceRoot: source.absolute });
   if (stop('production-deployment')) return output('promotion-stopped', 'production-deployment');
   await finalMirror();
   return output('complete-source-promoted', stop('final-mirror') ? 'final-mirror' : null);
