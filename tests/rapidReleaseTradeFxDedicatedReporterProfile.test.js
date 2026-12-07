@@ -8,6 +8,7 @@ import { promoteRelease } from '../scripts/lib/rapid-release/engine.mjs';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import {
   TRADE_FX_DEDICATED_REPORTER_PROFILE as profile, TRADE_FX_SIGNED_RUNTIME_PROFILE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
+  STEM_FIXED_STAFF_PAYMENT_BASELINE, retainsStaffPaymentReporter, activatesStaffPaymentReporter, requiresStaffPaymentStageBinding,
   validateTradeFxRuntimeProfile, tradeFxRuntimeProfileArgs, tradeFxRuntimeProfileBinding,
   assertTradeFxRuntimeDeployment, assertTradeFxRuntimeContinuity, verifyTradeFxCanonicalActivation,
   usesTradeFxSignedRuntime, usesTradeFxDedicatedReporter, collectTradeFxStagedDenials,
@@ -164,4 +165,35 @@ test('compatibility staging cannot enter the promotion engine', async () => {
   await assert.rejects(promoteRelease({ manifest, journal: { read() { reads++; } } }),
     /STAFF_PAYMENT_COMPATIBILITY_STAGE_ONLY/u);
   assert.equal(reads, 0);
+});
+
+test('the exact STEM Unit fix carries forward staff payment reads and cannot replay cutover', () => {
+  const pin = STEM_FIXED_STAFF_PAYMENT_BASELINE;
+  const m = {
+    ...fixture(), controllerSha: 'd'.repeat(40),
+    candidate: { sha: pin.candidateSha },
+    previous: { sha: pin.sha, deploymentId: pin.deploymentId },
+    releaseId: pin.releaseId,
+    reportingActorHash: STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash,
+    reporterConfigDigest: STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest,
+    selection: { salesforce: true, database: false, normalRole: true, modules: ['markets', 'cashflow_forecast'] },
+    prerequisites: { adapter: 'stem-fixed-complete-source', plan: { staffPaymentCarryForward: true, backwardCompatible: true } },
+    paths: ['force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.html',
+      'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.js', 'tests/stemExtraChargeFixedUnit.test.js'],
+  };
+  const hash = 'c'.repeat(64);
+  const args = tradeFxRuntimeProfileArgs(m, hash);
+  assert.ok(retainsStaffPaymentReporter(m));
+  assert.ok(requiresStaffPaymentStageBinding(m));
+  assert.equal(activatesStaffPaymentReporter(m), false);
+  assert.ok(args.includes('FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true'));
+  assert.ok(args.includes('FCOS_STAFF_PAYMENT_MANIFEST_HASH=' + hash));
+  assert.ok(args.includes('FCOS_STAFF_PAYMENT_WORKFLOW_SHA=' + m.controllerSha));
+  assert.throws(() => tradeFxRuntimeProfileArgs(m), /MANIFEST_HASH_REQUIRED/);
+  for (const altered of [
+    { candidate: { sha: pin.sha } }, { previous: { ...m.previous, deploymentId: 'dpl_other' } },
+    { paths: [...m.paths, 'api/_tradeCashValuationReportService.js'] },
+    { selection: { ...m.selection, modules: ['markets'] } },
+    { prerequisites: { ...m.prerequisites, plan: { ...m.prerequisites.plan, staffPaymentOption1: {} } } },
+  ]) assert.throws(() => validateTradeFxRuntimeProfile(profile, { ...m, ...altered }), /STEM_FIXED_STAFF_PAYMENT_CONTINUITY_SCOPE_INVALID/);
 });

@@ -2,6 +2,14 @@
   "schemaVersion": 1,
   "adapters": [
     {
+      "id": "stem-fixed-complete-source",
+      "status": "qualified",
+      "sourceDigest": "cdbd8218652b41030e9167fba9a905024efe7cf392f933eb82c209a51d754292",
+      "path": "scripts/lib/rapid-release/stem-fixed-complete-source.mjs",
+      "salesforce": true,
+      "database": false
+    },
+    {
       "id": "remittance-cents-readback",
       "status": "qualified",
       "sourceDigest": "9ea3e206287289add2c7593a9df6735042c58b1f2370dad048e58013a9c5429f",

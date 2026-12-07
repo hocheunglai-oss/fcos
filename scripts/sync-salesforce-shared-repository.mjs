@@ -160,7 +160,7 @@ function assertIdentity() {
   return repository;
 }
 
-function assertDeveeDeploymentProof(inventory) {
+export function assertDeveeDeploymentProof(inventory) {
   const environment = deveeEnvironment();
   const initialReadAt = new Date();
   const workflow = readSalesforceWorkflowState();
@@ -296,12 +296,15 @@ function publicationBranch(mode) {
 }
 
 // Read-only check before starting a release that must publish the DEVEE tree.
-export function preflightSharedMirrorPublication() {
+export function preflightSharedMirrorPublication(expectedHead) {
   assertIdentity();
   const selected = publicationBranch('publish');
   const remoteHead = remoteBranchHead(selected.branch);
   if (selected.pullRequest ? selected.pullRequest.headRefOid !== remoteHead : remoteHead) {
     throw new Error('Shared Salesforce publication branch does not match the selected draft state.');
+  }
+  if (expectedHead && (remoteHead !== expectedHead.commit || selected.pullRequest?.number !== expectedHead.pullRequest)) {
+    throw new Error('Shared Salesforce draft does not match the previously verified publication.');
   }
 }
 

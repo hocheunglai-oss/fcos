@@ -23,7 +23,7 @@ import { isSafeSmokeBrowserDiagnostic } from './lib/rapid-release/smoke-policy.m
 import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-rates.mjs';
 import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
 import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, TRADE_FX_DEDICATED_REPORTER_PROFILE,
-  usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, staffPaymentReleaseSuffix,
+  usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, retainsStaffPaymentReporter, STEM_FIXED_STAFF_PAYMENT_BASELINE, staffPaymentReleaseSuffix,
   tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
@@ -84,8 +84,8 @@ async function rapidReleaseCommand(argv, env, runtime) {
       releaseId: opts['runtime-profile'] === TRADE_FX_CONTINUATION_RUNTIME_PROFILE
         ? 'rapid-61b883c04f0e-fx-runtime-continuation'
         : opts['runtime-profile'] === TRADE_FX_DEDICATED_REPORTER_PROFILE
-          ? (prerequisites?.plan?.staffPaymentOption1 ? staffPaymentReleaseId
-            : 'rapid-36a13b88687d-fx-dedicated-reporter') : `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
+          ? (prerequisites?.plan?.staffPaymentCarryForward === true ? STEM_FIXED_STAFF_PAYMENT_BASELINE.releaseId
+            : prerequisites?.plan?.staffPaymentOption1 ? staffPaymentReleaseId : 'rapid-36a13b88687d-fx-dedicated-reporter') : `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
     write(opts.output, manifest); return { state: 'prepared', releaseId: manifest.releaseId, selection: manifest.selection, manifestHash: digest(manifest) };
   }
   if (command === 'handover-audit') {
@@ -199,6 +199,10 @@ async function rapidReleaseCommand(argv, env, runtime) {
     } : undefined;
   const dedicatedReporter = usesTradeFxDedicatedReporter(manifest);
   const verifyDedicatedAdmission = dedicatedReporter ? async ({ phase, manifestHash, staged: target }) => {
+    if (retainsStaffPaymentReporter(manifest)) {
+      requireCondition(execution.run.head_sha === manifest.controllerSha && env.GITHUB_SHA === manifest.controllerSha,
+        'STEM_FIXED_STAFF_PAYMENT_DISPATCHER_MISMATCH');
+    }
     const [reporter, lineage] = await Promise.all([
       import('./lib/rapid-release/trade-fx-dedicated-reporter-read.mjs'),
       import('./lib/rapid-release/trade-fx-dedicated-permission-lineage.mjs'),
@@ -268,6 +272,13 @@ async function rapidReleaseCommand(argv, env, runtime) {
       requireCondition(confirmed.currentDeploymentId === manifest.previous.deploymentId
         && confirmed.sha === manifest.previous.sha && confirmed.configurationDigest === manifest.previous.configurationDigest
         && confirmed.schemaDigest === manifest.previous.schemaDigest, 'STAGING_BASELINE_CHANGED');
+      if (retainsStaffPaymentReporter(manifest)) {
+        const { verifyStemFixedPreparation } = await import('./lib/rapid-release/stem-fixed-preparation-receipt.mjs');
+        const proof = await verifyStemFixedPreparation({ github, manifest, handoverId: execution.handoverDeploymentId });
+        const plan = manifest.prerequisites.plan;
+        requireCondition(plan.stemFixedMirrorReceiptId === proof.mirrorReceiptId
+          && plan.salesforceSourceTreeHash === proof.sourceTreeHash, 'STEM_FIXED_PREPARATION_MANIFEST_MISMATCH');
+      }
       await readEditorPreflightAttestation({ manifest, github });
     };
     result = await stageRelease({ manifest, journal, provider, build, smoke, verifyStageBaseline, withStageOwnership, verifyTradeFxRuntimeAdmission,
