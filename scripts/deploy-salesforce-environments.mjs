@@ -148,8 +148,8 @@ export function assertJobReport(result, { checkOnly, environment, jobId }) {
 
 export function completeValidationCommand({ environment, candidateDirectory }) {
   return {
-    args: ['project', 'deploy', 'validate', '--target-org', environment.alias, '--source-dir',
-      COMPLETE_SALESFORCE_SCOPE, '--test-level', FULL_SALESFORCE_TEST_LEVEL, '--async', '--json'],
+    args: ['project', 'deploy', 'validate', '--target-org', environment.alias, '--source-dir', COMPLETE_SALESFORCE_SCOPE,
+      '--test-level', FULL_SALESFORCE_TEST_LEVEL, '--async', '--json'],
     cwd: candidateDirectory ? path.resolve(candidateDirectory) : REPO_ROOT,
   };
 }
