@@ -7,6 +7,7 @@ import {
   acceptRefreshedMirrorWorkflow,
   assertFrozenSource,
   assertJobReport,
+  bindAdoptedDeveeValidation,
   parseDeploymentArguments,
   selectedMirrorProof,
 } from '../scripts/deploy-salesforce-environments.mjs';
@@ -170,4 +171,25 @@ test('shared proof requires the configured repository and exact open draft head'
 test('the shared draft is reverified after QAT before Production starts', async () => {
   const source = await readFile(new URL('../scripts/deploy-salesforce-environments.mjs', import.meta.url), 'utf8');
   assert.match(source, /ensureDeployment\(qat\);[\s\S]*ensurePublication\(\);[\s\S]*ensureValidation\(production\);/u);
+});
+
+test('adopts the completed native DEVEE validation with its original timestamps and complete source binding', () => {
+  const now = new Date('2026-12-07T07:30:00Z');
+  const sourceTreeHash = 'a'.repeat(64);
+  const fingerprint = 'b'.repeat(64);
+  const environment = { key: 'devee', label: 'DEVEE', orgId: '00D1m0000008kioEAA', isSandbox: true };
+  const jobId = '0AfHF000007NIeY0AW';
+  const releasePlan = { fingerprint, binding: { sourceTreeHash } };
+  const receipt = { fingerprint, sourceTreeHash, orgId: environment.orgId, jobId, testLevel: 'RunLocalTests' };
+  const result = {
+    id: jobId, status: 'Succeeded', success: true, done: true, checkOnly: true, rollbackOnError: true,
+    numberTestsTotal: 772, numberTestsCompleted: 772,
+    createdDate: '2026-12-07T06:54:22Z', completedDate: '2026-12-07T07:03:15Z',
+  };
+  const input = { receipt, result, environment, releasePlan, now };
+  const validation = bindAdoptedDeveeValidation(input);
+  assert.equal(validation.completedAt, '2026-12-07T07:03:15.000Z');
+  assert.equal(validationResumeDisposition(validation, { sourceTreeHash, releaseMode: SALESFORCE_RELEASE_MODE }), 'reuse');
+  assert.throws(() => bindAdoptedDeveeValidation({ ...input, receipt: { ...receipt, sourceTreeHash: 'c'.repeat(64) } }), /complete release binding/);
+  assert.throws(() => bindAdoptedDeveeValidation({ ...input, result: { ...result, numberTestsCompleted: 771 } }), /RunLocalTests/);
 });

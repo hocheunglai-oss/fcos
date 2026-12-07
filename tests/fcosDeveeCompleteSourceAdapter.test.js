@@ -5,12 +5,14 @@ import { createDeveeCompleteSourceAdapter } from '../scripts/lib/rapid-release/d
 const fingerprint = 'a'.repeat(64);
 const orgId = '00D1m0000008kioEAA';
 const validationJobId = '0AfHF000007NIeY0AW';
+const sourceTreeHash = 'b'.repeat(64);
+const receipt = { fingerprint, sourceTreeHash, orgId, jobId: validationJobId, testLevel: 'RunLocalTests' };
 const scope = { fingerprint, orgId, stage: 'devee' };
 
-function build(verifyExecution, checkpoints = []) {
+function build(verifyExecution, checkpoints = [], readValidationReceipt = () => receipt) {
   const events = [];
   const adapter = createDeveeCompleteSourceAdapter({
-    fingerprint, orgId, validationJobId, runId: 1, attempt: 1, verifyExecution,
+    fingerprint, orgId, validationJobId, runId: 1, attempt: 1, verifyExecution, readValidationReceipt,
     journal: {
       async assertNoUnresolvedOtherRelease() { events.push('checked release journal'); },
       async checkpoint(entry) { events.push(entry); },
@@ -66,4 +68,12 @@ test('rejects admission for a different attempt', async () => {
 test('a pending mirror publication requires original readback', async () => {
   const { adapter } = build(active, [{ stage: 'shared_mirror', operation: 'publication', outcome: 'pending' }]);
   await assert.rejects(adapter.ownership.assert({ ...scope, operation: 'shared-publication' }), /ORIGINAL_OPERATION_PENDING/);
+});
+
+test('reads the original validation only under admission and binds the complete source', async () => {
+  const { adapter } = build(active);
+  assert.deepEqual(await adapter.adoptValidation({ ...scope, sourceTreeHash }), receipt);
+  await assert.rejects(adapter.adoptValidation({ ...scope, sourceTreeHash: 'c'.repeat(64) }), /VALIDATION_MISMATCH/);
+  const wrongJob = build(active, [], () => ({ ...receipt, jobId: '0AfHF000007NDrl0AG' }));
+  await assert.rejects(wrongJob.adapter.adoptValidation({ ...scope, sourceTreeHash }), /VALIDATION_MISMATCH/);
 });

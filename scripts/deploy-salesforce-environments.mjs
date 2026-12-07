@@ -145,6 +145,29 @@ export function assertJobReport(result, { checkOnly, environment, jobId }) {
   }
 }
 
+export function bindAdoptedDeveeValidation({ receipt, result, environment, releasePlan, now = new Date() }) {
+  if (environment.key !== 'devee' || environment.isSandbox !== true
+    || receipt?.orgId !== environment.orgId || receipt?.fingerprint !== releasePlan.fingerprint
+    || receipt?.sourceTreeHash !== releasePlan.binding.sourceTreeHash
+    || receipt?.testLevel !== FULL_SALESFORCE_TEST_LEVEL
+    || !/^0Af[A-Za-z0-9]{15}$/u.test(receipt?.jobId || '')) {
+    throw new Error('Adopted DEVEE validation does not match the complete release binding.');
+  }
+  assertJobReport(result, { checkOnly: true, environment, jobId: receipt.jobId });
+  const submitted = Date.parse(result.createdDate), completed = Date.parse(result.completedDate);
+  if (!Number.isFinite(submitted) || !Number.isFinite(completed) || submitted > completed || completed > now.getTime()) {
+    throw new Error('Adopted DEVEE validation has invalid native timestamps.');
+  }
+  return {
+    ...summarizeJob(result),
+    jobId: receipt.jobId, validationJobId: null, status: 'Succeeded', checkOnly: true,
+    testLevel: FULL_SALESFORCE_TEST_LEVEL, sourceTreeHash: receipt.sourceTreeHash,
+    releaseMode: SALESFORCE_RELEASE_MODE, deploymentScope: COMPLETE_SALESFORCE_SCOPE,
+    submittedAt: new Date(submitted).toISOString(), completedAt: new Date(completed).toISOString(),
+    verifiedAt: now.toISOString(),
+  };
+}
+
 export function selectedMirrorProof(result, frozen) {
   const pullRequest = result?.pullRequest;
   if (result?.sourceTreeHash !== frozen.sourceTreeHash || result?.releaseMode !== frozen.releaseMode
@@ -269,8 +292,28 @@ export async function main(argv = process.argv.slice(2)) {
     if (attempt.exitStatus !== 0 || attempt.parsed?.status !== 0 || status !== 'Succeeded') throw new Error(resultFailure(attempt.parsed) || `${environment.label} complete-source validation did not succeed.`);
   };
 
+  const adoptDeveeValidation = async environment => {
+    if (environment.key !== 'devee' || typeof adapter?.adoptValidation !== 'function') return false;
+    verifyIdentity(environment);
+    recheckFrozen();
+    const receipt = await adapter.adoptValidation({
+      fingerprint: releasePlan.fingerprint, stage: 'devee', orgId: environment.orgId,
+      sourceTreeHash: frozen.sourceTreeHash,
+    });
+    if (!/^0Af[A-Za-z0-9]{15}$/u.test(receipt?.jobId || '')) {
+      throw new Error('Adopted DEVEE validation requires the original Salesforce job ID.');
+    }
+    const result = report(environment, receipt.jobId).parsed?.result;
+    const validation = bindAdoptedDeveeValidation({ receipt, result, environment, releasePlan });
+    recheckFrozen();
+    await checkpoint(environment, 'validation', validation);
+    persistEnvironment(environment, { validation });
+    return true;
+  };
+
   const ensureValidation = async (environment) => {
     const state = workflow.environments[environment.key];
+    if (!state.validation && await adoptDeveeValidation(environment)) return;
     const disposition = validationResumeDisposition(state.validation, frozen);
     if (disposition === 'reuse') {
       recheckFrozen();

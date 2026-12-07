@@ -4,12 +4,12 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 // Construct only inside an admitted protected executor. The executor owns
 // the native run and repository-wide queue. This adapter narrows its scope.
 export function createDeveeCompleteSourceAdapter({
-  fingerprint, orgId, validationJobId, runId, attempt, verifyExecution, journal,
+  fingerprint, orgId, validationJobId, runId, attempt, verifyExecution, readValidationReceipt, journal,
 }) {
   requireCondition(isDigest(fingerprint) && orgId === fcosSalesforceEnvironment('devee').orgId
     && Number.isSafeInteger(runId) && runId > 0 && Number.isSafeInteger(attempt) && attempt > 0
     && /^0Af[A-Za-z0-9]{15}$/.test(validationJobId)
-    && typeof verifyExecution === 'function' && typeof journal?.checkpoint === 'function'
+    && typeof verifyExecution === 'function' && typeof readValidationReceipt === 'function' && typeof journal?.checkpoint === 'function'
     && typeof journal?.assertNoUnresolvedOtherRelease === 'function'
     && typeof journal?.readSalesforceCheckpoints === 'function',
   'DEVEE_COMPLETE_ADAPTER_BINDING_REQUIRED');
@@ -31,6 +31,17 @@ export function createDeveeCompleteSourceAdapter({
     : { stage: 'devee', operation };
 
   return {
+    async adoptValidation(binding) {
+      requireCondition(binding.fingerprint === fingerprint && binding.stage === 'devee' && binding.orgId === orgId,
+        'DEVEE_COMPLETE_ADAPTER_SCOPE_MISMATCH');
+      await journal.assertNoUnresolvedOtherRelease();
+      await admittedExecution();
+      const receipt = await readValidationReceipt();
+      requireCondition(receipt?.jobId === validationJobId && receipt?.sourceTreeHash === binding.sourceTreeHash
+        && receipt?.fingerprint === fingerprint && receipt?.orgId === orgId && receipt?.testLevel === 'RunLocalTests',
+      'DEVEE_COMPLETE_ADAPTER_VALIDATION_MISMATCH');
+      return receipt;
+    },
     ownership: {
       async assert(binding) {
         assertScope(binding, ['deployment', 'shared-publication']);
