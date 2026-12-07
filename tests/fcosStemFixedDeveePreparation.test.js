@@ -132,7 +132,7 @@ test('protected staging reads the exact completed preparation and rejects displa
     record: { status: 'Succeeded', jobId, validationJobId: null, submittedAt } });
   const deploymentJobId = '0AfHF000007NDrl0AG';
   await journal.checkpoint({ fingerprint, stage: 'devee', operation: 'deployment',
-    record: { status: 'Succeeded', jobId: deploymentJobId, validationJobId: jobId, submittedAt } });
+    record: { status: 'Succeeded', jobId: deploymentJobId, validationJobId: jobId, submittedAt, method: 'sandbox_run_local_tests' } });
   await journal.checkpoint({ fingerprint, stage: 'shared_mirror', operation: 'publication',
     record: { status: 'submitting' } });
   const verify = () => verifyStemFixedPreparation({ github, manifest, handoverId });
@@ -142,6 +142,7 @@ test('protected staging reads the exact completed preparation and rejects displa
     record: { status: 'Succeeded', result: { commit, pullRequest: { number: 9, headRefOid: commit } } } });
   const verified = await verify();
   assert.equal(verified.deploymentJobId, deploymentJobId);
+  assert.equal(verified.deploymentMethod, 'sandbox_run_local_tests');
   assert.equal(verified.mirrorCommit, commit);
   assert.equal(verified.mirrorReceiptId, 5);
   run.status = 'in_progress';

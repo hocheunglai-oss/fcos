@@ -49,7 +49,7 @@ export async function applyReviewedPrerequisites({
   const promoted = await completeSalesforceRelease(['--complete-owned-tree', '--resume'], {
     resumePrepared: {
       candidateDirectory: salesforceCandidateDirectory,
-      fingerprint, sourceTreeHash, state, adapter: salesforce,
+      fingerprint, sourceTreeHash, state, adapter: salesforce, testedSandboxDeployment: true,
       expectedMirrorHead: { pullRequest: preparation.mirrorPullRequest, commit: preparation.mirrorCommit },
       verifyDeployment({ environment, sourceRoot }) {
         native.verifyIdentity(environment);

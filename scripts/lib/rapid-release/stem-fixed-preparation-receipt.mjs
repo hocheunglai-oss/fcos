@@ -4,7 +4,7 @@ import { stemFixedSourceIdentity } from './stem-fixed-source.mjs';
 import { stemFixedValidation } from './stem-fixed-devee-preparation.mjs';
 
 export const stemFixedPreparationWorkflow = '.github/workflows/fcos-stem-fixed-devee-preparation.yml';
-const releaseId = 'metadata-958a4853-devee-preparation-binding-recovery';
+const releaseId = 'metadata-958a4853-devee-preparation-tested-sandbox';
 const failedPreparation = Object.freeze({
   releaseId: 'metadata-958a4853-devee-preparation',
   controller: '218029101acf3bc7a74a4ecf7f464e55a1f74538',
@@ -88,11 +88,13 @@ export async function verifyStemFixedPreparation({ github, manifest, handoverId 
   const deploymentJobId = deployment.payload.data.job?.id;
   requireCondition(validation.payload.data.job?.id === stemFixedValidation.jobId
     && deployment.payload.data.job?.validationId === stemFixedValidation.jobId
+    && deployment.payload.data.job?.method === 'sandbox_run_local_tests'
     && /^0Af[A-Za-z0-9]{15}$/u.test(deploymentJobId || '') && deploymentJobId !== stemFixedValidation.jobId
     && mirror.payload.data.mirror?.pullRequest === 9 && /^[a-f0-9]{40}$/u.test(mirror.payload.data.mirror.commit || '')
     && validation.payload.sequence < deployment.payload.sequence && deployment.payload.sequence < mirror.payload.sequence,
   'STEM_FIXED_PREPARATION_CHECKPOINT_MISMATCH');
   return { runId: run.id, validationJobId: stemFixedValidation.jobId, deploymentJobId,
+    deploymentMethod: deployment.payload.data.job.method,
     sourceTreeHash: stemFixedValidation.sourceTreeHash, validationSubmittedAt: validation.payload.data.job.submittedAt,
     deploymentSubmittedAt: deployment.payload.data.job.submittedAt, mirrorCommit: mirror.payload.data.mirror.commit,
     mirrorPullRequest: mirror.payload.data.mirror.pullRequest, mirrorReceiptId: mirror.id };
