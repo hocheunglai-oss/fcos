@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -28,6 +29,8 @@ const checkpointId = 8357157275, lowerBound = '2026-12-07T18:31:21Z';
 const validationId = '0AfHF000007NIeY0AW', positiveId = '0AfHF000007NDrl0AG', interveningId = '0AfHF000007NPmT0AW';
 const rejection = "Job ID can't be used for quick deployment. Possible reasons include the deployment hasn't been validated, has already been deployed, or the validation expired because you ran it more than 10 days ago.";
 const errorAt = '2026-12-07T18:31:54.825Z';
+const logBytes = 150173;
+const logDigest = '3cd9845dc01a33507de0beee3f1f0e5f176b3835b9122817fd716dd19d21b63c';
 
 function originalJournal(github) {
   return new DeploymentJournal({ github: { ...github, candidateSha: controller }, releaseId, manifestHash, actorIds: [botId], otherReleaseActorIds: [botId, ownerId] });
@@ -134,14 +137,41 @@ export async function verifyStemFixedQuickClosure({ github }) {
   return { receiptId: receipt.id, evidenceDigest: receipt.payload.data.evidenceDigest };
 }
 
-function readOriginalLog(token) {
-  // gh follows GitHub's signed download redirect. Neither the URL nor raw logs are emitted.
-  const result = spawnSync('gh', ['api', base + '/actions/jobs/' + jobId + '/logs'], {
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, GH_TOKEN: token, GH_HOST: 'github.com' },
-    encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
-  });
-  check(result.status === 0 && typeof result.stdout === 'string', 'STEM_QUICK_ORIGINAL_LOG_UNAVAILABLE');
-  return result.stdout;
+export async function readOriginalLog(token, fetchImpl = fetch) {
+  check(typeof token === 'string' && token.length > 10 && !/\s/u.test(token), 'STEM_QUICK_ORIGINAL_LOG_CREDENTIAL_REQUIRED');
+  const request = { method: 'GET', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20_000) };
+  const read = async (url, options, code) => {
+    try { return await fetchImpl(url, options); }
+    catch { throw new Error(code); }
+  };
+  const upstream = await read('https://api.github.com' + base + '/actions/jobs/' + jobId + '/logs', {
+    ...request, redirect: 'manual', headers: { authorization: 'Bearer ' + token,
+      accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
+  }, 'STEM_QUICK_ORIGINAL_LOG_API_UNAVAILABLE');
+  check(upstream.status === 302 && !upstream.redirected, 'STEM_QUICK_ORIGINAL_LOG_API_REFUSED');
+  const location = upstream.headers.get('location');
+  check(URL.canParse(location), 'STEM_QUICK_ORIGINAL_LOG_REDIRECT_INVALID');
+  const url = new URL(location);
+  check(url.protocol === 'https:' && /^productionresultssa[0-9]+\.blob\.core\.windows\.net$/u.test(url.hostname)
+    && !url.port && !url.username && !url.password && !url.hash && url.search, 'STEM_QUICK_ORIGINAL_LOG_REDIRECT_INVALID');
+  // The signed URL authorizes the download. The GitHub credential stays on the API request.
+  const response = await read(url, { ...request, redirect: 'error' }, 'STEM_QUICK_ORIGINAL_LOG_DOWNLOAD_UNAVAILABLE');
+  check(response.status === 200 && !response.redirected && response.body
+    && response.headers.get('content-type')?.split(';',1)[0].trim().toLowerCase() === 'text/plain',
+  'STEM_QUICK_ORIGINAL_LOG_DOWNLOAD_REFUSED');
+  const chunks = [];
+  let length = 0;
+  try {
+    for await (const chunk of response.body) {
+      length += chunk.byteLength;
+      if (length > logBytes) break;
+      chunks.push(Buffer.from(chunk));
+    }
+  } catch { throw new Error('STEM_QUICK_ORIGINAL_LOG_DOWNLOAD_UNAVAILABLE'); }
+  const raw = Buffer.concat(chunks);
+  check(length === logBytes && createHash('sha256').update(raw).digest('hex') === logDigest,
+    'STEM_QUICK_ORIGINAL_LOG_DIGEST_CHANGED');
+  return raw.toString('utf8');
 }
 
 function readNative(env) {
@@ -204,7 +234,7 @@ async function execute(env = process.env) {
     github.read(base + '/actions/runs/' + originalRunId + '/approvals')]);
   check(branch.protected && branch.commit.sha === revision && handover.id === handoverId, 'STEM_QUICK_ACTIVE_CONTROLLER_CHANGED');
   const active = assertPermanentHandover(handover, { controllerSha: controller }, ownerId);
-  verifyQuickRejection({ run, jobs, reviews, log: readOriginalLog(env.GITHUB_TOKEN) });
+  verifyQuickRejection({ run, jobs, reviews, log: await readOriginalLog(env.GITHUB_TOKEN) });
   const journal = originalJournal(github);
   await withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {
     await verifyNativeHandoverDatabase(db, active);

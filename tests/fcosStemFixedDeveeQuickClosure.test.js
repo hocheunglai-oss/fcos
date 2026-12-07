@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
-import { closeQuickJournal, inspectQuickClosure, verifyQuickNativeEvidence, verifyQuickRejection, verifyStemFixedQuickClosure }
+import { closeQuickJournal, inspectQuickClosure, readOriginalLog, verifyQuickNativeEvidence, verifyQuickRejection, verifyStemFixedQuickClosure }
   from '../scripts/release-stem-fixed-devee-quick-closure.mjs';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 
@@ -14,6 +14,30 @@ const binding = { runId: 47900000000, revision: 'd'.repeat(40) };
 const observed = '2026-12-08T03:04:05.000Z';
 const failure = "Job ID can't be used for quick deployment. Possible reasons include the deployment hasn't been validated, has already been deployed, or the validation expired because you ran it more than 10 days ago.";
 const reviews = [{ state: 'approved', user: actor, environments: [{ id: 23178773471, name: 'fcos-production-release' }] }];
+
+test('closure log download keeps the GitHub credential on the pinned API request', async () => {
+  const credential = 'fixture-authorization';
+  const signed = 'https://productionresultssa1.blob.core.windows.net/actions/example?sig=fixture';
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url: String(url), options });
+    if (calls.length === 1) return new Response(null, { status: 302, headers: { location: signed } });
+    return new Response('wrong bytes', { headers: { 'content-type': 'text/plain' } });
+  };
+  await assert.rejects(readOriginalLog(credential, fetchImpl), /LOG_DIGEST_CHANGED/);
+  assert.equal(calls[0].url, 'https://api.github.com/repos/hocheunglai-oss/fcos/actions/jobs/' + jobId + '/logs');
+  assert.equal(calls[0].options.headers.authorization, 'Bearer ' + credential);
+  assert.equal(calls[0].options.redirect, 'manual');
+  assert.equal(calls[1].url, signed);
+  assert.equal(calls[1].options.headers, undefined);
+  assert.equal(calls[1].options.redirect, 'error');
+  let attempted = 0;
+  await assert.rejects(readOriginalLog(credential, async () => {
+    attempted++;
+    return new Response(null, { status: 302, headers: { location: 'https://example.com/download?sig=invalid' } });
+  }), /LOG_REDIRECT_INVALID/);
+  assert.equal(attempted, 1);
+});
 
 function historical() {
   return { run: { id: runId, run_attempt: 1, repository: { id: 1278654816 }, head_branch: 'main', head_sha: controller,
