@@ -8,6 +8,7 @@ import {
   assertFrozenSource,
   assertJobReport,
   bindAdoptedDeveeValidation,
+  completeValidationCommand,
   main,
   parseDeploymentArguments,
   selectedMirrorProof,
@@ -201,4 +202,16 @@ test('the protected preparation entry point rejects any operation past the share
   }
   await assert.rejects(main(['--complete-owned-tree'], { prepareDevee: {} }), /must stop at DEVEE/);
   await assert.rejects(main(['--complete-owned-tree', '--check-only'], { prepareDevee: {} }), /must stop at DEVEE/);
+});
+
+test('resumed QAT and Production validations take metadata from the exact candidate checkout', () => {
+  const candidateDirectory = path.join(tmpdir(), 'exact-candidate');
+  for (const alias of ['fcos-qat', 'source-salesforce']) {
+    const request = completeValidationCommand({ environment: { alias }, candidateDirectory });
+    assert.equal(request.cwd, candidateDirectory);
+    assert.equal(request.args[request.args.indexOf('--source-dir') + 1], COMPLETE_SALESFORCE_SCOPE);
+    assert.equal(request.args[request.args.indexOf('--target-org') + 1], alias);
+    assert.equal(request.args[request.args.indexOf('--test-level') + 1], FULL_SALESFORCE_TEST_LEVEL);
+  }
+  assert.notEqual(completeValidationCommand({ environment: { alias: 'fcos-devee' } }).cwd, candidateDirectory);
 });

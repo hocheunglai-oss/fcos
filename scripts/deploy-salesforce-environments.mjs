@@ -75,7 +75,7 @@ function resultFailure(parsed) {
 
 function commandJson(command, args, options = {}) {
   const result = spawnSync(command, args, {
-    cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    cwd: options.cwd || REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'], env: options.env || process.env,
   });
   const parsed = (() => { try { return JSON.parse(result.stdout); } catch { return null; } })();
@@ -144,6 +144,14 @@ export function assertJobReport(result, { checkOnly, environment, jobId }) {
   if (!(Number(result?.numberTestsTotal) > 0) || Number(result?.numberTestsCompleted) !== Number(result?.numberTestsTotal)) {
     throw new Error(`${environment.label} validation did not prove a complete RunLocalTests result.`);
   }
+}
+
+export function completeValidationCommand({ environment, candidateDirectory }) {
+  return {
+    args: ['project', 'deploy', 'validate', '--target-org', environment.alias, '--source-dir',
+      COMPLETE_SALESFORCE_SCOPE, '--test-level', FULL_SALESFORCE_TEST_LEVEL, '--async', '--json'],
+    cwd: candidateDirectory ? path.resolve(candidateDirectory) : REPO_ROOT,
+  };
 }
 
 export function bindAdoptedDeveeValidation({ receipt, result, environment, releasePlan, now = new Date() }) {
@@ -369,7 +377,8 @@ export async function main(argv = process.argv.slice(2), { prepareDevee, resumeP
     await checkpoint(environment, 'validation', intent);
     recheckFrozen();
     if (!(Date.parse(gate.receiptExpiresAt) > Date.now())) throw new Error('Release ownership expired before validation submission; reconcile saved intent.');
-    const submission = sf(['project', 'deploy', 'validate', '--target-org', environment.alias, '--source-dir', COMPLETE_SALESFORCE_SCOPE, '--test-level', FULL_SALESFORCE_TEST_LEVEL, '--async', '--json']).parsed?.result;
+    const request = completeValidationCommand({ environment, candidateDirectory: resumePrepared?.candidateDirectory });
+    const submission = sf(request.args, { cwd: request.cwd }).parsed?.result;
     if (!submission?.id) throw new Error(`${environment.label} validation did not return a reusable job ID.`);
     persistEnvironment(environment, {
       validation: {
