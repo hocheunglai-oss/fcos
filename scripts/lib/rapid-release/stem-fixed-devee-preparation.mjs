@@ -46,7 +46,7 @@ export async function prepareStemFixedDevee({
     await completeSalesforceRelease(['--complete-owned-tree', '--stop-after', 'shared-publication', '--resume'], {
       prepareDevee: {
         candidateDirectory, fingerprint: validation.fingerprint, sourceTreeHash: validation.sourceTreeHash,
-        adapter, expectedMirrorHead,
+        adapter, expectedMirrorHead, testedSandboxDeployment: true,
         verifyDeployment: ({ environment, sourceRoot }) => verifyStemFixedBundle({ environment, sourceRoot, commandEnvironment }),
       },
     });
@@ -57,7 +57,7 @@ async function withCandidateSource(controllerDirectory, work) {
   const candidate = materializeStemFixedSource(controllerDirectory);
   const candidateDirectory = mkdtempSync(join(tmpdir(), 'fcos-stem-fixed-devee-'));
   try {
-    const archive = execFileSync('git', ['archive', candidate.sha, '--', 'force-app/main/default'], {
+    const archive = execFileSync('git', ['archive', candidate.sha, '--', 'sfdx-project.json', 'force-app/main/default'], {
       cwd: controllerDirectory, maxBuffer: 64 * 1024 * 1024,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, GIT_NO_REPLACE_OBJECTS: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],

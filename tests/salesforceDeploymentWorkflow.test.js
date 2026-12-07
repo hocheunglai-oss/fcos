@@ -8,6 +8,7 @@ import {
   assertFrozenSource,
   assertJobReport,
   bindAdoptedDeveeValidation,
+  completeDeploymentCommand,
   completeValidationCommand,
   main,
   parseDeploymentArguments,
@@ -214,4 +215,22 @@ test('resumed QAT and Production validations take metadata from the exact candid
     assert.equal(request.args[request.args.indexOf('--test-level') + 1], FULL_SALESFORCE_TEST_LEVEL);
   }
   assert.notEqual(completeValidationCommand({ environment: { alias: 'fcos-devee' } }).cwd, candidateDirectory);
+});
+
+test('the protected replacement uses normal tested deployments only in the exact sandboxes', () => {
+  const candidateDirectory = path.join(tmpdir(), 'exact-candidate');
+  const validationJobId = '0AfHF000007NIeY0AW';
+  for (const key of ['devee', 'qat']) {
+    const environment = { key, alias: 'fcos-' + key, isSandbox: true };
+    assert.deepEqual(completeDeploymentCommand({ environment, candidateDirectory, validationJobId, testedSandbox: true }), {
+      cwd: candidateDirectory,
+      args: ['project', 'deploy', 'start', '--target-org', environment.alias, '--source-dir',
+        COMPLETE_SALESFORCE_SCOPE, '--test-level', FULL_SALESFORCE_TEST_LEVEL, '--async', '--json'],
+    });
+  }
+  const production = { key: 'production', alias: 'source-salesforce', isSandbox: false };
+  assert.throws(() => completeDeploymentCommand({ environment: production, candidateDirectory, testedSandbox: true }),
+    /requires the exact sandbox/);
+  assert.deepEqual(completeDeploymentCommand({ environment: production, candidateDirectory, validationJobId }).args,
+    ['project', 'deploy', 'quick', '--target-org', production.alias, '--job-id', validationJobId, '--async', '--json']);
 });
