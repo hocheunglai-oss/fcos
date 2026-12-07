@@ -386,6 +386,9 @@ export async function main(argv = process.argv.slice(2)) {
     recheckFrozen();
     const proof = selectedMirrorProof(result.parsed, frozen);
     workflow = acceptRefreshedMirrorWorkflow(readSalesforceWorkflowState(), frozen, proof);
+    if (mode === 'publish') {
+      await checkpoint(salesforce.environments[0], 'shared-publication', { status: 'Succeeded', result: proof });
+    }
     return proof;
   };
   const ensurePublication = async () => { const proof = await mirror(workflow.publication ? 'check' : 'publish'); persistWorkflow({ publication: proof }); return proof; };
