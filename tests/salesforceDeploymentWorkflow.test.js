@@ -8,6 +8,7 @@ import {
   assertFrozenSource,
   assertJobReport,
   bindAdoptedDeveeValidation,
+  main,
   parseDeploymentArguments,
   selectedMirrorProof,
 } from '../scripts/deploy-salesforce-environments.mjs';
@@ -192,4 +193,12 @@ test('adopts the completed native DEVEE validation with its original timestamps 
   assert.equal(validationResumeDisposition(validation, { sourceTreeHash, releaseMode: SALESFORCE_RELEASE_MODE }), 'reuse');
   assert.throws(() => bindAdoptedDeveeValidation({ ...input, receipt: { ...receipt, sourceTreeHash: 'c'.repeat(64) } }), /complete release binding/);
   assert.throws(() => bindAdoptedDeveeValidation({ ...input, result: { ...result, numberTestsCompleted: 771 } }), /RunLocalTests/);
+});
+
+test('the protected preparation entry point rejects any operation past the shared mirror', async () => {
+  for (const stop of ['qat-validation', 'qat-deployment', 'production-validation', 'production-deployment']) {
+    await assert.rejects(main(['--complete-owned-tree', '--stop-after', stop], { prepareDevee: {} }), /must stop at DEVEE/);
+  }
+  await assert.rejects(main(['--complete-owned-tree'], { prepareDevee: {} }), /must stop at DEVEE/);
+  await assert.rejects(main(['--complete-owned-tree', '--check-only'], { prepareDevee: {} }), /must stop at DEVEE/);
 });

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
-import { sourceInventory } from './sync-salesforce-shared-repository.mjs';
+import { assertDeveeDeploymentProof, executeSharedMirror, sourceInventory } from './sync-salesforce-shared-repository.mjs';
 import { salesforcePromotionHash, assertSuccessfulSalesforceReport } from './lib/salesforce-promotion-journal.mjs';
 import { assertProductionAuthorization } from './lib/salesforce-reviewed-release.mjs';
 import {
@@ -201,9 +201,13 @@ export function acceptRefreshedMirrorWorkflow(refreshedWorkflow, frozen, proof) 
   return refreshedWorkflow;
 }
 
-export async function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2), { prepareDevee } = {}) {
   const options = parseDeploymentArguments(argv);
   if (salesforce.environments.map(({ key }) => key).join(',') !== EXPECTED_ORDER.join(',')) throw new Error('Salesforce promotion order must be DEVEE, QAT, then Production.');
+  if (prepareDevee && (!options.completeOwnedTree || options.checkOnly || options.adapter || options.authorization
+    || !['devee-deployment', 'shared-publication'].includes(options.stopAfter))) {
+    throw new Error('Protected DEVEE preparation must stop at DEVEE deployment or shared publication.');
+  }
   if (!options.completeOwnedTree) {
     const manifest = pathInsideRepository(options.manifest, 'Salesforce manifest');
     const validations = salesforce.environments.map((environment) => ({ environment: environment.label, orgId: environment.orgId, ...partialValidation(environment, manifest, options.waitMinutes) }));
@@ -211,7 +215,9 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  const source = pathInsideRepository(COMPLETE_SALESFORCE_SCOPE, 'Authoritative Salesforce source');
+  const source = prepareDevee
+    ? { absolute: path.join(path.resolve(prepareDevee.candidateDirectory), COMPLETE_SALESFORCE_SCOPE) }
+    : pathInsideRepository(COMPLETE_SALESFORCE_SCOPE, 'Authoritative Salesforce source');
   const initialInventory = sourceInventory(source.absolute);
   const frozen = { sourceTreeHash: initialInventory.sourceTreeHash, releaseMode: SALESFORCE_RELEASE_MODE };
   const binding = { ...frozen, sourceScope: COMPLETE_SALESFORCE_SCOPE, manifestSha256: null,
@@ -220,6 +226,15 @@ export async function main(argv = process.argv.slice(2)) {
     testPlan: { level: FULL_SALESFORCE_TEST_LEVEL, tests: [], minimumTests: 1 } };
   const releasePlan = { binding, fingerprint: salesforcePromotionHash(binding) };
   let adapter;
+  if (prepareDevee) {
+    if (prepareDevee.sourceTreeHash !== frozen.sourceTreeHash || prepareDevee.fingerprint !== releasePlan.fingerprint) {
+      throw new Error('Protected DEVEE preparation source does not match the adopted validation.');
+    }
+    adapter = prepareDevee.adapter;
+    if (typeof adapter?.adoptValidation !== 'function' || !prepareDevee.expectedMirrorHead) {
+      throw new Error('Protected DEVEE preparation requires validation adoption and the expected mirror head.');
+    }
+  }
   if (options.adapter) {
     const module = await import(pathToFileURL(pathInsideRepository(options.adapter, 'Release ownership adapter').absolute).href);
     if (typeof module.createSalesforceAdapter !== 'function') throw new Error('The release adapter must export createSalesforceAdapter.');
@@ -425,9 +440,15 @@ export async function main(argv = process.argv.slice(2)) {
       const gate = await writeGate(salesforce.environments[0], 'shared-publication');
       await checkpoint(salesforce.environments[0], 'shared-publication', { status: 'submitting', ...gate });
     }
-    const result = commandJson(process.execPath, ['scripts/sync-salesforce-shared-repository.mjs', `--${mode}`]);
+    const result = prepareDevee
+      ? executeSharedMirror({
+        mode, metadataRoot: source.absolute, proofResolver: assertDeveeDeploymentProof,
+        assertPublicationCurrent: recheckFrozen,
+        expectedHead: mode === 'publish' ? prepareDevee.expectedMirrorHead : undefined,
+      })
+      : commandJson(process.execPath, ['scripts/sync-salesforce-shared-repository.mjs', `--${mode}`]).parsed;
     recheckFrozen();
-    const proof = selectedMirrorProof(result.parsed, frozen);
+    const proof = selectedMirrorProof(result, frozen);
     workflow = acceptRefreshedMirrorWorkflow(readSalesforceWorkflowState(), frozen, proof);
     if (mode === 'publish') {
       await checkpoint(salesforce.environments[0], 'shared-publication', { status: 'Succeeded', result: proof });
