@@ -13,9 +13,11 @@ export function assertHostedSalesforceRunner(env) {
 }
 
 export function authenticateHostedSalesforce({ directory, cwd, env = process.env, spawn = spawnSync, requireMirrorCredential = true,
-  onlyProductionForSigningRead = false }) {
+  onlyProductionForSigningRead = false, onlyDeveeForPreparation = false }) {
   assertHostedSalesforceRunner(env);
-  const selected = onlyProductionForSigningRead ? environments.filter(environment => environment.key === 'production') : environments;
+  requireCondition(!(onlyProductionForSigningRead && onlyDeveeForPreparation), 'SALESFORCE_HOSTED_SCOPE_CONFLICT');
+  const limitedEnvironment = onlyProductionForSigningRead ? 'production' : onlyDeveeForPreparation ? 'devee' : null;
+  const selected = limitedEnvironment ? environments.filter(environment => environment.key === limitedEnvironment) : environments;
   const credentials = selected.map(environment => {
     const prefix = 'FCOS_RAPID_SALESFORCE_' + environment.key.toUpperCase();
     const clientId = env[prefix + '_CLIENT_ID']?.trim();

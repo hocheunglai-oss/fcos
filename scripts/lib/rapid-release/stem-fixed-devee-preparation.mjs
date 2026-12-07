@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main as completeSalesforceRelease } from '../../deploy-salesforce-environments.mjs';
-import { preflightSharedMirrorPublication } from '../../sync-salesforce-shared-repository.mjs';
+import { preflightSharedMirrorPublication, sourceInventory } from '../../sync-salesforce-shared-repository.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { requireCondition } from './contract.mjs';
 import { createDeveeCompleteSourceAdapter } from './devee-complete-source-adapter.mjs';
@@ -38,6 +38,18 @@ export async function prepareStemFixedDevee({
     fingerprint: validation.fingerprint, orgId: validation.orgId, stage: 'devee', operation: 'deployment',
   });
 
+  await withCandidateSource(controllerDirectory, async ({ candidateDirectory }) => {
+    preflightSharedMirrorPublication(expectedMirrorHead);
+    await completeSalesforceRelease(['--complete-owned-tree', '--stop-after', 'shared-publication', '--resume'], {
+      prepareDevee: {
+        candidateDirectory, fingerprint: validation.fingerprint, sourceTreeHash: validation.sourceTreeHash,
+        adapter, expectedMirrorHead,
+      },
+    });
+  });
+}
+
+async function withCandidateSource(controllerDirectory, work) {
   const candidate = materializeStemFixedSource(controllerDirectory);
   const candidateDirectory = mkdtempSync(join(tmpdir(), 'fcos-stem-fixed-devee-'));
   try {
@@ -49,14 +61,17 @@ export async function prepareStemFixedDevee({
     execFileSync('tar', ['-xf', '-', '-C', candidateDirectory], {
       input: archive, stdio: ['pipe', 'pipe', 'pipe'],
     });
-    preflightSharedMirrorPublication(expectedMirrorHead);
-    await completeSalesforceRelease(['--complete-owned-tree', '--stop-after', 'shared-publication', '--resume'], {
-      prepareDevee: {
-        candidateDirectory, fingerprint: validation.fingerprint, sourceTreeHash: validation.sourceTreeHash,
-        adapter, expectedMirrorHead,
-      },
-    });
+
+    return await work({ candidate, candidateDirectory });
   } finally {
     rmSync(candidateDirectory, { recursive: true, force: true });
   }
+}
+
+export function qualifyStemFixedDeveeSource(controllerDirectory) {
+  return withCandidateSource(controllerDirectory, ({ candidate, candidateDirectory }) => {
+    const { sourceTreeHash } = sourceInventory(join(candidateDirectory, 'force-app/main/default'));
+    requireCondition(sourceTreeHash === stemFixedValidation.sourceTreeHash, 'STEM_FIXED_SOURCE_INVENTORY_CHANGED');
+    return candidate;
+  });
 }
