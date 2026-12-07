@@ -1,7 +1,7 @@
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { canonical, digest, isDigest, requireCondition, targets } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
-import { STAFF_PAYMENT_REPORTER_PREDECESSOR, usesStaffPaymentReporterSuccessor, validateTradeFxRuntimeProfile, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
+import { STAFF_PAYMENT_REPORTER_PREDECESSOR, STEM_FIXED_STAFF_PAYMENT_BASELINE, retainsStaffPaymentReporter, usesStaffPaymentReporterSuccessor, validateTradeFxRuntimeProfile, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
 const native = {
   repositoryId: 1278654816, ownerId: 265701760, botId: 41898282,
@@ -211,7 +211,7 @@ function verifyPermissionScope(scope, now = Date.now()) {
 
 export async function verifyStaffPaymentReporterPredecessor({ github, manifest }) {
   validateTradeFxRuntimeProfile(manifest.runtimeProfile, manifest);
-  requireCondition(usesStaffPaymentReporterSuccessor(manifest), lineageError);
+  requireCondition(usesStaffPaymentReporterSuccessor(manifest) || retainsStaffPaymentReporter(manifest), lineageError);
   const original = STAFF_PAYMENT_REPORTER_PREDECESSOR;
   const { repository, account } = targets();
   const endpoint = '/repos/' + repository;
@@ -263,8 +263,54 @@ export async function verifyStaffPaymentReporterPredecessor({ github, manifest }
     predecessorLiveReceipt: 8321318771, predecessorCompletionReceipt: 8321318861 };
 }
 
+export async function verifyRetainedStaffPaymentCutover(github, manifest) {
+  requireCondition(retainsStaffPaymentReporter(manifest), lineageError);
+  const baseline = STEM_FIXED_STAFF_PAYMENT_BASELINE;
+  const { repository, account } = targets();
+  const releaseId = 'rapid-e377f61efdbf-fx-staff-payment-stage-recovery';
+  const endpoint = '/repos/' + repository;
+  const [run, records] = await Promise.all([
+    github.read(endpoint + '/actions/runs/47669714136'),
+    github.pages(endpoint + '/deployments?environment=' + journalEnvironment + '&sha=' + baseline.sha + '&per_page=100'),
+  ]);
+  requireCondition(run?.id === 47669714136 && run.repository?.id === native.repositoryId
+    && run.actor?.id === native.ownerId && run.actor.login === account && run.head_branch === 'main'
+    && run.event === 'workflow_dispatch' && run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'success'
+    && run.path === '.github/workflows/fcos-rapid-release.yml'
+    && run.display_title === `FCOS rapid resume ${baseline.manifestHash} ${baseline.sha}`, lineageError);
+  const owned = records.filter(row => row.payload?.releaseId === releaseId);
+  requireCondition(owned.every(row => row?.sha === baseline.sha && row.ref === baseline.sha
+    && row.creator?.id === native.botId && row.creator.login === 'github-actions[bot]'
+    && row.environment === journalEnvironment && row.task === 'fcos-release-journal'
+    && row.repository_url === 'https://api.github.com/repos/' + repository), lineageError);
+  const chain = validateChain(owned, baseline.manifestHash, releaseId);
+  const find = (id, name) => {
+    const row = chain.find(item => item.id === id);
+    requireCondition(row?.payload.event === name, lineageError);
+    return row.payload.data;
+  };
+  requireCondition(chain.at(-1)?.id === 8328997677 && !pendingOperations(chain).length, lineageError);
+  const cutover = find(8328902963, 'staff_payment.cutover_verified');
+  const promotion = find(8328908224, 'promote.result');
+  const live = find(8328983381, 'live.passed');
+  const complete = find(8328983576, 'release.complete');
+  const binding = tradeFxRuntimeProfileBinding(manifest);
+  requireCondition(cutover.manifestHash === baseline.manifestHash && cutover.deploymentId === baseline.deploymentId
+    && cutover.orgId === production.orgId && cutover.hourlyJobVerified === true && cutover.flagVerified === true
+    && cutover.reporterGetVerified === true && cutover.reporterUnauthenticatedGetDenied === true && cutover.businessWrites === 0
+    && promotion.outcome === 'applied' && promotion.result?.id === baseline.deploymentId
+    && promotion.result.sha === baseline.sha && promotion.result.manifestHash === baseline.manifestHash
+    && promotion.result.buildId === cutover.buildId
+    && promotion.result.tradeFxRuntimeDigest === binding.tradeFxRuntimeDigest
+    && promotion.result.tradeFxReporterDigest === binding.tradeFxReporterDigest
+    && live.deploymentId === baseline.deploymentId && live.buildId === cutover.buildId && live.observationMs >= 300_000
+    && live.passed === true && live.businessWrites === 0 && complete.deploymentId === baseline.deploymentId, lineageError);
+  return { staffPaymentCutoverReceipt: 8328902963, staffPaymentCompletionReceipt: 8328983576 };
+}
+
 export async function verifyDedicatedReporterPermissionHistory({ github, productionManifest }) {
-  const successor = productionManifest?.runtimeProfile && usesStaffPaymentReporterSuccessor(productionManifest);
+  const retained = productionManifest?.runtimeProfile && retainsStaffPaymentReporter(productionManifest);
+  const successor = retained || productionManifest?.runtimeProfile && usesStaffPaymentReporterSuccessor(productionManifest);
   requireCondition(successor || (productionManifest?.candidate?.sha === cutoverSha && productionManifest.candidate.sourceDigest === cutoverSource
     && productionManifest.candidate.lockDigest === cutoverLock && productionManifest.previous?.sha === previousSha
     && productionManifest.previous.deploymentId === previousDeploymentId && isDigest(productionManifest.build?.buildId)
@@ -284,17 +330,18 @@ export async function verifyDedicatedReporterPermissionHistory({ github, product
     ]);
     return { run, ...verifyNativeRun({ run, jobs, reviews, workflow, account, pin, conclusion }) };
   }
-  const [original, resumed, records, predecessor] = await Promise.all([
+  const [original, resumed, records, predecessor, retainedCutover] = await Promise.all([
     readRun(native, 'failure'), readRun(recoveryRun, 'success'),
     github.pages(`${endpoint}/deployments?environment=${journalEnvironment}&sha=${native.candidateSha}&per_page=100`),
     successor ? verifyStaffPaymentReporterPredecessor({ github, manifest: productionManifest }) : undefined,
+    retained ? verifyRetainedStaffPaymentCutover(github, productionManifest) : undefined,
   ]);
   const history = verifyPermissionHistory(records, { run: original.run, deployment: original.deployment,
     recovery: resumed.run, resumeDeployment: resumed.deployment, account });
   const proof = {
     kind: 'fcos-trade-fx-dedicated-permission-history/v1', manifestHash: digest(productionManifest),
     candidateSha: productionManifest.candidate.sha, buildId: productionManifest.build.buildId, orgId: production.orgId, permissionSetName,
-    ...predecessor,
+    ...predecessor, ...retainedCutover,
     metadataCandidateSha: native.candidateSha, metadataManifestHash: native.manifestHash, fingerprint: native.fingerprint,
     sourceTreeHash: native.tree, runId: recoveryRun.runId, runAttempt: 1, qualificationJobId: resumed.qualification.id,
     promotionJobId: resumed.deployment.id, originalRunId: native.runId, ...history, businessWrites: 0,
@@ -307,7 +354,7 @@ export async function verifyDedicatedReporterPermissionLineage({ github, product
   requireCondition(typeof readCurrentPermissionScope === 'function', scopeError);
   const history = await verifyDedicatedReporterPermissionHistory({ github, productionManifest });
   const scope = verifyPermissionScope(await readCurrentPermissionScope({ orgId: production.orgId, permissionSetName }));
-  if (productionManifest?.runtimeProfile && usesStaffPaymentReporterSuccessor(productionManifest)) {
+  if (productionManifest?.runtimeProfile && (usesStaffPaymentReporterSuccessor(productionManifest) || retainsStaffPaymentReporter(productionManifest))) {
     requireCondition(scope.scopeDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.permissionScopeDigest, scopeError);
   }
   const proof = { ...history, kind: 'fcos-trade-fx-dedicated-permission-lineage/v1', ...scope, permissionsReadOnlyVerified: true };

@@ -10,6 +10,8 @@ on:
       - 'scripts/lib/rapid-release/devee-complete-source-adapter.mjs'
       - 'scripts/deploy-salesforce-environments.mjs'
       - 'scripts/sync-salesforce-shared-repository.mjs'
+      - 'scripts/lib/rapid-release/trade-fx-*.mjs'
+      - 'tests/rapidReleaseTradeFxDedicatedReporterProfile.test.js'
       - 'tests/fcosStemFixedDeveePreparation.test.js'
   workflow_dispatch:
 
@@ -44,7 +46,7 @@ jobs:
         with:
           node-version: 24.18.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test tests/fcosDeveeCompleteSourceAdapter.test.js tests/salesforceDeploymentWorkflow.test.js tests/fcosStemFixedDeveePreparation.test.js
+      - run: node --test tests/fcosDeveeCompleteSourceAdapter.test.js tests/salesforceDeploymentWorkflow.test.js tests/fcosStemFixedDeveePreparation.test.js tests/rapidReleaseTradeFxDedicatedReporterProfile.test.js tests/rapidReleaseStaffPaymentCutover.test.js
       - run: node scripts/release-stem-fixed-devee-preparation.mjs qualify
 
   prepare:
