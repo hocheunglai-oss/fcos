@@ -61,6 +61,7 @@ export async function verifyStemFixedPreparation({ github, manifest, handoverId 
     && validation.payload.sequence < deployment.payload.sequence && deployment.payload.sequence < mirror.payload.sequence,
   'STEM_FIXED_PREPARATION_CHECKPOINT_MISMATCH');
   return { runId: run.id, validationJobId: stemFixedValidation.jobId, deploymentJobId,
-    sourceTreeHash: stemFixedValidation.sourceTreeHash, mirrorCommit: mirror.payload.data.mirror.commit,
+    sourceTreeHash: stemFixedValidation.sourceTreeHash, validationSubmittedAt: validation.payload.data.job.submittedAt,
+    deploymentSubmittedAt: deployment.payload.data.job.submittedAt, mirrorCommit: mirror.payload.data.mirror.commit,
     mirrorPullRequest: mirror.payload.data.mirror.pullRequest, mirrorReceiptId: mirror.id };
 }

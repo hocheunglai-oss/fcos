@@ -139,7 +139,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       const baseline = STEM_FIXED_STAFF_PAYMENT_BASELINE;
       enforce(plan.staffPaymentCarryForward === true && plan.staffPaymentOption1 === undefined
         && plan.deferSchemaDependentSmoke !== true && plan.deferredModules === undefined
-        && plan.backwardCompatible === true && prerequisites.adapter === adapter
+        && plan.backwardCompatible === true && prerequisites.adapter === 'stem-fixed-complete-source'
         && candidate?.sha === baseline.candidateSha && previous?.sha === baseline.sha
         && previous.deploymentId === baseline.deploymentId && releaseId === baseline.releaseId
         && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash

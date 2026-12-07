@@ -177,7 +177,7 @@ test('the exact STEM Unit fix carries forward staff payment reads and cannot rep
     reportingActorHash: STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash,
     reporterConfigDigest: STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest,
     selection: { salesforce: true, database: false, normalRole: true, modules: ['markets', 'cashflow_forecast'] },
-    prerequisites: { adapter: 'salesforce-reviewed-manifest', plan: { staffPaymentCarryForward: true, backwardCompatible: true } },
+    prerequisites: { adapter: 'stem-fixed-complete-source', plan: { staffPaymentCarryForward: true, backwardCompatible: true } },
     paths: ['force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.html',
       'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.js', 'tests/stemExtraChargeFixedUnit.test.js'],
   };
