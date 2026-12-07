@@ -1,10 +1,42 @@
 import { digest, requireCondition, targets } from './contract.mjs';
-import { DeploymentJournal, pendingOperations } from './journal.mjs';
+import { DeploymentJournal, pendingOperations, validateChain } from './journal.mjs';
 import { stemFixedSourceIdentity } from './stem-fixed-source.mjs';
 import { stemFixedValidation } from './stem-fixed-devee-preparation.mjs';
 
 export const stemFixedPreparationWorkflow = '.github/workflows/fcos-stem-fixed-devee-preparation.yml';
-const releaseId = 'metadata-958a4853-devee-preparation';
+const releaseId = 'metadata-958a4853-devee-preparation-binding-recovery';
+const failedPreparation = Object.freeze({
+  releaseId: 'metadata-958a4853-devee-preparation',
+  controller: '218029101acf3bc7a74a4ecf7f464e55a1f74538',
+  runId: 47882833423,
+  receiptId: 8356091132,
+  handoverId: 8355602093,
+  manifestHash: 'fde5a05e3a1bfde83b606bb65db706e1ef8aef179fb1f2339459bfe61d396dbe',
+  recordHash: '7c62956f8e04daa97e84f5348192f2cdf58deb0a4368f58fba0e6a95d6b561d0',
+});
+
+export async function verifyFailedStemFixedPreparation({ github, repository, botId }) {
+  const prior = failedPreparation;
+  const base = '/repos/' + repository.full_name;
+  const [run, records] = await Promise.all([
+    github.read(base + '/actions/runs/' + prior.runId),
+    github.pages(base + '/deployments?environment=fcos-release-journal-v1&sha=' + prior.controller),
+  ]);
+  const failed = run?.id === prior.runId && run.run_attempt === 1 && run.event === 'workflow_dispatch'
+    && run.status === 'completed' && run.conclusion === 'failure' && run.head_sha === prior.controller
+    && run.head_branch === repository.default_branch && run.path?.split('@')[0] === stemFixedPreparationWorkflow
+    && run.repository?.id === repository.id && run.actor?.id === repository.owner.id
+    && run.triggering_actor?.id === repository.owner.id;
+  requireCondition(failed, 'STEM_FIXED_ORIGINAL_PREPARATION_RUN_UNRESOLVED');
+  const chain = validateChain(records.filter(row => row.payload?.releaseId === prior.releaseId),
+    prior.manifestHash, prior.releaseId);
+  const [entry] = chain;
+  requireCondition(chain.length === 1 && entry.id === prior.receiptId && entry.creator?.id === botId
+    && entry.sha === prior.controller && entry.ref === prior.controller && entry.payload.recordHash === prior.recordHash
+    && entry.payload.event === 'release.prepared' && entry.payload.data.runId === prior.runId
+    && entry.payload.data.handoverId === prior.handoverId,
+  'STEM_FIXED_ORIGINAL_PREPARATION_EFFECT_UNRESOLVED');
+}
 
 export function createStemFixedPreparationJournal({ github, dispatcher, handoverId, botId, ownerId }) {
   // The candidate branch is published only after the mirror passes. Until then,

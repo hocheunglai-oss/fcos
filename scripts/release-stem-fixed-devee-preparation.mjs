@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { materializeStemFixedSource } from './lib/rapid-release/stem-fixed-source.mjs';
-import { createStemFixedPreparationJournal, stemFixedPreparationWorkflow } from './lib/rapid-release/stem-fixed-preparation-receipt.mjs';
+import { createStemFixedPreparationJournal, stemFixedPreparationWorkflow, verifyFailedStemFixedPreparation } from './lib/rapid-release/stem-fixed-preparation-receipt.mjs';
 import { prepareStemFixedDevee, qualifyStemFixedDeveeSource, stemFixedValidation } from './lib/rapid-release/stem-fixed-devee-preparation.mjs';
 import { assertPermanentHandover, githubClient } from './lib/rapid-release/providers.mjs';
 import { git, requireCondition, targets } from './lib/rapid-release/contract.mjs';
@@ -83,6 +83,7 @@ async function execute(env = process.env) {
       return current;
     };
     await verifyExecution();
+    await verifyFailedStemFixedPreparation({ github, repository, botId: user.id });
     const previous = await journal.read();
     requireCondition(!pendingOperations(previous).length && !previous.some(entry =>
       entry.payload.event === 'salesforce.checkpoint' && entry.payload.data.operation !== 'validation'),
