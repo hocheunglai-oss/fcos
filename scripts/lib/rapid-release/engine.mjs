@@ -2,7 +2,7 @@ import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-
 import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBuild, stemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
+import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -71,7 +71,7 @@ function existingDraftSmokeVerified(proof, manifest) {
 }
 export function assertSmokeProof(proof, manifest, staged) {
   requireTradeFxStageDenials(manifest, proof);
-  if (isStaffPaymentStageRecovery(manifest)) {
+  if (requiresStaffPaymentStageBinding(manifest)) {
     requireCondition(proof?.staffPaymentBinding?.deploymentId === staged.id
       && proof.staffPaymentBinding.manifestHash === digest(manifest) && proof.staffPaymentBinding.httpStatus === 401,
     'STAFF_PAYMENT_STAGE_BINDING_UNVERIFIED');
@@ -156,7 +156,7 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
   const existing = events(records).find(event => event.event === acceptanceEvent && event.data.deploymentId === ready.id);
   if (existing) requireTradeFxStageDenials(manifest, existing.data);
   if (existing && deferred) assertPreBootstrapProof(existing.data, manifest, ready);
-  if (existing && (adoptStemStage || isStaffPaymentStageRecovery(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
+  if (existing && (adoptStemStage || requiresStaffPaymentStageBinding(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest))) assertSmokeProof(existing.data, manifest, ready);
   if (!existing) {
     const live = await provider.currentProduction();
@@ -248,7 +248,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   const acceptance = deferred ? preBootstrap : fullStage?.data;
   requireTradeFxStageDenials(manifest, acceptance);
   if (deferred) assertPreBootstrapProof(preBootstrap, manifest, stagedReference);
-  if (adoptedStemStage || isStaffPaymentStageRecovery(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
+  if (adoptedStemStage || requiresStaffPaymentStageBinding(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest)) assertSmokeProof(fullStage?.data, manifest, stagedReference);
   assertBuildReceipt(build, manifest);
   if (!usesTradeFxSignedRuntime(manifest) && all.some(event => event.event === 'release.complete') && publishReleaseLabel) {

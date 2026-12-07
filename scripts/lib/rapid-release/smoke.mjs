@@ -1,4 +1,4 @@
-import { isStaffPaymentStageRecovery } from './staff-payment-cutover-policy.mjs';
+import { requiresStaffPaymentStageBinding } from './trade-fx-runtime-profile.mjs';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
 import { isReadOnlyHedgeDeskAction } from '../../../api/_deploymentReadActions.js';
@@ -46,7 +46,7 @@ function binding(manifest, staged) {
 export async function checkStaffPaymentStageBinding({ manifest, staged, fetchImpl, bypass }) {
   const origin = binding(manifest, staged);
   const manifestHash = digest(manifest);
-  requireFact(isStaffPaymentStageRecovery(manifest) && staged.manifestHash === manifestHash
+  requireFact(requiresStaffPaymentStageBinding(manifest) && staged.manifestHash === manifestHash
     && (!bypass || /^[a-zA-Z0-9]{32}$/u.test(bypass)), 'STAFF_PAYMENT_STAGE_BINDING_INVALID');
   const response = await fetchImpl(new URL('/api/internal/staff-payment-readiness', origin), {
     method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20000),
@@ -779,7 +779,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   requireFact(!normalModules.includes('admin') || normal?.role === 'general_manager', 'NORMAL_ROLE_ADMIN_REQUIRES_APPROVED_GM');
   requireFact(!env.FCOS_E2E_VERCEL_BYPASS || /^[a-zA-Z0-9]{32}$/.test(env.FCOS_E2E_VERCEL_BYPASS), 'SMOKE_PROTECTION_CREDENTIAL_INVALID');
   await verifyIdentity(origin, manifest, fetchImpl, env.FCOS_E2E_VERCEL_BYPASS);
-  const staffPaymentBinding = isStaffPaymentStageRecovery(manifest)
+  const staffPaymentBinding = requiresStaffPaymentStageBinding(manifest)
     ? await checkStaffPaymentStageBinding({ manifest, staged, fetchImpl, bypass: env.FCOS_E2E_VERCEL_BYPASS }) : undefined;
   const launch = browserFactory || (async options => (await import('@playwright/test')).chromium.launch(options));
   let browserRecovery;

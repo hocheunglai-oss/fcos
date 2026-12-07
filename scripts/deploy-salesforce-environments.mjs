@@ -3,9 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
-import { sourceInventory } from './sync-salesforce-shared-repository.mjs';
+import { assertDeveeDeploymentProof, executeSharedMirror, sourceInventory } from './sync-salesforce-shared-repository.mjs';
 import { salesforcePromotionHash, assertSuccessfulSalesforceReport } from './lib/salesforce-promotion-journal.mjs';
-import { assertProductionAuthorization } from './lib/salesforce-reviewed-release.mjs';
+import { assertProductionAuthorization, assertReviewedJobReport } from './lib/salesforce-reviewed-release.mjs';
 import {
   COMPLETE_SALESFORCE_SCOPE,
   FULL_SALESFORCE_TEST_LEVEL,
@@ -13,6 +13,7 @@ import {
   archiveSalesforceWorkflowState,
   createSalesforceWorkflowState,
   deploymentResumeDisposition,
+  deveeSourceProof,
   readSalesforceWorkflowState,
   sourceStatePath,
   updateSalesforceEnvironmentState,
@@ -74,7 +75,7 @@ function resultFailure(parsed) {
 
 function commandJson(command, args, options = {}) {
   const result = spawnSync(command, args, {
-    cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    cwd: options.cwd || REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'], env: options.env || process.env,
   });
   const parsed = (() => { try { return JSON.parse(result.stdout); } catch { return null; } })();
@@ -145,6 +146,37 @@ export function assertJobReport(result, { checkOnly, environment, jobId }) {
   }
 }
 
+export function completeValidationCommand({ environment, candidateDirectory }) {
+  return {
+    args: ['project', 'deploy', 'validate', '--target-org', environment.alias, '--source-dir', COMPLETE_SALESFORCE_SCOPE,
+      '--test-level', FULL_SALESFORCE_TEST_LEVEL, '--async', '--json'],
+    cwd: candidateDirectory ? path.resolve(candidateDirectory) : REPO_ROOT,
+  };
+}
+
+export function bindAdoptedDeveeValidation({ receipt, result, environment, releasePlan, now = new Date() }) {
+  if (environment.key !== 'devee' || environment.isSandbox !== true
+    || receipt?.orgId !== environment.orgId || receipt?.fingerprint !== releasePlan.fingerprint
+    || receipt?.sourceTreeHash !== releasePlan.binding.sourceTreeHash
+    || receipt?.testLevel !== FULL_SALESFORCE_TEST_LEVEL
+    || !/^0Af[A-Za-z0-9]{15}$/u.test(receipt?.jobId || '')) {
+    throw new Error('Adopted DEVEE validation does not match the complete release binding.');
+  }
+  assertJobReport(result, { checkOnly: true, environment, jobId: receipt.jobId });
+  const submitted = Date.parse(result.createdDate), completed = Date.parse(result.completedDate);
+  if (!Number.isFinite(submitted) || !Number.isFinite(completed) || submitted > completed || completed > now.getTime()) {
+    throw new Error('Adopted DEVEE validation has invalid native timestamps.');
+  }
+  return {
+    ...summarizeJob(result),
+    jobId: receipt.jobId, validationJobId: null, status: 'Succeeded', checkOnly: true,
+    testLevel: FULL_SALESFORCE_TEST_LEVEL, sourceTreeHash: receipt.sourceTreeHash,
+    releaseMode: SALESFORCE_RELEASE_MODE, deploymentScope: COMPLETE_SALESFORCE_SCOPE,
+    submittedAt: new Date(submitted).toISOString(), completedAt: new Date(completed).toISOString(),
+    verifiedAt: now.toISOString(),
+  };
+}
+
 export function selectedMirrorProof(result, frozen) {
   const pullRequest = result?.pullRequest;
   if (result?.sourceTreeHash !== frozen.sourceTreeHash || result?.releaseMode !== frozen.releaseMode
@@ -178,9 +210,17 @@ export function acceptRefreshedMirrorWorkflow(refreshedWorkflow, frozen, proof) 
   return refreshedWorkflow;
 }
 
-export async function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2), { prepareDevee, resumePrepared } = {}) {
   const options = parseDeploymentArguments(argv);
   if (salesforce.environments.map(({ key }) => key).join(',') !== EXPECTED_ORDER.join(',')) throw new Error('Salesforce promotion order must be DEVEE, QAT, then Production.');
+  if (prepareDevee && (!options.completeOwnedTree || options.checkOnly || options.adapter || options.authorization
+    || !['devee-deployment', 'shared-publication'].includes(options.stopAfter))) {
+    throw new Error('Protected DEVEE preparation must stop at DEVEE deployment or shared publication.');
+  }
+  if (resumePrepared && (prepareDevee || !options.completeOwnedTree || options.checkOnly || options.adapter
+    || options.authorization || options.stopAfter || !options.resume || typeof resumePrepared.authorizeProduction !== 'function')) {
+    throw new Error('Protected promotion must resume the verified preparation and use its exact Production authorization.');
+  }
   if (!options.completeOwnedTree) {
     const manifest = pathInsideRepository(options.manifest, 'Salesforce manifest');
     const validations = salesforce.environments.map((environment) => ({ environment: environment.label, orgId: environment.orgId, ...partialValidation(environment, manifest, options.waitMinutes) }));
@@ -188,7 +228,10 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  const source = pathInsideRepository(COMPLETE_SALESFORCE_SCOPE, 'Authoritative Salesforce source');
+  const external = prepareDevee ?? resumePrepared;
+  const source = external
+    ? { absolute: path.join(path.resolve(external.candidateDirectory), COMPLETE_SALESFORCE_SCOPE) }
+    : pathInsideRepository(COMPLETE_SALESFORCE_SCOPE, 'Authoritative Salesforce source');
   const initialInventory = sourceInventory(source.absolute);
   const frozen = { sourceTreeHash: initialInventory.sourceTreeHash, releaseMode: SALESFORCE_RELEASE_MODE };
   const binding = { ...frozen, sourceScope: COMPLETE_SALESFORCE_SCOPE, manifestSha256: null,
@@ -197,6 +240,23 @@ export async function main(argv = process.argv.slice(2)) {
     testPlan: { level: FULL_SALESFORCE_TEST_LEVEL, tests: [], minimumTests: 1 } };
   const releasePlan = { binding, fingerprint: salesforcePromotionHash(binding) };
   let adapter;
+  if (prepareDevee) {
+    if (prepareDevee.sourceTreeHash !== frozen.sourceTreeHash || prepareDevee.fingerprint !== releasePlan.fingerprint) {
+      throw new Error('Protected DEVEE preparation source does not match the adopted validation.');
+    }
+    adapter = prepareDevee.adapter;
+    if (typeof adapter?.adoptValidation !== 'function' || !prepareDevee.expectedMirrorHead) {
+      throw new Error('Protected DEVEE preparation requires validation adoption and the expected mirror head.');
+    }
+  }
+  if (resumePrepared) {
+    if (!workflowMatchesFrozenSource(resumePrepared.state, frozen) || resumePrepared.sourceTreeHash !== frozen.sourceTreeHash
+      || resumePrepared.fingerprint !== releasePlan.fingerprint || !resumePrepared.expectedMirrorHead) {
+      throw new Error('Protected promotion does not match the verified complete source and mirror.');
+    }
+    deveeSourceProof(resumePrepared.state, new Date(), { allowStaleVerification: true });
+    adapter = resumePrepared.adapter;
+  }
   if (options.adapter) {
     const module = await import(pathToFileURL(pathInsideRepository(options.adapter, 'Release ownership adapter').absolute).href);
     if (typeof module.createSalesforceAdapter !== 'function') throw new Error('The release adapter must export createSalesforceAdapter.');
@@ -206,12 +266,18 @@ export async function main(argv = process.argv.slice(2)) {
     if (typeof adapter?.journal?.checkpoint !== 'function') throw new Error('Complete-tree writes require an external durable release journal adapter.');
     await adapter.journal.checkpoint({ fingerprint: releasePlan.fingerprint, stage: environment.key, operation, record });
   };
+  const assertCurrentProductionAuthorization = async () => {
+    if (!options.authorization && !resumePrepared) throw new Error('Complete-tree Production deployment requires exact unexpired source/org authorization.');
+    const authorization = resumePrepared
+      ? await resumePrepared.authorizeProduction(releasePlan)
+      : JSON.parse(readFileSync(pathInsideRepository(options.authorization, 'Production authorization').absolute, 'utf8'));
+    assertProductionAuthorization(authorization, releasePlan);
+  };
   const writeGate = async (environment, operation) => {
     if (typeof adapter?.ownership?.assert !== 'function') throw new Error('Complete-tree writes require external release ownership; a local workflow is not global serialization.');
     if (environment.key === 'production' && operation !== 'validation') {
-      if (!options.authorization) throw new Error('Complete-tree Production deployment requires exact unexpired source/org authorization.');
-      const authorization = JSON.parse(readFileSync(pathInsideRepository(options.authorization, 'Production authorization').absolute, 'utf8'));
-      assertProductionAuthorization(authorization, releasePlan);
+      await assertCurrentProductionAuthorization();
+
     }
     const receipt = await adapter.ownership.assert({ fingerprint: releasePlan.fingerprint, stage: environment.key, orgId: environment.orgId, operation });
     if (!receipt?.receiptId || receipt.fingerprint !== releasePlan.fingerprint || receipt.stage !== environment.key
@@ -231,7 +297,8 @@ export async function main(argv = process.argv.slice(2)) {
   const matches = workflowMatchesFrozenSource(existing, frozen);
   if (matches && hasProgress(existing) && !options.resume) throw new Error('A promotion workflow already exists for this exact source. Rerun with --resume to reuse its job IDs.');
   if (options.checkOnly && !matches) throw new Error('Read-only complete-source validation requires an existing matching workflow; it cannot create a publication proof.');
-  let workflow = matches ? existing : createSalesforceWorkflowState({ ...frozen, sourceScope: COMPLETE_SALESFORCE_SCOPE });
+  if (resumePrepared && hadState) throw new Error('Protected promotion found a local workflow receipt. Reconcile it with the durable journal before replacing it.');
+  let workflow = resumePrepared?.state ?? (matches ? existing : createSalesforceWorkflowState({ ...frozen, sourceScope: COMPLETE_SALESFORCE_SCOPE }));
   if (!matches) {
     if (hadState) archiveSalesforceWorkflowState();
     workflow = writeSalesforceWorkflowState(workflow);
@@ -269,8 +336,28 @@ export async function main(argv = process.argv.slice(2)) {
     if (attempt.exitStatus !== 0 || attempt.parsed?.status !== 0 || status !== 'Succeeded') throw new Error(resultFailure(attempt.parsed) || `${environment.label} complete-source validation did not succeed.`);
   };
 
+  const adoptDeveeValidation = async environment => {
+    if (environment.key !== 'devee' || typeof adapter?.adoptValidation !== 'function') return false;
+    verifyIdentity(environment);
+    recheckFrozen();
+    const receipt = await adapter.adoptValidation({
+      fingerprint: releasePlan.fingerprint, stage: 'devee', orgId: environment.orgId,
+      sourceTreeHash: frozen.sourceTreeHash,
+    });
+    if (!/^0Af[A-Za-z0-9]{15}$/u.test(receipt?.jobId || '')) {
+      throw new Error('Adopted DEVEE validation requires the original Salesforce job ID.');
+    }
+    const result = report(environment, receipt.jobId).parsed?.result;
+    const validation = bindAdoptedDeveeValidation({ receipt, result, environment, releasePlan });
+    recheckFrozen();
+    await checkpoint(environment, 'validation', validation);
+    persistEnvironment(environment, { validation });
+    return true;
+  };
+
   const ensureValidation = async (environment) => {
     const state = workflow.environments[environment.key];
+    if (!state.validation && await adoptDeveeValidation(environment)) return;
     const disposition = validationResumeDisposition(state.validation, frozen);
     if (disposition === 'reuse') {
       recheckFrozen();
@@ -290,7 +377,8 @@ export async function main(argv = process.argv.slice(2)) {
     await checkpoint(environment, 'validation', intent);
     recheckFrozen();
     if (!(Date.parse(gate.receiptExpiresAt) > Date.now())) throw new Error('Release ownership expired before validation submission; reconcile saved intent.');
-    const submission = sf(['project', 'deploy', 'validate', '--target-org', environment.alias, '--source-dir', COMPLETE_SALESFORCE_SCOPE, '--test-level', FULL_SALESFORCE_TEST_LEVEL, '--async', '--json']).parsed?.result;
+    const request = completeValidationCommand({ environment, candidateDirectory: resumePrepared?.candidateDirectory });
+    const submission = sf(request.args, { cwd: request.cwd }).parsed?.result;
     if (!submission?.id) throw new Error(`${environment.label} validation did not return a reusable job ID.`);
     persistEnvironment(environment, {
       validation: {
@@ -305,12 +393,23 @@ export async function main(argv = process.argv.slice(2)) {
     await finishValidation(environment, submission.id);
   };
 
+  const verifyDeploymentReport = (result, environment, jobId) => {
+    if (!external || Number(result?.numberTestsTotal) !== 0) {
+      return assertJobReport(result, { checkOnly: false, environment, jobId });
+    }
+    const validationJobId = workflow.environments[environment.key].validation?.jobId;
+    return assertReviewedJobReport(result, {
+      environment, jobId, testPlan: releasePlan.binding.testPlan,
+      expectedComponents: ['LightningComponentBundle:fcbStemExtraCosts'],
+      quickValidation: { id: validationJobId, report: report(environment, validationJobId).parsed?.result },
+    });
+  };
   const finishDeployment = async (environment, jobId) => {
     recheckFrozen();
     const attempt = report(environment, jobId, options.waitMinutes);
     const result = attempt.parsed?.result;
     const status = safeStatus(result);
-    if (status === 'Succeeded') { assertJobReport(result, { checkOnly: false, environment, jobId }); recheckFrozen(); }
+    if (status === 'Succeeded') { verifyDeploymentReport(result, environment, jobId); recheckFrozen(); }
     const completedAt = workflow.environments[environment.key].deployment?.completedAt || (status === 'Succeeded' ? new Date().toISOString() : null);
     persistEnvironment(environment, {
       deployment: {
@@ -338,7 +437,7 @@ export async function main(argv = process.argv.slice(2)) {
     const disposition = deploymentResumeDisposition(state.deployment, frozen);
     if (disposition === 'reuse') {
       recheckFrozen();
-      assertJobReport(report(environment, state.deployment.jobId).parsed?.result, { checkOnly: false, environment, jobId: state.deployment.jobId });
+      verifyDeploymentReport(report(environment, state.deployment.jobId).parsed?.result, environment, state.deployment.jobId);
       persistEnvironment(environment, { deployment: { ...state.deployment, verifiedAt: new Date().toISOString() } });
       await checkpoint(environment, 'deployment', workflow.environments[environment.key].deployment);
       return;
@@ -357,8 +456,7 @@ export async function main(argv = process.argv.slice(2)) {
     recheckFrozen();
     if (!(Date.parse(gate.receiptExpiresAt) > Date.now())) throw new Error('Release ownership expired before quick deployment; reconcile saved intent.');
     if (environment.key === 'production') {
-      const authorization = JSON.parse(readFileSync(pathInsideRepository(options.authorization, 'Production authorization').absolute, 'utf8'));
-      assertProductionAuthorization(authorization, releasePlan);
+      await assertCurrentProductionAuthorization();
     }
     const submission = sf(['project', 'deploy', 'quick', '--target-org', environment.alias, '--job-id', validationJobId, '--async', '--json']).parsed?.result;
     if (!submission?.id) throw new Error(`${environment.label} quick deployment did not return a resumable job ID.`);
@@ -382,20 +480,33 @@ export async function main(argv = process.argv.slice(2)) {
       const gate = await writeGate(salesforce.environments[0], 'shared-publication');
       await checkpoint(salesforce.environments[0], 'shared-publication', { status: 'submitting', ...gate });
     }
-    const result = commandJson(process.execPath, ['scripts/sync-salesforce-shared-repository.mjs', `--${mode}`]);
+    const result = external
+      ? executeSharedMirror({
+        mode, metadataRoot: source.absolute, proofResolver: assertDeveeDeploymentProof,
+        assertPublicationCurrent: recheckFrozen,
+        expectedHead: resumePrepared || mode === 'publish' ? external.expectedMirrorHead : undefined,
+      })
+      : commandJson(process.execPath, ['scripts/sync-salesforce-shared-repository.mjs', `--${mode}`]).parsed;
     recheckFrozen();
-    const proof = selectedMirrorProof(result.parsed, frozen);
+    const proof = selectedMirrorProof(result, frozen);
     workflow = acceptRefreshedMirrorWorkflow(readSalesforceWorkflowState(), frozen, proof);
+    if (mode === 'publish') {
+      await checkpoint(salesforce.environments[0], 'shared-publication', { status: 'Succeeded', result: proof });
+    }
     return proof;
   };
   const ensurePublication = async () => { const proof = await mirror(workflow.publication ? 'check' : 'publish'); persistWorkflow({ publication: proof }); return proof; };
   const finalMirror = async () => { const proof = await mirror('check'); persistWorkflow({ finalMirror: proof }); return proof; };
   const stop = (stage) => options.stopAfter === stage;
-  const output = (mode, stoppedAfter = null) => process.stdout.write(`${JSON.stringify({
-    mode, stoppedAfter, releaseMode: SALESFORCE_RELEASE_MODE, source: COMPLETE_SALESFORCE_SCOPE,
-    sourceTreeHash: frozen.sourceTreeHash, environments: workflow.environments,
-    publication: workflow.publication, finalMirror: workflow.finalMirror,
-  }, null, 2)}\n`);
+  const output = (mode, stoppedAfter = null) => {
+    const result = {
+      mode, stoppedAfter, releaseMode: SALESFORCE_RELEASE_MODE, source: COMPLETE_SALESFORCE_SCOPE,
+      sourceTreeHash: frozen.sourceTreeHash, environments: workflow.environments,
+      publication: workflow.publication, finalMirror: workflow.finalMirror,
+    };
+    if (!resumePrepared) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return result;
+  };
 
   if (options.checkOnly) {
     for (const environment of salesforce.environments) { verifyIdentity(environment); await ensureValidation(environment); }
@@ -407,21 +518,24 @@ export async function main(argv = process.argv.slice(2)) {
   await ensureValidation(devee);
   if (stop('devee-validation')) return output('promotion-stopped', 'devee-validation');
   await ensureDeployment(devee);
+  await external?.verifyDeployment?.({ environment: devee, sourceRoot: source.absolute });
   if (stop('devee-deployment')) return output('promotion-stopped', 'devee-deployment');
   await ensurePublication();
   if (stop('shared-publication')) return output('promotion-stopped', 'shared-publication');
   await ensureValidation(qat);
   if (stop('qat-validation')) return output('promotion-stopped', 'qat-validation');
   await ensureDeployment(qat);
+  await external?.verifyDeployment?.({ environment: qat, sourceRoot: source.absolute });
   if (stop('qat-deployment')) return output('promotion-stopped', 'qat-deployment');
   // Re-read the immutable shared draft before the first Production operation.
   await ensurePublication();
   await ensureValidation(production);
   if (stop('production-validation')) return output('promotion-stopped', 'production-validation');
   await ensureDeployment(production);
+  await external?.verifyDeployment?.({ environment: production, sourceRoot: source.absolute });
   if (stop('production-deployment')) return output('promotion-stopped', 'production-deployment');
   await finalMirror();
-  output('complete-source-promoted', stop('final-mirror') ? 'final-mirror' : null);
+  return output('complete-source-promoted', stop('final-mirror') ? 'final-mirror' : null);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });
