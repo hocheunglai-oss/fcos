@@ -4,21 +4,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { materializeStemFixedSource } from './lib/rapid-release/stem-fixed-source.mjs';
+import { createStemFixedPreparationJournal, stemFixedPreparationWorkflow } from './lib/rapid-release/stem-fixed-preparation-receipt.mjs';
 import { prepareStemFixedDevee, qualifyStemFixedDeveeSource, stemFixedValidation } from './lib/rapid-release/stem-fixed-devee-preparation.mjs';
 import { assertPermanentHandover, githubClient } from './lib/rapid-release/providers.mjs';
-import { digest, git, requireCondition, targets } from './lib/rapid-release/contract.mjs';
-import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
+import { git, requireCondition, targets } from './lib/rapid-release/contract.mjs';
+import { pendingOperations } from './lib/rapid-release/journal.mjs';
 import { verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './lib/rapid-release/compatibility.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 
-const workflow = '.github/workflows/fcos-stem-fixed-devee-preparation.yml';
 const preparationJob = 'prepare-devee-and-mirror';
 const protectedEnvironment = 'fcos-production-release';
 
 export function assertPreparationRun({ run, jobs, gate, reviews, repository, dispatcher, runId, now = Date.now() }) {
   const ownerId = repository.owner.id;
   requireCondition(run.id === runId && run.run_attempt === 1 && run.event === 'workflow_dispatch'
-    && run.status === 'in_progress' && run.path?.split('@')[0] === workflow
+    && run.status === 'in_progress' && run.path?.split('@')[0] === stemFixedPreparationWorkflow
     && run.head_branch === repository.default_branch && run.head_sha === dispatcher
     && run.repository?.id === repository.id && run.actor?.id === ownerId && run.triggering_actor?.id === ownerId,
   'STEM_FIXED_NATIVE_RUN_MISMATCH');
@@ -57,9 +57,6 @@ async function execute(env = process.env) {
     && git(directory, ['rev-parse', 'HEAD']) === dispatcher && !git(directory, ['status', '--porcelain', '--untracked-files=no']),
   'STEM_FIXED_PROTECTED_DISPATCH_REQUIRED');
   const candidate = materializeStemFixedSource(directory);
-  // The candidate cannot be pushed before mirror verification. Anchor the
-  // preparation journal on the installed dispatcher and bind the candidate
-  // and exact validated Salesforce source in the immutable manifest digest.
   const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: dispatcher, actions: true });
   const { user, repo: repository } = await github.identity();
   requireCondition(repository.id === 1278654816 && repository.owner.login === targets().account
@@ -72,9 +69,7 @@ async function execute(env = process.env) {
   const setup = await github.read(api + '/contents/' + active.nativeReview.workflowPath + '?ref=' + dispatcher);
   requireCondition(setup.type === 'file' && setup.sha === active.nativeReview.workflowBlobSha,
     'STEM_FIXED_HANDOVER_WORKFLOW_MISMATCH');
-  const releaseId = 'metadata-958a4853-devee-preparation';
-  const manifestHash = digest({ releaseId, candidate, dispatcher, validation: stemFixedValidation, handoverId });
-  const journal = new DeploymentJournal({ github, releaseId, manifestHash, actorIds: [user.id, repository.owner.id] });
+  const journal = createStemFixedPreparationJournal({ github, dispatcher, handoverId, botId: user.id, ownerId: repository.owner.id });
 
   await withPinnedReadOnlyDatabase({ env, lockStage: true }, async database => {
     const verifyExecution = async () => {
@@ -93,6 +88,13 @@ async function execute(env = process.env) {
       entry.payload.event === 'salesforce.checkpoint' && entry.payload.data.operation !== 'validation'),
     'STEM_FIXED_PREPARATION_REQUIRES_ORIGINAL_READBACK');
     await journal.assertNoUnresolvedOtherRelease();
+    const prepared = previous.find(entry => entry.payload.event === 'release.prepared');
+    if (prepared) {
+      requireCondition(prepared.payload.data.runId === runId, 'STEM_FIXED_PREPARATION_REQUIRES_ORIGINAL_READBACK');
+    } else {
+      await journal.append('release.prepared', { runId, attempt: 1, dispatcher, handoverId, candidateSha: candidate.sha },
+        { expectedPreviousHash: null });
+    }
     const keyDirectory = mkdtempSync(join(tmpdir(), 'fcos-stem-fixed-jwt-'));
     try {
       authenticateHostedSalesforce({ directory: keyDirectory, cwd: directory, env, onlyDeveeForPreparation: true });

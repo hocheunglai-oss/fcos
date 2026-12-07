@@ -58,3 +58,54 @@ test('GitHub preparation shares the Production release lock and exposes only DEV
   assert.match(prepare, /FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY/);
   assert.doesNotMatch(prepare, /FCOS_RAPID_SALESFORCE_(QAT|PRODUCTION)/);
 });
+
+test('protected staging reads the exact completed preparation and rejects display-only or drifted evidence', async () => {
+  const { createStemFixedPreparationJournal, verifyStemFixedPreparation, stemFixedPreparationWorkflow } =
+    await import('../scripts/lib/rapid-release/stem-fixed-preparation-receipt.mjs');
+  const { stemFixedSourceIdentity } = await import('../scripts/lib/rapid-release/stem-fixed-source.mjs');
+  const { stemFixedValidation } = await import('../scripts/lib/rapid-release/stem-fixed-devee-preparation.mjs');
+  const repo = { id: 1278654816, default_branch: 'main', full_name: 'hocheunglai-oss/fcos',
+    owner: { id: 8, login: 'hocheunglai-oss' } };
+  const user = { id: 10, login: 'github-actions[bot]' };
+  const dispatcher = 'a'.repeat(40);
+  const run = {
+    id: 22, repository: repo, head_sha: dispatcher, head_branch: 'main',
+    actor: repo.owner, triggering_actor: repo.owner, status: 'completed', conclusion: 'success',
+    event: 'workflow_dispatch', run_attempt: 1, path: stemFixedPreparationWorkflow,
+  };
+  const rows = [];
+  const github = {
+    async identity() { return { repo, user }; },
+    async pages() { return rows; },
+    async read() { return run; },
+    async write(_, body) {
+      rows.push({ id: rows.length + 1, creator: user, sha: body.ref, ref: body.ref, payload: body.payload });
+    },
+  };
+  const handoverId = 7;
+  const journal = createStemFixedPreparationJournal({ github, dispatcher, handoverId, botId: user.id, ownerId: repo.owner.id });
+  const candidate = stemFixedSourceIdentity;
+  const manifest = { controllerSha: dispatcher, candidate: { sha: candidate.sha }, previous: { sha: candidate.parent } };
+  await journal.append('release.prepared', { runId: run.id, attempt: 1, dispatcher, handoverId, candidateSha: candidate.sha });
+  const { fingerprint, jobId } = stemFixedValidation, submittedAt = '2026-12-07T07:00:00.000Z';
+  await journal.checkpoint({ fingerprint, stage: 'devee', operation: 'validation',
+    record: { status: 'Succeeded', jobId, validationJobId: null, submittedAt } });
+  const deploymentJobId = '0AfHF000007NDrl0AG';
+  await journal.checkpoint({ fingerprint, stage: 'devee', operation: 'deployment',
+    record: { status: 'Succeeded', jobId: deploymentJobId, validationJobId: jobId, submittedAt } });
+  await journal.checkpoint({ fingerprint, stage: 'shared_mirror', operation: 'publication',
+    record: { status: 'submitting' } });
+  const verify = () => verifyStemFixedPreparation({ github, manifest, handoverId });
+  await assert.rejects(verify(), /PREPARATION_UNRESOLVED/);
+  const commit = 'c'.repeat(40);
+  await journal.checkpoint({ fingerprint, stage: 'shared_mirror', operation: 'publication',
+    record: { status: 'Succeeded', result: { commit, pullRequest: { number: 9, headRefOid: commit } } } });
+  const verified = await verify();
+  assert.equal(verified.deploymentJobId, deploymentJobId);
+  assert.equal(verified.mirrorCommit, commit);
+  assert.equal(verified.mirrorReceiptId, 5);
+  run.status = 'in_progress';
+  await assert.rejects(verify(), /PREPARATION_RUN_INCOMPLETE/);
+  run.status = 'completed';
+  await assert.rejects(verifyStemFixedPreparation({ github, manifest, handoverId: 8 }), /JOURNAL_RECORD_INVALID/);
+});

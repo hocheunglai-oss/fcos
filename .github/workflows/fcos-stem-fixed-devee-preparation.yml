@@ -8,6 +8,8 @@ on:
       - 'scripts/release-stem-fixed-devee-preparation.mjs'
       - 'scripts/lib/rapid-release/stem-fixed-*.mjs'
       - 'scripts/lib/rapid-release/devee-complete-source-adapter.mjs'
+      - 'scripts/rapid-release.mjs'
+      - 'scripts/lib/rapid-release/stem-fixed-preparation-receipt.mjs'
       - 'scripts/deploy-salesforce-environments.mjs'
       - 'scripts/sync-salesforce-shared-repository.mjs'
       - 'scripts/lib/rapid-release/trade-fx-*.mjs'

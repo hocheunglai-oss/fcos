@@ -15,6 +15,11 @@ const source = Object.freeze({
 
 const sourceDirectory = new URL('../../../config/stem-fixed-release/', import.meta.url);
 
+export const stemFixedSourceIdentity = Object.freeze({
+  sha: source.commit, tree: source.tree, salesforceTree: source.salesforceTree, parent: source.parent,
+});
+
+
 // Reproduce the exact, reviewed candidate as local Git objects. The temporary
 // index isolates the replay from both the checkout and its ordinary index.
 export function materializeStemFixedSource(directory, {
@@ -44,7 +49,7 @@ export function materializeStemFixedSource(directory, {
     'STEM_FIXED_SOURCE_TREE_CHANGED');
     requireCondition(git(['hash-object', '-t', 'commit', '-w', '--stdin'], commit) === source.commit,
       'STEM_FIXED_SOURCE_COMMIT_CHANGED');
-    return { sha: source.commit, tree, salesforceTree: source.salesforceTree, parent: source.parent };
+    return stemFixedSourceIdentity;
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

@@ -272,6 +272,13 @@ async function rapidReleaseCommand(argv, env, runtime) {
       requireCondition(confirmed.currentDeploymentId === manifest.previous.deploymentId
         && confirmed.sha === manifest.previous.sha && confirmed.configurationDigest === manifest.previous.configurationDigest
         && confirmed.schemaDigest === manifest.previous.schemaDigest, 'STAGING_BASELINE_CHANGED');
+      if (retainsStaffPaymentReporter(manifest)) {
+        const { verifyStemFixedPreparation } = await import('./lib/rapid-release/stem-fixed-preparation-receipt.mjs');
+        const proof = await verifyStemFixedPreparation({ github, manifest, handoverId: execution.handoverDeploymentId });
+        const plan = manifest.prerequisites.plan;
+        requireCondition(plan.stemFixedMirrorReceiptId === proof.mirrorReceiptId
+          && plan.salesforceSourceTreeHash === proof.sourceTreeHash, 'STEM_FIXED_PREPARATION_MANIFEST_MISMATCH');
+      }
       await readEditorPreflightAttestation({ manifest, github });
     };
     result = await stageRelease({ manifest, journal, provider, build, smoke, verifyStageBaseline, withStageOwnership, verifyTradeFxRuntimeAdmission,
