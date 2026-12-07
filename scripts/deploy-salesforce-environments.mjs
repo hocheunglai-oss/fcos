@@ -210,6 +210,17 @@ export function acceptRefreshedMirrorWorkflow(refreshedWorkflow, frozen, proof) 
   return refreshedWorkflow;
 }
 
+export function completeOwnedSalesforcePlan(sourceTreeHash) {
+  const binding = {
+    sourceTreeHash, releaseMode: SALESFORCE_RELEASE_MODE,
+    sourceScope: COMPLETE_SALESFORCE_SCOPE, manifestSha256: null,
+    configurationSha256: salesforcePromotionHash(salesforce),
+    orgIds: Object.fromEntries(salesforce.environments.map(({ key, orgId }) => [key, orgId])),
+    testPlan: { level: FULL_SALESFORCE_TEST_LEVEL, tests: [], minimumTests: 1 },
+  };
+  return { binding, fingerprint: salesforcePromotionHash(binding) };
+}
+
 export async function main(argv = process.argv.slice(2), { prepareDevee, resumePrepared } = {}) {
   const options = parseDeploymentArguments(argv);
   if (salesforce.environments.map(({ key }) => key).join(',') !== EXPECTED_ORDER.join(',')) throw new Error('Salesforce promotion order must be DEVEE, QAT, then Production.');
@@ -234,11 +245,7 @@ export async function main(argv = process.argv.slice(2), { prepareDevee, resumeP
     : pathInsideRepository(COMPLETE_SALESFORCE_SCOPE, 'Authoritative Salesforce source');
   const initialInventory = sourceInventory(source.absolute);
   const frozen = { sourceTreeHash: initialInventory.sourceTreeHash, releaseMode: SALESFORCE_RELEASE_MODE };
-  const binding = { ...frozen, sourceScope: COMPLETE_SALESFORCE_SCOPE, manifestSha256: null,
-    configurationSha256: salesforcePromotionHash(salesforce),
-    orgIds: Object.fromEntries(salesforce.environments.map(({ key, orgId }) => [key, orgId])),
-    testPlan: { level: FULL_SALESFORCE_TEST_LEVEL, tests: [], minimumTests: 1 } };
-  const releasePlan = { binding, fingerprint: salesforcePromotionHash(binding) };
+  const releasePlan = completeOwnedSalesforcePlan(frozen.sourceTreeHash);
   let adapter;
   if (prepareDevee) {
     if (prepareDevee.sourceTreeHash !== frozen.sourceTreeHash || prepareDevee.fingerprint !== releasePlan.fingerprint) {

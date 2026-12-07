@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main as completeSalesforceRelease } from '../../deploy-salesforce-environments.mjs';
+import { completeOwnedSalesforcePlan, main as completeSalesforceRelease } from '../../deploy-salesforce-environments.mjs';
 import { preflightSharedMirrorPublication, sourceInventory } from '../../sync-salesforce-shared-repository.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { requireCondition } from './contract.mjs';
@@ -11,7 +11,9 @@ import { materializeStemFixedSource } from './stem-fixed-source.mjs';
 import { verifyStemFixedBundle } from './stem-fixed-bundle-readback.mjs';
 
 export const stemFixedValidation = Object.freeze({
-  fingerprint: 'bec573170e6bb1a5bb978c2abccd9bbff9c81a60bcfa439fbc16e99f0b8a2934',
+  // The original DEVEE job checked these exact bytes in the same sandbox.
+  // Bind its adoption to the protected controller's current mirror policy.
+  fingerprint: '726df06a794b212d1ea538091b8cfa4fc5b4e2bd4c5e3e08f755afe9167ef904',
   orgId: fcosSalesforceEnvironment('devee').orgId,
   sourceTreeHash: '689d922f7c21b9f60cf9551f897b2158b65172723a691b4ba27ad2f00c883e82',
   jobId: '0AfHF000007NIeY0AW',
@@ -74,6 +76,8 @@ export function qualifyStemFixedDeveeSource(controllerDirectory) {
   return withCandidateSource(controllerDirectory, ({ candidate, candidateDirectory }) => {
     const { sourceTreeHash } = sourceInventory(join(candidateDirectory, 'force-app/main/default'));
     requireCondition(sourceTreeHash === stemFixedValidation.sourceTreeHash, 'STEM_FIXED_SOURCE_INVENTORY_CHANGED');
+    requireCondition(completeOwnedSalesforcePlan(sourceTreeHash).fingerprint === stemFixedValidation.fingerprint,
+      'STEM_FIXED_PROTECTED_PLAN_FINGERPRINT_CHANGED');
     return candidate;
   });
 }
