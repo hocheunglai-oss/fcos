@@ -59,6 +59,46 @@ test('GitHub preparation shares the Production release lock and exposes only DEV
   assert.doesNotMatch(prepare, /FCOS_RAPID_SALESFORCE_(QAT|PRODUCTION)/);
 });
 
+test('the adopted DEVEE validation is qualified against the actual protected mirror configuration', async () => {
+  const { completeOwnedSalesforcePlan } = await import('../scripts/deploy-salesforce-environments.mjs');
+  const { stemFixedValidation } = await import('../scripts/lib/rapid-release/stem-fixed-devee-preparation.mjs');
+  const plan = completeOwnedSalesforcePlan(stemFixedValidation.sourceTreeHash);
+  assert.equal(plan.fingerprint, stemFixedValidation.fingerprint);
+  assert.equal(plan.binding.orgIds.devee, stemFixedValidation.orgId);
+  assert.equal(plan.binding.testPlan.level, stemFixedValidation.testLevel);
+  assert.equal(stemFixedValidation.jobId, '0AfHF000007NIeY0AW');
+});
+
+test('the replacement requires terminal original preparation with only its read-only journal receipt', async () => {
+  const { verifyFailedStemFixedPreparation, stemFixedPreparationWorkflow } =
+    await import('../scripts/lib/rapid-release/stem-fixed-preparation-receipt.mjs');
+  const { digest } = await import('../scripts/lib/rapid-release/contract.mjs');
+  const dispatcher = '218029101acf3bc7a74a4ecf7f464e55a1f74538';
+  const repository = { id: 1278654816, owner: { id: 265701760 }, full_name: 'hocheunglai-oss/fcos', default_branch: 'main' };
+  const run = { id: 47882833423, run_attempt: 1, event: 'workflow_dispatch', status: 'completed', conclusion: 'failure',
+    head_sha: dispatcher, head_branch: 'main', path: stemFixedPreparationWorkflow, repository,
+    actor: repository.owner, triggering_actor: repository.owner };
+  const payload = {
+    schemaVersion: 1, kind: 'fcos_rapid_release_event', releaseId: 'metadata-958a4853-devee-preparation',
+    manifestHash: 'fde5a05e3a1bfde83b606bb65db706e1ef8aef179fb1f2339459bfe61d396dbe',
+    sequence: 0, previousHash: null, event: 'release.prepared',
+    data: { attempt: 1, candidateSha: '958a485315cc24d7f056462eac659ebb4825e06e', dispatcher, handoverId: 8355602093, runId: run.id },
+  };
+  const creator = { id: 41898282 };
+  const entry = { id: 8356091132, sha: dispatcher, ref: dispatcher, creator, payload: { ...payload, recordHash: digest(payload) } };
+  const records = [entry];
+  const verify = () => verifyFailedStemFixedPreparation({ repository, botId: creator.id,
+    github: { read: async () => run, pages: async () => records } });
+  await verify();
+  run.conclusion = null;
+  await assert.rejects(verify(), /ORIGINAL_PREPARATION_RUN_UNRESOLVED/u);
+  run.conclusion = 'failure';
+  const checkpoint = { ...payload, sequence: 1, previousHash: entry.payload.recordHash,
+    event: 'salesforce.checkpoint', data: { outcome: 'pending' } };
+  records.push({ ...entry, id: entry.id + 1, payload: { ...checkpoint, recordHash: digest(checkpoint) } });
+  await assert.rejects(verify(), /ORIGINAL_PREPARATION_EFFECT_UNRESOLVED/u);
+});
+
 test('protected staging reads the exact completed preparation and rejects display-only or drifted evidence', async () => {
   const { createStemFixedPreparationJournal, verifyStemFixedPreparation, stemFixedPreparationWorkflow } =
     await import('../scripts/lib/rapid-release/stem-fixed-preparation-receipt.mjs');
