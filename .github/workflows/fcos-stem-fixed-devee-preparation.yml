@@ -6,6 +6,7 @@ on:
       - '.github/workflows/fcos-stem-fixed-devee-preparation.yml'
       - 'config/stem-fixed-release/**'
       - 'scripts/release-stem-fixed-devee-preparation.mjs'
+      - 'scripts/release-stem-fixed-devee-quick-closure.mjs'
       - 'scripts/lib/rapid-release/stem-fixed-*.mjs'
       - 'scripts/lib/rapid-release/devee-complete-source-adapter.mjs'
       - 'scripts/rapid-release.mjs'
@@ -18,6 +19,7 @@ on:
       - 'scripts/lib/rapid-release/trade-fx-*.mjs'
       - 'tests/rapidReleaseTradeFxDedicatedReporterProfile.test.js'
       - 'tests/fcosStemFixedDeveePreparation.test.js'
+      - 'tests/fcosStemFixedDeveeQuickClosure.test.js'
       - 'tests/fcosStemFixedPromotionState.test.js'
   workflow_dispatch:
 
@@ -52,7 +54,7 @@ jobs:
         with:
           node-version: 24.18.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test tests/fcosDeveeCompleteSourceAdapter.test.js tests/salesforceDeploymentWorkflow.test.js tests/fcosStemFixedDeveePreparation.test.js tests/fcosStemFixedPromotionState.test.js tests/rapidReleaseTradeFxDedicatedReporterProfile.test.js tests/rapidReleaseStaffPaymentCutover.test.js
+      - run: node --test tests/fcosDeveeCompleteSourceAdapter.test.js tests/salesforceDeploymentWorkflow.test.js tests/fcosStemFixedDeveePreparation.test.js tests/fcosStemFixedDeveeQuickClosure.test.js tests/fcosStemFixedPromotionState.test.js tests/rapidReleaseTradeFxDedicatedReporterProfile.test.js tests/rapidReleaseStaffPaymentCutover.test.js
       - run: node scripts/release-stem-fixed-devee-preparation.mjs qualify
 
   prepare:
