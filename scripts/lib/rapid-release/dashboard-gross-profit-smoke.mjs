@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { requireCondition } from './contract.mjs';
 
 // Summary!F15:F23 in the reviewed workbook, hashed as ISO month and USD cents.
-const workbookDigest = 'f8a2b5cf7802e0b94835fd750dd449ac4280ea1d7c236ae219ee1910b950e569';
+const workbookDigest = 'a34b988d660465c9ee2ae3161ff28fc02efcba4d3a55932d726eaba991e88d75';
 const months = Array.from({ length: 9 }, (_, i) => `2026-0${i + 1}`);
 const timeout = 45_000;
 

@@ -35,9 +35,9 @@ const stemFixedPaths = [
   'tests/stemExtraChargeFixedUnit.test.js',
 ];
 const dashboardGrossProfitContinuity = Object.freeze({
-  releaseId: 'rapid-d332872d07a1-dashboard-gp-continuity',
-  sha: 'd332872d07a1889aedc4a7650eedd6b9cadd2050',
-  sourceDigest: '90130ebcd9eaa38785fda85ebc631abc9c9512b6f7bdf0c584495eef97952d69',
+  releaseId: 'rapid-551623f07c3d-dashboard-gp-continuity',
+  sha: '551623f07c3d4797aab710a2d63a666431594264',
+  sourceDigest: 'e1a92c5cff628afa091d2a70ee752255bb43079fda8b68ac7c2a2fa8a120c683',
   paths: Object.freeze([
     'api/_dashboardDateScope.js',
     'api/_decisionDashboard.js',
