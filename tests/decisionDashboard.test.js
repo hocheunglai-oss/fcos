@@ -7,6 +7,8 @@ import {
   dashboardFinancialBuckets,
   dashboardMonthlyComparison,
   dashboardMonthlyFinancialTrend,
+  dashboardMonthlyInvoiceAmounts,
+  dashboardMonthlyInvoiceFinancials,
   dashboardMonthlyYearOverYear,
   dashboardSupplierProductRows,
   dashboardCurrency,
@@ -382,6 +384,70 @@ test('new dashboard handlers are authenticated, live-only, and supplier matching
   assert.doesNotMatch(loader, /\['STEM__c', 'Commission_Lumpsum__c'\]/);
   assert.doesNotMatch(analytics, /Monthly gross profit by|MonthlyCounterpartyChart|monthlyCounterparties/);
   assert.match(analytics, /MonthlyPerformanceChart/);
-  assert.match(analytics, /January–December/);
+  assert.match(analytics, /The chart uses actual delivery dates/);
   assert.match(analytics, /TopAccounts/);
+});
+
+
+test('invoice-first monthly profit uses signed invoice sums and falls back per amount', () => {
+  const row = { Id: 'STEM', QLIK_STEM_Line_Item_Total_Price__c: 999, QLIK_Costs_Total_Price__c: 9,
+    QLIK_STEM_Line_Item_Total_Cost__c: 40, QLIK_Costs_Total_Cost__c: 8,
+    QLIK_Buyer_Broker_Total_Commission__c: 7, QLIK_Supplier_Broker_Total_Commission__c: 3 };
+  const amounts = dashboardMonthlyInvoiceAmounts({
+    buyerInvoices: [
+      { STEM__c: row.Id, Amount__c: 120 }, { STEM__c: row.Id, Amount__c: -20 },
+      { STEM__c: row.Id, Amount__c: 50, Proforma__c: true },
+      { STEM__c: row.Id, Amount__c: 50, Deprecated__c: true },
+    ],
+    supplierInvoices: [{ STEM__c: row.Id, Invoice_Amount__c: 300, Proforma__c: true }, { STEM__c: row.Id, Invoice_Amount__c: null }],
+    commissionInvoices: [{ STEM__c: row.Id, Invoice_Amount__c: 5 }, { STEM__c: row.Id, Invoice_Amount__c: -5 }],
+    extraCosts: [{ STEM__c: row.Id, Line_Total_Buy__c: 8 }],
+  });
+  assert.deepEqual(dashboardMonthlyInvoiceFinancials(row, amounts), { buyer: 100, supplier: 48, brokerCommissions: 0, netPnl: 52 });
+  const fallback = dashboardMonthlyInvoiceAmounts({ buyerInvoices: [], supplierInvoices: [], commissionInvoices: [],
+    extraCosts: [{ STEM__c: row.Id, Line_Total_Buy__c: 8 }] });
+  assert.deepEqual(dashboardMonthlyInvoiceFinancials(row, fallback), { buyer: 1008, supplier: 48, brokerCommissions: 10, netPnl: 950 });
+});
+
+test('monthly P&L includes every active extra cost once regardless of its supplier invoice link', () => {
+  const amounts = dashboardMonthlyInvoiceAmounts({
+    buyerInvoices: [{ STEM__c: 'main', Amount__c: 140 }],
+    supplierInvoices: [
+      { Id: 'invoice', STEM__c: 'main', Invoice_Amount__c: 100 },
+      { Id: 'credit', STEM__c: 'main', Invoice_Amount__c: -10 },
+      { Id: 'draft', STEM__c: 'main', Invoice_Amount__c: 50, Proforma__c: true },
+      { Id: 'missing-amount', STEM__c: 'main', Invoice_Amount__c: null },
+      { Id: 'other-invoice', STEM__c: 'other', Invoice_Amount__c: 80 },
+      { Id: 'zero-invoice', STEM__c: 'zero', Invoice_Amount__c: 0 },
+    ],
+    commissionInvoices: [],
+    extraCosts: [
+      { STEM__c: 'main', Supplier_Invoice__c: 'invoice', Line_Total_Buy__c: 37 },
+      { STEM__c: 'main', Supplier_Invoice__c: 'credit', Line_Total_Buy__c: -10 },
+      { STEM__c: 'main', Line_Total_Buy__c: 15 },
+      { STEM__c: 'main', Line_Total_Buy__c: -5 },
+      { STEM__c: 'main', Supplier_Invoice__c: 'draft', Line_Total_Buy__c: 2 },
+      { STEM__c: 'main', Supplier_Invoice__c: 'missing-amount', Line_Total_Buy__c: 3 },
+      { STEM__c: 'main', Supplier_Invoice__c: 'other-invoice', Line_Total_Buy__c: 7 },
+      { STEM__c: 'main', Supplier_Invoice__c: 'unknown', Line_Total_Buy__c: 4 },
+      { STEM__c: 'main', Cancelled__c: true, Line_Total_Buy__c: 40 },
+      { STEM__c: 'main', Line_Total_Buy__c: null },
+      { STEM__c: 'zero', Supplier_Invoice__c: 'zero-invoice', Line_Total_Buy__c: 300 },
+      { STEM__c: 'zero', Line_Total_Buy__c: 6 },
+    ],
+  });
+  assert.deepEqual(dashboardMonthlyInvoiceFinancials({ Id: 'main' }, amounts),
+    { buyer: 140, supplier: 116, brokerCommissions: 0, netPnl: 24 });
+  assert.equal(dashboardMonthlyInvoiceFinancials({ Id: 'other' }, amounts).supplier, 80);
+  assert.equal(dashboardMonthlyInvoiceFinancials({ Id: 'zero', QLIK_STEM_Line_Item_Total_Cost__c: 70 }, amounts).supplier, 6);
+});
+
+test('the monthly invoice-based trend rounds each component after aggregation', () => {
+  const trend = dashboardMonthlyFinancialTrend([
+    { deliveryDate: '2026-07-01', currency: 'USD', buyer: 10.004, supplier: 2.004, brokerCommissions: 0.008, netPnl: 7.992 },
+    { deliveryDate: '2026-07-31', currency: 'USD', buyer: 10.004, supplier: 2.004, brokerCommissions: 0.008, netPnl: 7.992 },
+    { deliveryDate: '2026-07-31', currency: 'HKD', buyer: 70, supplier: 50, brokerCommissions: 0, netPnl: 20 },
+  ], { invoiceBasis: true });
+  assert.deepEqual(trend.map(({ currency, buyer, supplier, brokerCommissions, netPnl }) =>
+    [currency, buyer, supplier, brokerCommissions, netPnl]), [['HKD',70,50,0,20],['USD',20.01,4.01,0.02,15.98]]);
 });

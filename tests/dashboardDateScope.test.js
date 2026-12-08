@@ -28,3 +28,12 @@ test('server fails closed when Delivery Date metadata is unavailable', () => {
     /metadata could not be validated/,
   );
 });
+
+
+test('monthly chart scopes only actual delivery dates even when expected dates are available', () => {
+  assert.equal(buildDashboardDateScopeWhere(
+    [{ startDate: '2026-07-01', endDate: '2026-09-30' }],
+    ['Delivery_Date__c', 'Expected_Delivery_Date__c'],
+    { actualOnly: true },
+  ), '(Delivery_Date__c >= 2026-07-01 AND Delivery_Date__c <= 2026-09-30)');
+});
