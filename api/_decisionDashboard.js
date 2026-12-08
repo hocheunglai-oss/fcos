@@ -156,25 +156,36 @@ export function decisionDashboardSupplierAmount({
 
 export const DASHBOARD_MONTHLY_CALCULATED_FIELDS = Object.freeze({
   buyer: ['QLIK_STEM_Line_Item_Total_Price__c', 'QLIK_Costs_Total_Price__c'],
-  supplier: ['QLIK_STEM_Line_Item_Total_Cost__c', 'QLIK_Costs_Total_Cost__c'],
+  supplier: ['QLIK_STEM_Line_Item_Total_Cost__c'],
   brokerCommissions: ['QLIK_Buyer_Broker_Total_Commission__c', 'QLIK_Supplier_Broker_Total_Commission__c', 'QLIK_Multiple_Broker_Total_Commission__c'],
 });
 
-function dashboardInvoiceAmounts(rows, field, include) {
+function hasDashboardAmount(amount) {
+  return amount != null && amount !== '' && Number.isFinite(Number(amount));
+}
+
+function dashboardInvoiceAmounts(rows, field, include = () => true) {
   const amounts = new Map();
   for (const row of rows) {
     const amount = row[field];
-    if (!row.STEM__c || !include(row) || amount == null || amount === '' || !Number.isFinite(Number(amount))) continue;
+    if (!row.STEM__c || !include(row) || !hasDashboardAmount(amount)) continue;
     amounts.set(row.STEM__c, (amounts.get(row.STEM__c) ?? 0) + Number(amount));
   }
   return amounts;
 }
 
-export function dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices }) {
+export function dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices, extraCosts }) {
+  const eligibleSupplierInvoices = supplierInvoices.filter(row =>
+    row.STEM__c && row.Proforma__c !== true && hasDashboardAmount(row.Invoice_Amount__c));
+  const invoicedStemById = new Map(eligibleSupplierInvoices.filter(row => row.Id).map(row => [row.Id, row.STEM__c]));
+  // A link covers the charge only when the linked document contributes to this STEM's invoice total.
+  const uncoveredExtraCosts = dashboardInvoiceAmounts(extraCosts, 'Line_Total_Buy__c', row =>
+    row.Cancelled__c !== true && invoicedStemById.get(row.Supplier_Invoice__c) !== row.STEM__c);
   return {
     buyer: dashboardInvoiceAmounts(buyerInvoices, 'Amount__c', row => row.Proforma__c !== true && row.Deprecated__c !== true),
-    supplier: dashboardInvoiceAmounts(supplierInvoices, 'Invoice_Amount__c', row => row.Proforma__c !== true),
-    brokerCommissions: dashboardInvoiceAmounts(commissionInvoices, 'Invoice_Amount__c', () => true),
+    supplier: dashboardInvoiceAmounts(eligibleSupplierInvoices, 'Invoice_Amount__c'),
+    brokerCommissions: dashboardInvoiceAmounts(commissionInvoices, 'Invoice_Amount__c'),
+    uncoveredExtraCosts,
   };
 }
 
@@ -182,7 +193,7 @@ export function dashboardMonthlyInvoiceFinancials(stem, amounts) {
   const choose = field => amounts[field].get(stem.Id)
     ?? DASHBOARD_MONTHLY_CALCULATED_FIELDS[field].reduce((sum, key) => sum + finite(stem[key]), 0);
   const buyer = choose('buyer');
-  const supplier = choose('supplier');
+  const supplier = choose('supplier') + (amounts.uncoveredExtraCosts.get(stem.Id) ?? 0);
   const brokerCommissions = choose('brokerCommissions');
   return { buyer, supplier, brokerCommissions, netPnl: buyer - supplier - brokerCommissions };
 }

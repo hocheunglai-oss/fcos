@@ -8161,7 +8161,8 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
   const exportScope = exporting ? dashboardExportScope(stemFields) : null;
   if (monthlyInvoiceBasis) {
     const calculatedFields = Object.values(DASHBOARD_MONTHLY_CALCULATED_FIELDS).flat();
-    if (calculatedFields.some(field => !stemFields.has(field))) {
+    const requiredExtraFields = ['STEM__c', 'Cancelled__c', 'Supplier_Invoice__c', 'Line_Total_Buy__c'];
+    if (calculatedFields.some(field => !stemFields.has(field)) || requiredExtraFields.some(field => !extraFields.has(field))) {
       throw appError('Monthly Dashboard calculations could not be verified in Salesforce.', 503, 'DASHBOARD_MONTHLY_FINANCIAL_SCHEMA');
     }
     parentSelect.push(...calculatedFields);
@@ -8262,10 +8263,10 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
       ? decisionDashboardRowsForStemIds('STEM_Buyer_Broker__c', ['STEM__c', buyerBrokerCommissionField], stemIds)
       : Promise.resolve([]),
     decisionDashboardRowsForStemIds('Invoice__c', ['Id', 'Name', 'STEM__c', 'Proforma__c', 'Deprecated__c', ...(monthlyInvoiceBasis ? ['Amount__c'] : [])], stemIds),
-    monthlyInvoiceBasis ? decisionDashboardRowsForStemIds('Supplier_Invoice__c', ['STEM__c', 'Proforma__c', 'Invoice_Amount__c'], stemIds) : [],
+    monthlyInvoiceBasis ? decisionDashboardRowsForStemIds('Supplier_Invoice__c', ['Id', 'STEM__c', 'Proforma__c', 'Invoice_Amount__c'], stemIds) : [],
     monthlyInvoiceBasis ? decisionDashboardRowsForStemIds('Commission_Invoice__c', ['STEM__c', 'Invoice_Amount__c'], stemIds) : [],
   ]) : [[], [], [], [], [], []];
-  const monthlyAmounts = monthlyInvoiceBasis ? dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices }) : null;
+  const monthlyAmounts = monthlyInvoiceBasis ? dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices, extraCosts }) : null;
   const salesforceCompletedAt = Date.now();
   const lineByStem = new Map();
   const extraByStem = new Map();
