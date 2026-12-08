@@ -18,12 +18,16 @@ function submittedAt(job) {
   return job.submittedAt;
 }
 
-function jobState({ id, validationId, at, checkOnly, native, environment, validationReport, now }) {
+function jobState({ id, validationId, at, checkOnly, native, environment, validationReport, now, method }) {
   requireCondition(jobPattern.test(id || '') && (checkOnly ? validationId === null : jobPattern.test(validationId || '')),
     'STEM_FIXED_PROMOTION_JOB_LINK_REQUIRED');
+  if (method === 'sandbox_run_local_tests') {
+    requireCondition(environment.isSandbox === true && checkOnly === false
+      && (!native || Number(native.numberTestsTotal) > 0), 'STEM_FIXED_SANDBOX_TESTED_DEPLOYMENT_REQUIRED');
+  }
   const proof = native && assertReviewedJobReport(native, {
     environment, jobId: id, validation: checkOnly, testPlan, expectedComponents: bundle,
-    quickValidation: checkOnly ? undefined : { id: validationId, report: validationReport },
+    quickValidation: checkOnly || method === 'sandbox_run_local_tests' ? undefined : { id: validationId, report: validationReport },
   });
   if (proof) requireCondition(Number.isFinite(Date.parse(proof.completedAt))
     && Date.parse(proof.completedAt) >= Date.parse(at) - 30_000
@@ -32,7 +36,8 @@ function jobState({ id, validationId, at, checkOnly, native, environment, valida
     jobId: id, validationJobId: validationId, submittedAt: at, checkOnly,
     testLevel: FULL_SALESFORCE_TEST_LEVEL, releaseMode: SALESFORCE_RELEASE_MODE,
     deploymentScope: COMPLETE_SALESFORCE_SCOPE, sourceTreeHash: stemFixedValidation.sourceTreeHash,
-    status: proof ? 'Succeeded' : 'Submitted', ...(proof ? { completedAt: proof.completedAt, verifiedAt: now.toISOString() } : {}),
+    status: proof ? 'Succeeded' : 'Submitted', ...(method ? { method } : {}),
+    ...(proof ? { completedAt: proof.completedAt, verifiedAt: now.toISOString() } : {}),
   };
 }
 
@@ -44,6 +49,7 @@ export async function restoreStemFixedPromotionState({
   const { fingerprint, sourceTreeHash, jobId } = stemFixedValidation;
   requireCondition(preparation?.validationJobId === jobId && preparation.sourceTreeHash === sourceTreeHash
     && jobPattern.test(preparation.deploymentJobId || '') && preparation.deploymentJobId !== jobId
+    && preparation.deploymentMethod === 'sandbox_run_local_tests'
     && preparation.mirrorPullRequest === 9 && /^[a-f0-9]{40}$/u.test(preparation.mirrorCommit || ''),
   'STEM_FIXED_PROMOTION_PREPARATION_REQUIRED');
   requireCondition(Array.isArray(checkpoints) && typeof readNativeJob === 'function', 'STEM_FIXED_PROMOTION_CHECKPOINTS_REQUIRED');
@@ -59,7 +65,7 @@ export async function restoreStemFixedPromotionState({
   const deploymentId = preparation.deploymentJobId;
   const deployment = jobState({ id: deploymentId, validationId: jobId,
     at: submittedAt({ submittedAt: preparation.deploymentSubmittedAt }), checkOnly: false,
-    native: await readCompletedJob(devee, deploymentId), environment: devee, validationReport, now });
+    native: await readCompletedJob(devee, deploymentId), environment: devee, validationReport, now, method: preparation.deploymentMethod });
   let state = updateSalesforceEnvironmentState(createSalesforceWorkflowState({ sourceTreeHash, now }),
     'devee', { validation, deployment }, now);
   state.publication = { commit: preparation.mirrorCommit, pullRequest: { number: preparation.mirrorPullRequest } };
@@ -77,9 +83,11 @@ export async function restoreStemFixedPromotionState({
       requireCondition(checkOnly ? job.validationId === null
         : !!priorValidation && job.validationId === priorValidation.id && priorValidation.status === 'Succeeded',
       'STEM_FIXED_PROMOTION_JOB_LINK_REQUIRED');
+      requireCondition(job.method === (!checkOnly && stage === 'qat' ? 'sandbox_run_local_tests' : undefined),
+        'STEM_FIXED_PROMOTION_JOB_METHOD_MISMATCH');
       const native = entry.outcome === 'resolved' ? await readCompletedJob(environment, job.id) : undefined;
       const restored = jobState({ id: job.id, validationId: job.validationId, at: submittedAt(job),
-        checkOnly, native, environment, validationReport: priorValidation, now });
+        checkOnly, native, environment, validationReport: priorValidation, now, method: job.method });
       state = updateSalesforceEnvironmentState(state, stage, { [operation]: restored }, now);
       if (checkOnly) priorValidation = native;
     }

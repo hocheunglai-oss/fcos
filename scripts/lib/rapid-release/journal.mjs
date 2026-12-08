@@ -113,6 +113,12 @@ export class DeploymentJournal {
         && Number.isFinite(submitted) && new Date(submitted).toISOString() === submittedAt,
       'SALESFORCE_CHECKPOINT_JOB_INVALID');
       data.job = { id: jobId, validationId: validationJobId, submittedAt };
+      if (Object.hasOwn(record, 'method')) {
+        requireCondition(operation === 'deployment' && ['devee', 'qat'].includes(stage)
+          && record.method === 'sandbox_run_local_tests' && validJob(validationJobId),
+        'SALESFORCE_CHECKPOINT_JOB_INVALID');
+        data.job.method = record.method;
+      }
       if (Object.hasOwn(record, 'packageSha256')) {
         requireCondition(/^[a-f0-9]{64}$/u.test(record.packageSha256 || '') && operation !== 'deployment',
           'SALESFORCE_CHECKPOINT_JOB_INVALID');

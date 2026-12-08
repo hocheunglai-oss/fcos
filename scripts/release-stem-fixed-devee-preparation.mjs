@@ -11,6 +11,7 @@ import { git, requireCondition, targets } from './lib/rapid-release/contract.mjs
 import { pendingOperations } from './lib/rapid-release/journal.mjs';
 import { verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './lib/rapid-release/compatibility.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
+import { verifyStemFixedQuickClosure } from './release-stem-fixed-devee-quick-closure.mjs';
 
 const preparationJob = 'prepare-devee-and-mirror';
 const protectedEnvironment = 'fcos-production-release';
@@ -84,6 +85,7 @@ async function execute(env = process.env) {
     };
     await verifyExecution();
     await verifyFailedStemFixedPreparation({ github, repository, botId: user.id });
+    await verifyStemFixedQuickClosure({ github });
     const previous = await journal.read();
     requireCondition(!pendingOperations(previous).length && !previous.some(entry =>
       entry.payload.event === 'salesforce.checkpoint' && entry.payload.data.operation !== 'validation'),

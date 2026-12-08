@@ -4,7 +4,7 @@
     {
       "id": "stem-fixed-complete-source",
       "status": "qualified",
-      "sourceDigest": "cdbd8218652b41030e9167fba9a905024efe7cf392f933eb82c209a51d754292",
+      "sourceDigest": "7559a7fc9ca3ffacddc50033073d00862549b21f9b21ae2157332583d97cbc5b",
       "path": "scripts/lib/rapid-release/stem-fixed-complete-source.mjs",
       "salesforce": true,
       "database": false

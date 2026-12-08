@@ -154,6 +154,23 @@ export function completeValidationCommand({ environment, candidateDirectory }) {
   };
 }
 
+export function completeDeploymentCommand({ environment, candidateDirectory, validationJobId, testedSandbox }) {
+  if (testedSandbox) {
+    if (!candidateDirectory || environment.isSandbox !== true || !['devee', 'qat'].includes(environment.key)) {
+      throw new Error('A tested sandbox deployment requires the exact sandbox and candidate checkout.');
+    }
+    return {
+      args: ['project', 'deploy', 'start', '--target-org', environment.alias, '--source-dir', COMPLETE_SALESFORCE_SCOPE,
+        '--test-level', FULL_SALESFORCE_TEST_LEVEL, '--async', '--json'],
+      cwd: path.resolve(candidateDirectory),
+    };
+  }
+  return {
+    args: ['project', 'deploy', 'quick', '--target-org', environment.alias, '--job-id', validationJobId, '--async', '--json'],
+    cwd: REPO_ROOT,
+  };
+}
+
 export function bindAdoptedDeveeValidation({ receipt, result, environment, releasePlan, now = new Date() }) {
   if (environment.key !== 'devee' || environment.isSandbox !== true
     || receipt?.orgId !== environment.orgId || receipt?.fingerprint !== releasePlan.fingerprint
@@ -400,8 +417,9 @@ export async function main(argv = process.argv.slice(2), { prepareDevee, resumeP
     await finishValidation(environment, submission.id);
   };
 
+  const testedSandbox = environment => external?.testedSandboxDeployment === true && environment.isSandbox === true;
   const verifyDeploymentReport = (result, environment, jobId) => {
-    if (!external || Number(result?.numberTestsTotal) !== 0) {
+    if (!external || testedSandbox(environment) || Number(result?.numberTestsTotal) !== 0) {
       return assertJobReport(result, { checkOnly: false, environment, jobId });
     }
     const validationJobId = workflow.environments[environment.key].validation?.jobId;
@@ -428,7 +446,7 @@ export async function main(argv = process.argv.slice(2), { prepareDevee, resumeP
       },
     });
     await checkpoint(environment, 'deployment', workflow.environments[environment.key].deployment);
-    if (attempt.exitStatus !== 0 || attempt.parsed?.status !== 0 || status !== 'Succeeded') throw new Error(resultFailure(attempt.parsed) || `${environment.label} complete-source quick deployment did not succeed.`);
+    if (attempt.exitStatus !== 0 || attempt.parsed?.status !== 0 || status !== 'Succeeded') throw new Error(resultFailure(attempt.parsed) || `${environment.label} complete-source deployment did not succeed.`);
     if (environment.key === 'devee') {
       writeDeveeSourceState({
         sourceTreeHash: frozen.sourceTreeHash, validationJobId: workflow.environments.devee.validation.jobId,
@@ -455,25 +473,30 @@ export async function main(argv = process.argv.slice(2), { prepareDevee, resumeP
     const validationJobId = state.validation?.jobId;
     if (state.validation?.status !== 'Succeeded' || !validationJobId) throw new Error(`${environment.label} has no successful reusable validation.`);
     const gate = await writeGate(environment, 'deployment');
+    const sandboxDeployment = testedSandbox(environment);
+    const deploymentMethod = sandboxDeployment ? { method: 'sandbox_run_local_tests' } : {};
     const intent = { status: 'submitting', jobId: null, validationJobId, checkOnly: false, testLevel: FULL_SALESFORCE_TEST_LEVEL,
       sourceTreeHash: frozen.sourceTreeHash, releaseMode: SALESFORCE_RELEASE_MODE, deploymentScope: COMPLETE_SALESFORCE_SCOPE,
-      submittedAt: new Date().toISOString(), completedAt: null, ...gate };
+      submittedAt: new Date().toISOString(), completedAt: null, ...deploymentMethod, ...gate };
     persistEnvironment(environment, { deployment: intent });
     await checkpoint(environment, 'deployment', intent);
     recheckFrozen();
-    if (!(Date.parse(gate.receiptExpiresAt) > Date.now())) throw new Error('Release ownership expired before quick deployment; reconcile saved intent.');
+    if (!(Date.parse(gate.receiptExpiresAt) > Date.now())) throw new Error('Release ownership expired before deployment; reconcile saved intent.');
     if (environment.key === 'production') {
       await assertCurrentProductionAuthorization();
     }
-    const submission = sf(['project', 'deploy', 'quick', '--target-org', environment.alias, '--job-id', validationJobId, '--async', '--json']).parsed?.result;
-    if (!submission?.id) throw new Error(`${environment.label} quick deployment did not return a resumable job ID.`);
+    const request = completeDeploymentCommand({
+      environment, validationJobId, testedSandbox: sandboxDeployment, candidateDirectory: external?.candidateDirectory,
+    });
+    const submission = sf(request.args, { cwd: request.cwd }).parsed?.result;
+    if (!submission?.id) throw new Error(`${environment.label} deployment did not return a resumable job ID.`);
     persistEnvironment(environment, {
       deployment: {
         jobId: submission.id, validationJobId,
         status: safeStatus(submission) === 'Unknown' ? 'Submitted' : safeStatus(submission), checkOnly: false,
         testLevel: FULL_SALESFORCE_TEST_LEVEL, sourceTreeHash: frozen.sourceTreeHash,
         releaseMode: SALESFORCE_RELEASE_MODE, deploymentScope: COMPLETE_SALESFORCE_SCOPE,
-        submittedAt: intent.submittedAt, completedAt: null, ...gate,
+        submittedAt: intent.submittedAt, completedAt: null, ...deploymentMethod, ...gate,
       },
     });
     await checkpoint(environment, 'deployment', workflow.environments[environment.key].deployment);
