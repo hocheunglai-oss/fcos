@@ -154,7 +154,44 @@ export function decisionDashboardSupplierAmount({
     : rawSupplier;
 }
 
-export function dashboardMonthlyFinancialTrend(rows = []) {
+export const DASHBOARD_MONTHLY_CALCULATED_FIELDS = Object.freeze({
+  buyer: ['QLIK_STEM_Line_Item_Total_Price__c', 'QLIK_Costs_Total_Price__c'],
+  supplier: ['QLIK_STEM_Line_Item_Total_Cost__c', 'QLIK_Costs_Total_Cost__c'],
+  brokerCommissions: ['QLIK_Buyer_Broker_Total_Commission__c', 'QLIK_Supplier_Broker_Total_Commission__c', 'QLIK_Multiple_Broker_Total_Commission__c'],
+});
+
+function dashboardInvoiceAmounts(rows, field, include) {
+  const amounts = new Map();
+  for (const row of rows) {
+    const amount = row[field];
+    if (!row.STEM__c || !include(row) || amount == null || amount === '' || !Number.isFinite(Number(amount))) continue;
+    amounts.set(row.STEM__c, (amounts.get(row.STEM__c) ?? 0) + Number(amount));
+  }
+  return amounts;
+}
+
+export function dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices }) {
+  return {
+    buyer: dashboardInvoiceAmounts(buyerInvoices, 'Amount__c', row => row.Proforma__c !== true && row.Deprecated__c !== true),
+    supplier: dashboardInvoiceAmounts(supplierInvoices, 'Invoice_Amount__c', row => row.Proforma__c !== true),
+    brokerCommissions: dashboardInvoiceAmounts(commissionInvoices, 'Invoice_Amount__c', () => true),
+  };
+}
+
+export function dashboardMonthlyInvoiceFinancials(stem, amounts) {
+  const choose = field => amounts[field].get(stem.Id)
+    ?? DASHBOARD_MONTHLY_CALCULATED_FIELDS[field].reduce((sum, key) => sum + finite(stem[key]), 0);
+  const buyer = choose('buyer');
+  const supplier = choose('supplier');
+  const brokerCommissions = choose('brokerCommissions');
+  return { buyer, supplier, brokerCommissions, netPnl: buyer - supplier - brokerCommissions };
+}
+
+function dashboardCents(amount) {
+  return Math.sign(amount) * Math.round(Math.abs(amount) * 100 + 1e-7) / 100;
+}
+
+export function dashboardMonthlyFinancialTrend(rows = [], { invoiceBasis = false } = {}) {
   const byMonth = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
     const month = String(row?.deliveryDate || '').slice(0, 7);
@@ -174,12 +211,18 @@ export function dashboardMonthlyFinancialTrend(rows = []) {
     current.stemCount += 1;
     byMonth.set(key, current);
   }
-  return [...byMonth.values()].map((row) => ({
-    ...row,
-    // Margin is derived from this calendar month's aggregate profit and
-    // turnover. It is never an average of STEM margins or of the selected period.
-    grossMarginPct: row.buyer === 0 ? null : (row.netPnl / row.buyer) * 100,
-  })).sort((left, right) => left.month.localeCompare(right.month) || left.currency.localeCompare(right.currency));
+  return [...byMonth.values()].map((row) => {
+    if (invoiceBasis) {
+      for (const field of Object.keys(DASHBOARD_MONTHLY_CALCULATED_FIELDS)) row[field] = dashboardCents(row[field]);
+      row.netPnl = dashboardCents(row.buyer - row.supplier - row.brokerCommissions);
+    }
+    return {
+      ...row,
+      // Margin is derived from this calendar month's aggregate profit and
+      // turnover. It is never an average of STEM margins or of the selected period.
+      grossMarginPct: row.buyer === 0 ? null : (row.netPnl / row.buyer) * 100,
+    };
+  }).sort((left, right) => left.month.localeCompare(right.month) || left.currency.localeCompare(right.currency));
 }
 
 export function priorEquivalentDateWindows(dateWindows = []) {
