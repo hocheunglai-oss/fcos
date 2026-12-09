@@ -1,0 +1,89 @@
+name: FCOS HK2627965T Salesforce Production
+run-name: FCOS HK2627965T Salesforce Production ${{ inputs.scope_digest }}
+on:
+  workflow_dispatch:
+    inputs:
+      qat_run:
+        description: Original successful protected QAT run ID
+        required: true
+        type: string
+      scope_digest:
+        description: SHA-256 of exact candidate, QAT evidence, and Production scope
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: fcos-production-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  qualify:
+    if: >-
+      github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/hk2627965tProduction*.test.js
+      - name: Verify the sandbox chain and exact invoice form and Apex fixture package
+        run: node scripts/release-hk2627965t-production.mjs qualify
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_PROFORMA_QAT_RUN: ${{ inputs.qat_run }}
+          FCOS_PROFORMA_APPROVED_SCOPE: ${{ inputs.scope_digest }}
+  go-live:
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: fcos-production-release
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm install --global @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
+      - name: Write the pinned coordinator CA
+        run: >-
+          node -e 'require("node:fs").writeFileSync(process.env.RUNNER_TEMP +
+          "/proforma-production-ca.pem", process.env.FCOS_CA,{flag:"wx",mode:0o600})'
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+      - name: Validate, deploy and verify the reviewed invoice form and Apex fixture
+        run: node scripts/release-hk2627965t-production.mjs execute
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_PROFORMA_QAT_RUN: ${{ inputs.qat_run }}
+          FCOS_PROFORMA_APPROVED_SCOPE: ${{ inputs.scope_digest }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/proforma-production-ca.pem
+          FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY }}
