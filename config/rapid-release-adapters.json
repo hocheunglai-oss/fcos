@@ -123,6 +123,15 @@
       "salesforce": false,
       "database": true,
       "databaseWrite": true
+    },
+    {
+      "id": "nom-b-weekly-migration",
+      "status": "qualified",
+      "sourceDigest": "df0a842482d41916031afb06e625a3b426fe6b9612f7aee0c54ecc1a25567ad2",
+      "path": "scripts/lib/rapid-release/nom-b-weekly-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
     }
   ]
 }

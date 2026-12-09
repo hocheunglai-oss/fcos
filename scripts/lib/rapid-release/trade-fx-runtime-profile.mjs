@@ -76,7 +76,73 @@ export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
   ]),
 });
 export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
-const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE];
+export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-2db36ffd60b4-dashboard-reporting',
+  candidate: Object.freeze({
+    sha: '2db36ffd60b47fa3a86abf44224664f1607bfe86',
+    sourceDigest: 'bcc9ffa5241bf7fe99da35fe0f53d32e1cc69f2b1c14c393d10d859eb90f6196',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: DOLPHIN_REPORTER_RELEASE.previous,
+  paths: Object.freeze([
+    'api/_dashboardDateScope.js',
+    'api/_decisionDashboard.js',
+    'api/functions/[name].js',
+    'e2e/fixtures/dashboard-recovery.jsx',
+    'src/components/Layout.jsx',
+    'src/components/dashboard/DashboardAnalytics.jsx',
+    'tests/dashboardDateScope.test.js',
+    'tests/decisionDashboard.test.js',
+  ]),
+});
+export const NOM_B_WEEKLY_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-92ad50ce30b6-nom-b-weekly',
+  candidate: Object.freeze({
+    sha: '92ad50ce30b62777d6c435df07dbd3817e959d6b',
+    sourceDigest: '92282b33ed0eb7ba8c600ac33e0dc1e693c89f7fa7cb7dd0a4301af097196d86',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: DOLPHIN_REPORTER_RELEASE.previous,
+  paths: Object.freeze([
+    'api/_graphEmail.js',
+    'api/_handlerPolicyRegistry.js',
+    'api/_marketCronIngress.js',
+    'api/_missingNomBWeekly.js',
+    'api/functions/[name].js',
+    'docs/missing-nom-b-weekly.md',
+    'e2e/fixtures/missing-nom-b-weekly.html',
+    'e2e/fixtures/missing-nom-b-weekly.jsx',
+    'e2e/missing-nom-b-weekly.spec.js',
+    'playwright.missing-nom-b-weekly.config.js',
+    'shared/functionContracts.js',
+    'src/App.jsx',
+    'src/pages/MissingNomBWeekly.jsx',
+    'src/pages/MyCommitments.jsx',
+    'supabase/migrations/20261201090000_missing_nom_b_weekly.sql',
+    'supabase/tests/missing_nom_b_weekly_fixture.sql',
+    'tests/externalActionGates.test.js',
+    'tests/functionContracts.test.js',
+    'tests/missingNomBWeekly.test.js',
+    'vercel.json',
+  ]),
+});
+const nomBWeeklyAdapterPin = Object.freeze({
+  adapter: 'nom-b-weekly-migration',
+  adapterDigest: 'df0a842482d41916031afb06e625a3b426fe6b9612f7aee0c54ecc1a25567ad2',
+  migrationPath: 'supabase/migrations/20261201090000_missing_nom_b_weekly.sql',
+  migrationDigest: 'a6930edeb46e3b721adeff1866f80d2317ca2c5c0b381c3c75c75bb4c4cfbd2b',
+});
+
+function exactNomBWeeklyPrerequisites(prerequisites) {
+  const plan = prerequisites?.plan;
+  const migration = plan?.migrations?.[0];
+  return prerequisites?.adapter === nomBWeeklyAdapterPin.adapter
+    && prerequisites.adapterDigest === nomBWeeklyAdapterPin.adapterDigest
+    && plan && Object.keys(plan).length === 1 && Array.isArray(plan.migrations) && plan.migrations.length === 1
+    && migration && Object.keys(migration).length === 2
+    && migration.path === nomBWeeklyAdapterPin.migrationPath && migration.digest === nomBWeeklyAdapterPin.migrationDigest;
+}
+const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -185,6 +251,32 @@ export function isMonthlyOfficeReporterContinuation(manifest) {
   return matchesReporterContinuation(manifest, MONTHLY_OFFICE_REPORTER_RELEASE);
 }
 
+export function isDashboardReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, DASHBOARD_REPORTER_RELEASE);
+}
+
+export function isNomBWeeklyReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, NOM_B_WEEKLY_REPORTER_RELEASE);
+}
+
+export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
+  return isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
+    || isNomBWeeklyReporterContinuation(manifest);
+}
+
+export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
+  const baseline = manifest.previous.schemaDigest;
+  if (!isNomBWeeklyReporterContinuation(manifest) || phase === 'stage') return baseline;
+  if (phase === 'promote' && prerequisite === undefined) return baseline;
+  const { database } = prerequisite?.result ?? {};
+  enforce(prerequisite?.outcome === 'applied' && prerequisite.operationId === `${manifest.releaseId}-prerequisites`
+    && prerequisite.result.manifestHash === manifestHash && prerequisite.result.passed === true
+    && prerequisite.result.backwardCompatible === true && database?.readbackVerified === true
+    && database.destructiveRollback === false && /^[a-f0-9]{64}$/u.test(database.schemaDigest || '')
+    && database.schemaDigest !== baseline, 'NOM_B_WEEKLY_REPORTER_SCHEMA_READBACK_REQUIRED');
+  return database.schemaDigest;
+}
+
 export function inheritsStemFixedReporter(manifest) {
   return appReporterReleases.some(pin => matchesReporterContinuation(manifest, pin));
 }
@@ -243,16 +335,19 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));
   if (pin) {
     const monthly = pin === MONTHLY_OFFICE_REPORTER_RELEASE;
-    const requiredModules = monthly ? ['cashflow_forecast', 'dashboard', 'markets', 'settings']
+    const dashboard = pin === DASHBOARD_REPORTER_RELEASE;
+    const nomB = pin === NOM_B_WEEKLY_REPORTER_RELEASE;
+    const requiredModules = monthly || dashboard || nomB ? ['cashflow_forecast', 'dashboard', 'markets', 'settings']
       : ['cashflow_forecast', 'buyer_invoices', 'incoming_payments'];
     enforce(matchesReporterContinuation({ runtimeProfile: profile, releaseId, candidate, previous }, pin)
-      && prerequisites === null
+      && (nomB ? exactNomBWeeklyPrerequisites(prerequisites) : prerequisites === null)
       && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
       && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
-      && selection?.salesforce === false && selection.database === false && selection.broad === true && selection.normalRole === true
+      && selection?.salesforce === false && selection.database === nomB && selection.broad === true && selection.normalRole === true
       && Array.isArray(selection.modules) && requiredModules.every(id => selection.modules.includes(id))
       && Array.isArray(paths) && paths.length === pin.paths.length && pin.paths.every(path => paths.includes(path)),
-    monthly ? 'MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID' : 'DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID');
+    monthly ? 'MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID'
+      : dashboard ? 'DASHBOARD_REPORTER_CONTINUITY_SCOPE_INVALID' : nomB ? 'NOM_B_WEEKLY_REPORTER_CONTINUITY_SCOPE_INVALID' : 'DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID');
     return;
   }
   if (profile === undefined) return;
