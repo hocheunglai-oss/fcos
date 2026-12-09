@@ -418,6 +418,7 @@ async function download(name, payload = {}, options = {}) {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
+    signal: options.signal,
   });
   if (!response.ok) {
     if (response.status >= 500) window.dispatchEvent(new CustomEvent('fcos:work-notifications-changed'));

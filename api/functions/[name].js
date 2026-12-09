@@ -12,7 +12,8 @@ import { createWorkflowMetricsReader, recordWorkflowMetric } from '../_workflowM
 import { createWorkspaceSearch } from '../_workspaceSearch.js';
 import { createSystemIncidentVerifier } from '../_systemIncidentRecovery.js';
 import { createDisputeSettlementEvidenceHandlers } from '../_disputeSettlementEvidence.js';
-import { chunkIds, cleanRecord, getApiVersion, getInstanceUrl, salesforceAuthMode, salesforceConfiguredAuthModes, sendJson, sfCompositeQueries, sfDownload, sfQuery, sfRequest } from '../_salesforce.js';
+import { chunkIds, cleanRecord, getApiVersion, getInstanceUrl, salesforceAuthMode, salesforceConfiguredAuthModes, sendJson, sfCompositeQueries, sfDownload, sfQuery, sfRequest, sfUserCurrencyInfo } from '../_salesforce.js';
+import { downloadMonthlyOfficeReport } from '../_monthlyOfficeReportExport.js';
 import { assertStemReadRequest } from '../../shared/salesforceReadRequest.js';
 import { authorizeSalesforceDocument, headerBearerToken } from '../_salesforceDocumentAccess.js';
 import { disputeWorkflowDirectionLabel, disputeWorkflowEditableFilename, disputeWorkflowFileExtension, disputeWorkflowHongKongDateToken } from '../_disputeDocuments.js';
@@ -1362,6 +1363,7 @@ const HANDLER_MODULE_ACCESS = {
   dashboardNomBPolicySave: ['dashboard'],
   dashboardNomBAuditRead: ['dashboard'],
   dashboardStemList: ['dashboard'],
+  dashboardMonthlyOfficeReportExport: ['dashboard'],
   dashboardAnalytics: ['dashboard'],
   dashboardAccountInsight: ['dashboard'],
   dashboardAccountInsightReportOptions: ['dashboard'],
@@ -19511,6 +19513,16 @@ async function handler(req, res) {
         if (name === 'salesforceDocumentDownload') {
           const accessContext = await requireHandlerAccess(name, req);
           return await salesforceDocumentDownload(req, res, accessContext);
+        }
+        if (name === 'dashboardMonthlyOfficeReportExport') {
+          if (req.method !== 'POST') throw appError('Use POST to request the monthly office report.', 405);
+          const accessContext = await requireHandlerAccess(name, req);
+          metricContext = accessContext;
+          return await downloadMonthlyOfficeReport(await readBody(req), res, {
+            querySalesforce: sfQuery, currencyInfo: sfUserCurrencyInfo, telemetryHeaders: telemetryResponseHeaders,
+            describeStems: () => salesforceObjectFields({ objectName: 'stem__c' }),
+            scopedCondition: (fields) => interofficeStemAccessCondition(accessContext, fields),
+          });
         }
         if (name === 'dashboardAccountInsightExport') {
           const accessContext = await requireHandlerAccess(name, req);
