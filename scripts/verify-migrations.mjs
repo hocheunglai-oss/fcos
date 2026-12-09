@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { disposableDatabaseUrl, LOCAL_PLATFORM_FIXTURE_SQL, migrationSha256, planMigrationVerification, verifyLocalMigrationServer } from './lib/migration-verification.mjs';
 import { seedUpgradeFixture, verifyUpgradeFixture } from './fixtures/migration-upgrade.mjs';
+import { releaseAuditReplayFixture } from './fixtures/release-audit-migration-replay.mjs';
 
 const migrationDirectory = new URL('../supabase/migrations/', import.meta.url);
 const names = (await readdir(migrationDirectory)).filter(name => name.endsWith('.sql')).sort();
@@ -28,6 +29,8 @@ let client;
 async function applyMigrations(migrations, label) {
   for (const migration of migrations) {
     try {
+      const fixture = releaseAuditReplayFixture(migration);
+      if (fixture) await client.query(fixture);
       await client.query(migration.sql);
     } catch (error) {
       throw new Error(`${label} failed at ${migration.name}: ${error.message}`, { cause: error });
