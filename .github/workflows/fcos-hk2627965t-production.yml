@@ -41,7 +41,7 @@ jobs:
           node-version: 24.18.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test tests/hk2627965tProduction*.test.js
-      - name: Verify the original sandbox chain and one-component package
+      - name: Verify the sandbox chain and exact invoice form and Apex fixture package
         run: node scripts/release-hk2627965t-production.mjs qualify
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -74,7 +74,7 @@ jobs:
           "/proforma-production-ca.pem", process.env.FCOS_CA,{flag:"wx",mode:0o600})'
         env:
           FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
-      - name: Validate, deploy and verify only the reviewed invoice form
+      - name: Validate, deploy and verify the reviewed invoice form and Apex fixture
         run: node scripts/release-hk2627965t-production.mjs execute
         env:
           GITHUB_TOKEN: ${{ github.token }}

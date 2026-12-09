@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { cliSalesforceProvider } from './deploy-salesforce-reviewed-manifest.mjs';
@@ -11,12 +11,17 @@ import { digest, git, isDigest, requireCondition as check, targets } from './lib
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { assertPermanentHandover, githubClient } from './lib/rapid-release/providers.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
-import { baseline, baselineHash, bundle, candidate, files, fingerprint, materializeProformaSource, metadata,
-  scope, sourceHash, testPlan, xml } from './lib/rapid-release/hk2627965t-source.mjs';
-import { approvedQatRevision, readProductionAdoption } from './lib/rapid-release/hk2627965t-production-adoption.mjs';
+import { baseline, baselineHash, metadata } from './lib/rapid-release/hk2627965t-source.mjs';
+import { fixtureCandidate as candidate, fixtureSourceHash as sourceHash, fixtureReadbackFiles as files,
+  fixtureQatScope as scope, fixtureQatXml as xml, fixtureComponentFiles, materializeFixtureSource, verifyFixtureReadback
+} from './lib/rapid-release/hk2627965t-fixture-source.mjs';
+import { fixturePromotion } from './lib/rapid-release/hk2627965t-fixture-promotion.mjs';
+import { readProductionAdoption } from './lib/rapid-release/hk2627965t-production-adoption.mjs';
 import { applyProductionInvoiceForm } from './lib/rapid-release/hk2627965t-production-writer.mjs';
 
 const controller='74d14fd216c2e7265d643bad846938e3a17b61b4', handoverId=8410004136, databaseReceiptId=176;
+const { fingerprint, testPlan }=fixturePromotion;
+const recoveryPredecessor='dfe4bcbc6d258e8bf35e1dd3a96067ed89114536';
 const owner=265701760, bot=41898282, repoId=1278654816, gateId=23178773471;
 const environmentName='fcos-production-release';
 const workflow='.github/workflows/fcos-hk2627965t-production.yml';
@@ -70,9 +75,10 @@ async function main(mode,env) {
   const cwd=process.cwd(), revision=env.GITHUB_SHA, runId=Number(env.GITHUB_RUN_ID), qatRunId=Number(env.FCOS_PROFORMA_QAT_RUN);
   check(Number.isSafeInteger(runId) && runId>0 && git(cwd,['rev-parse','HEAD'])===revision
     && !git(cwd,['status','--porcelain','--untracked-files=no']),'PROFORMA_PRODUCTION_CHECKOUT_CHANGED');
-  check(git(cwd,['rev-parse',approvedQatRevision+'^1'])===controller
-    && git(cwd,['rev-parse',revision+'^1'])===approvedQatRevision
-    && git(cwd,['diff','--name-only',approvedQatRevision,revision]).split('\n').filter(Boolean).every(path=>ownPaths.has(path)),
+  const qatRevision=git(cwd,['rev-parse',revision+'^1']);
+  check(git(cwd,['rev-parse',qatRevision+'^1'])===recoveryPredecessor
+    && git(cwd,['merge-base',controller,qatRevision])===controller
+    && git(cwd,['diff','--name-only',qatRevision,revision]).split('\n').filter(Boolean).every(path=>ownPaths.has(path)),
   'PROFORMA_PRODUCTION_CONTROLLER_SOURCE_CHANGED');
   check(!env.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID && !env.FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID
     && !env.FCOS_RAPID_SUPABASE_ACCESS_TOKEN,'PROFORMA_PRODUCTION_CREDENTIAL_SCOPE');
@@ -82,28 +88,29 @@ async function main(mode,env) {
   const github=githubClient({token:env.GITHUB_TOKEN,candidateSha:baseline,actions:true});
   const {user,repo}=await github.identity();
   check(user.id===bot && repo.id===repoId && repo.owner?.id===owner,'PROFORMA_PRODUCTION_GITHUB_IDENTITY');
-  const adoption=await readProductionAdoption(github,qatRunId,controller);
+  const adoption=await readProductionAdoption(github,qatRunId,controller,qatRevision);
   const review=productionReview(adoption,revision);
   const scopeDigest=digest(review);
   check(scopeDigest===env.FCOS_PROFORMA_APPROVED_SCOPE,'PROFORMA_PRODUCTION_SCOPE_CHANGED');
   const temp=mkdtempSync(join(env.RUNNER_TEMP,'hk2627965t-production-'));
   try {
-    materializeProformaSource(cwd);
+    materializeFixtureSource(cwd);
     const before=join(temp,'before'),after=join(temp,'after');
     archive(baseline,before,cwd); archive(candidate,after,cwd);
     const roots={before:join(before,metadata),after:join(after,metadata)};
     const verifySource=()=>check(sourceInventory(roots.before).sourceTreeHash===baselineHash
       && sourceInventory(roots.after).sourceTreeHash===sourceHash,'PROFORMA_PRODUCTION_SOURCE_CHANGED');
     verifySource();
-    const digestBundle=which=>digest(files.map(file=>({file,hash:digest(readFileSync(join(roots[which],file)))})));
-    const [beforeDigest,afterDigest]=['before','after'].map(digestBundle);
-    check(afterDigest===adoption.bundleDigest,'PROFORMA_PRODUCTION_QAT_BUNDLE_CHANGED');
+    const expectedReading=commit=>digest({candidate:commit,components:[...scope],files:[...files]});
+    const beforeDigest=expectedReading(baseline), afterDigest=expectedReading(candidate);
+    check(afterDigest===adoption.qatInstalledDigest && afterDigest===adoption.deveeInstalledDigest,
+      'PROFORMA_PRODUCTION_QAT_BUNDLE_CHANGED');
     if(mode==='qualify'){
       console.log(JSON.stringify({scopeDigest,scope,candidate,qatRunId,mirrorCommit:adoption.mirrorCommit}));
       return;
     }
     writeFileSync(join(after,'package.xml'),xml,{mode:0o600,flag:'wx'});
-    const plan={manifestPath:'package.xml',manifest:[scope],review:{components:[{id:scope,files}]},
+    const plan={manifestPath:'package.xml',manifest:scope,review:{components:scope.map(id=>({id,files:fixtureComponentFiles[id]}))},
       binding:{manifestSha256:digest(xml),testPlan},finalInventory:readReviewedInventory(roots.after)};
     const journal=new DeploymentJournal({github,releaseId:'salesforce-hk2627965t-production',
       manifestHash:scopeDigest,actorIds:[bot],otherReleaseActorIds:[bot,owner]});
@@ -140,7 +147,7 @@ async function main(mode,env) {
       executeSharedMirror({mode:'check',metadataRoot:roots.after,expectedHead:{pullRequest:9,commit:adoption.mirrorCommit},
         proofResolver:inventory=>{
           check(inventory.sourceTreeHash===sourceHash,'PROFORMA_PRODUCTION_MIRROR_CHANGED');
-          return {releaseMode:'reviewed-manifest-incremental-v1',sourceTreeHash:sourceHash,deploymentJobId:'0AfHF000007Nw480AC'};
+          return {releaseMode:'reviewed-manifest-incremental-v1',sourceTreeHash:sourceHash,deploymentJobId:adoption.deveeFixtureDeployment};
         }});
       mirrorVerified=true;
       const auth=authenticateHostedSalesforce({directory:temp,cwd:after,env:{...env,HOME:temp},
@@ -158,21 +165,32 @@ async function main(mode,env) {
         check(report.status===0 && report.result.done===true && report.result.totalSize===report.result.records.length
           && report.result.totalSize<50 && report.result.records.every(row=>recorded.has(row.Id)),'PROFORMA_PRODUCTION_DEPLOY_LINEAGE_CHANGED');
       };
-      const readBundle=(target,which)=>{
+      const readBundle=async (target,which)=>{
         check(target.key===environment.key && target.orgId===environment.orgId,'PROFORMA_PRODUCTION_ORG_CHANGED');
         native.verifyIdentity(environment);
-        const reply=sfQuery("SELECT FilePath,Source FROM LightningComponentResource WHERE LightningComponentBundle.DeveloperName='"+bundle+"'");
-        check(reply.status===0 && reply.result.done===true && reply.result.totalSize===files.length,'PROFORMA_PRODUCTION_READBACK_FAILED');
-        const actual=new Map(reply.result.records.map(row=>[basename(row.FilePath),row.Source]));
-        for(const file of files){
-          const expected=readFileSync(join(roots[which],file),'utf8'), observed=actual.get(basename(file));
-          check(typeof observed==='string'&&(observed===expected||observed+'\n'===expected),'PROFORMA_PRODUCTION_BUNDLE_CHANGED');
-        }
-        return digestBundle(which);
+        const directory=mkdtempSync(join(temp,'production-metadata-retrieval-'));
+        try {
+          mkdirSync(join(directory,'force-app'));
+          cpSync(join(after,'sfdx-project.json'),join(directory,'sfdx-project.json'));
+          const proof=await verifyFixtureReadback({cwd,revision:which==='before'?baseline:candidate,retrieve:({components,files})=>{
+            const reply=JSON.parse(execFileSync('sf',['project','retrieve','start','--target-org',environment.alias,
+              ...components.flatMap(component=>['--metadata',component]),'--output-dir','readback','--wait','5','--json'],
+            {cwd:directory,env:auth,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:360000,maxBuffer:8<<20}));
+            check(reply.status===0 && reply.result?.done===true && reply.result.success===true
+              && reply.result.status==='Succeeded' && !reply.result.messages?.length,'PROFORMA_PRODUCTION_READBACK_FAILED');
+            const root=join(directory,'readback');
+            const walk=path=>readdirSync(join(root,path),{withFileTypes:true})
+              .flatMap(entry=>entry.isDirectory()?walk(join(path,entry.name)):[join(path,entry.name)]);
+            const actual=walk('');
+            check(actual.length===files.length && files.every(file=>actual.includes(file)),'PROFORMA_PRODUCTION_READBACK_SCOPE_CHANGED');
+            return Object.fromEntries(files.map(file=>[file,readFileSync(join(root,file))]));
+          }});
+          return digest(proof);
+        } finally {rmSync(directory,{recursive:true,force:true});}
       };
       await assertOwner();
       if(!records.length) await journal.append('release.prepared',{...review,scopeDigest,runId,ownerDigest});
-      const installed=await applyProductionInvoiceForm({native,environment,plan,journal,fingerprint,assertOwner,readBundle,beforeDigest,afterDigest});
+      const installed=await applyProductionInvoiceForm({native,environment,plan,journal,fingerprint,assertOwner,readBundle,beforeDigest,afterDigest,packageSha256:adoption.packageSha256});
       await assertOwner();
       const result=await journal.append('release.complete',{...installed,scopeDigest,runId,candidate,scope,mirrorCommit:adoption.mirrorCommit});
       console.log(JSON.stringify({scopeDigest,receiptId:result.id,...installed}));

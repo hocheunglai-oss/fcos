@@ -3,13 +3,18 @@ import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { applyProductionInvoiceForm } from '../scripts/lib/rapid-release/hk2627965t-production-writer.mjs';
-import { baseline, files, fingerprint, scope, sourceHash, testPlan, xml } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
+import { baseline } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
+import { fixtureComponentFiles, fixtureQatScope, fixtureQatXml, fixtureReadbackFiles as files, fixtureSourceHash as sourceHash } from '../scripts/lib/rapid-release/hk2627965t-fixture-source.mjs';
+import { fixturePromotion } from '../scripts/lib/rapid-release/hk2627965t-fixture-promotion.mjs';
+const { fingerprint, testPlan } = fixturePromotion;
+const scope = fixtureQatScope[0];
+const components = fixtureQatScope.map(id => ({ id, files: fixtureComponentFiles[id] }));
 import { DeploymentJournal } from '../scripts/lib/rapid-release/journal.mjs';
 
 const environment = fcosSalesforceEnvironment('production');
-const beforeDigest = '178c60b9cd2f275a378d5e74d6392e3d8408a5e22944e2a63086896948c2d5fd';
-const afterDigest = 'f49dab479233d49cfb4b6ec4c3ea80a259acbdcfe31d4126953d3b474b589bb1';
-import { proformaPackageSha256 as packageSha256 } from '../scripts/lib/rapid-release/hk2627965t-production-adoption.mjs';
+const beforeDigest = '141b138a1ffa9af2cdd53400c58573bba3814507f4568ab7b97c401c0e1b81d3';
+const afterDigest = '5a110d718a8d58ddb90ed7207165c9f1a83ab00e639bb6937979c57f2d7cf646';
+const packageSha256 = digest('adopted QAT package');
 const validationJob = '0Af' + 'a'.repeat(15);
 const deploymentJob = '0Af' + 'b'.repeat(15);
 const layout = { success: true, componentType: 'Layout', fullName: 'Payment__c-Payment Layout' };
@@ -19,6 +24,8 @@ const hashes = [
   '5b0642735826002bc0c0309154622d3b16108678798c8d432ff61570bc04ee75',
   'eccc74679c82a8c841d73c867975d864cc6b6067652a29716997ea2cbb67491b',
   '579de5108fcb1d64c4b0b69889fbb6c6222ab3407b287ca8e733aa10cfa8d039',
+  '0b685259a0d2e73fb811d25d4c28857e15be8fc0e99d1d5e258d1fd2989f327d',
+  'a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32',
 ];
 
 function fixture() {
@@ -32,8 +39,8 @@ function fixture() {
     events.push([args.operation, args.record.status]);
     return originalCheckpoint(args);
   };
-  const plan = { manifestPath: 'package.xml', manifest: [scope], review: { components: [{ id: scope, files: [...files] }] },
-    binding: { manifestSha256: digest(xml), testPlan: structuredClone(testPlan) },
+  const plan = { manifestPath: 'package.xml', manifest: [...fixtureQatScope], review: { components: structuredClone(components) },
+    binding: { manifestSha256: digest(fixtureQatXml), testPlan: structuredClone(testPlan) },
     finalInventory: { sourceTreeHash: sourceHash, files: Object.fromEntries(files.map((name, index) => [name, { sha256: hashes[index] }])) } };
   const native = {
     verifyIdentity(target) { assert.equal(target, environment); events.push(['identity']); },
@@ -41,7 +48,7 @@ function fixture() {
       assert.equal(target, environment);
       events.push(['convert']);
       if (state.conversionError) throw new Error('Unexpected normalized package file');
-      assert.deepEqual(scoped.review.components, [{ id: scope, files }]);
+      assert.deepEqual(scoped.review.components, components);
       assert.deepEqual(scoped.binding.testPlan, testPlan);
       return { packageSha256,
         submit() {
@@ -63,17 +70,18 @@ function fixture() {
       events.push(['report', id]);
       const checkOnly = id === validationJob;
       if (!checkOnly && state.reportError) throw new Error('Deployment report unavailable');
-      const componentSuccesses = [{ success: true, componentType: 'LightningComponentBundle', fullName: 'fcbInvoiceForm' }];
+      const componentSuccesses = [{ success: true, componentType: 'LightningComponentBundle', fullName: 'fcbInvoiceForm' }, { success: true, componentType: 'ApexClass', fullName: 'FcosBuyerInvoiceValuationV2Test' }];
+      if (state.badQuickScope && !checkOnly) componentSuccesses.push(layout);
       if (checkOnly && state.extraComponent) componentSuccesses.push(layout);
       return { id, done: true, status: checkOnly && state.failedValidation ? 'Failed' : 'Succeeded',
         success: !checkOnly || !state.failedValidation, checkOnly, rollbackOnError: true,
         completedDate: checkOnly ? '2026-12-09T09:30:00Z' : '2026-12-09T09:31:00Z',
-        numberComponentsTotal: 1, numberComponentsDeployed: 1, numberComponentErrors: 0,
-        numberTestsTotal: Number(checkOnly), numberTestsCompleted: Number(checkOnly), numberTestErrors: 0,
-        details: { componentSuccesses, runTestResult: { successes: checkOnly ? [{ name: testPlan.tests[0] }] : [] } } };
+        numberComponentsTotal: 2, numberComponentsDeployed: 2, numberComponentErrors: 0,
+        numberTestsTotal: checkOnly ? 6 : 0, numberTestsCompleted: checkOnly ? 6 : 0, numberTestErrors: 0,
+        details: { componentSuccesses, runTestResult: { successes: checkOnly ? fixturePromotion.testMethods.map(methodName => ({ name: testPlan.tests[0], methodName: state.badTest ? 'unexpected' : methodName })) : [] } } };
     },
   };
-  const args = { beforeDigest, afterDigest, environment, fingerprint, plan, journal, native,
+  const args = { beforeDigest, afterDigest, environment, fingerprint, packageSha256, plan, journal, native,
     assertOwner: async ({ operation, validationJobId, deploymentJobId, packageSha256: observed }) => {
       assert.equal(observed, packageSha256);
       assert.equal(validationJobId, operation === 'validation' ? null : validationJob);
@@ -191,4 +199,26 @@ test('reuses recorded original jobs after an unavailable deployment report and r
   assert.equal(count('validate'), 1);
   assert.equal(count('deploy'), 1);
   assert.equal(ledger.at(-1).payload.data.outcome, 'resolved');
+});
+
+ test('rejects changed validation test methods and expanded quick deployment scope', async () => {
+  const invalidTests = fixture(); invalidTests.state.badTest = true;
+  await assert.rejects(invalidTests.run(), /NATIVE_TESTS_CHANGED/u);
+  assert.equal(invalidTests.count('deploy'), 0);
+  const invalidQuick = fixture(); invalidQuick.state.badQuickScope = true;
+  await assert.rejects(invalidQuick.run(), /NATIVE_SCOPE_CHANGED/u);
+  assert.equal(invalidQuick.ledger.at(-1).payload.data.outcome, 'pending');
+});
+
+test('requires the adopted package and fixture fingerprint, including on resumed validation', async () => {
+  for (const overrides of [{ fingerprint: digest('old') }, { packageSha256: 'invalid' }]) {
+    const f = fixture();
+    await assert.rejects(f.run(overrides), /PRODUCTION_TARGET_CHANGED/u);
+    assert.deepEqual(f.events, []);
+  }
+  const f = fixture();
+  f.state.reportError = true;
+  await assert.rejects(f.run(), /Deployment report unavailable/u);
+  await assert.rejects(f.run({ packageSha256: digest('different package') }), /ORIGINAL_JOB_READBACK_REQUIRED/u);
+  assert.equal(f.count('deploy'), 1);
 });
