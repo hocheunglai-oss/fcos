@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { parseReviewedPackage } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertDesktopReceipt, fixtureKey, fixtureName, readRetainedFixture, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
+import { assertDesktopReceipt, checkHostedMirrorPreflight, fixtureKey, fixtureName, readRetainedFixture, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { baseline, candidate, fingerprint, materializeProformaSource, scope, xml } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
 
@@ -115,4 +115,22 @@ test('retained fixture proves one labeled proforma, unchanged source and exact i
   assert.equal(verify().invoiceId,invoice);
   for (const changed of [{0:{Name:'Real STEM'}},{1:{Issued__c:true}},{3:{Source_Record_Id__c:stem}},{5:{VersionNumber:'2'}}])
     assert.throws(()=>verify(changed),/PROFORMA_RETAINED_FIXTURE_CHANGED/u);
+});
+
+test('QAT mirror preflight gives a safe diagnostic when the scoped credential has expired', () => {
+  const env={GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',GITHUB_REPOSITORY:'hocheunglai-oss/fcos',
+    GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',FCOS_HK2627965T_PHASE:'qat'};
+  let calls=0;
+  assert.throws(()=>checkHostedMirrorPreflight(env,()=>{
+    calls++; throw new Error('HTTP 401 Bad credentials: provider detail');
+  }),/^Error: PROFORMA_HOSTED_MIRROR_PREFLIGHT_FAILED$/u);
+  assert.equal(calls,1);
+  assert.doesNotThrow(()=>checkHostedMirrorPreflight(env,()=>{calls++;}));
+  assert.equal(calls,2);
+  assert.throws(()=>checkHostedMirrorPreflight({...env,FCOS_HK2627965T_PHASE:'devee'},()=>{calls++;}),
+    /PROTECTED_MIRROR_PREFLIGHT_REQUIRED/u);
+  assert.equal(calls,2);
+  const workflow=readFileSync('.github/workflows/fcos-hk2627965t-sandbox.yml','utf8');
+  assert.ok(workflow.indexOf('--mirror-preflight')<workflow.indexOf('npm install --global @salesforce/cli'));
+  assert.match(workflow,/name: Verify hosted mirror credential before Salesforce work\s+if: inputs.phase == 'qat'/u);
 });

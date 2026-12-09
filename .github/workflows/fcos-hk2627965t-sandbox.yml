@@ -79,6 +79,12 @@ jobs:
         with:
           node-version: 24.18.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify hosted mirror credential before Salesforce work
+        if: inputs.phase == 'qat'
+        run: node scripts/release-hk2627965t-sandbox.mjs --mirror-preflight
+        env:
+          FCOS_HK2627965T_PHASE: ${{ inputs.phase }}
+          FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
       - run: npm install --global @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
       - name: Write the pinned coordinator CA
         run: >-

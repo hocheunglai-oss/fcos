@@ -4,7 +4,7 @@ import { join, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { cliSalesforceProvider } from './deploy-salesforce-reviewed-manifest.mjs';
-import { executeSharedMirror, sourceInventory } from './sync-salesforce-shared-repository.mjs';
+import { executeSharedMirror, preflightSharedMirrorPublication, sourceInventory } from './sync-salesforce-shared-repository.mjs';
 import { assertReviewedJobReport, readReviewedInventory } from './lib/salesforce-reviewed-release.mjs';
 import { withPinnedReadOnlyDatabase, verifyNativeHandoverDatabase } from './lib/rapid-release/compatibility.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
@@ -334,6 +334,20 @@ async function main(env) {
   });
 }
 
+export function checkHostedMirrorPreflight(env, checkMirror=preflightSharedMirrorPublication) {
+  check(env.GITHUB_ACTIONS==='true' && env.RUNNER_ENVIRONMENT==='github-hosted'
+    && env.GITHUB_REPOSITORY===targets().repository && env.GITHUB_REF==='refs/heads/main'
+    && env.GITHUB_REF_PROTECTED==='true' && env.FCOS_HK2627965T_PHASE==='qat',
+  'PROFORMA_PROTECTED_MIRROR_PREFLIGHT_REQUIRED');
+  try {
+    // The existing publisher verifies the GitHub App's identity, installation, scope and draft.
+    // The main job rechecks the expected draft head against its journal before any publication.
+    checkMirror();
+  } catch {
+    check(false,'PROFORMA_HOSTED_MIRROR_PREFLIGHT_FAILED');
+  }
+}
+
 async function journalPreflightCommand(env) {
   const actions=env.GITHUB_ACTIONS==='true';
   const token=actions ? env.GITHUB_TOKEN : execFileSync('gh',['auth','token'],{
@@ -348,6 +362,8 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   const args=process.argv.slice(2);
   const command=args.length===0 ? main(process.env)
     : args.length===1 && args[0]==='--journal-preflight' ? journalPreflightCommand(process.env)
+    : args.length===1 && args[0]==='--mirror-preflight'
+      ? Promise.resolve().then(()=>checkHostedMirrorPreflight(process.env))
     : Promise.reject(Object.assign(new Error('PROFORMA_ARGUMENTS_REFUSED'),{code:'PROFORMA_ARGUMENTS_REFUSED'}));
   command.catch(error=>{
     const code=error.code || error.message;
