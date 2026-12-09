@@ -20,6 +20,12 @@ export function relayLiveNomBWeeklyCron(req, options) {
   return relayLiveScheduledRequest(req, weeklyNomBPath, 'fcos.nom_b_weekly.ingress_denied', options);
 }
 
+export function relayLiveReportCron(name, req, options) {
+  if (name === 'marketReportDriveSyncCron') return relayLiveMarketCron(req, options);
+  if (name === 'missingNomBWeeklyCron') return relayLiveNomBWeeklyCron(req, options);
+  return null;
+}
+
 async function relayLiveScheduledRequest(req, cronPath, event, {
   env = process.env, safety = currentDeploymentRequestSafety(), fetchImpl = fetch,
   report = (reason) => console.info(JSON.stringify({ event, reason })),

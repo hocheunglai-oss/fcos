@@ -5,6 +5,7 @@ import { createMissingNomBGateway, isCancelledStem, resolveMissingNomBOwner } fr
 import { activeNomBConfirmation, nomBDate, nomBToday } from './_dashboardNomBPolicy.js';
 import { resolveGraphEmailSender } from './_graphEmail.js';
 import { sendOperationalMail } from './_operationalMail.js';
+import { deploymentHeader, marketCronDeploymentId } from './_marketCronIngress.js';
 
 export const NOM_B_REPORT_FROM = '2026-11-01';
 const FIRST_MONDAY = '2026-11-02';
@@ -348,6 +349,20 @@ export async function getNomBWeeklySnapshot({ week }, context) {
   const row = await snapshotRow(client,week || latest.week);
   if (!row) throw fail('NOM_B_WEEKLY_NOT_FOUND', 'No report was published for this week.', 404);
   return { snapshot:row.snapshot };
+}
+
+export function createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdminClient }) {
+  return {
+    missingNomBWeeklySnapshot: (body, _request, context) => getNomBWeeklySnapshot(body, context),
+    async missingNomBWeeklyCron(_body, request) {
+      requireCronAuthorization(request);
+      const relayedDeployment = request.headers?.[deploymentHeader];
+      if (relayedDeployment && relayedDeployment !== marketCronDeploymentId()) {
+        throw fail('NOM_B_WEEKLY_DEPLOYMENT_CHANGED', 'The live deployment changed before the weekly Nom B report could run.', 409);
+      }
+      return runNomBWeeklyReport(supabaseAdminClient());
+    },
+  };
 }
 
 export async function runNomBWeeklyReport(client, deps = {}) {

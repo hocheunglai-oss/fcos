@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildNomBWeeklySnapshot, weeklyNomBReportAssignment, nomBWeeklyDeadline, renderNomBWeeklyMail, runNomBWeeklyReport, getNomBWeeklySnapshot } from '../api/_missingNomBWeekly.js';
-import { relayLiveNomBWeeklyCron, deploymentHeader } from '../api/_marketCronIngress.js';
+import { buildNomBWeeklySnapshot, weeklyNomBReportAssignment, nomBWeeklyDeadline, renderNomBWeeklyMail, runNomBWeeklyReport, getNomBWeeklySnapshot, createNomBWeeklyHandlers } from '../api/_missingNomBWeekly.js';
+import { relayLiveNomBWeeklyCron, relayLiveReportCron, deploymentHeader } from '../api/_marketCronIngress.js';
 import { deploymentRequestSafety, runWithDeploymentRequestSafety } from '../api/_deploymentReadOnly.js';
 
 const A = '00000000-0000-4000-8000-000000000001';
@@ -30,6 +30,27 @@ const snapshot = () => buildNomBWeeklySnapshot({ week,asOf,roster,prior:[],scanT
   {status:'Sent',stem_id:'too-old',recipient_user_id:B,sent_at:'2026-11-04T03:00:00.000Z'},
   {status:'Uncertain',stem_id:'expected',recipient_user_id:B,sent_at:'2026-11-04T03:00:00.000Z'},
 ]});
+
+test('weekly cron checks authentication and matching live deployment before opening the delivery client', async () => {
+  const denied = Object.assign(new Error('Unauthorized cron request.'), { status: 401 });
+  let clientCalls = 0;
+  const { missingNomBWeeklyCron } = createNomBWeeklyHandlers({
+    requireCronAuthorization(req) {
+      if (!req.authenticated) throw denied;
+    },
+    supabaseAdminClient() {
+      clientCalls++;
+      throw new Error('Delivery client must remain unopened');
+    },
+  });
+
+  await assert.rejects(missingNomBWeeklyCron({}, { headers: {} }), { status: 401 });
+  await assert.rejects(missingNomBWeeklyCron({}, {
+    authenticated: true, headers: { [deploymentHeader]: 'dpl_stale_fixture' },
+  }), { status: 409, code: 'NOM_B_WEEKLY_DEPLOYMENT_CHANGED' });
+  assert.equal(clientCalls, 0);
+  assert.equal(relayLiveReportCron('unrelatedHandler', null), null);
+});
 
 test('HK deadline excludes weekends and the gazetted Christmas and New Year holidays', () => {
   assert.equal(nomBWeeklyDeadline('2026-12-24T03:00:00.000Z'),'2026-12-30T15:59:59.999Z');

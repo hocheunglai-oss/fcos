@@ -3,7 +3,7 @@ import { createTradeFxFunctionHandlers, sendTradeFxPreflight, TRADE_FX_FUNCTION_
 import { setManagedUserActivation } from '../_fcunoManagedActivation.js';
 import { deploymentSafeSupabaseFetch } from '../_deploymentReadOnlyFetch.js';
 import { withDeploymentRequestSafety } from '../_deploymentReadOnly.js';
-import { deploymentHeader, marketCronDeploymentId, relayLiveMarketCron, relayLiveNomBWeeklyCron } from '../_marketCronIngress.js';
+import { deploymentHeader, marketCronDeploymentId, relayLiveReportCron } from '../_marketCronIngress.js';
 import { activeStemLineItems } from '../../src/lib/stemLineVisibility.js';
 import { loadEffectiveGroupAccess, permissionCanView, reportArchiveAccessLevel, REPORT_ARCHIVE_MODULE_ID, readAllAccessRows, serializeGroupUser, accessOperationError } from '../_accessGroups.js';
 import { AUTO_AI_MODEL, AI_MODEL_SELECTIONS, AI_ROUTING_VERSION, isAllowedAiSelection, automaticRoutingFor, resolveAiModel } from '../_aiModelRouting.js';
@@ -319,7 +319,7 @@ import {
 } from '../_emailRouterHandlers.js';
 import { createEmailRouterServiceClient, currentEmailRouterMailbox, emailRouterGraphFetch, maintainEmailRouterSubscriptions, processEmailRouterOutbox, recordEmailRouterAlert, resolveEmailRouterAlert, syncEmailRouterFolderFromStoredCursor } from '../_emailRouterCore.js';
 import { processEmailRouterLearningJobs } from '../_emailRouterLearning.js';
-import { getNomBWeeklySnapshot, runNomBWeeklyReport } from '../_missingNomBWeekly.js';
+import { createNomBWeeklyHandlers } from '../_missingNomBWeekly.js';
 import { missingNomBList as missingNomBListService, missingNomBUpload as missingNomBUploadService, runMissingNomBReminders, missingNomBStatus } from '../_missingNomB.js';
 import {
   importCashflowBankStatement as importCashflowBankStatementService,
@@ -19076,19 +19076,6 @@ async function missingNomBReminderCron(_body = {}, req = null) {
   return runMissingNomBReminders({ client, env: process.env });
 }
 
-async function missingNomBWeeklySnapshot(body, _req, context) {
-  return getNomBWeeklySnapshot(body, context);
-}
-
-async function missingNomBWeeklyCron(_body, req) {
-  requireCronAuthorization(req);
-  const relayedDeployment = req.headers?.[deploymentHeader];
-  if (relayedDeployment && relayedDeployment !== marketCronDeploymentId()) {
-    throw appError('The live deployment changed before the weekly Nom B report could run.', 409, 'NOM_B_WEEKLY_DEPLOYMENT_CHANGED');
-  }
-  return runNomBWeeklyReport(supabaseAdminClient());
-}
-
 async function missingNomBHealthRow() {
   const client = safeSupabaseAdminClient();
   const result = client ? await timedCheck(() => missingNomBStatus({ client, env: process.env })) : null;
@@ -19111,8 +19098,7 @@ const handlers = {
   missingNomBList,
   missingNomBUpload,
   missingNomBReminderCron,
-  missingNomBWeeklySnapshot,
-  missingNomBWeeklyCron,
+  ...createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdminClient }),
   authContext,
   portalApplicationsList,
   portalApplicationLaunch,
@@ -19507,9 +19493,8 @@ async function handler(req, res) {
           res.setHeader('X-FCOS-Handler-Mutation', handlerPolicy.mutation ? '1' : '0');
           res.setHeader('X-FCOS-External-Action', handlerPolicy.externalAction ? '1' : '0');
         }
-        if (isDeploymentReadOnly() && (name === 'marketReportDriveSyncCron' || name === 'missingNomBWeeklyCron')) {
-          const relayCron = name === 'missingNomBWeeklyCron' ? relayLiveNomBWeeklyCron : relayLiveMarketCron;
-          const relayed = await relayCron(req);
+        if (isDeploymentReadOnly()) {
+          const relayed = await relayLiveReportCron(name, req);
           if (relayed) {
             res.setHeader('cache-control', 'no-store');
             return sendJson(res, await relayed.json(), relayed.status);
