@@ -19,11 +19,12 @@ function workbook({ brokenFill = false, brokenOutline = false } = {}) {
   const cell = (col, row, text, style) => `<c r="${col}${row}" s="${style}"><v>${text}</v></c>`;
   let rows = '<row r="3"><c r="A3"><v>Peach marks months still open on 2026-02-01 in Hong Kong.</v></c></row>';
   for (let i = 0; i < 12; i++) { const n = 5 + i; rows += `<row r="${n}">${cell('A', n, 'HK', i === 0 || brokenFill && i === 1 ? 0 : 1)}${cell('B', n, months[i], 0)}</row>`; }
-  for (let i = 0; i < 12; i++) { const n = 17 + i * 3; rows += `<row r="${n}" collapsed="1">${cell('A', n, 'KOREA', i === 0 ? 0 : 1)}${cell('B', n, months[i], 0)}</row><row r="${n+1}" hidden="1" outlineLevel="1"></row><row r="${n+2}" ${brokenOutline && i === 0 ? '' : 'hidden="1" outlineLevel="1"'}></row>`; }
+  for (let i = 0; i < 12; i++) { const n = 17 + i * 3; rows += `<row r="${n}" collapsed="1">${cell('A', n, 'KOREA', i === 0 ? 0 : 1)}${cell('B', n, months[i], 0)}</row><row r="${n+1}" hidden="1" outlineLevel="1">${cell('A', n+1, 'Delivery in Korea', 0)}</row><row r="${n+2}" ${brokenOutline && i === 0 ? '' : 'hidden="1" outlineLevel="1"'}>${cell('A', n+2, 'Delivery outside Korea', 0)}</row>`; }
   return zipSync(Object.fromEntries(Object.entries({ 'xl/workbook.xml': '<sheets><sheet name="Monthly Report"/><sheet name="FCOS STEMs"/><sheet name="Method"/></sheets>', 'xl/worksheets/sheet1.xml': `<worksheet><outlinePr summaryBelow="0"/>${rows}</worksheet>`, 'xl/styles.xml': '<fills><fill><patternFill/></fill><fill><fgColor rgb="FFFCE4D6"/></fill></fills><cellXfs><xf fillId="0"/><xf fillId="1"/></cellXfs>' }).map(([key, value]) => [key, strToU8(value)])));
 }
 test('workbook proves both office rows, HKT cutoff and every outline', () => {
   assert.deepEqual(verifyMonthlyOfficeWorkbook(workbook(), 2026, ['2026-02-01']), { tabsVerified: true, monthlyRowsVerified: true, hongKongCutoffVerified: true, outlinesVerified: true });
-  for (const bytes of [workbook({brokenFill: true}), workbook({brokenOutline: true})]) assert.throws(() => verifyMonthlyOfficeWorkbook(bytes, 2026, ['2026-02-01']), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID' });
-  assert.throws(() => verifyMonthlyOfficeWorkbook(workbook(), 2026, ['2026-01-31']), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID' });
+  assert.throws(() => verifyMonthlyOfficeWorkbook(workbook({ brokenFill: true }), 2026, ['2026-02-01']), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_HK_CUTOFF_INVALID' });
+  assert.throws(() => verifyMonthlyOfficeWorkbook(workbook({ brokenOutline: true }), 2026, ['2026-02-01']), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_KOREA_OUTLINE_INVALID' });
+  assert.throws(() => verifyMonthlyOfficeWorkbook(workbook(), 2026, ['2026-01-31']), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_DATE_INVALID' });
 });

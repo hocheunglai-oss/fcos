@@ -164,8 +164,14 @@ export function retainsStaffPaymentReporter(manifest) {
   return usesTradeFxDedicatedReporter(manifest) && manifest.prerequisites?.plan?.staffPaymentCarryForward === true;
 }
 
+export const monthlyOfficeWorkbookRecoveryReleaseId = MONTHLY_OFFICE_REPORTER_RELEASE.releaseId + '-workbook-recovery';
+
+function matchesReporterReleaseId(pin, releaseId) {
+  return pin.releaseId === releaseId || (pin === MONTHLY_OFFICE_REPORTER_RELEASE && releaseId === monthlyOfficeWorkbookRecoveryReleaseId);
+}
+
 function matchesReporterContinuation(manifest, pin) {
-  return usesTradeFxDedicatedReporter(manifest) && manifest.releaseId === pin.releaseId
+  return usesTradeFxDedicatedReporter(manifest) && matchesReporterReleaseId(pin, manifest.releaseId)
     && Object.entries(pin.candidate).every(([key, value]) => manifest.candidate?.[key] === value)
     && Object.entries(pin.previous).every(([key, value]) => manifest.previous?.[key] === value);
 }
@@ -219,7 +225,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   else enforce(reviewedRateCases === undefined,'TRADE_FX_REVIEWED_RATE_CASES_OUT_OF_SCOPE');
   enforce(profile === TRADE_FX_DEDICATED_REPORTER_PROFILE ? /^[a-f0-9]{64}$/u.test(reporterConfigDigest) : reporterConfigDigest === undefined,
     'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
-  const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => item.releaseId === releaseId);
+  const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));
   if (pin) {
     const monthly = pin === MONTHLY_OFFICE_REPORTER_RELEASE;
     const requiredModules = monthly ? ['cashflow_forecast', 'dashboard', 'markets', 'settings']

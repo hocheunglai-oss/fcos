@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { strToU8, zipSync } from 'fflate';
 import { FCOS_CONNECTION_POLICY, fcosConnectionIdentifier } from '../config/fcosConnections.js';
 import { APP_MODULES } from '../src/lib/authModules.js';
 import { MODULE_READERS, MODULE_SURFACES, moduleReadBody, moduleReaderPayloadVerified } from '../scripts/lib/rapid-release/normal-role-readers.mjs';
 import { isSafeSmokeBrowserDiagnostic } from '../scripts/lib/rapid-release/smoke-policy.mjs';
 import { FCOS_READ_ONLY_CI as ci } from '../config/fcosCiIdentity.js';
-import { diagnoseStagedSmoke, runPreBootstrapSmoke, runStagedSmoke, observeLive, stagedBrowserRequestAllowed, TRADING_FX_STAGED_DENIAL_HANDLERS } from '../scripts/lib/rapid-release/smoke.mjs';
+import { diagnoseStagedSmoke, runPreBootstrapSmoke, runStagedSmoke, observeLive, stagedBrowserRequestAllowed, verifyMonthlyOfficeDownload, TRADING_FX_STAGED_DENIAL_HANDLERS } from '../scripts/lib/rapid-release/smoke.mjs';
 
 const origin = 'https://fcos-a1b2c3d4e-hocheunglai-6535s-projects.vercel.app';
 const issuer = new URL(FCOS_CONNECTION_POLICY.integrations.fcunoIdentityFederation.issuer).origin;
@@ -715,4 +718,42 @@ test('existing draft smoke requires the held desktop and denies each execution r
     { code: 'SMOKE_EXISTING_DRAFT_DESKTOP_ACTION_VISIBLE' });
   await assert.rejects(runStagedSmoke({ ...options, browserFactory: browserFixture({ existingDraftRouteRegression: true }).browserFactory }),
     { code: 'SMOKE_EXISTING_DRAFT_ROUTE_NOT_DENIED' });
+});
+
+test('Monthly Office smoke validates the downloaded workbook and reports bounded failures', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fcos-workbook-smoke-'));
+  try {
+    const file = join(dir, 'download.xlsx');
+    const download = { path: async () => file };
+    const date = '2026-12-09';
+    const cell = (ref, value, style = '') => `<c r="${ref}"${style}><v>${value}</v></c>`;
+    const monthRow = (index, office, month, open) => `<row r="${index}"${office === 'KOREA' ? ' collapsed="1"' : ''}>${cell(`A${index}`, office, open ? ' s="1"' : '')}${cell(`B${index}`, month)}</row>`;
+    const detailRow = (index, label) => `<row r="${index}" hidden="1" outlineLevel="1">${cell(`A${index}`, label)}</row>`;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const sheet = `<worksheet><outlinePr summaryBelow="0"/><sheetData>Peach marks months still open on ${date} in Hong Kong
+      ${months.map((month, i) => monthRow(5 + i, 'HK', month, i === 11)).join('')}
+      ${months.map((month, i) => {
+        const row = 17 + 3 * i;
+        return monthRow(row, 'KOREA', month, i === 11) + detailRow(row + 1, 'Delivery in Korea') + detailRow(row + 2, 'Delivery outside Korea');
+      }).join('')}</sheetData></worksheet>`;
+    const writeWorkbook = workbookSheet => writeFile(file, zipSync({
+      'xl/workbook.xml': strToU8('<workbook><sheet name="Monthly Report"/><sheet name="FCOS STEMs"/><sheet name="Method"/></workbook>'),
+      'xl/worksheets/sheet1.xml': strToU8(workbookSheet),
+      'xl/styles.xml': strToU8('<styleSheet><fills><fill></fill><fill><fgColor rgb="FFFCE4D6"/></fill></fills><cellXfs><xf fillId="0"/><xf fillId="1"><alignment/></xf></cellXfs></styleSheet>'),
+    }));
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, [date]), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_DOWNLOAD_UNREADABLE' });
+    await writeFile(file, 'not an XLSX file');
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, [date]), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_ZIP_INVALID' });
+    await writeWorkbook(sheet);
+    assert.deepEqual(await verifyMonthlyOfficeDownload(download, 2026, [date]), {
+      tabsVerified: true, monthlyRowsVerified: true, hongKongCutoffVerified: true, outlinesVerified: true, downloadVerified: true,
+    });
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, ['2026-12-10']), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_DATE_INVALID' });
+    await writeWorkbook(sheet.replace('r="A16" s="1"', 'r="A16"'));
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, [date]), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_HK_CUTOFF_INVALID' });
+    await writeWorkbook(sheet.replace('Delivery outside Korea', 'Unexpected detail'));
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, [date]), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_KOREA_OUTLINE_INVALID' });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

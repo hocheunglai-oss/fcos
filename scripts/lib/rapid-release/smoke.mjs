@@ -3,7 +3,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
 import { isReadOnlyHedgeDeskAction } from '../../../api/_deploymentReadActions.js';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FCOS_CONNECTION_POLICY, fcosConnectionIdentifier } from '../../../config/fcosConnections.js';
@@ -207,36 +207,58 @@ const hongKongDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho
 
 // Inspect only fixed presentation metadata; workbook data never leaves this process.
 export function verifyMonthlyOfficeWorkbook(bytes, year, dates) {
+  let zip;
   try {
-    const zip = unzipSync(bytes);
-    const xml = path => strFromU8(zip[path]);
-    const book = xml('xl/workbook.xml'), sheet = xml('xl/worksheets/sheet1.xml'), styles = xml('xl/styles.xml');
-    const names = [...book.matchAll(/<sheet\b[^>]*\bname="([^"]+)"/g)].map(m => m[1]);
-    requireFact(JSON.stringify(names) === JSON.stringify(['Monthly Report', 'FCOS STEMs', 'Method']), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
-    const date = /Peach marks months still open on (\d{4}-\d{2}-\d{2}) in Hong Kong/.exec(sheet)?.[1];
-    requireFact(dates.includes(date) && Number(date.slice(0, 4)) === year, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
-    const fillSection = /<fills\b[^>]*>([\s\S]*?)<\/fills>/.exec(styles)?.[1] || '';
-    const fills = [...fillSection.matchAll(/<fill>([\s\S]*?)<\/fill>/g)].map(m => m[1]);
-    const peach = fills.findIndex(v => /fgColor rgb="FFFCE4D6"/.test(v));
-    const xfs = [...(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] || '').matchAll(/<xf\b([^>]*)(?:\/>|>[\s\S]*?<\/xf>)/g)].map(m => m[1]);
-    requireFact(peach >= 0 && /<outlinePr\b[^>]*summaryBelow="0"/.test(sheet), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
-    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    const row = n => new RegExp(`<row r="${n}"([^>]*)>([\\s\\S]*?)<\/row>`).exec(sheet);
-    const cell = (r, col) => new RegExp(`<c r="${col}${r}"([^>]*)>([\\s\\S]*?)<\/c>`).exec(row(r)?.[2] || '');
-    for (let i = 0; i < 12; i++) {
-      for (const [n, office] of [[5 + i, 'HK'], [17 + 3 * i, 'KOREA']]) {
-        const a = cell(n, 'A'), b = cell(n, 'B');
-        requireFact(a && b && a[2].includes(`>${office}<`) && b[2].includes(`>${months[i]}<`), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
-        const style = Number(/\bs="(\d+)"/.exec(a[1])?.[1] || 0);
-        const fill = Number(/\bfillId="(\d+)"/.exec(xfs[style] || '')?.[1] || 0);
-        const nextMonth = `${i === 11 ? year + 1 : year}-${String(i === 11 ? 1 : i + 2).padStart(2, '0')}-01`;
-        requireFact((fill === peach) === (nextMonth > date), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
-      }
-      const n = 17 + 3 * i;
-      requireFact(/\bcollapsed="1"/.test(row(n)?.[1] || '') && [n + 1, n + 2].every(k => /\bhidden="1"/.test(row(k)?.[1] || '') && /\boutlineLevel="1"/.test(row(k)?.[1] || '')), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
+    zip = unzipSync(bytes, { filter: entry => ['xl/workbook.xml', 'xl/worksheets/sheet1.xml', 'xl/styles.xml'].includes(entry.name) });
+  } catch {
+    throw fail('SMOKE_MONTHLY_OFFICE_WORKBOOK_ZIP_INVALID');
+  }
+  const xml = path => {
+    requireFact(zip[path]?.length, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_PACKAGE_INCOMPLETE');
+    return strFromU8(zip[path]);
+  };
+  const book = xml('xl/workbook.xml'), sheet = xml('xl/worksheets/sheet1.xml'), styles = xml('xl/styles.xml');
+  const names = [...book.matchAll(/<sheet\b[^>]*\bname="([^"]+)"/g)].map(m => m[1]);
+  requireFact(JSON.stringify(names) === JSON.stringify(['Monthly Report', 'FCOS STEMs', 'Method']), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_TABS_INVALID');
+  const date = /Peach marks months still open on (\d{4}-\d{2}-\d{2}) in Hong Kong/.exec(sheet)?.[1];
+  requireFact(dates.includes(date) && Number(date.slice(0, 4)) === year, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_DATE_INVALID');
+  const fillSection = /<fills\b[^>]*>([\s\S]*?)<\/fills>/.exec(styles)?.[1] || '';
+  const fills = [...fillSection.matchAll(/<fill>([\s\S]*?)<\/fill>/g)].map(m => m[1]);
+  const peach = fills.findIndex(v => /fgColor rgb="FFFCE4D6"/.test(v));
+  const styleSection = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] || '';
+  const xfs = [...styleSection.matchAll(/<xf\b([^>]*?)(?:\/>|>[\s\S]*?<\/xf>)/g)].map(m => m[1]);
+  requireFact(peach >= 0 && xfs.length > 0, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_STYLES_INVALID');
+  requireFact(/<outlinePr\b[^>]*summaryBelow="0"/.test(sheet), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_KOREA_OUTLINE_INVALID');
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const row = n => new RegExp(`<row r="${n}"([^>]*)>([\\s\\S]*?)</row>`).exec(sheet);
+  const cell = (r, col) => new RegExp(`<c r="${col}${r}"([^>]*)>([\\s\\S]*?)</c>`).exec(row(r)?.[2] || '');
+  for (let i = 0; i < 12; i++) {
+    for (const [n, office] of [[5 + i, 'HK'], [17 + 3 * i, 'KOREA']]) {
+      const a = cell(n, 'A'), b = cell(n, 'B');
+      requireFact(a && b && a[2].includes(`>${office}<`) && b[2].includes(`>${months[i]}<`), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_MONTH_ROWS_INVALID');
+      const style = Number(/\bs="(\d+)"/.exec(a[1])?.[1] || 0);
+      requireFact(style < xfs.length, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_STYLES_INVALID');
+      const fill = Number(/\bfillId="(\d+)"/.exec(xfs[style])?.[1] || 0);
+      const nextMonth = `${i === 11 ? year + 1 : year}-${String(i === 11 ? 1 : i + 2).padStart(2, '0')}-01`;
+      requireFact((fill === peach) === (nextMonth > date), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_HK_CUTOFF_INVALID');
     }
-    return { tabsVerified: true, monthlyRowsVerified: true, hongKongCutoffVerified: true, outlinesVerified: true };
-  } catch { throw fail('SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID'); }
+    const n = 17 + 3 * i;
+    const details = [[n + 1, 'Delivery in Korea'], [n + 2, 'Delivery outside Korea']];
+    requireFact(/\bcollapsed="1"/.test(row(n)?.[1] || '') && details.every(([index, label]) =>
+      /\bhidden="1"/.test(row(index)?.[1] || '') && /\boutlineLevel="1"/.test(row(index)?.[1] || '')
+      && cell(index, 'A')?.[2].includes(`>${label}<`)), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_KOREA_OUTLINE_INVALID');
+  }
+  return { tabsVerified: true, monthlyRowsVerified: true, hongKongCutoffVerified: true, outlinesVerified: true };
+}
+
+export async function verifyMonthlyOfficeDownload(download, year, dates) {
+  let bytes;
+  try {
+    bytes = await readFile(await download.path());
+  } catch {
+    throw fail('SMOKE_MONTHLY_OFFICE_WORKBOOK_DOWNLOAD_UNREADABLE');
+  }
+  return { ...verifyMonthlyOfficeWorkbook(bytes, year, dates), downloadVerified: true };
 }
 
 async function verifyMonthlyOfficeExport(page, origin, year) {
@@ -251,11 +273,12 @@ async function verifyMonthlyOfficeExport(page, origin, year) {
     page.waitForEvent('download', { timeout: 120000 }),
     dialog.getByRole('button', { name: 'Download XLSX', exact: true }).click(),
   ]);
-  requireFact(download.suggestedFilename() === `FCOS_Monthly_Office_Report_${year}.xlsx` && await download.failure() === null
-    && response.status() === 200 && await response.finished() === null
-    && (response.headers()['content-type'] || '').includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), 'SMOKE_MONTHLY_OFFICE_EXPORT_FAILED');
   try {
-    return { ...verifyMonthlyOfficeWorkbook(await response.body(), year, [before, hongKongDate()]), downloadVerified: true };
+    requireFact(download.suggestedFilename() === `FCOS_Monthly_Office_Report_${year}.xlsx` && await download.failure() === null
+      && response.status() === 200 && await response.finished() === null
+      && (response.headers()['content-type'] || '').includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), 'SMOKE_MONTHLY_OFFICE_EXPORT_FAILED');
+    // Chromium may expose a different body over CDP after the browser saves the Blob.
+    return await verifyMonthlyOfficeDownload(download, year, [before, hongKongDate()]);
   } finally {
     await download.delete();
   }

@@ -5,7 +5,7 @@ import { readStemFixedReporterPredecessor } from '../scripts/lib/rapid-release/m
 import {
   DOLPHIN_REPORTER_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, appReporterReleaseForCandidate, assertTradeFxRuntimeContinuity,
-  inheritsStemFixedReporter, isMonthlyOfficeReporterContinuation, requiresStaffPaymentStageBinding,
+  inheritsStemFixedReporter, isMonthlyOfficeReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, requiresStaffPaymentStageBinding,
   tradeFxRuntimeProfileArgs, tradeFxRuntimeProfileBinding, validateTradeFxRuntimeProfile,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
@@ -51,7 +51,7 @@ test('DOLPHIN inherits the STEM reporter with staff-payment reads bound to its o
 test('DOLPHIN rejects drift in the application, live baseline, reporter, and affected checks', () => {
   const otherDigest = digest('drift');
   for (const change of [
-    { releaseId: MONTHLY_OFFICE_REPORTER_RELEASE.releaseId },
+    { releaseId: MONTHLY_OFFICE_REPORTER_RELEASE.releaseId }, { releaseId: monthlyOfficeWorkbookRecoveryReleaseId },
     ...Object.keys(pin.candidate).map(key => ({ candidate: { ...pin.candidate, [key]: otherDigest } })),
     ...Object.keys(pin.previous).map(key => ({ previous: { ...pin.previous, [key]: otherDigest } })),
     { paths: [...pin.paths, 'api/_variableCharges.js'] }, { paths: pin.paths.slice(1) },
