@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { parseReviewedPackage } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertDesktopReceipt, assertSingleBundleJob } from '../scripts/release-hk2627965t-sandbox.mjs';
+import { assertDesktopReceipt, assertSingleBundleJob, createSandboxJournal, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
+import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { baseline, candidate, fingerprint, materializeProformaSource, scope, xml } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
 
 test('only the exact reviewed invoice bundle is packaged', () => {
@@ -44,4 +45,22 @@ test('sandbox workflow uses native protected serialization without Production cr
   assert.match(workflow,/github\.ref_protected/u);
   assert.match(workflow,/github\.run_attempt == '1'/u);
   assert.doesNotMatch(workflow,/FCOS_RAPID_SALESFORCE_PRODUCTION|VERCEL_TOKEN|SUPABASE_ACCESS_TOKEN/u);
+});
+
+function journalRecord(releaseId, creatorId) {
+  const content={schemaVersion:1,kind:'fcos_rapid_release_event',releaseId,manifestHash:'fixture-manifest',sequence:0,
+    previousHash:null,event:'release.complete',data:{}};
+  return {creator:{id:creatorId},payload:{...content,recordHash:digest(content)}};
+}
+
+test('sandbox preflight accepts owner-authored prior journal entries but rejects unknown actors', async () => {
+  const pages=async()=>[journalRecord('prior-release',265701760)];
+  await assert.doesNotReject(()=>createSandboxJournal({pages}).assertNoUnresolvedOtherRelease());
+  const untrustedPages=async()=>[journalRecord('prior-release',123456789)];
+  await assert.rejects(()=>createSandboxJournal({pages:untrustedPages}).assertNoUnresolvedOtherRelease(),/JOURNAL_ACTOR_MISMATCH/u);
+});
+
+test('sandbox journal still rejects owner-authored records for its own workflow identity', async () => {
+  const pages=async()=>[journalRecord(sandboxReleaseId,265701760)];
+  await assert.rejects(()=>createSandboxJournal({pages}).read(),/JOURNAL_ACTOR_MISMATCH/u);
 });

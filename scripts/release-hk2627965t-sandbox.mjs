@@ -26,6 +26,10 @@ const nativeJobId = value => /^0Af[A-Za-z0-9]{15}$/u.test(value || '');
 const ownerActor = value => value?.id === owner && value.login === targets().account;
 export const sandboxReleaseId = 'salesforce-hk2627965t-proforma-sandbox';
 export const sandboxPlanDigest = digest({fingerprint, baselineDeveeJob, oldMirror, predecessorHandoverId});
+export function createSandboxJournal(github) {
+  return new DeploymentJournal({github,releaseId:sandboxReleaseId,manifestHash:sandboxPlanDigest,
+    actorIds:[bot],otherReleaseActorIds:[bot,owner]});
+}
 
 export function assertDesktopReceipt(record, id, deveeRecord) {
   const p = record?.payload;
@@ -62,7 +66,7 @@ async function main(env) {
     && git(process.cwd(),['rev-parse','HEAD']) === revision && !git(process.cwd(),['status','--porcelain','--untracked-files=no']),
   'PROFORMA_PROTECTED_SANDBOX_REQUIRED');
   const github=githubClient({token:env.GITHUB_TOKEN,candidateSha:baseline,actions:true});
-  const journal=new DeploymentJournal({github,releaseId:sandboxReleaseId,manifestHash:sandboxPlanDigest,actorIds:[bot]});
+  const journal=createSandboxJournal(github);
   const {user,repo}=await github.identity();
   check(user.id === bot && repo.id === repoId && ownerActor(repo.owner),'PROFORMA_GITHUB_IDENTITY_CHANGED');
   const route=api+'/actions/runs/'+runId;
