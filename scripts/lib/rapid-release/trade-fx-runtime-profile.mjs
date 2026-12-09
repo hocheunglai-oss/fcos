@@ -77,13 +77,17 @@ export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
 });
 export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
 export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
-  releaseId: 'rapid-2db36ffd60b4-dashboard-reporting',
+  releaseId: 'rapid-48e8cd492519-dashboard-reporting',
   candidate: Object.freeze({
-    sha: '2db36ffd60b47fa3a86abf44224664f1607bfe86',
-    sourceDigest: 'bcc9ffa5241bf7fe99da35fe0f53d32e1cc69f2b1c14c393d10d859eb90f6196',
+    sha: '48e8cd492519c8ad68697e344e9e4f8bc5c00d95',
+    sourceDigest: '6e10f9404e97cb31f0e7da90c0bf443650b3693acb431d8c274424590e03738f',
     lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
   }),
-  previous: DOLPHIN_REPORTER_RELEASE.previous,
+  previous: Object.freeze({
+    ...DOLPHIN_REPORTER_RELEASE.previous,
+    sha: DOLPHIN_REPORTER_RELEASE.candidate.sha,
+    deploymentId: 'dpl_3SBuGDCdebziu72woHjfQvgxAKEy',
+  }),
   paths: Object.freeze([
     'api/_dashboardDateScope.js',
     'api/_decisionDashboard.js',
