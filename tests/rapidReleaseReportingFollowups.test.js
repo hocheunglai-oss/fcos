@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
+import { assertDashboardGrossProfitChartReceipt } from '../scripts/lib/rapid-release/dashboard-gross-profit-smoke.mjs';
+import { nomBWeeklyMigration } from '../scripts/lib/rapid-release/nom-b-weekly-migration-adapter.mjs';
+import {
+  DASHBOARD_CONTROLLER_QUALIFICATION_ID, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
+  NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
+  assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
+  TRADE_FX_DEDICATED_REPORTER_PROFILE, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
+  isDashboardReporterContinuation, requiresMonthlyOfficeWorkbookSmoke,
+} from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+
+const reportingConfig = {
+  controllerSha: '3a239956d51459f44f92d71167e31569bbba4518',
+  publicEnvironment: {
+    VITE_SUPABASE_URL: `https://${targets().supabaseProject}.supabase.co`,
+    VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_qualification_only',
+  },
+  runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE,
+  reportingActorHash: STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash,
+  reporterConfigDigest: STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest,
+};
+const prerequisites = {
+  adapter: 'nom-b-weekly-migration',
+  adapterDigest: 'df0a842482d41916031afb06e625a3b426fe6b9612f7aee0c54ecc1a25567ad2',
+  plan: { migrations: [nomBWeeklyMigration] },
+};
+
+test('Dashboard controller qualifies the exact unchanged DOLPHIN baseline only', () => {
+  const input = {
+    candidate: DOLPHIN_REPORTER_RELEASE.candidate,
+    previous: DASHBOARD_REPORTER_RELEASE.previous,
+    paths: [],
+    releaseId: DASHBOARD_CONTROLLER_QUALIFICATION_ID,
+    controllerSha: reportingConfig.controllerSha,
+    publicEnvironment: reportingConfig.publicEnvironment,
+  };
+  const qualification = createManifest(input);
+  assert.ok(validateManifest(qualification));
+  const liveBinding = tradeFxRuntimeProfileBinding(createManifest({ ...DOLPHIN_REPORTER_RELEASE, ...reportingConfig }));
+  assert.throws(() => assertTradeFxRuntimeContinuity(qualification, liveBinding), /TRADE_FX_ACTIVE_/u);
+  for (const change of [
+    { candidate: DASHBOARD_REPORTER_RELEASE.candidate },
+    { previous: { ...input.previous, deploymentId: 'dpl_other' } },
+    { previous: { ...input.previous, schemaDigest: 'a'.repeat(64) } },
+    { paths: DASHBOARD_REPORTER_RELEASE.paths },
+  ]) assert.throws(() => createManifest({ ...input, ...change }), /DASHBOARD_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+});
+
+test('Dashboard binds signed-in chart and audit proof to the complete verified workbook', () => {
+  const manifest = createManifest({ ...DASHBOARD_REPORTER_RELEASE, ...reportingConfig });
+  assert(isDashboardReporterContinuation(manifest));
+  assert(inheritsStemFixedReporter(manifest));
+  assert(requiresMonthlyOfficeWorkbookSmoke(manifest));
+  const proof = {
+    calendarYear: '2026', currency: 'USD', months: 9, visibleTooltips: 9, auditTrailVerified: true,
+    workbookDigest: 'a34b988d660465c9ee2ae3161ff28fc02efcba4d3a55932d726eaba991e88d75',
+  };
+  assert.doesNotThrow(() => assertDashboardGrossProfitChartReceipt(proof));
+  for (const invalid of [undefined, { ...proof, visibleTooltips: 8 }, { ...proof, auditTrailVerified: false },
+    { ...proof, calendarYear: '2025' }, { ...proof, workbookDigest: '0'.repeat(64) }]) {
+    assert.throws(() => assertDashboardGrossProfitChartReceipt(invalid), { code: 'SMOKE_DASHBOARD_GROSS_PROFIT_RECEIPT_REQUIRED' });
+  }
+});
+
+test('Nom B admits only the reviewed migration and a durable same-manifest schema result', () => {
+  const exact = { ...NOM_B_WEEKLY_REPORTER_RELEASE, ...reportingConfig, prerequisites };
+  const manifest = createManifest(exact);
+  const manifestHash = validateManifest(manifest);
+  const baseline = manifest.previous.schemaDigest;
+  const postMigration = 'a'.repeat(64);
+  assert(inheritsStemFixedReporter(manifest));
+  assert(requiresMonthlyOfficeWorkbookSmoke(manifest));
+
+  const result = {
+    manifestHash, passed: true, backwardCompatible: true,
+    database: { readbackVerified: true, schemaDigest: postMigration, destructiveRollback: false },
+  };
+  const receipt = { operationId: manifest.releaseId + '-prerequisites', outcome: 'applied', result };
+  assert.equal(dedicatedReporterSchemaDigest(manifest, 'stage', manifestHash, receipt), baseline);
+  assert.equal(dedicatedReporterSchemaDigest(manifest, 'promote', manifestHash), baseline);
+  assert.equal(dedicatedReporterSchemaDigest(manifest, 'promote', manifestHash, receipt), postMigration);
+  assert.equal(dedicatedReporterSchemaDigest(manifest, 'live', manifestHash, receipt), postMigration);
+
+  for (const invalid of [undefined, { ...receipt, operationId: 'unrelated' }, { ...receipt, outcome: 'unknown' },
+    { ...receipt, result: { ...result, manifestHash: 'b'.repeat(64) } },
+    { ...receipt, result: { ...result, database: { ...result.database, schemaDigest: baseline } } },
+    { ...receipt, result: { ...result, database: { ...result.database, destructiveRollback: true } } }]) {
+    assert.throws(() => dedicatedReporterSchemaDigest(manifest, 'live', manifestHash, invalid),
+      { code: 'NOM_B_WEEKLY_REPORTER_SCHEMA_READBACK_REQUIRED' });
+  }
+  for (const invalid of [
+    { ...exact, prerequisites: { ...prerequisites, plan: { migrations: [] } } },
+    { ...exact, prerequisites: { ...prerequisites, adapterDigest: 'b'.repeat(64) } },
+    { ...exact, prerequisites: { ...prerequisites, plan: { ...prerequisites.plan, enableMail: true } } },
+    { ...exact, previous: { ...exact.previous, deploymentId: 'dpl_invalid' } },
+  ]) {
+    assert.throws(() => createManifest(invalid), { code: 'NOM_B_WEEKLY_REPORTER_CONTINUITY_SCOPE_INVALID' });
+  }
+});

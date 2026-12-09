@@ -1,4 +1,5 @@
-import { requiresStaffPaymentStageBinding, isMonthlyOfficeReporterContinuation } from './trade-fx-runtime-profile.mjs';
+import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.mjs';
+import { requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -119,7 +120,7 @@ export function stagedBrowserRequestAllowed(request, { origin, credentials, norm
       if (url.pathname.startsWith('/api/functions/')) {
         const name = url.pathname.split('/').pop(), body = bodyOf(request);
         if (name === 'dashboardMonthlyOfficeReportExport') return normal && method === 'POST' && !url.search
-          && ['fetch', 'xhr'].includes(type) && isMonthlyOfficeReporterContinuation(manifest) && Number.isInteger(monthlyOfficeYear)
+          && ['fetch', 'xhr'].includes(type) && requiresMonthlyOfficeWorkbookSmoke(manifest) && Number.isInteger(monthlyOfficeYear)
           && exactKeys(body, ['year']) && body.year === monthlyOfficeYear;
         if (name === 'hedgeDeskEntity') return normal && method === 'POST' && !url.search && isReadOnlyHedgeDeskAction(body) && (body.action === 'snapshot'
             || body.action === 'list' && body.entity === 'AppConfig' && body.sort === '-created_date' && body.limit === 1000);
@@ -588,8 +589,8 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
   let phase = 'SETUP';
   const signals = { gate_denial: false, runtime_error: false, websocket: false, cdp_failure: false };
   let browser, context, gate, privateEnv, readNormalModules, companyFxHistory, supplierBucketVerified, groupedPetroleumVerified;
-  let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, cleanupFailed = false;
-  const monthlyOfficeRequired = normal && isMonthlyOfficeReporterContinuation(manifest);
+  let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
+  const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
   let denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
@@ -724,6 +725,11 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       const receipt = await checkModule(module, 'desktop', () => verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }));
       if (receipt) desktopChecks.push(receipt);
     }
+    if (normal && isDashboardReporterContinuation(manifest)) {
+      phase = 'DESKTOP_DASHBOARD';
+      dashboardGrossProfit = await checkModule('dashboard', 'desktop', () =>
+        verifyDashboardGrossProfitChart({ page, origin, role: credentials.role }));
+    }
     if (monthlyOfficeRequired) {
       phase = 'DESKTOP_DASHBOARD';
       monthlyOfficeVerified = await checkModule('dashboard', 'desktop', () => verifyMonthlyOfficeExport(page, origin, monthlyOfficeYear));
@@ -759,7 +765,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
       ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
-      ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}) };
+      ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
   } catch (error) {
     const cause = probeError || error;
     // A context deliberately closed by the request gate is a hard failure.
@@ -853,12 +859,14 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
     }
   }
 
-  const monthlyOfficeRequired = isMonthlyOfficeReporterContinuation(manifest);
+  const monthlyOfficeRequired = requiresMonthlyOfficeWorkbookSmoke(manifest);
   const normalRoleRequired = requireNormalRole || manifest.selection?.normalRole === true;
   requireFact(!monthlyOfficeRequired || normalRoleRequired, 'SMOKE_MONTHLY_OFFICE_NORMAL_ROLE_REQUIRED');
   requireFact([...selected, ...expanded].every(module => baselineModules.includes(module)) || normalRoleRequired, 'NORMAL_ROLE_COVERAGE_MISSING');
   const ci = credentialsFor(env, false);
   const normal = normalRoleRequired ? credentialsFor(env, true) : null;
+  const dashboardRequired = isDashboardReporterContinuation(manifest);
+  requireFact(!dashboardRequired || normal?.role === 'general_manager', 'SMOKE_DASHBOARD_GROSS_PROFIT_ROLE_REQUIRED');
   const historyRequired = afterPrerequisites && requiresCompanyFxHistorySmoke(manifest);
   const signingRateRequired = afterPrerequisites && hasTradingFxSigningLocator(manifest.prerequisites?.plan);
   const supplierBucketRequired = requiresSupplierBucketSmoke(manifest);
@@ -916,6 +924,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
       desktopHeldVerified: ordinary?.desktopChecks.some(check => check.existingDraftHeld === true) === true,
     } } : {}),
     ...(monthlyOfficeRequired ? { monthlyOffice: ordinary?.monthlyOfficeVerified } : {}),
+    ...(dashboardRequired ? { dashboardGrossProfit: ordinary?.dashboardGrossProfit } : {}),
     ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}),
     ...(ordinary?.signingRateDigest ? { signingRateDigest: ordinary.signingRateDigest } : {}) };
 }

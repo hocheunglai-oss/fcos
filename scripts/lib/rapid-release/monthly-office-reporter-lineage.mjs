@@ -1,6 +1,6 @@
 import { digest, requireCondition, targets, validateManifest } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
-import { inheritsStemFixedReporter, isMonthlyOfficeReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
+import { DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter, isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
 const stemRelease = Object.freeze({
   releaseId: 'rapid-958a485315cc-stem-fixed-payment-layout-preservation',
@@ -11,6 +11,11 @@ const workbookRelease = Object.freeze({
   releaseId: monthlyOfficeWorkbookRecoveryReleaseId,
   manifestHash: '45996215b5e4a3fe3b79ec0be31c551acceedd8a4079e294ebe51c3573d874da',
   prepared: 8415025696, promotion: 8415327211, live: 8415486409, completed: 8415487040,
+});
+const dolphinRelease = Object.freeze({
+  releaseId: DOLPHIN_REPORTER_RELEASE.releaseId,
+  manifestHash: 'e3d10a7b055ad07d5cf4a1a4828ff86bdf2a8423a4906a031cbbbf44325a158e',
+  prepared: 8420514255, promotion: 8420822548, live: 8420964052, completed: 8420964439,
 });
 const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
@@ -23,8 +28,10 @@ export async function readMonthlyOfficeReporterPredecessor({ github, manifest })
 export async function readStemFixedReporterPredecessor({ github, manifest }) {
   const error = isMonthlyOfficeReporterContinuation(manifest) ? monthlyError : 'STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED';
   requireCondition(inheritsStemFixedReporter(manifest), error);
-  const stemSuccessor = isMonthlyOfficeReporterContinuation(manifest)
-    ? manifest : await readCompletedReporter({ github, manifest, pin: workbookRelease, error });
+  const workbookSuccessor = isDashboardReporterContinuation(manifest)
+    ? await readCompletedReporter({ github, manifest, pin: dolphinRelease, error }) : manifest;
+  const stemSuccessor = isMonthlyOfficeReporterContinuation(workbookSuccessor)
+    ? workbookSuccessor : await readCompletedReporter({ github, manifest: workbookSuccessor, pin: workbookRelease, error });
   requireCondition(isMonthlyOfficeReporterContinuation(stemSuccessor), error);
   return readCompletedReporter({ github, manifest: stemSuccessor, pin: stemRelease, error });
 }
