@@ -21,13 +21,41 @@ on:
 permissions:
   contents: read
   actions: read
-  deployments: write
+  deployments: read
 concurrency:
   group: fcos-production-release
   cancel-in-progress: false
   queue: max
 jobs:
+  preflight:
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' &&
+      github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read-only journal preflight
+        run: node scripts/release-hk2627965t-sandbox.mjs --journal-preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
   sandbox:
+    needs: preflight
     if: >-
       github.repository == 'hocheunglai-oss/fcos' &&
       github.repository_id == '1278654816' &&
@@ -38,6 +66,10 @@ jobs:
     runs-on: ubuntu-24.04
     environment: fcos-production-release
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
