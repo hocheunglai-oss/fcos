@@ -1,4 +1,5 @@
-import { requiresStaffPaymentStageBinding } from './trade-fx-runtime-profile.mjs';
+import { requiresStaffPaymentStageBinding, isMonthlyOfficeReporterContinuation } from './trade-fx-runtime-profile.mjs';
+import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
 import { isReadOnlyHedgeDeskAction } from '../../../api/_deploymentReadActions.js';
@@ -109,7 +110,7 @@ function optionalReadExclusion(url, request) {
 }
 // Protected harness policy is independent of candidate dispatch metadata. The
 // two issuer auth routes are the pinned FCUNO source's existing login contract.
-export function stagedBrowserRequestAllowed(request, { origin, credentials, normal = false }) {
+export function stagedBrowserRequestAllowed(request, { origin, credentials, normal = false, monthlyOfficeYear, manifest }) {
   try {
     const url = new URL(request.url()), method = request.method(), type = request.resourceType();
     if (url.protocol !== 'https:' || url.username || url.password || url.pathname.includes('%')) return false;
@@ -117,6 +118,9 @@ export function stagedBrowserRequestAllowed(request, { origin, credentials, norm
     if (url.origin === origin) {
       if (url.pathname.startsWith('/api/functions/')) {
         const name = url.pathname.split('/').pop(), body = bodyOf(request);
+        if (name === 'dashboardMonthlyOfficeReportExport') return normal && method === 'POST' && !url.search
+          && ['fetch', 'xhr'].includes(type) && isMonthlyOfficeReporterContinuation(manifest) && Number.isInteger(monthlyOfficeYear)
+          && exactKeys(body, ['year']) && body.year === monthlyOfficeYear;
         if (name === 'hedgeDeskEntity') return normal && method === 'POST' && !url.search && isReadOnlyHedgeDeskAction(body) && (body.action === 'snapshot'
             || body.action === 'list' && body.entity === 'AppConfig' && body.sort === '-created_date' && body.limit === 1000);
         if (name === 'masterContractDetail') return normal && method === 'POST' && !url.search
@@ -198,6 +202,64 @@ function assertIdentity(auth, credentials, normal, modules) {
 }
 const cleanLaunchEnvironment = env => Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'TZ', 'DISPLAY', 'XAUTHORITY', 'PLAYWRIGHT_BROWSERS_PATH']
   .filter(key => typeof env[key] === 'string').map(key => [key, env[key]]));
+
+const hongKongDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+
+// Inspect only fixed presentation metadata; workbook data never leaves this process.
+export function verifyMonthlyOfficeWorkbook(bytes, year, dates) {
+  try {
+    const zip = unzipSync(bytes);
+    const xml = path => strFromU8(zip[path]);
+    const book = xml('xl/workbook.xml'), sheet = xml('xl/worksheets/sheet1.xml'), styles = xml('xl/styles.xml');
+    const names = [...book.matchAll(/<sheet\b[^>]*\bname="([^"]+)"/g)].map(m => m[1]);
+    requireFact(JSON.stringify(names) === JSON.stringify(['Monthly Report', 'FCOS STEMs', 'Method']), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
+    const date = /Peach marks months still open on (\d{4}-\d{2}-\d{2}) in Hong Kong/.exec(sheet)?.[1];
+    requireFact(dates.includes(date) && Number(date.slice(0, 4)) === year, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
+    const fillSection = /<fills\b[^>]*>([\s\S]*?)<\/fills>/.exec(styles)?.[1] || '';
+    const fills = [...fillSection.matchAll(/<fill>([\s\S]*?)<\/fill>/g)].map(m => m[1]);
+    const peach = fills.findIndex(v => /fgColor rgb="FFFCE4D6"/.test(v));
+    const xfs = [...(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] || '').matchAll(/<xf\b([^>]*)(?:\/>|>[\s\S]*?<\/xf>)/g)].map(m => m[1]);
+    requireFact(peach >= 0 && /<outlinePr\b[^>]*summaryBelow="0"/.test(sheet), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
+    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const row = n => new RegExp(`<row r="${n}"([^>]*)>([\\s\\S]*?)<\/row>`).exec(sheet);
+    const cell = (r, col) => new RegExp(`<c r="${col}${r}"([^>]*)>([\\s\\S]*?)<\/c>`).exec(row(r)?.[2] || '');
+    for (let i = 0; i < 12; i++) {
+      for (const [n, office] of [[5 + i, 'HK'], [17 + 3 * i, 'KOREA']]) {
+        const a = cell(n, 'A'), b = cell(n, 'B');
+        requireFact(a && b && a[2].includes(`>${office}<`) && b[2].includes(`>${months[i]}<`), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
+        const style = Number(/\bs="(\d+)"/.exec(a[1])?.[1] || 0);
+        const fill = Number(/\bfillId="(\d+)"/.exec(xfs[style] || '')?.[1] || 0);
+        const nextMonth = `${i === 11 ? year + 1 : year}-${String(i === 11 ? 1 : i + 2).padStart(2, '0')}-01`;
+        requireFact((fill === peach) === (nextMonth > date), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
+      }
+      const n = 17 + 3 * i;
+      requireFact(/\bcollapsed="1"/.test(row(n)?.[1] || '') && [n + 1, n + 2].every(k => /\bhidden="1"/.test(row(k)?.[1] || '') && /\boutlineLevel="1"/.test(row(k)?.[1] || '')), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID');
+    }
+    return { tabsVerified: true, monthlyRowsVerified: true, hongKongCutoffVerified: true, outlinesVerified: true };
+  } catch { throw fail('SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID'); }
+}
+
+async function verifyMonthlyOfficeExport(page, origin, year) {
+  await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.getByRole('tab', { name: 'STEMs', exact: true }).click();
+  await page.getByRole('button', { name: 'Export Monthly Office Report', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Export Monthly Office Report' });
+  await dialog.getByLabel('Reporting year').selectOption(String(year));
+  const before = hongKongDate();
+  const [response, download] = await Promise.all([
+    page.waitForResponse(value => value.url() === `${origin}/api/functions/dashboardMonthlyOfficeReportExport` && value.request().method() === 'POST', { timeout: 120000 }),
+    page.waitForEvent('download', { timeout: 120000 }),
+    dialog.getByRole('button', { name: 'Download XLSX', exact: true }).click(),
+  ]);
+  requireFact(download.suggestedFilename() === `FCOS_Monthly_Office_Report_${year}.xlsx` && await download.failure() === null
+    && response.status() === 200 && await response.finished() === null
+    && (response.headers()['content-type'] || '').includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), 'SMOKE_MONTHLY_OFFICE_EXPORT_FAILED');
+  try {
+    return { ...verifyMonthlyOfficeWorkbook(await response.body(), year, [before, hongKongDate()]), downloadVerified: true };
+  } finally {
+    await download.delete();
+  }
+}
 
 async function installGate(context, policy, onAuthRequest, signals) {
   let page, gateFailed = false, blocked = 0, excludedTelemetry = 0, excludedBackgroundSync = 0, excludedAutoReconciliation = 0, excludedExternalMappings = 0;
@@ -503,7 +565,9 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
   let phase = 'SETUP';
   const signals = { gate_denial: false, runtime_error: false, websocket: false, cdp_failure: false };
   let browser, context, gate, privateEnv, readNormalModules, companyFxHistory, supplierBucketVerified, groupedPetroleumVerified;
-  let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, cleanupFailed = false;
+  let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, cleanupFailed = false;
+  const monthlyOfficeRequired = normal && isMonthlyOfficeReporterContinuation(manifest);
+  const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
   let denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
   probeFailure.catch(() => {});
@@ -521,7 +585,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
         state: candidateProtectionState(await context.storageState(), origin) });
       await response.dispose();
     }
-    gate = await installGate(context, { origin, credentials, normal }, async route => {
+    gate = await installGate(context, { origin, credentials, normal, monthlyOfficeYear, manifest }, async route => {
       if (authProbed) return false;
       authProbed = true;
       let actual;
@@ -637,6 +701,10 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       const receipt = await checkModule(module, 'desktop', () => verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }));
       if (receipt) desktopChecks.push(receipt);
     }
+    if (monthlyOfficeRequired) {
+      phase = 'DESKTOP_DASHBOARD';
+      monthlyOfficeVerified = await checkModule('dashboard', 'desktop', () => verifyMonthlyOfficeExport(page, origin, monthlyOfficeYear));
+    }
     if (manifest.paths?.includes('api/release-label.js')) {
       phase = 'BASELINE_RELEASE_LABEL';
       const releaseButton = page.getByRole('button', { name: 'Protected staging', exact: true }).first();
@@ -667,7 +735,8 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       ...gate.summary(), candidateSha: manifest.candidate.sha, ...(manifest.paths?.includes('api/release-label.js') ? { releaseLabelStagingVerified: true } : {}), ...(companyFxHistory ? { companyFxHistory } : {}),
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
-      ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}) };
+      ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
+      ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}) };
   } catch (error) {
     const cause = probeError || error;
     // A context deliberately closed by the request gate is a hard failure.
@@ -761,7 +830,9 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
     }
   }
 
+  const monthlyOfficeRequired = isMonthlyOfficeReporterContinuation(manifest);
   const normalRoleRequired = requireNormalRole || manifest.selection?.normalRole === true;
+  requireFact(!monthlyOfficeRequired || normalRoleRequired, 'SMOKE_MONTHLY_OFFICE_NORMAL_ROLE_REQUIRED');
   requireFact([...selected, ...expanded].every(module => baselineModules.includes(module)) || normalRoleRequired, 'NORMAL_ROLE_COVERAGE_MISSING');
   const ci = credentialsFor(env, false);
   const normal = normalRoleRequired ? credentialsFor(env, true) : null;
@@ -821,6 +892,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
       normalVerified: ordinary?.existingDraftDenialsVerified === true,
       desktopHeldVerified: ordinary?.desktopChecks.some(check => check.existingDraftHeld === true) === true,
     } } : {}),
+    ...(monthlyOfficeRequired ? { monthlyOffice: ordinary?.monthlyOfficeVerified } : {}),
     ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}),
     ...(ordinary?.signingRateDigest ? { signingRateDigest: ordinary.signingRateDigest } : {}) };
 }
