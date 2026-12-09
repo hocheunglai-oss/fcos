@@ -22,6 +22,38 @@ export const STAFF_PAYMENT_REPORTER_PREDECESSOR = Object.freeze({
   reporterConfigDigest: 'a7955f547531688982d328e2afc47ed9e2038736cbc2dbaecce5e240dcb94c14',
   permissionScopeDigest: 'fafa39b53ec2a9d40f6a15633a59fd78368f74a81723e66e48001b17593dc291',
 });
+export const MONTHLY_OFFICE_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-b70e9e4d0d22-monthly-office-reporter',
+  candidate: Object.freeze({
+    sha: 'b70e9e4d0d220805a9f8c3e7c7c3b6744c25f358',
+    sourceDigest: '0d37a11b4cb7a3b6476d525eb4ccade3cfda70ff98f46cbbd9c46bd18f94ff90',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: Object.freeze({
+    sha: '958a485315cc24d7f056462eac659ebb4825e06e',
+    deploymentId: 'dpl_2hGRw12HCb4tHM9yDjzrMSYZ7sWy',
+    configurationDigest: 'dfe8ea3c308ccced1235f4eb9ab42513c13b55fc3bd42342f461df4d274c070c',
+    schemaDigest: '17a6164170f3933514ed0f7683d3e69e3463edf710730390b6a7a5a96d928ed2',
+  }),
+  paths: Object.freeze([
+    'api/_handlerPolicyRegistry.js',
+    'api/_monthlyOfficeReport.js',
+    'api/_monthlyOfficeReportExport.js',
+    'api/_monthlyOfficeReportWorkbook.js',
+    'api/functions/[name].js',
+    'e2e/dashboard-monthly-office-report.spec.js',
+    'e2e/fixtures/dashboard-preview.jsx',
+    'package-lock.json',
+    'package.json',
+    'src/api/appClient.js',
+    'src/components/dashboard/DashboardStemTable.jsx',
+    'src/components/dashboard/MonthlyOfficeReportExport.jsx',
+    'src/pages/DashboardSettings.jsx',
+    'tests/monthlyOfficeReport.test.js',
+    'tests/monthlyOfficeReportExport.test.js',
+    'tests/monthlyOfficeReportWorkbook.test.js',
+  ]),
+});
 export const STEM_FIXED_STAFF_PAYMENT_BASELINE = Object.freeze({
   candidateSha: '958a485315cc24d7f056462eac659ebb4825e06e',
   sha: 'e377f61efdbf83a911d43748cb7ccea0d6762fd4',
@@ -109,8 +141,15 @@ export function retainsStaffPaymentReporter(manifest) {
   return usesTradeFxDedicatedReporter(manifest) && manifest.prerequisites?.plan?.staffPaymentCarryForward === true;
 }
 
+export function isMonthlyOfficeReporterContinuation(manifest) {
+  const pin = MONTHLY_OFFICE_REPORTER_RELEASE;
+  return usesTradeFxDedicatedReporter(manifest) && manifest.releaseId === pin.releaseId
+    && Object.entries(pin.candidate).every(([key, value]) => manifest.candidate?.[key] === value)
+    && Object.entries(pin.previous).every(([key, value]) => manifest.previous?.[key] === value);
+}
+
 export function requiresStaffPaymentStageBinding(manifest) {
-  return isStaffPaymentStageRecovery(manifest) || retainsStaffPaymentReporter(manifest);
+  return isStaffPaymentStageRecovery(manifest) || retainsStaffPaymentReporter(manifest) || isMonthlyOfficeReporterContinuation(manifest);
 }
 
 function reporterDigest(manifest) {
@@ -150,6 +189,18 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   else enforce(reviewedRateCases === undefined,'TRADE_FX_REVIEWED_RATE_CASES_OUT_OF_SCOPE');
   enforce(profile === TRADE_FX_DEDICATED_REPORTER_PROFILE ? /^[a-f0-9]{64}$/u.test(reporterConfigDigest) : reporterConfigDigest === undefined,
     'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
+  const monthlyReport = MONTHLY_OFFICE_REPORTER_RELEASE;
+  if (releaseId === monthlyReport.releaseId || profile === TRADE_FX_DEDICATED_REPORTER_PROFILE && candidate?.sha === monthlyReport.candidate.sha) {
+    enforce(isMonthlyOfficeReporterContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
+      && prerequisites === null
+      && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === false && selection.broad === true && selection.normalRole === true
+      && Array.isArray(selection.modules) && ['cashflow_forecast', 'dashboard', 'markets', 'settings'].every(id => selection.modules.includes(id))
+      && Array.isArray(paths) && paths.length === monthlyReport.paths.length
+      && monthlyReport.paths.every(path => paths.includes(path)), 'MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID');
+    return;
+  }
   if (profile === undefined) return;
   if (profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) {
     const plan = prerequisites?.plan;
@@ -241,7 +292,7 @@ export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
   if (manifest.runtimeProfile === undefined) return [];
   const { environment, runtimeDigest } = runtimeIdentity(manifest);
   const staffPaymentActivation = activatesStaffPaymentReporter(manifest);
-  const staffPaymentContinuity = retainsStaffPaymentReporter(manifest);
+  const staffPaymentContinuity = retainsStaffPaymentReporter(manifest) || isMonthlyOfficeReporterContinuation(manifest);
   if (staffPaymentActivation || staffPaymentContinuity) {
     enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
   }
