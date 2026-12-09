@@ -1,16 +1,34 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collectBuildProvenance, deploymentSourceFilter } from '../scripts/lib/build-provenance.mjs';
 
+// Prevent archive fixtures from inheriting the runner's repository identity.
+const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'fcos-provenance-suite-')));
+const gitEnvironmentNames = new Set([...execFileSync('git', ['rev-parse', '--local-env-vars'], {
+  encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+}).trim().split('\n'), 'GIT_CEILING_DIRECTORIES']);
+const inheritedGitEnvironment = new Map([...gitEnvironmentNames].map(name => [name, process.env[name]]));
+for (const name of gitEnvironmentNames) delete process.env[name];
+process.env.GIT_CEILING_DIRECTORIES = fixtureRoot;
+after(() => {
+  for (const [name, value] of inheritedGitEnvironment) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  rmSync(fixtureRoot, { recursive: true, force: true });
+});
+
 function fixture(t) {
-  const cwd = mkdtempSync(join(tmpdir(), 'fcos-provenance-'));
+  const cwd = mkdtempSync(join(fixtureRoot, 'checkout-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  git('init', '-q');
+  git('init', '-q', cwd);
+  assert.equal(git('rev-parse', '--absolute-git-dir'), join(cwd, '.git'));
+  assert.equal(git('rev-parse', '--show-toplevel'), cwd);
   writeFileSync(join(cwd, 'source.js'), 'export const answer = 42;\n');
   writeFileSync(join(cwd, '.gitignore'), '.env*\n');
   mkdirSync(join(cwd, 'public'));
@@ -66,7 +84,10 @@ test('deleted, staged, renamed files and executable mode affect provenance', t =
 });
 
 test('source archives report unknown Git state and cannot produce release receipts', t => {
-  const f = fixture(t); rmSync(join(f.cwd, '.git'), { recursive: true });
+  const f = fixture(t);
+  const removedMetadata = mkdtempSync(join(fixtureRoot, 'archive-git-'));
+  renameSync(join(f.cwd, '.git'), join(removedMetadata, '.git'));
+  assert.throws(() => f.git('rev-parse', '--verify', 'HEAD'));
   const receipt = f.collect({ env: { VERCEL_GIT_COMMIT_SHA: 'a'.repeat(40) } });
   assert.equal(receipt.commitVerified, false); assert.equal(receipt.gitDirty, null);
   assert.equal(receipt.releaseEligible, false);
@@ -108,7 +129,7 @@ test('Vercel archive and clean Git source share a digest after default and custo
   writeFileSync(join(f.cwd, '.vercelignore'), 'tests/\nforce-app/\n.github/\n*.docx\n');
   f.git('add', '.'); f.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'upload rules');
   const clean = f.collect({ requireClean: true });
-  const archive = mkdtempSync(join(tmpdir(), 'fcos-source-archive-'));
+  const archive = mkdtempSync(join(fixtureRoot, 'source-archive-'));
   t.after(() => rmSync(archive, { recursive: true, force: true }));
   const included = deploymentSourceFilter(f.cwd);
   cpSync(f.cwd, archive, { recursive: true, filter: source => source === f.cwd || included(source.slice(f.cwd.length + 1)) });
