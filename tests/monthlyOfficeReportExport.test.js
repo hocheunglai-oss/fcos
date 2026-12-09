@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthlyOfficeReportSource } from '../api/_monthlyOfficeReportExport.js';
+import { downloadMonthlyOfficeReport, monthlyOfficeReportSource } from '../api/_monthlyOfficeReportExport.js';
 import { registeredHandlerBehavior } from '../api/_handlerPolicyRegistry.js';
+import { read } from 'xlsx';
 
 const fieldNames = [
   'Id', 'Name', 'KeyStem__c', 'Delivery_Date__c', 'Expected_Delivery_Date__c',
@@ -58,4 +59,28 @@ test('handler is registered as an uncached read', () => {
   assert.equal(behavior.cache, 'none');
   assert.equal(behavior.mutation, false);
   assert.equal(behavior.externalAction, false);
+});
+
+test('the download handler sends XLSX headers and writes no file for partial Salesforce reads', async () => {
+  const headers = new Map();
+  const reply = { setHeader: (key, value) => headers.set(key, value), end: (bytes) => { reply.bytes = bytes; } };
+  const deps = {
+    ...dependencies(),
+    telemetryHeaders: () => ({ 'x-test-read': '1' }),
+    querySalesforce: async (_soql, options) => {
+      assert.equal(options.limit, Number.MAX_SAFE_INTEGER);
+      return { records: [], totalSize: 0 };
+    },
+  };
+  await downloadMonthlyOfficeReport({ year: 2025 }, reply, deps);
+  assert.equal(reply.statusCode, 200);
+  assert.equal(headers.get('cache-control'), 'no-store');
+  assert.match(headers.get('content-disposition'), /FCOS_Monthly_Office_Report_2025\.xlsx/);
+  assert.deepEqual(read(reply.bytes, { type: 'buffer' }).SheetNames, ['Monthly Report', 'FCOS STEMs', 'Method']);
+  await assert.rejects(downloadMonthlyOfficeReport({ year: 2025 }, {
+    setHeader: () => assert.fail('An incomplete query must not start a download'),
+    end: () => assert.fail('An incomplete query must not send a workbook'),
+  }, {
+    ...deps, querySalesforce: async () => ({ records: [], totalSize: 1 }),
+  }), { code: 'MONTHLY_OFFICE_REPORT_INCOMPLETE' });
 });

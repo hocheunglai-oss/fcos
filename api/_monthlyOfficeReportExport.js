@@ -36,3 +36,27 @@ export async function monthlyOfficeReportSource(body, {
   const result = await query(`SELECT ${[...STEM_FIELDS, 'Port__r.Name', 'Port__r.Country__c'].join(', ')} FROM STEM__c WHERE ${where} ORDER BY Id`);
   return { year, asOfDate, stems: result.records };
 }
+
+export async function downloadMonthlyOfficeReport(body, res, {
+  querySalesforce, telemetryHeaders, describeStems, currencyInfo, scopedCondition,
+}) {
+  const queryAll = async (soql) => {
+    const result = await querySalesforce(soql, { clean: true, limit: Number.MAX_SAFE_INTEGER });
+    if (!Array.isArray(result.records) || result.records.length !== result.totalSize) {
+      throw reportError('Salesforce returned an incomplete report selection.', 'MONTHLY_OFFICE_REPORT_INCOMPLETE', 503);
+    }
+    return { ...result, done: true };
+  };
+  const source = await monthlyOfficeReportSource(body, { describeStems, currencyInfo, scopedCondition, query: queryAll });
+  const [{ loadMonthlyOfficeReport }, { createMonthlyOfficeReportWorkbook }] = await Promise.all([
+    import('./_monthlyOfficeReport.js'), import('./_monthlyOfficeReportWorkbook.js'),
+  ]);
+  const report = await loadMonthlyOfficeReport({ ...source, queryAll });
+  const bytes = await createMonthlyOfficeReportWorkbook(report);
+  res.statusCode = 200;
+  res.setHeader('cache-control', 'no-store');
+  res.setHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('content-disposition', `attachment; filename="FCOS_Monthly_Office_Report_${source.year}.xlsx"`);
+  for (const [name, value] of Object.entries(telemetryHeaders())) res.setHeader(name, value);
+  res.end(bytes);
+}
