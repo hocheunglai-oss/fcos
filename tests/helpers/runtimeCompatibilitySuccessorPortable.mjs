@@ -88,8 +88,15 @@ assert.deepEqual(installationCurrentV5.sources.map(source => [source.path, sourc
   ['AGENTS.md', 'installation-controls-v1.json'],
   ['config/fcosConnections.js', 'installation-controls-v2.json'],
 ]);
+const currentQualityWorkflow = Object.freeze({
+  path: '.github/workflows/quality.yml',
+  retainedSource: 'installation-controls-v1.json',
+  currentOid: 'd92c992b51d947f273b9db0ed170fa86b52229b8',
+  currentSha256: '7c1a93dc13f3a92abee07c94e418e2f523c3c721b65b12cbd05879e49d98cb51',
+  currentByteLength: 16815,
+});
 export const currentInstallationControlPins = new Map(
-  installationCurrentV5.sources.map(source => [source.path, Object.freeze(source)]),
+  [...installationCurrentV5.sources, currentQualityWorkflow].map(source => [source.path, Object.freeze(source)]),
 );
 const retainedControls = new Map();
 function retainedControlBodies(controls = installationControls) {
