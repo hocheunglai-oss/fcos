@@ -29,6 +29,7 @@ const ProjectsTasks = lazy(() => import('@/pages/ProjectsTasks'));
 const FcosImprovements = lazy(() => import('@/pages/FcosImprovements'));
 const GrowthCoaching = lazy(() => import('@/pages/GrowthCoaching'));
 const MyCommitments = lazy(() => import('@/pages/MyCommitments'));
+const MissingNomBWeekly = lazy(() => import('@/pages/MissingNomBWeekly'));
 const HedgeDesk = lazy(() => import('@/pages/HedgeDesk'));
 const Markets = lazy(() => import('@/pages/Markets'));
 const SpecialTerms = lazy(() => import('@/pages/SpecialTerms'));
@@ -108,6 +109,7 @@ const AuthenticatedApp = () => {
             <Route path="/email-router" element={<ModuleGate moduleId="email_router"><EmailRouter /></ModuleGate>} />
             <Route path="/" element={<ModuleGate moduleId="dashboard"><DashboardSettings /></ModuleGate>} />
             <Route path="/stems/:stemId" element={<ModuleGateAny moduleIds={['dashboard', 'review', 'disputes', 'buyer_invoices', 'incoming_payments', 'cashflow_forecast', 'pnl', 'brokers', 'hedge_desk']}><StemWorkspace /></ModuleGateAny>} />
+            <Route path="/missing-nom-b/weekly" element={<MissingNomBWeekly />} />
             <Route path="/missing-nom-b" element={<ModuleGate moduleId="dashboard"><Navigate to="/my-commitments?source=nom_b" replace /></ModuleGate>} />
             <Route path="/accounts/:accountId" element={<ModuleGate moduleId="dashboard"><AccountInsight /></ModuleGate>} />
             <Route path="/settings" element={<SettingsWorkspace />} />

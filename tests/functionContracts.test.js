@@ -14,6 +14,7 @@ test('critical function contracts fail closed before invalid requests reach the 
     'marketTraderWorkspaceSave',
     'missingNomBList',
     'missingNomBUpload',
+    'missingNomBWeeklySnapshot',
     'salesforceStemDetail',
     'stemWorkspaceActivity',
     'systemErrorVerify',
@@ -23,6 +24,9 @@ test('critical function contracts fail closed before invalid requests reach the 
     'xeroPortalReceiptCreate',
     'xeroPortalReceiptUploadPrepare',
   ]);
+  assert.equal(validateFunctionRequest('missingNomBWeeklySnapshot', {}).ok, true);
+  assert.equal(validateFunctionRequest('missingNomBWeeklySnapshot', { week: '2026-12-07' }).ok, true);
+  assert.equal(validateFunctionRequest('missingNomBWeeklySnapshot', { week: 'today' }).ok, false);
   assert.equal(validateFunctionRequest('systemErrorVerify', {}).ok, false);
   assert.equal(validateFunctionRequest('workNotificationsState', { notificationIds: ['n1'], state: 'handled' }).ok, true);
   assert.equal(validateFunctionRequest('dashboardAccountCreditStatement', { accountId: '001xx', side: 'both', entityType: 'group' }).ok, true);
