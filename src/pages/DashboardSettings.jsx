@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AlertCircle, Building2, RefreshCw } from 'lucide-react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { appClient } from '@/api/appClient';
+import { useAuth } from '@/lib/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import DashboardFilterBar from '@/components/dashboard/DashboardFilterBar';
@@ -43,6 +44,7 @@ function normaliseOptions(data) { return Array.isArray(data?.options) ? data.opt
 function ErrorBlock({ message, onRetry }) { return <div role="alert" className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive"><span className="flex gap-2"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{message}</span>{onRetry ? <Button type="button" size="sm" variant="outline" onClick={onRetry}>Retry</Button> : null}</div>; }
 
 export default function DashboardSettings() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -322,6 +324,7 @@ export default function DashboardSettings() {
           page={navigation.history.length + 1} hasPrevious={navigation.history.length > 0}
           search={stemSearch} wide={stemTableWide} onWideChange={setStemTableWide}
           exportFilterPayload={filterPayload} exportScopeLabels={exportScopeLabels} includeFinanceCosts={ebitEnabled}
+          showMonthlyOfficeExport={Boolean(user && !user.read_only_ci)}
           exportScope={JSON.stringify([stemKey, financeRevision])} exportReady={!ebitEnabled || Boolean(summary && !summaryLoading && !summaryError)}
           aiSearchActive={aiSearchActive} onClearAiSearch={() => changeStemSelection({ search: '' })}
           onSearch={(search) => { if (aiSearchActive || search !== stemSearch) changeStemSelection({ search }); }}

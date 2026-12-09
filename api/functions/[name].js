@@ -12,7 +12,8 @@ import { createWorkflowMetricsReader, recordWorkflowMetric } from '../_workflowM
 import { createWorkspaceSearch } from '../_workspaceSearch.js';
 import { createSystemIncidentVerifier } from '../_systemIncidentRecovery.js';
 import { createDisputeSettlementEvidenceHandlers } from '../_disputeSettlementEvidence.js';
-import { chunkIds, cleanRecord, getApiVersion, getInstanceUrl, salesforceAuthMode, salesforceConfiguredAuthModes, sendJson, sfCompositeQueries, sfDownload, sfQuery, sfRequest } from '../_salesforce.js';
+import { chunkIds, cleanRecord, getApiVersion, getInstanceUrl, salesforceAuthMode, salesforceConfiguredAuthModes, sendJson, sfCompositeQueries, sfDownload, sfQuery, sfRequest, sfUserCurrencyInfo } from '../_salesforce.js';
+import { monthlyOfficeReportSource } from '../_monthlyOfficeReportExport.js';
 import { assertStemReadRequest } from '../../shared/salesforceReadRequest.js';
 import { authorizeSalesforceDocument, headerBearerToken } from '../_salesforceDocumentAccess.js';
 import { disputeWorkflowDirectionLabel, disputeWorkflowEditableFilename, disputeWorkflowFileExtension, disputeWorkflowHongKongDateToken } from '../_disputeDocuments.js';
@@ -1362,6 +1363,7 @@ const HANDLER_MODULE_ACCESS = {
   dashboardNomBPolicySave: ['dashboard'],
   dashboardNomBAuditRead: ['dashboard'],
   dashboardStemList: ['dashboard'],
+  dashboardMonthlyOfficeReportExport: ['dashboard'],
   dashboardAnalytics: ['dashboard'],
   dashboardAccountInsight: ['dashboard'],
   dashboardAccountInsightReportOptions: ['dashboard'],
@@ -9701,6 +9703,33 @@ async function dashboardCounterpartySearch(body = {}, req = null, accessContext 
 async function dashboardAccountExposureBatch(body = {}, req = null, accessContext = null) {
   const context = accessContext || (await requireActiveUser(req));
   return loadDashboardAccountExposureBatch({ body, accessContext: context, force: requestForcesRefresh(body, req) });
+}
+
+async function dashboardMonthlyOfficeReportExport(body, res, accessContext) {
+  const queryAll = async (soql) => {
+    const result = await sfQuery(soql, { clean: true, limit: Number.MAX_SAFE_INTEGER });
+    if (!Array.isArray(result.records) || result.records.length !== result.totalSize) {
+      throw appError('Salesforce returned an incomplete report selection.', 503, 'MONTHLY_OFFICE_REPORT_INCOMPLETE');
+    }
+    return { ...result, done: true };
+  };
+  const source = await monthlyOfficeReportSource(body, {
+    describeStems: () => salesforceObjectFields({ objectName: 'stem__c' }),
+    currencyInfo: sfUserCurrencyInfo,
+    scopedCondition: (stemFields) => interofficeStemAccessCondition(accessContext, stemFields),
+    query: queryAll,
+  });
+  const [{ loadMonthlyOfficeReport }, { createMonthlyOfficeReportWorkbook }] = await Promise.all([
+    import('../_monthlyOfficeReport.js'), import('../_monthlyOfficeReportWorkbook.js'),
+  ]);
+  const report = await loadMonthlyOfficeReport({ ...source, queryAll });
+  const bytes = await createMonthlyOfficeReportWorkbook(report);
+  res.statusCode = 200;
+  res.setHeader('cache-control', 'no-store');
+  res.setHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('content-disposition', `attachment; filename="FCOS_Monthly_Office_Report_${source.year}.xlsx"`);
+  for (const [name, value] of Object.entries(telemetryResponseHeaders())) res.setHeader(name, value);
+  res.end(Buffer.from(bytes));
 }
 
 async function dashboardAccountInsightExport(body = {}, req, res, accessContext = null) {
@@ -19511,6 +19540,12 @@ async function handler(req, res) {
         if (name === 'salesforceDocumentDownload') {
           const accessContext = await requireHandlerAccess(name, req);
           return await salesforceDocumentDownload(req, res, accessContext);
+        }
+        if (name === 'dashboardMonthlyOfficeReportExport') {
+          if (req.method !== 'POST') throw appError('Use POST to request the monthly office report.', 405);
+          const accessContext = await requireHandlerAccess(name, req);
+          metricContext = accessContext;
+          return await dashboardMonthlyOfficeReportExport(await readBody(req), res, accessContext);
         }
         if (name === 'dashboardAccountInsightExport') {
           const accessContext = await requireHandlerAccess(name, req);

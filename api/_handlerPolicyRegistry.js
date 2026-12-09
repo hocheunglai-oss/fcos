@@ -238,6 +238,7 @@ const HANDLER_BEHAVIOR = Object.freeze({
   dashboardCounterpartySearch: readPolicy({"cache":"server","externalAction":false,"capability":null}),
   dashboardAccountExposureBatch: readPolicy({"cache":"server","externalAction":false,"capability":null}),
   dashboardAccountInsightExport: readPolicy({"cache":"none","externalAction":false,"capability":null}),
+  dashboardMonthlyOfficeReportExport: readPolicy({ cache: 'none' }),
   salesforceTopBuyers: readPolicy({"cache":"server","externalAction":false,"capability":null}),
   salesforceStemDetail: readPolicy({"cache":"server","externalAction":false,"capability":null}),
   salesforceStemDocuments: readPolicy({"cache":"server","externalAction":false,"capability":null}),
