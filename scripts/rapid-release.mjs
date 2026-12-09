@@ -23,7 +23,7 @@ import { isSafeSmokeBrowserDiagnostic } from './lib/rapid-release/smoke-policy.m
 import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-rates.mjs';
 import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
 import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, TRADE_FX_DEDICATED_REPORTER_PROFILE,
-  usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, retainsStaffPaymentReporter, STEM_FIXED_STAFF_PAYMENT_BASELINE, staffPaymentReleaseSuffix,
+  usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, retainsStaffPaymentReporter, stemFixedPaymentLayoutReleaseId, STEM_FIXED_STAFF_PAYMENT_BASELINE, staffPaymentReleaseSuffix,
   tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
@@ -120,7 +120,8 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const run = await github.read(`/repos/${targets().repository}/actions/runs/${env.FCOS_RAPID_BUILD_RUN_ID}`);
     const sourceManifest = read('resume-artifact/manifest.json');
     const crossManifest = digest(sourceManifest) !== digest(manifest);
-    if (isStaffPaymentStageRecovery(manifest) || isStemProductionSuccessor(manifest) || usesTradeFxRuntimeContinuation(manifest)) requireCondition(crossManifest && run.id === fxBuildAdoptionRunId(manifest),
+    if (manifest.releaseId === stemFixedPaymentLayoutReleaseId || isStaffPaymentStageRecovery(manifest)
+      || isStemProductionSuccessor(manifest) || usesTradeFxRuntimeContinuation(manifest)) requireCondition(crossManifest && run.id === fxBuildAdoptionRunId(manifest),
       'PRIOR_QUALITY_MANIFEST_MISMATCH');
     const path = `/repos/${targets().repository}/actions/runs/${run.id}`;
     const jobs = await github.read(crossManifest ? path + '/attempts/1/jobs?per_page=100' : path + '/jobs?filter=all&per_page=100');

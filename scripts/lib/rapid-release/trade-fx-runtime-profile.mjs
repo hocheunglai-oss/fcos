@@ -30,6 +30,13 @@ export const STEM_FIXED_STAFF_PAYMENT_BASELINE = Object.freeze({
   manifestHash: 'e3bd709b80af2e4463b69268c609078e98f86aceeffea2ea20c9ce7720a440d4',
 });
 export const stemFixedUnitSuccessorId = STEM_FIXED_STAFF_PAYMENT_BASELINE.releaseId + '-checkpoint-recovery';
+export const stemFixedPaymentLayoutReleaseId = 'rapid-958a485315cc-stem-fixed-payment-layout-preservation';
+export const STEM_FIXED_PAYMENT_LAYOUT_SOURCE = Object.freeze({
+  sourceCommit: STEM_FIXED_STAFF_PAYMENT_BASELINE.candidateSha,
+  sourceTreeHash: '689d922f7c21b9f60cf9551f897b2158b65172723a691b4ba27ad2f00c883e82',
+  fingerprint: 'df791c4f4c141c1718abe921f46db6f035a0e123724ec9d15df4035ab71a6533',
+  mirrorReceiptId: 8398624458,
+});
 const stemFixedPaths = [
   'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.html',
   'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.js',
@@ -124,6 +131,16 @@ function enforce(proof, code) {
   if (!proof) throw Object.assign(new Error(code), { code });
 }
 
+function exactStemFixedPaymentLayoutPlan(plan) {
+  const source = STEM_FIXED_PAYMENT_LAYOUT_SOURCE;
+  const expectedKeys = ['backwardCompatible', 'salesforceFingerprint', 'salesforceSourceTreeHash', 'staffPaymentCarryForward',
+    'stemFixedMirrorReceiptId', 'stemFixedPaymentLayoutClosureId'];
+  return Object.keys(plan).sort().join(',') === expectedKeys.join(',')
+    && plan.salesforceSourceTreeHash === source.sourceTreeHash && plan.salesforceFingerprint === source.fingerprint
+    && plan.stemFixedMirrorReceiptId === source.mirrorReceiptId
+    && Number.isSafeInteger(plan.stemFixedPaymentLayoutClosureId) && plan.stemFixedPaymentLayoutClosureId > 0;
+}
+
 export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths }) {
   enforce((profile === TRADE_FX_SIGNED_RUNTIME_PROFILE || profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) ? /^[a-f0-9]{64}$/u.test(reportingActorHash) : reportingActorHash === undefined,
     'TRADE_FX_REPORTING_ACTOR_BINDING_INVALID');
@@ -138,14 +155,17 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     const plan = prerequisites?.plan;
     if (plan?.staffPaymentCarryForward !== undefined) {
       const baseline = STEM_FIXED_STAFF_PAYMENT_BASELINE;
+      const layoutPreservation = releaseId === stemFixedPaymentLayoutReleaseId;
       enforce(plan.staffPaymentCarryForward === true && plan.staffPaymentOption1 === undefined
         && plan.deferSchemaDependentSmoke !== true && plan.deferredModules === undefined
-        && plan.backwardCompatible === true && prerequisites.adapter === 'stem-fixed-complete-source'
+        && plan.backwardCompatible === true
+        && prerequisites.adapter === (layoutPreservation ? 'stem-fixed-scoped-bundle' : 'stem-fixed-complete-source')
         && candidate?.sha === baseline.candidateSha && previous?.sha === baseline.sha
         && previous.deploymentId === baseline.deploymentId
         && (releaseId === baseline.releaseId && plan.stemFixedPreQatClosureId === undefined
           || releaseId === stemFixedUnitSuccessorId && Number.isSafeInteger(plan.stemFixedPreQatClosureId)
-            && plan.stemFixedPreQatClosureId > 0)
+            && plan.stemFixedPreQatClosureId > 0
+          || layoutPreservation && exactStemFixedPaymentLayoutPlan(plan))
         && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
         && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
         && selection?.salesforce === true && selection.database === false && selection.normalRole === true
