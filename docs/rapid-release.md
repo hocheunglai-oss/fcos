@@ -66,6 +66,16 @@ The native journal records the approved setup before any provider submit and ret
 
 Completion records the owner-created signing receipt required by the normal stage and go-live verifier. A successful signing setup confirms provider configuration only. Runtime callback verification still runs after the exact application promotion. Keep the previous application and approved compatibility controls available as before.
 
+## HK2627965T sandbox qualification
+
+The protected `fcos-hk2627965t-sandbox.yml` workflow is limited to candidate `28799a4e687bd1b2360646981349dfbcb45edb27` following live `958a4853`. It reconstructs the exact candidate and verifies the five files in `LightningComponentBundle:fcbInvoiceForm`. Its installed revision must be the active controller in both the owner-created native handover and the read-only database receipt. It takes the same release lock and records immutable provider intents before submission. It receives Salesforce credentials for DEVEE and QAT only.
+
+Dispatch `devee` on protected main. The workflow validates the bundle with `FcosBuyerInvoiceValuationV2Test`, deploys that validation, checks the exact native resources and stops. Save the resulting `release.waiting` record and its validation and deployment job IDs. A lost submission acknowledgement requires original-job readback.
+
+A verified operator tests **Record proforma and save PDF** on the approved synthetic DEVEE fixture and restores its permissions, settings and records. Publish an owner-created GitHub Deployment object against the original live commit with environment `fcos-sandbox-desktop-acceptance-v1`. Its non-secret payload must match `assertDesktopReceipt` in the workflow script. Keep raw records and PDF details private and bind their saved results by digest. A test run or a metadata check-only job alone does not satisfy this gate.
+
+Dispatch `qat` with the DEVEE and desktop receipt IDs. The workflow rechecks the DEVEE lineage and resources, verifies the complete existing mirror at the reviewed draft head, publishes and verifies the byte-equivalent new source, then validates and deploys the same one-component package in QAT. It rechecks the installed bundle and mirror before recording completion. The QAT result does not authorize any Production validation, deployment or application promotion.
+
 ## Conditional prerequisites
 
 Frontend-only releases make **zero Salesforce metadata-deployment or mirror calls** and do not apply database migrations or verify Xero. Merely editing documentation/controller scripts cannot invalidate successful Salesforce source-tree jobs.

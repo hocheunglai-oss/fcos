@@ -82,3 +82,19 @@ test('hosted Salesforce can reconnect for existing job readback when the mirror 
     assert.equal(calls, environments.length);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('sandbox-only authentication never opens a Production session', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'fcos-sf-auth-test-'));
+  const calls = [];
+  try {
+    authenticateHostedSalesforce({ directory, cwd: directory, env, sandboxOnly: true, spawn(_program, args) {
+      const environment = environments.find(item => item.username === args[args.indexOf('--username') + 1]);
+      assert.equal(environment.isSandbox,true);
+      calls.push(environment.key);
+      return {status:0,stdout:JSON.stringify({status:0,result:{
+        orgId:environment.orgId,username:environment.username,instanceUrl:environment.instanceUrl,
+      }})};
+    }});
+    assert.deepEqual(calls,['devee','qat']);
+  } finally { rmSync(directory,{recursive:true,force:true}); }
+});
