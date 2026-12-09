@@ -1,0 +1,87 @@
+name: FCOS HK2627965T sandbox promotion
+run-name: FCOS HK2627965T sandbox ${{ inputs.phase }} ${{ inputs.devee_receipt }} ${{ inputs.desktop_receipt }}
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Sandbox phase
+        required: true
+        type: choice
+        options:
+          - devee
+          - qat
+      devee_receipt:
+        description: GitHub DEVEE receipt ID (required for QAT)
+        required: false
+        type: string
+      desktop_receipt:
+        description: GitHub desktop acceptance receipt ID (required for QAT)
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: read
+  deployments: write
+concurrency:
+  group: fcos-production-release
+  cancel-in-progress: false
+  queue: max
+jobs:
+  sandbox:
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' &&
+      github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    environment: fcos-production-release
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm install --global @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
+      - name: Write the pinned coordinator CA
+        run: >-
+          node -e 'require("node:fs").writeFileSync(process.env.RUNNER_TEMP +
+          "/hk2627965t-ca.pem", process.env.FCOS_CA, {flag:"wx",mode:0o600})'
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+      - name: Run DEVEE phase
+        if: inputs.phase == 'devee'
+        run: node scripts/release-hk2627965t-sandbox.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/hk2627965t-ca.pem
+          FCOS_HK2627965T_PHASE: ${{ inputs.phase }}
+          FCOS_HK2627965T_DEVEE_RECEIPT: ${{ inputs.devee_receipt }}
+          FCOS_HK2627965T_DESKTOP_RECEIPT: ${{ inputs.desktop_receipt }}
+          FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY }}
+      - name: Publish mirror and run QAT phase
+        if: inputs.phase == 'qat'
+        run: node scripts/release-hk2627965t-sandbox.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/hk2627965t-ca.pem
+          FCOS_HK2627965T_PHASE: ${{ inputs.phase }}
+          FCOS_HK2627965T_DEVEE_RECEIPT: ${{ inputs.devee_receipt }}
+          FCOS_HK2627965T_DESKTOP_RECEIPT: ${{ inputs.desktop_receipt }}
+          FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
+          FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY }}
