@@ -53,7 +53,7 @@ export async function prepareStemFixedDevee({
   });
 }
 
-async function withCandidateSource(controllerDirectory, work) {
+export async function withCandidateSource(controllerDirectory, work) {
   const candidate = materializeStemFixedSource(controllerDirectory);
   const candidateDirectory = mkdtempSync(join(tmpdir(), 'fcos-stem-fixed-devee-'));
   try {

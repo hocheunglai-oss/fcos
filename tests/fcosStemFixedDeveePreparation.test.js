@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { assertPreparationRun } from '../scripts/release-stem-fixed-devee-preparation.mjs';
+import { inspectMirrorRecovery, mirrorRecovery, recoveredMirrorData } from '../scripts/lib/rapid-release/stem-fixed-mirror-recovery.mjs';
 import { authenticateHostedSalesforce } from '../scripts/lib/rapid-release/salesforce-hosted-auth.mjs';
 
 function native() {
@@ -149,4 +150,25 @@ test('protected staging reads the exact completed preparation and rejects displa
   await assert.rejects(verify(), /PREPARATION_RUN_INCOMPLETE/);
   run.status = 'completed';
   await assert.rejects(verifyStemFixedPreparation({ github, manifest, handoverId: 8 }), /JOURNAL_RECORD_INVALID/);
+});
+
+test('mirror recovery resolves exactly the existing publication intent', () => {
+  const p = mirrorRecovery;
+  const fingerprint = 'a'.repeat(64);
+  const intent = { fingerprint, stage: 'shared_mirror', operation: 'publication', outcome: 'pending' };
+  const entry = (id, event, data) => ({ id, sha: p.dispatcher, ref: p.dispatcher, environment: 'fcos-release-journal-v1',
+    creator: { id: p.botId, login: 'github-actions[bot]' }, payload: { event, data } });
+  const prefix = [8397964481, 8397978169, 8397983322, 8397985504, 8398123390].map(id =>
+    entry(id, 'release.prepared', {}));
+  const pending = entry(p.checkpointId, 'salesforce.checkpoint', intent);
+  pending.payload.recordHash = p.previousHash;
+  const original = [...prefix, pending];
+  assert.equal(inspectMirrorRecovery(original, fingerprint).receipt, undefined);
+  const data = recoveredMirrorData(intent, { runId: p.originalRunId + 1, revision: 'b'.repeat(40) });
+  assert.deepEqual(data.mirror, { commit: p.mirrorCommit, pullRequest: p.pullRequest });
+  const receipt = entry(p.checkpointId + 1, 'salesforce.checkpoint', data);
+  assert.equal(inspectMirrorRecovery([...original, receipt], fingerprint).receipt, receipt);
+  const drift = { ...receipt, payload: { ...receipt.payload, data: { ...data, mirror: { ...data.mirror, commit: 'c'.repeat(40) } } } };
+  assert.throws(() => inspectMirrorRecovery([...original, drift], fingerprint), /RECOVERY_RECEIPT_INVALID/u);
+  assert.throws(() => inspectMirrorRecovery(original, 'd'.repeat(64)), /INTENT_CHANGED/u);
 });
