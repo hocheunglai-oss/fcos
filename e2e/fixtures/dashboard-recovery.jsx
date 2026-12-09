@@ -23,7 +23,11 @@ async function selectionResponse(name, body) {
   if (name === 'dashboardStemList' && (body.exportSnapshot || body.pageSize > 50)) {
     const hash = await crypto.subtle.digest('SHA-256', utf8.encode(JSON.stringify([rows[0].id, exportRevision])));
     const exportSelectionDigest = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
-    return { stems: rows, matchingCount: 1, nextCursor: null, exportSelectionDigest };
+    const finance = body.includeFinanceCosts ? {
+      revision: 1, asOfDate: '2026-11-24', annualInterestRatePct: 5,
+      dayCountBasis: 'ACT/365', bankChargesUsd: { UBS: 10 }, warnings: [],
+    } : undefined;
+    return { stems: rows, matchingCount: 1, nextCursor: null, exportSelectionDigest, finance };
   }
   if (name === 'dashboardStemList') return { stems: rows, matchingCount: 51, pageSize: body.pageSize, sort: body.sort, nextCursor: body.cursor ? null : 'cursor-2' };
   if (name === 'dashboardAnalytics') return { rankings: { accountsByNetPnl: [{ accountId: `${desk}-ranked`, name: `Ranked buyer ${desk}`, netPnl: 1 }] } };

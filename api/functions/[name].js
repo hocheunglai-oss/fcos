@@ -40,7 +40,7 @@ import { grossMarginPercent } from '../_dashboardMetrics.js';
 import { buildDashboardDateScopeWhere } from '../_dashboardDateScope.js';
 import { dashboardExportScope } from '../_dashboardExportScope.js';
 import { addDashboardMetricTonQuantity, dashboardLineItemVolume, dashboardMetricTonQuantity, dashboardVolumeLabel, findDashboardUomField } from '../_dashboardVolume.js';
-import { DASHBOARD_MONTHLY_CALCULATED_FIELDS, addReportedDashboardQuantity, dashboardCurrency, dashboardCurrentYearDateWindows, dashboardDirectoryFinancialFilters, dashboardDisputeCondition, dashboardMonthlyComparison, dashboardMonthlyFinancialTrend, dashboardMonthlyInvoiceAmounts, dashboardMonthlyInvoiceFinancials, dashboardMonthlyYearOverYear, dashboardStemCancelled, dashboardStemStatusFields, dashboardSupplierProductRows, dashboardVolumeWarnings, decodeDashboardCursor, decisionDashboardCompleteness, decisionDashboardSummary, decisionDashboardSupplierAmount, encodeDashboardCursor, normalizeDecisionDashboardFilters, priorEquivalentDateWindows, yearOverYearDateWindows } from '../_decisionDashboard.js';
+import { addReportedDashboardQuantity, dashboardCurrency, dashboardCurrentYearDateWindows, dashboardDirectoryFinancialFilters, dashboardDisputeCondition, dashboardMonthlyComparison, dashboardMonthlyFinancialTrend, dashboardMonthlyInvoiceAmounts, dashboardMonthlyInvoiceFinancials, dashboardMonthlyInvoiceSelectFields, dashboardMonthlyYearOverYear, dashboardStemCancelled, dashboardStemStatusFields, dashboardSupplierProductRows, dashboardVolumeWarnings, decodeDashboardCursor, decisionDashboardCompleteness, decisionDashboardSummary, decisionDashboardSupplierAmount, encodeDashboardCursor, normalizeDecisionDashboardFilters, priorEquivalentDateWindows, yearOverYearDateWindows } from '../_decisionDashboard.js';
 import { dashboardAccountRankings } from '../../src/lib/dashboardAccountRankings.js';
 import { loadDashboardAccountInsight } from '../_dashboardAccountInsightService.js';
 import { generateDashboardAccountInsightExport } from '../_dashboardAccountInsightExport.js';
@@ -8161,14 +8161,7 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
   if (pageOnly && body.cursor && !cursor) throw appError('Dashboard cursor is invalid.', 400, 'DASHBOARD_CURSOR_INVALID');
   const parentSelect = ['Id', 'Name', 'CreatedDate'];
   const exportScope = exporting ? dashboardExportScope(stemFields) : null;
-  if (monthlyInvoiceBasis) {
-    const calculatedFields = Object.values(DASHBOARD_MONTHLY_CALCULATED_FIELDS).flat();
-    const requiredExtraFields = ['STEM__c', 'Cancelled__c', 'Supplier_Invoice__c', 'Line_Total_Buy__c'];
-    if (calculatedFields.some(field => !stemFields.has(field)) || requiredExtraFields.some(field => !extraFields.has(field))) {
-      throw appError('Monthly Dashboard calculations could not be verified in Salesforce.', 503, 'DASHBOARD_MONTHLY_FINANCIAL_SCHEMA');
-    }
-    parentSelect.push(...calculatedFields);
-  }
+  if (monthlyInvoiceBasis) parentSelect.push(...dashboardMonthlyInvoiceSelectFields(stemFields, extraFields));
   if (exportScope) parentSelect.push(exportScope.revisionField);
   for (const name of ['Delivery_Date__c', 'Expected_Delivery_Date__c', 'Status__c', 'Invoice_Status__c', 'Type__c', 'Dispute__c', 'Dispute_Status__c', 'CurrencyIsoCode', 'Total_Invoice_Amount__c', 'Total_Invoiced_Amount_From_Suppliers__c', 'Costs_Total__c', 'QLIK_STEM_Line_Item_Total_Cost__c', 'QLIK_Costs_Total_Cost__c']) if (stemFields.has(name)) parentSelect.push(name);
   if (accountField) parentSelect.push(accountField, 'Account__r.Name', 'Account__r.Inactive_Suspended__c');

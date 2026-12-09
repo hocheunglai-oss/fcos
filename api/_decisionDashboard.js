@@ -160,6 +160,17 @@ export const DASHBOARD_MONTHLY_CALCULATED_FIELDS = Object.freeze({
   brokerCommissions: ['QLIK_Buyer_Broker_Total_Commission__c', 'QLIK_Supplier_Broker_Total_Commission__c', 'QLIK_Multiple_Broker_Total_Commission__c'],
 });
 
+export function dashboardMonthlyInvoiceSelectFields(stemFields, extraFields) {
+  const calculatedFields = Object.values(DASHBOARD_MONTHLY_CALCULATED_FIELDS).flat();
+  const requiredExtraFields = ['STEM__c', 'Cancelled__c', 'Supplier_Invoice__c', 'Line_Total_Buy__c'];
+  if (calculatedFields.some(field => !stemFields.has(field)) || requiredExtraFields.some(field => !extraFields.has(field))) {
+    throw Object.assign(new Error('Monthly Dashboard calculations could not be verified in Salesforce.'), {
+      status: 503, code: 'DASHBOARD_MONTHLY_FINANCIAL_SCHEMA', expose: false,
+    });
+  }
+  return calculatedFields;
+}
+
 function hasDashboardAmount(amount) {
   return amount != null && amount !== '' && Number.isFinite(Number(amount));
 }

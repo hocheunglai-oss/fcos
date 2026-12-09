@@ -9,6 +9,7 @@ import {
   dashboardMonthlyFinancialTrend,
   dashboardMonthlyInvoiceAmounts,
   dashboardMonthlyInvoiceFinancials,
+  dashboardMonthlyInvoiceSelectFields,
   dashboardMonthlyYearOverYear,
   dashboardSupplierProductRows,
   dashboardCurrency,
@@ -20,6 +21,24 @@ import {
   decisionDashboardSupplierAmount,
   yearOverYearDateWindows,
 } from '../api/_decisionDashboard.js';
+
+test('monthly invoice reporting requires fallback amounts and charge linkage in the readable schema', () => {
+  const stem = new Set([
+    'QLIK_STEM_Line_Item_Total_Price__c', 'QLIK_Costs_Total_Price__c',
+    'QLIK_STEM_Line_Item_Total_Cost__c', 'QLIK_Buyer_Broker_Total_Commission__c',
+    'QLIK_Supplier_Broker_Total_Commission__c', 'QLIK_Multiple_Broker_Total_Commission__c',
+  ]);
+  const extra = new Set(['STEM__c', 'Cancelled__c', 'Supplier_Invoice__c', 'Line_Total_Buy__c']);
+  const expectedError = { status: 503, code: 'DASHBOARD_MONTHLY_FINANCIAL_SCHEMA', expose: false };
+
+  assert.deepEqual(dashboardMonthlyInvoiceSelectFields(stem, extra), [...stem]);
+  for (const field of stem) assert.throws(
+    () => dashboardMonthlyInvoiceSelectFields(new Set([...stem].filter(value => value !== field)), extra), expectedError,
+  );
+  for (const field of extra) assert.throws(
+    () => dashboardMonthlyInvoiceSelectFields(stem, new Set([...extra].filter(value => value !== field))), expectedError,
+  );
+});
 
 test('STEM rows retain recorded dispute status without changing legacy flags or other status fields', () => {
   for (const status of ['Closed', 'Opened', 'Open - Trader Review', 'No Dispute', null]) {
