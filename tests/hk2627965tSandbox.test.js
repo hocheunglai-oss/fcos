@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { parseReviewedPackage } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertDesktopReceipt, assertSingleBundleJob } from '../scripts/release-hk2627965t-sandbox.mjs';
+import { assertDesktopReceipt, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
+import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { baseline, candidate, fingerprint, materializeProformaSource, scope, xml } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
 
 test('only the exact reviewed invoice bundle is packaged', () => {
@@ -44,4 +45,50 @@ test('sandbox workflow uses native protected serialization without Production cr
   assert.match(workflow,/github\.ref_protected/u);
   assert.match(workflow,/github\.run_attempt == '1'/u);
   assert.doesNotMatch(workflow,/FCOS_RAPID_SALESFORCE_PRODUCTION|VERCEL_TOKEN|SUPABASE_ACCESS_TOKEN/u);
+  const [preflight,sandbox]=workflow.split('  sandbox:');
+  assert.match(preflight,/^  preflight:/mu);
+  assert.match(preflight,/deployments: read/u);
+  assert.doesNotMatch(preflight,/environment:|FCOS_RAPID_DATABASE|FCOS_RAPID_SALESFORCE|MIRROR_TOKEN/u);
+  assert.match(sandbox,/^    needs: preflight$/mu);
+  assert.match(sandbox,/deployments: write/u);
+});
+
+function journalRecord(releaseId, creatorId, {manifestHash='fixture-manifest',event='release.complete',data={}}={}) {
+  const content={schemaVersion:1,kind:'fcos_rapid_release_event',releaseId,manifestHash,sequence:0,previousHash:null,event,data};
+  return {creator:{id:creatorId},payload:{...content,recordHash:digest(content)}};
+}
+
+test('sandbox preflight accepts owner-authored prior journal entries but rejects unknown actors', async () => {
+  const pages=async()=>[journalRecord('prior-release',265701760)];
+  await assert.doesNotReject(()=>createSandboxJournal({pages}).assertNoUnresolvedOtherRelease());
+  const untrustedPages=async()=>[journalRecord('prior-release',123456789)];
+  await assert.rejects(()=>createSandboxJournal({pages:untrustedPages}).assertNoUnresolvedOtherRelease(),/JOURNAL_ACTOR_MISMATCH/u);
+});
+
+test('sandbox journal still rejects owner-authored records for its own workflow identity', async () => {
+  const pages=async()=>[journalRecord(sandboxReleaseId,265701760)];
+  await assert.rejects(()=>createSandboxJournal({pages}).read(),/JOURNAL_ACTOR_MISMATCH/u);
+});
+
+test('read-only preflight checks shared history and the exact sandbox journal under pinned identities', async () => {
+  const paths=[];
+  const rows=[journalRecord('prior-release',265701760),
+    journalRecord(sandboxReleaseId,41898282,{manifestHash:sandboxPlanDigest,event:'release.prepared'})];
+  const github={candidateSha:baseline,identity:async()=>({user:{id:41898282,login:'github-actions[bot]'},repo:{id:1278654816,owner:{id:265701760,login:'hocheunglai-oss'}}}),
+    pages:async path=>{paths.push(path);return rows;}};
+  const result=await preflightSandboxJournal(github,{actions:true});
+  assert.equal(result.recordCount,1);
+  assert.match(result.journalDigest,/^[a-f0-9]{64}$/u);
+  assert.ok(paths.some(path=>path.includes('environment=fcos-release-journal-v1')));
+  assert.ok(paths.some(path=>path.includes('sha='+baseline)));
+});
+
+test('read-only preflight stops on unresolved trusted history, invalid chains and wrong actors', async () => {
+  const identity=async()=>({user:{id:41898282,login:'github-actions[bot]'},repo:{id:1278654816,owner:{id:265701760,login:'hocheunglai-oss'}}});
+  const unresolved={identity,pages:async()=>[journalRecord('prior-release',265701760,{event:'stage.intent',data:{operationId:'intent-1'}})]};
+  await assert.rejects(()=>preflightSandboxJournal(unresolved,{actions:true}),/EARLIER_RELEASE_OUTCOME_UNRESOLVED/u);
+  const damaged=journalRecord('prior-release',265701760);damaged.payload.recordHash='0'.repeat(64);
+  await assert.rejects(()=>preflightSandboxJournal({identity,pages:async()=>[damaged]},{actions:true}),/JOURNAL_DIGEST_INVALID/u);
+  const wrongIdentity=async()=>({user:{id:123,login:'someone-else'},repo:{id:1278654816,owner:{id:265701760,login:'hocheunglai-oss'}}});
+  await assert.rejects(()=>preflightSandboxJournal({identity:wrongIdentity,pages:async()=>[]},{actions:true}),/GITHUB_IDENTITY_CHANGED/u);
 });
