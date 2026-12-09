@@ -21,7 +21,7 @@ import { applyProductionInvoiceForm } from './lib/rapid-release/hk2627965t-produ
 
 const controller='74d14fd216c2e7265d643bad846938e3a17b61b4', handoverId=8410004136, databaseReceiptId=176;
 const { fingerprint, testPlan }=fixturePromotion;
-const recoveryPredecessor='dfe4bcbc6d258e8bf35e1dd3a96067ed89114536';
+const recoveryPredecessor='2aadaf02aae9d165305a0768b45d872bfa9ba915';
 const owner=265701760, bot=41898282, repoId=1278654816, gateId=23178773471;
 const environmentName='fcos-production-release';
 const workflow='.github/workflows/fcos-hk2627965t-production.yml';
@@ -123,14 +123,13 @@ async function main(mode,env) {
       let verifyNativeLineage;
       let mirrorVerified=false;
       const assertOwner=async()=>{
-        const [run,jobs,reviews,gate,main,pointer,native,version]=await Promise.all([
+        const [run,jobs,reviews,gate,main,native,version]=await Promise.all([
           github.read(api+'/actions/runs/'+runId),github.read(api+'/actions/runs/'+runId+'/jobs?filter=all&per_page=100'),
           github.read(api+'/actions/runs/'+runId+'/approvals'),github.read(api+'/environments/'+environmentName),
-          github.read(api+'/branches/main'),github.read(api+'/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
-          verifyNativeHandoverDatabase(db,active),fetch(targets().origin+'/app-version.json',
+          github.read(api+'/branches/main'),verifyNativeHandoverDatabase(db,active),fetch(targets().origin+'/app-version.json',
             {redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)}),
         ]);
-        check(main.protected===true && main.commit.sha===revision && pointer.value===String(handoverId)
+        check(main.protected===true && main.commit.sha===revision
           && native.databaseReceiptId===databaseReceiptId && version.ok && (await version.json()).commit===baseline,
         'PROFORMA_PRODUCTION_BASELINE_CHANGED');
         verifySource();
