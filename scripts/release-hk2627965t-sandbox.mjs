@@ -26,6 +26,24 @@ const nativeJobId = value => /^0Af[A-Za-z0-9]{15}$/u.test(value || '');
 const ownerActor = value => value?.id === owner && value.login === targets().account;
 export const sandboxReleaseId = 'salesforce-hk2627965t-proforma-sandbox';
 export const sandboxPlanDigest = digest({fingerprint, baselineDeveeJob, oldMirror, predecessorHandoverId});
+export function createSandboxJournal(github) {
+  return new DeploymentJournal({github,releaseId:sandboxReleaseId,manifestHash:sandboxPlanDigest,
+    actorIds:[bot],otherReleaseActorIds:[bot,owner]});
+}
+export async function assertSandboxJournalReady(journal) {
+  await journal.assertNoUnresolvedOtherRelease();
+  const records=await journal.read();
+  check(!records.some(row=>row.payload.event==='release.complete'),'PROFORMA_SANDBOX_ALREADY_COMPLETE');
+  return records;
+}
+export async function preflightSandboxJournal(github,{actions=false}={}) {
+  const {user,repo}=await github.identity();
+  check(repo.id===repoId && ownerActor(repo.owner)
+    && (actions ? user.id===bot && user.login==='github-actions[bot]' : ownerActor(user)),
+  'PROFORMA_GITHUB_IDENTITY_CHANGED');
+  const records=await assertSandboxJournalReady(createSandboxJournal(github));
+  return {recordCount:records.length,journalDigest:digest(records.map(row=>row.payload.recordHash))};
+}
 
 export function assertDesktopReceipt(record, id, deveeRecord) {
   const p = record?.payload;
@@ -62,7 +80,7 @@ async function main(env) {
     && git(process.cwd(),['rev-parse','HEAD']) === revision && !git(process.cwd(),['status','--porcelain','--untracked-files=no']),
   'PROFORMA_PROTECTED_SANDBOX_REQUIRED');
   const github=githubClient({token:env.GITHUB_TOKEN,candidateSha:baseline,actions:true});
-  const journal=new DeploymentJournal({github,releaseId:sandboxReleaseId,manifestHash:sandboxPlanDigest,actorIds:[bot]});
+  const journal=createSandboxJournal(github);
   const {user,repo}=await github.identity();
   check(user.id === bot && repo.id === repoId && ownerActor(repo.owner),'PROFORMA_GITHUB_IDENTITY_CHANGED');
   const route=api+'/actions/runs/'+runId;
@@ -90,9 +108,7 @@ async function main(env) {
 
   await withPinnedReadOnlyDatabase({env,lockStage:true},async db=>{
     const ownerDigest=await assertOwner(db);
-    await journal.assertNoUnresolvedOtherRelease();
-    const records=await journal.read();
-    check(!records.some(row=>row.payload.event==='release.complete'),'PROFORMA_SANDBOX_ALREADY_COMPLETE');
+    const records=await assertSandboxJournalReady(journal);
     const initialized=records.find(row=>row.payload.event === 'release.prepared');
     // The DEVEE receipt uses the generic release.waiting event because this
     // boundary is an exact sandbox stop, not a completed Production release.
@@ -261,8 +277,24 @@ async function main(env) {
   });
 }
 
-if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) main(process.env).catch(error=>{
-  const code=error.code || error.message;
-  console.error(/^[A-Z][A-Z0-9_]+$/u.test(code) ? code : 'PROFORMA_SANDBOX_STOPPED');
-  process.exitCode=1;
-});
+async function journalPreflightCommand(env) {
+  const actions=env.GITHUB_ACTIONS==='true';
+  const token=actions ? env.GITHUB_TOKEN : execFileSync('gh',['auth','token'],{
+    encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,
+  }).trim();
+  const github=githubClient({token,candidateSha:baseline,actions});
+  const result=await preflightSandboxJournal(github,{actions});
+  console.log(JSON.stringify({mode:'journal-preflight',releaseId:sandboxReleaseId,manifestHash:sandboxPlanDigest,...result}));
+}
+
+if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
+  const args=process.argv.slice(2);
+  const command=args.length===0 ? main(process.env)
+    : args.length===1 && args[0]==='--journal-preflight' ? journalPreflightCommand(process.env)
+    : Promise.reject(Object.assign(new Error('PROFORMA_ARGUMENTS_REFUSED'),{code:'PROFORMA_ARGUMENTS_REFUSED'}));
+  command.catch(error=>{
+    const code=error.code || error.message;
+    console.error(/^[A-Z][A-Z0-9_]+$/u.test(code) ? code : 'PROFORMA_SANDBOX_STOPPED');
+    process.exitCode=1;
+  });
+}
