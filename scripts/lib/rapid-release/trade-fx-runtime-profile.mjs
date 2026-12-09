@@ -75,6 +75,7 @@ export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
     'tests/variableChargeRules.test.js',
   ]),
 });
+export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
 const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
@@ -229,6 +230,16 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   else enforce(reviewedRateCases === undefined,'TRADE_FX_REVIEWED_RATE_CASES_OUT_OF_SCOPE');
   enforce(profile === TRADE_FX_DEDICATED_REPORTER_PROFILE ? /^[a-f0-9]{64}$/u.test(reporterConfigDigest) : reporterConfigDigest === undefined,
     'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
+  // The independently protected handover qualifies an unchanged application.
+  // Ordinary release admission still requires the live Trading FX binding.
+  if (releaseId === DOLPHIN_CONTROLLER_QUALIFICATION_ID) {
+    enforce(profile === undefined && prerequisites === null && Array.isArray(paths) && paths.length === 0
+      && Object.entries(MONTHLY_OFFICE_REPORTER_RELEASE.candidate).every(([key, value]) => candidate?.[key] === value)
+      && Object.entries(DOLPHIN_REPORTER_RELEASE.previous).every(([key, value]) => previous?.[key] === value)
+      && selection?.salesforce === false && selection.database === false && selection.broad === false,
+    'DOLPHIN_CONTROLLER_QUALIFICATION_SCOPE_INVALID');
+    return;
+  }
   const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));
   if (pin) {
     const monthly = pin === MONTHLY_OFFICE_REPORTER_RELEASE;

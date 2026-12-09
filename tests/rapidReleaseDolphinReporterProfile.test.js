@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createManifest, digest, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
 import { readStemFixedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
-  DOLPHIN_REPORTER_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
+  DOLPHIN_CONTROLLER_QUALIFICATION_ID, DOLPHIN_REPORTER_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, appReporterReleaseForCandidate, assertTradeFxRuntimeContinuity,
   inheritsStemFixedReporter, isMonthlyOfficeReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, requiresStaffPaymentStageBinding,
   tradeFxRuntimeProfileArgs, tradeFxRuntimeProfileBinding, validateTradeFxRuntimeProfile,
@@ -65,4 +65,24 @@ test('DOLPHIN rejects drift in the application, live baseline, reporter, and aff
     /DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID/u);
   assert.throws(() => validateTradeFxRuntimeProfile(undefined, { ...manifest, releaseId: 'another-release',
     reportingActorHash: undefined, reporterConfigDigest: undefined }), /DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID/u);
+});
+
+
+test('handover qualifies the unchanged live workbook without admitting an ordinary release', () => {
+  const input = {
+    candidate: MONTHLY_OFFICE_REPORTER_RELEASE.candidate,
+    previous: pin.previous,
+    paths: [],
+    releaseId: DOLPHIN_CONTROLLER_QUALIFICATION_ID,
+    controllerSha: 'c'.repeat(40),
+    publicEnvironment: manifest.build.publicEnvironment,
+  };
+  const qualification = createManifest(input);
+  assert.ok(validateManifest(qualification));
+  const live = tradeFxRuntimeProfileBinding(manifest);
+  assert.throws(() => assertTradeFxRuntimeContinuity(qualification, live), /TRADE_FX_ACTIVE_/u);
+  assert.throws(() => createManifest({ ...input, paths: ['src/components/payments/VariableCharges.jsx'] }),
+    /DOLPHIN_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+  assert.throws(() => createManifest({ ...input, previous: { ...input.previous, deploymentId: 'dpl_other' } }),
+    /DOLPHIN_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
 });
