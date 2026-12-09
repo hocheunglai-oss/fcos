@@ -25,7 +25,7 @@ import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-acces
 import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, TRADE_FX_DEDICATED_REPORTER_PROFILE,
   usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, retainsStaffPaymentReporter, stemFixedPaymentLayoutReleaseId, STEM_FIXED_STAFF_PAYMENT_BASELINE, staffPaymentReleaseSuffix,
   tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity, inheritsStemFixedReporter,
-  appReporterReleaseForCandidate } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
+  appReporterReleaseForCandidate, dedicatedReporterSchemaDigest } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
 import { tradeFxReportingReadinessVerifier, collectTradeFxProductionEntrySettings } from './lib/rapid-release/trade-fx-reporting-readiness.mjs';
@@ -237,10 +237,12 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const current = await readCompatibility({ manifest });
     assertTradeFxRuntimeContinuity(manifest, current);
     const previous = current.currentDeploymentId === manifest.previous.deploymentId && current.sha === manifest.previous.sha;
+    const admissionRecords = await journal.read();
     const promoted = phase !== 'stage' && target?.id === current.currentDeploymentId && current.sha === manifest.candidate.sha
-      && (await journal.read()).some(row => row.payload.event === 'promote.intent');
+      && admissionRecords.some(row => row.payload.event === 'promote.intent');
+    const expectedSchema = dedicatedReporterSchemaDigest(manifest, phase, manifestHash, phaseResult(admissionRecords, 'prerequisites'));
     requireCondition((previous || promoted) && current.configurationDigest === manifest.previous.configurationDigest
-      && current.schemaDigest === manifest.previous.schemaDigest, 'TRADE_FX_DEDICATED_REPORTER_BASELINE_CHANGED');
+      && current.schemaDigest === expectedSchema, 'TRADE_FX_DEDICATED_REPORTER_BASELINE_CHANGED');
     const productionManifest = inheritsStemFixedReporter(manifest)
       ? await (await import('./lib/rapid-release/monthly-office-reporter-lineage.mjs')).readStemFixedReporterPredecessor({ github, manifest })
       : manifest;
