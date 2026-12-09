@@ -1,5 +1,6 @@
 import { digest, requireCondition, targets } from './contract.mjs';
 import { DeploymentJournal, pendingOperations, validateChain } from './journal.mjs';
+import { inspectMirrorRecovery, mirrorRecovery, originalMirrorJournal, verifyMirrorRecoveryRun } from './stem-fixed-mirror-recovery.mjs';
 import { stemFixedSourceIdentity } from './stem-fixed-source.mjs';
 import { stemFixedValidation } from './stem-fixed-devee-preparation.mjs';
 
@@ -59,19 +60,35 @@ export async function verifyStemFixedPreparation({ github, manifest, handoverId 
     && repo.full_name === targets().repository && repo.owner?.login === targets().account,
   'STEM_FIXED_PREPARATION_REPOSITORY_MISMATCH');
   const journal = createStemFixedPreparationJournal({ github, dispatcher, handoverId, botId: user.id, ownerId: repo.owner.id });
-  const records = await journal.read();
+  let records = await journal.read();
+  let preparationDispatcher = dispatcher, preparationHandover = handoverId;
+  let recovered = false;
+  if (!records.length && dispatcher !== mirrorRecovery.dispatcher) {
+    records = await originalMirrorJournal(github).read();
+    const { receipt } = inspectMirrorRecovery(records, stemFixedValidation.fingerprint);
+    requireCondition(receipt, 'STEM_FIXED_MIRROR_RECOVERY_RECEIPT_REQUIRED');
+    const { runId, revision } = receipt.payload.data.evidence;
+    requireCondition(revision === dispatcher, 'STEM_FIXED_MIRROR_RECOVERY_CONTROLLER_MISMATCH');
+    const job = await verifyMirrorRecoveryRun(github, { runId, revision, completed: true });
+    const publishedAt = Date.parse(receipt.created_at);
+    requireCondition(Date.parse(job.started_at) <= publishedAt && publishedAt <= Date.parse(job.completed_at),
+      'STEM_FIXED_MIRROR_RECOVERY_TIME_MISMATCH');
+    preparationDispatcher = mirrorRecovery.dispatcher;
+    preparationHandover = mirrorRecovery.handoverId;
+    recovered = true;
+  }
   requireCondition(!pendingOperations(records).length && records.every(row =>
-    row.sha === dispatcher && row.ref === dispatcher && row.creator?.id === user.id),
+    row.sha === preparationDispatcher && row.ref === preparationDispatcher && row.creator?.id === user.id),
   'STEM_FIXED_PREPARATION_UNRESOLVED');
   const prepared = records[0]?.payload;
   requireCondition(prepared?.event === 'release.prepared' && prepared.data.candidateSha === sha
-    && prepared.data.dispatcher === dispatcher && prepared.data.handoverId === handoverId
+    && prepared.data.dispatcher === preparationDispatcher && prepared.data.handoverId === preparationHandover
     && Number.isSafeInteger(prepared.data.runId) && prepared.data.runId > 0 && prepared.data.attempt === 1,
   'STEM_FIXED_PREPARATION_RUN_MISSING');
   const run = await github.read('/repos/' + repo.full_name + '/actions/runs/' + prepared.data.runId);
   requireCondition(run.id === prepared.data.runId && run.run_attempt === 1
-    && run.event === 'workflow_dispatch' && run.status === 'completed' && run.conclusion === 'success'
-    && run.head_sha === dispatcher && run.head_branch === repo.default_branch
+    && run.event === 'workflow_dispatch' && run.status === 'completed' && run.conclusion === (recovered ? 'failure' : 'success')
+    && run.head_sha === preparationDispatcher && run.head_branch === repo.default_branch
     && run.path?.split('@')[0] === stemFixedPreparationWorkflow
     && run.repository?.id === repo.id && run.actor?.id === repo.owner.id && run.triggering_actor?.id === repo.owner.id,
   'STEM_FIXED_PREPARATION_RUN_INCOMPLETE');
