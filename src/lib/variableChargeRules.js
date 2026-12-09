@@ -26,6 +26,27 @@ export function isHongKongAnchorageDuesItem(item) {
   return usesHongKongVariableChargeRules(item) && isAnchorageDuesItem(item);
 }
 
+export function canUseVariableChargeBuyerPrice(item, price) {
+  if (price == null || (typeof price === 'string' && !price.trim())) return false;
+  const amount = Number(price);
+  return Number.isFinite(amount) && (!isHongKongAnchorageDuesItem(item) || amount >= 0);
+}
+
+export function variableChargeLightDuesBlocker(rows) {
+  const evidence = rows.map((row) => row.item?.lightDuesVerification).filter(Boolean);
+  if (evidence.some((row) => !row.entryDate)) {
+    return 'Save the anchorage arrival, then click Save calculated Light Dues before approving.';
+  }
+  if (evidence.some((row) => row.calculation?.complete !== true)) {
+    return evidence.find((row) => row.calculation?.complete !== true)?.calculation?.errors?.[0]
+      || 'Complete the Light Dues details before approving.';
+  }
+  if (evidence.some((row) => !row.savedCalculationVersion || row.appliedEntryDate !== row.entryDate)) {
+    return 'Click Save calculated Light Dues in Hong Kong statutory charges before approving.';
+  }
+  return '';
+}
+
 export function buyerPriceWithAnchorageDefault(item, pricingType = 'fixed') {
   const existing = pricingType === 'fixed'
     ? item?.fixedPrice ?? item?.fixed_price ?? item?.Lumpsum_Price__c
