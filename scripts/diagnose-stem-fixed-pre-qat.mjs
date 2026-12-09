@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { cliSalesforceProvider } from './deploy-salesforce-reviewed-manifest.mjs';
@@ -5,7 +6,8 @@ import { main as promote } from './deploy-salesforce-environments.mjs';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { digest, git, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
-import { githubClient } from './lib/rapid-release/providers.mjs';
+import { assertPermanentHandover, githubClient, vercelProvider } from './lib/rapid-release/providers.mjs';
+import { verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './lib/rapid-release/compatibility.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { verifyStemFixedBundle } from './lib/rapid-release/stem-fixed-bundle-readback.mjs';
 import { stemFixedValidation, withCandidateSource } from './lib/rapid-release/stem-fixed-devee-preparation.mjs';
@@ -77,11 +79,11 @@ async function readOriginal(env) {
     && !records.some(({ payload: { event, data } }) => event.startsWith('promote.')
       || event === 'salesforce.checkpoint' && ['qat', 'production'].includes(data.stage)),
   'DIAGNOSTIC_ORIGINAL_JOURNAL_CHANGED');
-  return records;
+  return { records, pending: pending[0], github, api };
 }
 
 async function execute(env) {
-  const records = await readOriginal(env);
+  const { records } = await readOriginal(env);
   const jobs = ['validation', 'deployment'].map(operation => records.findLast(({ payload: { event, data } }) =>
     event === 'salesforce.checkpoint' && data.stage === 'devee' && data.operation === operation && data.outcome === 'resolved')?.payload.data.job);
   const [validation, deployment] = jobs;
@@ -131,9 +133,64 @@ async function execute(env) {
   } catch (error) {
     if (error !== writeBoundary) throw error;
     console.log(JSON.stringify({ readback: 'qat', operation: 'pre-validation', status: 'read-only boundary reached', providerWrites: 0 }));
+    await closeUnsubmittedPrerequisites(env);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+}
+
+async function closeUnsubmittedPrerequisites(env) {
+  const { records, pending, github, api } = await readOriginal(env);
+  const original = records.find(row => row.payload.event === 'prerequisites.intent');
+  const manifest = records.find(row => row.payload.event === 'release.prepared')?.payload.data.manifest;
+  const staged = records.find(row => row.payload.event === 'stage.result')?.payload.data.result;
+  check(digest(manifest) === release.manifest && original.id === 8399223631 && staged?.id === 'dpl_GLejmWyvqTYiyC388s3qmvXeLPR3',
+    'DIAGNOSTIC_ORIGINAL_BINDING_CHANGED');
+  const handover = assertPermanentHandover(await github.read(api + '/deployments/' + release.handoverId), manifest, release.ownerId);
+  const provider = vercelProvider({ manifest, env });
+  const journal = new DeploymentJournal({ github, releaseId: release.releaseId, manifestHash: release.manifest,
+    actorIds: [41898282, release.ownerId] });
+  function sf(environment, query, tooling = false) {
+    const result = JSON.parse(execFileSync('sf', ['data', 'query', '--target-org', environment.alias,
+      ...(tooling ? ['--use-tooling-api'] : []), '--query', query, '--json'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 1048576 }));
+    check(result.status === 0 && result.result.done === true, 'DIAGNOSTIC_SALESFORCE_READ_REFUSED');
+    return result.result;
+  }
+  await withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {
+    await verifyNativeHandoverDatabase(db, handover);
+    const live = await provider.currentProduction();
+    const retained = await provider.rawDeployment(staged.id);
+    check(live.id === manifest.previous.deploymentId && live.sha === manifest.previous.sha
+      && retained.projectId === targets().projectId && retained.ownerId === targets().teamId
+      && retained.readyState === 'READY' && !retained.aliasAssigned
+      && retained.meta?.githubCommitSha === release.candidate && retained.meta?.fcosRapidManifestHash === release.manifest
+      && retained.meta?.fcosRapidArtifactDigest === staged.artifactDigest, 'DIAGNOSTIC_VERCEL_STATE_CHANGED');
+    const time = original.created_at;
+    check(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u.test(time), 'DIAGNOSTIC_ORIGINAL_TIMESTAMP_INVALID');
+    const evidence = {};
+    for (const stage of ['qat', 'production']) {
+      const environment = fcosSalesforceEnvironment(stage);
+      const org = sf(environment, 'SELECT Id, IsSandbox FROM Organization LIMIT 1').records[0];
+      check(org?.Id === environment.orgId && org?.IsSandbox === environment.isSandbox, 'DIAGNOSTIC_SALESFORCE_IDENTITY_CHANGED');
+      const requests = sf(environment, 'SELECT Id FROM DeployRequest WHERE CreatedDate >= ' + time + ' LIMIT 1', true);
+      const active = sf(environment, "SELECT Id FROM DeployRequest WHERE Status NOT IN ('Succeeded','Failed','Canceled','SucceededPartial') LIMIT 1", true);
+      check(requests.totalSize === 0 && active.totalSize === 0, 'DIAGNOSTIC_PROVIDER_EFFECT_NEEDS_RECONCILIATION');
+      evidence[stage] = { orgId: org.Id, effects: 0, active: 0 };
+    }
+    const verified = await readOriginal(env);
+    check(verified.records.at(-1).payload.recordHash === release.journalTail, 'DIAGNOSTIC_ORIGINAL_JOURNAL_CHANGED');
+    const result = { operationId: pending.data.operationId, outcome: 'not_applied',
+      reason: 'checkpoint_rejected_before_qat_submission', evidenceDigest: digest({ evidence, originalTail: release.journalTail,
+        originalRun: release.runId, originalAttempt: release.attempt, staged: staged.id, live: live.id, runId: Number(env.GITHUB_RUN_ID) }) };
+    try { await journal.append('prerequisites.result', result, { expectedPreviousHash: release.journalTail }); }
+    catch { /* Reconcile the existing append only. */ }
+    const after = await journal.read();
+    const receipt = after.at(-1);
+    check(receipt?.payload.event === 'prerequisites.result' && digest(receipt.payload.data) === digest(result)
+      && pendingOperations(after).length === 0, 'DIAGNOSTIC_JOURNAL_APPEND_UNVERIFIED');
+    console.log(JSON.stringify({ closureReceiptId: receipt.id, journalWrites: 1, providerWrites: 0, ...evidence }));
+  });
 }
 
 execute(process.env).catch(error => {

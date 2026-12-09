@@ -9,11 +9,13 @@ import {
   assertJobReport,
   bindAdoptedDeveeValidation,
   completeDeploymentCommand,
+  completeSalesforceCheckpoint,
   completeValidationCommand,
   main,
   parseDeploymentArguments,
   selectedMirrorProof,
 } from '../scripts/deploy-salesforce-environments.mjs';
+import { DeploymentJournal, MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
 import {
   COMPLETE_SALESFORCE_SCOPE,
   FULL_SALESFORCE_TEST_LEVEL,
@@ -31,6 +33,27 @@ import {
 
 const sourceHash = 'a'.repeat(64);
 const frozen = { sourceTreeHash: sourceHash, releaseMode: SALESFORCE_RELEASE_MODE };
+
+test('new and resumed complete-source validations enter the durable journal with a null parent job', async () => {
+  const validationId = '0Af000000000001AAA';
+  const submittedAt = '2026-12-09T01:02:03.000Z';
+  for (const stage of ['qat', 'production']) {
+    const journal = new MemoryJournal();
+    const checkpoint = (operation, record) => DeploymentJournal.prototype.checkpoint.call(journal,
+      completeSalesforceCheckpoint(sourceHash, stage, operation, record));
+    for (const [status, id, outcome] of [
+      ['submitting', null, 'pending'], ['Submitted', validationId, 'pending'], ['Succeeded', validationId, 'resolved'],
+    ]) {
+      const { payload } = await checkpoint('validation', { status, jobId: id, submittedAt });
+      assert.equal(payload.data.outcome, outcome);
+      assert.deepEqual(payload.data.job, { id, validationId: null, submittedAt });
+    }
+    const deployment = { status: 'submitting', jobId: null, submittedAt };
+    await assert.rejects(checkpoint('deployment', deployment), { code: 'SALESFORCE_CHECKPOINT_JOB_INVALID' });
+    const { payload } = await checkpoint('deployment', { ...deployment, validationJobId: validationId });
+    assert.equal(payload.data.job.validationId, validationId);
+  }
+});
 
 test('hotfix promotion defaults to the schema-free complete source and rejects schema stages', () => {
   const complete = parseDeploymentArguments([], {});
