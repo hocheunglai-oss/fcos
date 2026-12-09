@@ -47,7 +47,7 @@ test('rejects pending operations and Production checkpoints even in valid journa
     const content={schemaVersion:1,kind:'fcos_rapid_release_event',releaseId:sandboxReleaseId,manifestHash:sandboxPlanDigest,sequence:f.rows.length,previousHash:previous,event:'salesforce.checkpoint',data};
     const row={id:88,creator:{id:41898282},payload:{...content,recordHash:digest(content)}};
     f.rows.push(row);
-    const {recordHash,...last}=final.payload;
+    const {recordHash: _recordHash,...last}=final.payload;
     const revised={...last,sequence:f.rows.length,previousHash:row.payload.recordHash};
     f.rows.push({...final,payload:{...revised,recordHash:digest(revised)}});
     await assert.rejects(()=>readProductionAdoption(f.github,runId,controller));
