@@ -8,6 +8,7 @@ import {
   buyerDecisionOptionsForItem,
   buyerPriceWithAnchorageDefault,
   canApproveBothVariableChargeLegs,
+  canUseVariableChargeBuyerPrice,
   isAnchorageDuesItem,
   isHongKongAnchorageDuesItem,
   portClearanceApplicationCount,
@@ -37,6 +38,12 @@ test('Anchorage Dues buyer charge uses the independent NRT-hour default without 
   }, 'fixed'), 125.5);
   assert.equal(buyerPriceWithAnchorageDefault({ ...item, anchorageVerification: null }, 'fixed'), '');
   assert.equal(buyerPriceWithAnchorageDefault({ productName: 'Agency Fee', fixedPrice: null }, 'fixed'), '');
+});
+
+test('Hong Kong Anchorage Dues approval accepts zero and rejects missing or negative prices', () => {
+  const item = { productName: 'ANCHORAGE DUES', hongKongVariableCharges: true };
+  for (const price of [0, '0.00', 12.5]) assert.equal(canUseVariableChargeBuyerPrice(item, price), true);
+  for (const price of [null, '', ' ', -0.01, Infinity]) assert.equal(canUseVariableChargeBuyerPrice(item, price), false);
 });
 
 test('Anchorage Dues uses explicit buyer decisions', () => {

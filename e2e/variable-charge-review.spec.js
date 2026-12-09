@@ -3,6 +3,34 @@ import { expect, test } from '@playwright/test';
 test.describe('variable charge review draft transitions', () => {
   test.skip(process.env.FCOS_E2E_VARIABLE_CHARGE_FIXTURE !== '1', 'Opt-in local fixture with all operations stubbed.');
 
+  test('DOLPHIN 09 approves both legs with zero Anchorage Dues after saving Light Dues', async ({ page }) => {
+    await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=dolphin');
+    const approveBoth = page.getByRole('button', { name: 'Approve Both', exact: true });
+    const reviewBothLegs = async () => {
+      for (const name of ['BASIC CALLING COST', 'ANCHORAGE DUES', 'LIGHT DUES']) {
+        await page.getByRole('group', { name: `${name} supplier review` }).getByRole('button', { name: 'Correct', exact: true }).click();
+      }
+      await expect(page.getByRole('group', { name: 'ANCHORAGE DUES buyer review' }).getByRole('button', { name: 'Charge Buyer' })).toHaveAttribute('aria-pressed', 'true');
+      await page.locator('#supplier-review-note-0012x0000000001AAA').fill('Supplier charges reviewed');
+      await page.locator('#buyer-review-note-0012x0000000001AAA').fill('Light Dues included in basic calling cost');
+    };
+    await reviewBothLegs();
+    const blocker = page.getByText('Click Save calculated Light Dues in Hong Kong statutory charges before approving.', { exact: true });
+    await expect(blocker).toBeVisible();
+    await expect(approveBoth).toBeDisabled();
+    await page.getByRole('button', { name: 'Save calculated Light Dues', exact: true }).click();
+    await expect(blocker).toHaveCount(0);
+    await reviewBothLegs();
+    await expect(approveBoth).toBeEnabled();
+    await approveBoth.click();
+    await expect.poll(() => page.evaluate(() => window.variableChargeFixture.requests.length)).toBe(1);
+    const [payload] = await page.evaluate(() => window.variableChargeFixture.requests);
+    expect(payload.sides).toEqual(['cost', 'buyer_charge']);
+    expect(payload.buyerCharge.rowChargeDecisions).toContainEqual(expect.objectContaining({
+      sourceId: 'a042x0000000002AAA', decision: 'include',
+    }));
+  });
+
   test('Approve Both defaults the description and keeps an unchanged buyer price', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html');
     await page.getByRole('button', { name: 'Review Supplier Leg as GM' }).click();
