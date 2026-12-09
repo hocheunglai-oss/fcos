@@ -45,3 +45,12 @@ test('disposable fixtures let the immutable backfill publish both expected notes
       [{ title: 'Hong Kong release labels' }, { title: 'Version Audit Trail' }]);
   });
 });
+
+test('quality starts and stops Supabase in the same disposable replay directory', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/quality.yml', import.meta.url), 'utf8');
+  const start = workflow.match(/id: start-supabase\s+run: supabase start[^\n]*\n\s+working-directory: (.+)/u);
+  const stop = workflow.match(/run: supabase stop --no-backup\n\s+working-directory: (.+)/u);
+  assert.ok(start && stop, 'Supabase start and stop must specify the runner fixture directory.');
+  assert.equal(start[1], '${{ runner.temp }}/fcos-ci-migration-replay/fcos');
+  assert.equal(stop[1], start[1]);
+});
