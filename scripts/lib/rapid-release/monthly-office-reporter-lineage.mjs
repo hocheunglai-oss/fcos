@@ -1,14 +1,20 @@
 import { digest, requireCondition, targets, validateManifest } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
-import { isMonthlyOfficeReporterContinuation, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
+import { inheritsStemFixedReporter, isMonthlyOfficeReporterContinuation, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
 const releaseId = 'rapid-958a485315cc-stem-fixed-payment-layout-preservation';
 const manifestHash = 'c5a042e6b4e8e2a3054bdfd8ca253a42d06ffb7e388d6fe95c2884827dd63b0f';
 const environment = 'fcos-release-journal-v1';
-const error = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
+const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 export async function readMonthlyOfficeReporterPredecessor({ github, manifest }) {
-  requireCondition(isMonthlyOfficeReporterContinuation(manifest), error);
+  requireCondition(isMonthlyOfficeReporterContinuation(manifest), monthlyError);
+  return readStemFixedReporterPredecessor({ github, manifest });
+}
+
+export async function readStemFixedReporterPredecessor({ github, manifest }) {
+  const error = isMonthlyOfficeReporterContinuation(manifest) ? monthlyError : 'STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED';
+  requireCondition(inheritsStemFixedReporter(manifest), error);
   const { repository } = targets();
   const { sha, deploymentId } = manifest.previous;
   const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
