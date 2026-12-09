@@ -4,7 +4,8 @@ import { original, verifyOriginal } from './fx-vercel-terminal-closure.mjs';
 import { DeploymentJournal, pendingOperations } from './journal.mjs';
 import { sameStemChargeSuccessor, stemChargeOriginal, stemChargeSuccessorReleaseId, verifyStemChargeBuildAdoption } from './stem-charge-bootstrap-recovery.mjs';
 import { isStemProductionSuccessor, readStemProductionHistory, readStemProductionRecovery, sameStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
-import { stemFixedUnitSuccessorId, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
+import { readStemFixedQatClosure, stemFixedQatOriginal } from './stem-fixed-qat-closure.mjs';
+import { stemFixedPaymentLayoutReleaseId, stemFixedUnitSuccessorId, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
 import { invoiceProfileOriginal, readInvoiceProfileClosure } from '../../rapid-release-invoice-profile-preflight-closure.mjs';
 import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
 import { invoiceFinalDeveeOriginal, invoiceFinalDeveeSuccessorReleaseId, readInvoiceFinalDeveeClosure } from '../../rapid-release-invoice-final-devee-closure.mjs';
@@ -43,6 +44,7 @@ const stemFixedUnitArchive = Object.freeze({
   runId: 48220652453,
   archiveId: 16245197891,
   archiveDigest: 'sha256:d4432b4c0d484d298902cf9178f0ea89318c1aa5cdaad8996bbaac8cdfc7f6f6',
+  expiresAt: '2026-12-16T03:31:12Z',
   receiptDigest: '3b7c153e7df5aeb4cb4852c2a5f4337baed079a6e98bc601701ad28024b4fa2e',
   manifestHash: '48eeec8a5ddcb2078139b10b31fa17c6a0c92689c9a8dd540b413424d7922c0b',
   controller: '7a46d5003dcd9f0800078430eaefb4e706edb6c1',
@@ -53,7 +55,7 @@ const stemFixedUnitArchive = Object.freeze({
 });
 
 export function fxBuildAdoptionRunId(manifest) {
-  if (manifest.releaseId === stemFixedUnitSuccessorId) return stemFixedUnitArchive.runId;
+  if ([stemFixedUnitSuccessorId, stemFixedPaymentLayoutReleaseId].includes(manifest.releaseId)) return stemFixedUnitArchive.runId;
   if (isStaffPaymentStageRecovery(manifest)) return staffPaymentStageRecovery.qualityRun;
   if (isFxRuntimeContinuationBuildAdoption(manifest)) return stemProductionOriginal.runId;
   if (isStemProductionSuccessor(manifest)) return stemProductionOriginal.runId;
@@ -65,7 +67,7 @@ export function fxBuildAdoptionRunId(manifest) {
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
 
 export function sameRecoveredFxBuild(receipt, manifest) {
-  if (manifest.releaseId === stemFixedUnitSuccessorId) return manifest.candidate?.sha === stemFixedUnitArchive.candidate
+  if ([stemFixedUnitSuccessorId, stemFixedPaymentLayoutReleaseId].includes(manifest.releaseId)) return manifest.candidate?.sha === stemFixedUnitArchive.candidate
     && digest(receipt) === stemFixedUnitArchive.receiptDigest;
   if (isStaffPaymentStageRecovery(manifest)) return digest(receipt) === staffPaymentStageRecovery.buildReceiptDigest;
   if (isFxRuntimeContinuationBuildAdoption(manifest)) {
@@ -106,7 +108,37 @@ export function sameRecoveredFxBuild(receipt, manifest) {
   return digest(before) === source.manifestHash && digest(receipt) === (invoice ? invoiceProfileBuild.receiptDigest : receiptDigest);
 }
 
+function matchesStemFixedArchive(archive, pin) {
+  return archive.id === pin.archiveId && archive.name === 'rapid-build-' + pin.runId
+    && archive.digest === pin.archiveDigest && archive.workflow_run?.id === pin.runId
+    && archive.workflow_run.head_sha === pin.controller && archive.expired === false && Date.parse(archive.expires_at) > Date.now();
+}
+
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
+  if (manifest.releaseId === stemFixedPaymentLayoutReleaseId) {
+    const pin = stemFixedUnitArchive;
+    // The replacement narrows the Salesforce prerequisite to the reviewed LWC bundle.
+    // Its archived application, build and baseline identity fields still match.
+    const original = { ...manifest, releaseId: pin.releaseId, controllerSha: pin.controller, createdAt: sourceManifest.createdAt,
+      previous: { ...manifest.previous, observedAt: sourceManifest.previous.observedAt }, prerequisites: sourceManifest.prerequisites };
+    check(validateManifest(sourceManifest) === pin.manifestHash && digest(original) === pin.manifestHash
+      && validateManifest(manifest) && sameRecoveredFxBuild(build, manifest)
+      && git(controller, ['rev-parse', 'HEAD']) === manifest.controllerSha
+      && ![pin.controller, stemFixedQatOriginal.controller].includes(manifest.controllerSha)
+      && workflowProof.blobSha === pin.workflowBlob && run.id === pin.runId && run.head_sha === pin.controller && run.run_attempt === 1,
+    'STEM_FIXED_PAYMENT_LAYOUT_BUILD_CHANGED');
+    const [archive, closure] = await Promise.all([
+      github.read('/repos/' + targets().repository + '/actions/artifacts/' + pin.archiveId),
+      readStemFixedQatClosure({ github, manifest }),
+    ]);
+    check(matchesStemFixedArchive(archive, pin) && archive.expires_at === pin.expiresAt,
+      'STEM_FIXED_UNIT_RECOVERY_ARCHIVE_CHANGED');
+    check(closure.receipt?.id === manifest.prerequisites.plan.stemFixedPaymentLayoutClosureId
+      && validateManifest(closure.prior) === stemFixedQatOriginal.manifestHash && digest(closure.build) === digest(build),
+    'STEM_FIXED_PAYMENT_LAYOUT_CLOSURE_REQUIRED');
+    return;
+  }
+
   if (manifest.releaseId === stemFixedUnitSuccessorId) {
     const pin = stemFixedUnitArchive;
     const { stemFixedPreQatClosureId: closureId, ...plan } = manifest.prerequisites.plan;
@@ -123,10 +155,7 @@ export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, 
     const [archive, chain] = await Promise.all([
       github.read('/repos/' + targets().repository + '/actions/artifacts/' + pin.archiveId), journal.read(),
     ]);
-    check(archive.id === pin.archiveId && archive.name === 'rapid-build-' + pin.runId
-      && archive.digest === pin.archiveDigest && archive.workflow_run?.id === pin.runId
-      && archive.workflow_run.head_sha === pin.controller && archive.expired === false && Date.parse(archive.expires_at) > Date.now(),
-    'STEM_FIXED_UNIT_RECOVERY_ARCHIVE_CHANGED');
+    check(matchesStemFixedArchive(archive, pin), 'STEM_FIXED_UNIT_RECOVERY_ARCHIVE_CHANGED');
     const closure = chain.at(-1);
     check(closure?.id === closureId && closure.creator?.id === 41898282 && closure.payload.previousHash === pin.journalTail
       && closure.payload.event === 'prerequisites.result' && closure.payload.data.outcome === 'not_applied'

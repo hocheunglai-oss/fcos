@@ -8,7 +8,8 @@ import { promoteRelease } from '../scripts/lib/rapid-release/engine.mjs';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import {
   TRADE_FX_DEDICATED_REPORTER_PROFILE as profile, TRADE_FX_SIGNED_RUNTIME_PROFILE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
-  STEM_FIXED_STAFF_PAYMENT_BASELINE, retainsStaffPaymentReporter, activatesStaffPaymentReporter, requiresStaffPaymentStageBinding,
+  STEM_FIXED_STAFF_PAYMENT_BASELINE, STEM_FIXED_PAYMENT_LAYOUT_SOURCE, stemFixedPaymentLayoutReleaseId,
+  retainsStaffPaymentReporter, activatesStaffPaymentReporter, requiresStaffPaymentStageBinding,
   validateTradeFxRuntimeProfile, tradeFxRuntimeProfileArgs, tradeFxRuntimeProfileBinding,
   assertTradeFxRuntimeDeployment, assertTradeFxRuntimeContinuity, verifyTradeFxCanonicalActivation,
   usesTradeFxSignedRuntime, usesTradeFxDedicatedReporter, collectTradeFxStagedDenials,
@@ -167,9 +168,9 @@ test('compatibility staging cannot enter the promotion engine', async () => {
   assert.equal(reads, 0);
 });
 
-test('the exact STEM Unit fix carries forward staff payment reads and cannot replay cutover', () => {
+function stemFixedCarryForwardManifest() {
   const pin = STEM_FIXED_STAFF_PAYMENT_BASELINE;
-  const m = {
+  return {
     ...fixture(), controllerSha: 'd'.repeat(40),
     candidate: { sha: pin.candidateSha },
     previous: { sha: pin.sha, deploymentId: pin.deploymentId },
@@ -181,6 +182,11 @@ test('the exact STEM Unit fix carries forward staff payment reads and cannot rep
     paths: ['force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.html',
       'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.js', 'tests/stemExtraChargeFixedUnit.test.js'],
   };
+}
+
+test('the exact STEM Unit fix carries forward staff payment reads and cannot replay cutover', () => {
+  const pin = STEM_FIXED_STAFF_PAYMENT_BASELINE;
+  const m = stemFixedCarryForwardManifest();
   const hash = 'c'.repeat(64);
   const args = tradeFxRuntimeProfileArgs(m, hash);
   assert.ok(retainsStaffPaymentReporter(m));
@@ -196,4 +202,35 @@ test('the exact STEM Unit fix carries forward staff payment reads and cannot rep
     { selection: { ...m.selection, modules: ['markets'] } },
     { prerequisites: { ...m.prerequisites, plan: { ...m.prerequisites.plan, staffPaymentOption1: {} } } },
   ]) assert.throws(() => validateTradeFxRuntimeProfile(profile, { ...m, ...altered }), /STEM_FIXED_STAFF_PAYMENT_CONTINUITY_SCOPE_INVALID/);
+});
+
+test('the scoped STEM bundle replacement preserves the staff-payment runtime and binds the exact mirror and closure', () => {
+  const manifest = stemFixedCarryForwardManifest();
+  const source = STEM_FIXED_PAYMENT_LAYOUT_SOURCE;
+  const plan = { ...manifest.prerequisites.plan,
+    salesforceSourceTreeHash: source.sourceTreeHash, salesforceFingerprint: source.fingerprint,
+    stemFixedMirrorReceiptId: source.mirrorReceiptId, stemFixedPaymentLayoutClosureId: 21,
+  };
+  const replacement = { ...manifest, releaseId: stemFixedPaymentLayoutReleaseId,
+    prerequisites: { adapter: 'stem-fixed-scoped-bundle', plan },
+  };
+  const replacementHash = 'e'.repeat(64);
+  const args = tradeFxRuntimeProfileArgs(replacement, replacementHash);
+  assert.deepEqual(tradeFxRuntimeProfileBinding(replacement), tradeFxRuntimeProfileBinding(manifest));
+  assert.ok(args.includes('FCOS_STAFF_PAYMENT_MANIFEST_HASH=' + replacementHash));
+  assert.ok(args.includes('FCOS_STAFF_PAYMENT_WORKFLOW_SHA=' + replacement.controllerSha));
+  assert.equal(activatesStaffPaymentReporter(replacement), false);
+  assert.throws(() => validateTradeFxRuntimeProfile(profile, { ...replacement,
+    prerequisites: { ...manifest.prerequisites, plan },
+  }), /STEM_FIXED_STAFF_PAYMENT_CONTINUITY_SCOPE_INVALID/);
+  for (const change of [
+    { salesforceSourceCommit: manifest.candidate.sha }, { salesforceSourceTreeHash: '0'.repeat(64) },
+    { salesforceFingerprint: '0'.repeat(64) }, { stemFixedMirrorReceiptId: 40 },
+    { stemFixedPaymentLayoutClosureId: undefined }, { stemFixedPaymentLayoutPreparationId: 22 },
+    { stemFixedPreQatClosureId: 21 },
+  ]) {
+    assert.throws(() => validateTradeFxRuntimeProfile(profile, { ...replacement,
+      prerequisites: { ...replacement.prerequisites, plan: { ...plan, ...change } },
+    }), /STEM_FIXED_STAFF_PAYMENT_CONTINUITY_SCOPE_INVALID/);
+  }
 });
