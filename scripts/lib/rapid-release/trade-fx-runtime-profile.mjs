@@ -78,10 +78,10 @@ export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
 export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
 export const DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-31f03e526b02-dashboard-controller-qualification';
 export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
-  releaseId: 'rapid-48e8cd492519-dashboard-reporting',
+  releaseId: 'rapid-6b085e4e291e-dashboard-reporting',
   candidate: Object.freeze({
-    sha: '48e8cd492519c8ad68697e344e9e4f8bc5c00d95',
-    sourceDigest: '6e10f9404e97cb31f0e7da90c0bf443650b3693acb431d8c274424590e03738f',
+    sha: '6b085e4e291e24265270d1780470af268bae5f1e',
+    sourceDigest: '25e4c16258575081400e7d50b68335a88184b9106dfbad0d28c6225d5ad3a0c5',
     lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
   }),
   previous: Object.freeze({
@@ -90,14 +90,20 @@ export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
     deploymentId: 'dpl_3SBuGDCdebziu72woHjfQvgxAKEy',
   }),
   paths: Object.freeze([
+    '.github/workflows/quality.yml',
     'api/_dashboardDateScope.js',
     'api/_decisionDashboard.js',
     'api/functions/[name].js',
     'e2e/fixtures/dashboard-recovery.jsx',
+    'scripts/fixtures/release-audit-migration-replay.mjs',
+    'scripts/fixtures/release-audit-migration-replay.sql',
+    'scripts/prepare-ci-supabase-replay.mjs',
+    'scripts/verify-migrations.mjs',
     'src/components/Layout.jsx',
     'src/components/dashboard/DashboardAnalytics.jsx',
     'tests/dashboardDateScope.test.js',
     'tests/decisionDashboard.test.js',
+    'tests/releaseAuditMigrationReplay.test.js',
   ]),
 });
 export const NOM_B_WEEKLY_REPORTER_RELEASE = Object.freeze({
