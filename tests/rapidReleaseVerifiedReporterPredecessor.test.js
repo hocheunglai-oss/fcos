@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
-import { readVerifiedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
-import { DOLPHIN_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
+import { readDashboardReporterPredecessor, readVerifiedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
+import { DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const deploymentId = 'dpl_SyntheticReporterPredecessor';
@@ -15,7 +15,7 @@ const common = {
 };
 
 function fixture(options = {}) {
-  const original = createManifest({ ...DOLPHIN_REPORTER_RELEASE, ...common,
+  const original = createManifest({ ...(options.release ?? DOLPHIN_REPORTER_RELEASE), ...common,
     controllerSha: 'a'.repeat(40), publicEnvironment: { VITE_SUPABASE_URL: `https://${targets().supabaseProject}.supabase.co`,
       VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_qualification_only' } });
   const originalHash = digest(original);
@@ -76,4 +76,18 @@ test('a fresh observation with drift cannot establish continuity by updating the
   const input = fixture({ current: { configurationDigest: 'c'.repeat(64) } });
   input.manifest.previous.configurationDigest = input.current.configurationDigest;
   await assert.rejects(() => readVerifiedReporterPredecessor(input), { code: 'LIVE_REPORTER_PREDECESSOR_UNVERIFIED' });
+});
+
+test('the Nom B lineage link requires the completed exact Dashboard release', async () => {
+  const input = fixture({ release: DASHBOARD_REPORTER_RELEASE });
+  assert.deepEqual(await readDashboardReporterPredecessor(input), input.original);
+  for (const invalid of [
+    fixture(),
+    fixture({ release: DASHBOARD_REPORTER_RELEASE, report: { signedReadVerified: false } }),
+    fixture({ release: DASHBOARD_REPORTER_RELEASE, changeEvents: events => events.pop() }),
+    fixture({ release: DASHBOARD_REPORTER_RELEASE, changeEvents: events => events.push(['release.complete', { deploymentId }]) }),
+  ]) await assert.rejects(() => readDashboardReporterPredecessor(invalid), { code: 'DASHBOARD_REPORTER_PREDECESSOR_UNVERIFIED' });
+
+  input.manifest.previous.schemaDigest = '0'.repeat(64);
+  await assert.rejects(() => readDashboardReporterPredecessor(input), { code: 'DASHBOARD_REPORTER_PREDECESSOR_UNVERIFIED' });
 });
