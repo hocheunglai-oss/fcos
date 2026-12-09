@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import ExcelJS from 'exceljs';
+import { read } from 'xlsx';
 import { createMonthlyOfficeReportWorkbook } from '../api/_monthlyOfficeReportWorkbook.js';
 
 const contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -37,9 +37,8 @@ test('desktop annual report downloads independently of Dashboard filters and all
     dialog.getByRole('button', { name: 'Download XLSX' }).click(),
   ]);
   expect(download.suggestedFilename()).toBe('FCOS_Monthly_Office_Report_2026.xlsx');
-  const opened = new ExcelJS.Workbook();
-  await opened.xlsx.load(await readFile(await download.path()));
-  expect(opened.worksheets.map(({ name }) => name)).toEqual(['Monthly Report', 'FCOS STEMs', 'Method']);
+  const opened = read(await readFile(await download.path()), { type: 'buffer' });
+  expect(opened.SheetNames).toEqual(['Monthly Report', 'FCOS STEMs', 'Method']);
   await expect(dialog).toBeHidden();
 
   await page.unroute(endpoint);

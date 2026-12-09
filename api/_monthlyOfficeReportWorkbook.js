@@ -1,9 +1,9 @@
-import ExcelJS from 'exceljs';
-import JSZip from 'jszip';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { utils, write } from 'xlsx';
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const scale = 1_000_000_000n;
-const colors = { header: 'FFDFE7EF', peach: 'FFFCE4D6', yellow: 'FFFFF2CC', grey: 'FFF2F2F2', white: 'FFFFFFFF' };
+const fills = ['FFDFE7EF', 'FFFCE4D6', 'FFFFF2CC', 'FFF2F2F2'];
 const decimal = value => {
   const n = Number(value ?? 0);
   if (!Number.isFinite(n)) throw new Error('Report contains a non-finite number');
@@ -32,28 +32,68 @@ const transfer = sum => ({ quantity: away(sum.quantity, scale), profit: away(nea
 const metric = sum => [asNumber(sum.quantity), asNumber(sum.profit)];
 const rate = (quantity, profit) => quantity === 0 ? 0 : profit / quantity;
 
-function applyTable(sheet, lastColumn) {
-  sheet.views = [{ state: 'frozen', ySplit: 4, showGridLines: false }];
-  sheet.eachRow(row => {
-    row.height = 16;
-    row.eachCell(cell => {
-      cell.font = { name: 'Arial', size: 10 };
-      cell.alignment = { vertical: 'middle' };
-      cell.border = { bottom: { style: 'hair', color: { argb: 'FFD9D9D9' } } };
-    });
-  });
-  const title = sheet.getCell('A1');
-  title.font = { name: 'Arial', size: 14, bold: true };
-  for (let c = 1; c <= lastColumn; c++) {
-    const cell = sheet.getRow(4).getCell(c);
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: colors.header } };
-    cell.font = { name: 'Arial', size: 10, bold: true };
-    cell.alignment = { vertical: 'middle', wrapText: true };
+// The existing XLSX encoder handles value types, escaping, and package relationships.
+// Add the report's styles and native outline metadata to the encoded worksheets.
+function formatSheets(bytes, layouts) {
+  const zip = unzipSync(bytes);
+  const styles = [
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
+  ];
+  const styleIds = new Map();
+  function style({ font = 0, fill = 0, top = false, format = 0, wrap = false }) {
+    if (!font && !fill && !top && !format && !wrap) return 0;
+    const key = [font, fill, top, format, wrap].join(',');
+    if (!styleIds.has(key)) {
+      styleIds.set(key, styles.length);
+      styles.push(`<xf numFmtId="${format}" fontId="${font}" fillId="${fill}" borderId="${top ? 1 : 0}" xfId="0" applyAlignment="1" applyNumberFormat="${format ? 1 : 0}"><alignment vertical="center"${wrap ? ' wrapText="1"' : ''}/></xf>`);
+    }
+    return styleIds.get(key);
   }
-  sheet.getRow(4).height = 30;
-}
-function fill(row, color, columns) {
-  for (let c = 1; c <= columns; c++) row.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color } };
+  layouts.forEach((layout, index) => {
+    const path = `xl/worksheets/sheet${index + 1}.xml`;
+    let sheet = strFromU8(zip[path]);
+    if (index === 0) {
+      sheet = sheet.replace(/<sheetPr(?:\s[^>]*)?\/>|<sheetPr(?:\s[^>]*)?>[\s\S]*?<\/sheetPr>/, '');
+      sheet = sheet.replace(/(<worksheet[^>]*>)/, '$1<sheetPr><outlinePr summaryBelow="0" showOutlineSymbols="1"/></sheetPr>');
+      const format = '<sheetFormatPr defaultRowHeight="16" outlineLevelRow="1"/>';
+      sheet = /<sheetFormatPr\b/.test(sheet)
+        ? sheet.replace(/<sheetFormatPr\b[^>]*\/>/, format)
+        : sheet.replace(/<(cols|sheetData)\b/, `${format}<$1`);
+    }
+    sheet = sheet.replace(/<sheetViews\b[^>]*>[\s\S]*?<\/sheetViews>/,
+      '<sheetViews><sheetView showGridLines="0" showOutlineSymbols="1" workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A5" sqref="A5"/></sheetView></sheetViews>');
+    sheet = sheet.replace(/<row r="(\d+)"([^>]*)>/g, (_, number, attributes) => {
+      const row = Number(number);
+      const options = layout[row - 1] || {};
+      const height = row === 4 ? 25 : options.height;
+      return `<row r="${row}"${attributes}${height ? ` ht="${height}" customHeight="1"` : ''}${options.outline ? ' hidden="1" outlineLevel="1"' : ''}${options.collapsed ? ' collapsed="1"' : ''}>`;
+    });
+    sheet = sheet.replace(/<c r="([A-Z]+)(\d+)"([^>]*)>/g, (original, column, number, attributes) => {
+      const row = Number(number);
+      const options = layout[row - 1] || {};
+      const format = options.numbers?.[column] || 0;
+      const id = style({
+        font: row === 1 ? 2 : row === 4 || options.bold ? 1 : 0,
+        fill: row === 4 ? 2 : options.fill,
+        top: options.collapsed,
+        format,
+        wrap: row === 4 || (options.wrap && column === 'B'),
+      });
+      return id ? `<c r="${column}${row}"${attributes.replace(/ s="\d+"/, '')} s="${id}">` : original;
+    });
+    zip[path] = strToU8(sheet);
+  });
+  const font = (size, bold = false) => `<font>${bold ? '<b/>' : ''}<sz val="${size}"/><name val="Arial"/><family val="2"/></font>`;
+  zip['xl/styles.xml'] = strToU8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0;(#,##0);0"/><numFmt numFmtId="165" formatCode="#,##0.00;(#,##0.00);0"/><numFmt numFmtId="166" formatCode="#,##0.#########;(#,##0.#########);0"/></numFmts>
+<fonts count="3">${font(10)}${font(10, true)}${font(14, true)}</fonts>
+<fills count="6"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fills.map(color => `<fill><patternFill patternType="solid"><fgColor rgb="${color}"/><bgColor indexed="64"/></patternFill></fill>`).join('')}</fills>
+<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top style="thin"><color rgb="FFB8B8B8"/></top><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="${styles.length}">${styles.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`);
+  return Buffer.from(zipSync(zip, { level: 6 }));
 }
 
 /** Build a snapshot report. Dates must be Hong Kong calendar dates, not UTC timestamps. */
@@ -82,87 +122,76 @@ export async function createMonthlyOfficeReportWorkbook({ year, asOfDate, rows }
     }
     included.push({ ...row, allocation: domestic ? 'Korea in Korea' : outside ? 'Korea outside Korea' : 'HK', office: domestic || outside ? 'KOREA' : 'HK' });
   }
-  const book = new ExcelJS.Workbook();
-  book.creator = 'FCOS';
-  book.calcProperties.fullCalcOnLoad = true;
-  const report = book.addWorksheet('Monthly Report', { properties: { outlineLevelRow: 1, outlineProperties: { summaryBelow: false } } });
-  report.columns = [{ width: 23 }, { width: 12 }, { width: 20 }, { width: 20 }, { width: 24 }, { width: 48 }, { width: 16 }];
-  report.addRow([`${year} monthly office report`]);
-  report.addRow(['Expand a Korea month using + to see deliveries in and outside Korea.']);
-  report.addRow([`Peach marks months still open on ${asOfDate} in Hong Kong. Months with expected STEMs include provisional figures.`]);
-  report.addRow(['Office', 'Month', 'Quantity (MT)', 'Profit (USD)', 'Profit per MT (USD)', 'Delivery ports outside Korea', 'Expected STEMs']);
+  const book = utils.book_new();
+  const report = [
+    [`${year} monthly office report`],
+    ['Expand a Korea month using + to see deliveries in and outside Korea.'],
+    [`Peach marks months still open on ${asOfDate} in Hong Kong. Months with expected STEMs include provisional figures.`],
+    ['Office', 'Month', 'Quantity (MT)', 'Profit (USD)', 'Profit per MT (USD)', 'Delivery ports outside Korea', 'Expected STEMs'],
+  ];
+  const reportLayout = [{ height: 23 }, {}, {}, {}];
+  const reportNumbers = { C: 164, D: 164, E: 165 };
   const monthOpen = index => `${index === 11 ? year + 1 : year}-${String(index === 11 ? 1 : index + 2).padStart(2, '0')}-01` > asOfDate;
-  const summaryRow = (office, index, quantity, profit, expected) => {
-    const row = report.addRow([office, months[index], quantity, profit, rate(quantity, profit), null, expected]);
-    if (monthOpen(index)) fill(row, colors.peach, 7);
-    else if (quantity === 0 && profit === 0) fill(row, colors.grey, 7);
-  };
-  for (let i = 0; i < 12; i++) {
-    const g = groups[i], t = transfer(g.outside), [q, p] = metric(g.geographicHK);
-    summaryRow('HK', i, q - Number(t.quantity), p - Number(t.profit), g.geographicHK.expected - g.outside.expected);
+  function reportRow(office, month, quantity, profit, ports, expected, options) {
+    report.push([office, month, quantity, profit, rate(quantity, profit), ports, expected]);
+    reportLayout.push({ numbers: reportNumbers, ...options });
   }
   for (let i = 0; i < 12; i++) {
-    const g = groups[i], t = transfer(g.outside), [q, p] = metric(g.domestic);
-    summaryRow('KOREA', i, q + Number(t.quantity), p + Number(t.profit), g.domestic.expected + g.outside.expected);
-    const inside = report.addRow(['Delivery in Korea', null, q, p, rate(q, p), null, g.domestic.expected]);
-    const outsideQ = Number(t.quantity), outsideP = Number(t.profit);
-    const outside = report.addRow(['Delivery outside Korea', null, outsideQ, outsideP, rate(outsideQ, outsideP), [...g.ports].sort().join(' / '), g.outside.expected]);
-    for (const detail of [inside, outside]) { detail.outlineLevel = 1; detail.hidden = true; }
-    if (q === 0 && p === 0) fill(inside, colors.grey, 7);
-    fill(outside, g.ports.size || outsideQ || outsideP ? colors.yellow : colors.grey, 7);
+    const group = groups[i];
+    const move = transfer(group.outside);
+    const [quantity, profit] = metric(group.geographicHK);
+    reportRow('HK', months[i], quantity - Number(move.quantity), profit - Number(move.profit), '', group.geographicHK.expected - group.outside.expected,
+      { bold: true, fill: monthOpen(i) ? 3 : undefined });
   }
-  applyTable(report, 7);
-  for (let r = 5; r <= report.rowCount; r++) {
-    for (const c of [3, 4]) report.getCell(r, c).numFmt = '#,##0;(#,##0);0';
-    report.getCell(r, 5).numFmt = '#,##0.00;(#,##0.00);0';
-    const office = report.getCell(r, 1).value;
-    if (office === 'HK' || office === 'KOREA') report.getRow(r).eachCell(cell => { cell.font = { name: 'Arial', size: 10, bold: true }; });
-    if (office === 'KOREA') {
-      for (let c = 1; c <= 7; c++) report.getCell(r, c).border = { top: { style: 'thin', color: { argb: 'FFB8B8B8' } } };
-    }
+  for (let i = 0; i < 12; i++) {
+    const group = groups[i];
+    const move = transfer(group.outside);
+    const [quantity, profit] = metric(group.domestic);
+    const movedQuantity = Number(move.quantity);
+    const movedProfit = Number(move.profit);
+    reportRow('KOREA', months[i], quantity + movedQuantity, profit + movedProfit, '', group.domestic.expected + group.outside.expected,
+      { bold: true, collapsed: true, fill: monthOpen(i) ? 3 : undefined });
+    reportRow('Delivery in Korea', '', quantity, profit, '', group.domestic.expected,
+      { outline: true, fill: quantity || profit ? undefined : 5 });
+    reportRow('Delivery outside Korea', '', movedQuantity, movedProfit, [...group.ports].sort().join(' / '), group.outside.expected,
+      { outline: true, fill: group.ports.size || movedQuantity || movedProfit ? 4 : 5 });
   }
-  const stems = book.addWorksheet('FCOS STEMs');
-  stems.columns = [22, 17, 14, 12, 25, 22, 20, 18, 22, 22, 24, 20, 20].map(width => ({ width }));
-  stems.addRow(['FCOS STEM source and calculation']);
-  stems.addRow([`Hong Kong reporting date: ${asOfDate}. Source values retain their precision.`]);
-  stems.addRow(['Expected delivery dates and their associated numbers are provisional.']);
-  stems.addRow(['STEM', 'Delivery date', 'Date basis', 'Office', 'Allocation', 'Port', 'Country', 'Quantity (MT)', 'Buyer revenue (USD)', 'Supplier billed (USD)', 'Supplier unbilled (USD)', 'Commission (USD)', 'Profit (USD)']);
-  included.sort((a, b) => a.date.localeCompare(b.date) || String(a.reference ?? '').localeCompare(String(b.reference ?? '')));
+  const detail = [
+    ['FCOS STEM source and calculation'],
+    [`Hong Kong reporting date: ${asOfDate}. Source values retain their precision.`],
+    ['Expected delivery dates and their associated numbers are provisional.'],
+    ['STEM', 'Delivery date', 'Date basis', 'Office', 'Allocation', 'Port', 'Country', 'Quantity (MT)', 'Buyer revenue (USD)', 'Supplier billed (USD)', 'Supplier unbilled (USD)', 'Commission (USD)', 'Profit (USD)'],
+  ];
+  const detailLayout = [{ height: 23 }, {}, {}, {}];
+  included.sort((left, right) => left.date.localeCompare(right.date) || String(left.reference).localeCompare(String(right.reference)));
+  const sourceNumbers = { H: 166, I: 166, J: 166, K: 166, L: 166, M: 166 };
   for (const row of included) {
-    const out = stems.addRow([row.reference, row.date, row.dateBasis, row.office, row.allocation, row.port, row.country, row.quantity, row.revenue, row.billedSupplier, row.unbilledSupplier, row.commission, row.profit]);
-    if (row.allocation === 'Korea outside Korea') fill(out, colors.yellow, 13);
-    for (let c = 8; c <= 13; c++) out.getCell(c).numFmt = '#,##0.#########;[Red](#,##0.#########);0';
+    detail.push([row.reference, row.date, row.dateBasis, row.office, row.allocation, row.port, row.country, row.quantity, row.revenue, row.billedSupplier, row.unbilledSupplier, row.commission, row.profit]);
+    detailLayout.push({ numbers: sourceNumbers, fill: row.allocation === 'Korea outside Korea' ? 4 : undefined });
   }
-  applyTable(stems, 13);
-  stems.autoFilter = { from: 'A4', to: 'M4' };
-  const method = book.addWorksheet('Method');
-  method.columns = [{ width: 25 }, { width: 115 }];
-  method.addRow(['Sources and calculation basis']);
-  method.addRow(['Snapshot', `${asOfDate} Hong Kong time`]);
-  method.addRow(['']);
-  method.addRow(['Topic', 'Method']);
-  method.addRow(['Scope', 'Only STEMs visible to the exporting user are included.']);
-  method.addRow(['Reporting month', 'Actual delivery date where available, otherwise expected delivery date. Expected-date numbers are provisional.']);
-  method.addRow(['Quantity', 'Active product lines use BDN quantity where available and ordered quantity otherwise. FCOS converts to metric tons and uses the midpoint for expected quantity ranges.']);
-  method.addRow(['Gross profit', 'Native USD buyer invoices and sales estimates less supplier bills, unbilled product and charge costs, and broker commissions. Finance costs and bank charges are excluded.']);
-  method.addRow(['Office allocation', 'Deliveries in Korea and Korea Desk deliveries outside Korea are reported under Korea; all other deliveries are reported under HK.']);
-  method.addRow(['Whole-unit transfer', 'For each month, sum outside-Korea Korea Desk quantities and profits; normalize profit to cents and ROUNDUP each monthly total away from zero to whole MT and USD. Subtract this same amount from geographic HK and add it to Korea.']);
-  method.addRow(['Source precision', 'FCOS STEMs retains the supplied source quantities and amounts; summary transfer rounding does not change source details.']);
-  method.addRow(['Calendar highlighting', 'Peach marks the current and future reporting months in Hong Kong. Yellow marks outside-Korea deliveries. Light grey marks zero rows.']);
-  method.addRow(['Profit per MT', 'Monthly profit divided by quantity; shown as zero when quantity is zero.']);
-  applyTable(method, 2);
-  for (let r = 5; r <= method.rowCount; r++) { method.getCell(r, 2).alignment = { vertical: 'middle', wrapText: true }; method.getRow(r).height = 30; }
-  // ExcelJS exposes collapsed as a read-only property and attaches it to detail rows.
-  // OOXML places the expand control on the summary row when summaryBelow is false.
-  const zip = await JSZip.loadAsync(await book.xlsx.writeBuffer());
-  let xml = await zip.file('xl/worksheets/sheet1.xml').async('string');
-  for (let i = 0; i < 12; i++) {
-    const rowNumber = 17 + i * 3;
-    xml = xml.replace(new RegExp('<row r="' + rowNumber + '"([^>]*)>'), (_, attrs) => `<row r="${rowNumber}"${attrs.replace(/ collapsed="1"/g, '')} collapsed="1">`);
-    for (const detail of [rowNumber + 1, rowNumber + 2]) {
-      xml = xml.replace(new RegExp('<row r="' + detail + '"([^>]*)>'), (_, attrs) => `<row r="${detail}"${attrs.replace(/ collapsed="1"/g, '')}>`);
-    }
+  const method = [
+    ['Sources and calculation basis'],
+    ['Snapshot', `${asOfDate} Hong Kong time`],
+    [],
+    ['Topic', 'Method'],
+    ['Scope', 'Only STEMs visible to the exporting user are included.'],
+    ['Reporting month', 'Actual delivery date where available, otherwise expected delivery date. Expected-date numbers are provisional.'],
+    ['Quantity', 'Active product lines use BDN quantity where available and ordered quantity otherwise. FCOS converts to metric tons and uses the midpoint for expected quantity ranges.'],
+    ['Gross profit', 'Native USD buyer invoices and sales estimates less supplier bills, unbilled product and charge costs, and broker commissions. Finance costs and bank charges are excluded.'],
+    ['Office allocation', 'Deliveries in Korea and Korea Desk deliveries outside Korea are reported under Korea. All other deliveries are reported under HK.'],
+    ['Whole-unit transfer', 'Sum each month’s outside-Korea Korea Desk quantities and profits. Normalize profit to cents and round the transfer away from zero to whole MT and USD. Deduct it from geographic HK and add it to Korea.'],
+    ['Calendar highlighting', 'Peach marks the current and future reporting months in Hong Kong. Yellow marks outside-Korea deliveries. Light grey marks zero detail rows.'],
+    ['Profit per MT', 'Monthly profit divided by quantity. When quantity is zero, the report shows zero.'],
+  ];
+  const methodLayout = method.map((_, index) => index >= 4 ? { wrap: true, height: 30 } : index === 0 ? { height: 23 } : {});
+  function append(name, data, widths, filter) {
+    const sheet = utils.aoa_to_sheet(data);
+    sheet['!cols'] = widths.map((wch) => ({ wch }));
+    if (filter) sheet['!autofilter'] = { ref: filter };
+    utils.book_append_sheet(book, sheet, name);
   }
-  zip.file('xl/worksheets/sheet1.xml', xml);
-  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  append('Monthly Report', report, [23, 12, 20, 20, 24, 48, 16]);
+  append('FCOS STEMs', detail, [22, 17, 14, 12, 25, 22, 20, 18, 22, 22, 24, 20, 20], `A4:M${detail.length}`);
+  append('Method', method, [25, 115]);
+  return formatSheets(write(book, { bookType: 'xlsx', type: 'buffer' }), [reportLayout, detailLayout, methodLayout]);
 }

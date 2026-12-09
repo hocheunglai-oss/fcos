@@ -8,7 +8,7 @@ const STEM_FIELDS = [
 ];
 
 function reportError(message, code, status) {
-  return Object.assign(new Error(message), { code, status });
+  return Object.assign(new Error(message), { code, status, expose: true });
 }
 
 export async function monthlyOfficeReportSource(body, {
