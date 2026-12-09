@@ -22,6 +22,12 @@ export const STAFF_PAYMENT_REPORTER_PREDECESSOR = Object.freeze({
   reporterConfigDigest: 'a7955f547531688982d328e2afc47ed9e2038736cbc2dbaecce5e240dcb94c14',
   permissionScopeDigest: 'fafa39b53ec2a9d40f6a15633a59fd78368f74a81723e66e48001b17593dc291',
 });
+const stemFixedReporterDeployment = Object.freeze({
+  sha: '958a485315cc24d7f056462eac659ebb4825e06e',
+  deploymentId: 'dpl_2hGRw12HCb4tHM9yDjzrMSYZ7sWy',
+  configurationDigest: 'dfe8ea3c308ccced1235f4eb9ab42513c13b55fc3bd42342f461df4d274c070c',
+  schemaDigest: '17a6164170f3933514ed0f7683d3e69e3463edf710730390b6a7a5a96d928ed2',
+});
 export const MONTHLY_OFFICE_REPORTER_RELEASE = Object.freeze({
   releaseId: 'rapid-b70e9e4d0d22-monthly-office-reporter',
   candidate: Object.freeze({
@@ -29,12 +35,7 @@ export const MONTHLY_OFFICE_REPORTER_RELEASE = Object.freeze({
     sourceDigest: '0d37a11b4cb7a3b6476d525eb4ccade3cfda70ff98f46cbbd9c46bd18f94ff90',
     lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
   }),
-  previous: Object.freeze({
-    sha: '958a485315cc24d7f056462eac659ebb4825e06e',
-    deploymentId: 'dpl_2hGRw12HCb4tHM9yDjzrMSYZ7sWy',
-    configurationDigest: 'dfe8ea3c308ccced1235f4eb9ab42513c13b55fc3bd42342f461df4d274c070c',
-    schemaDigest: '17a6164170f3933514ed0f7683d3e69e3463edf710730390b6a7a5a96d928ed2',
-  }),
+  previous: stemFixedReporterDeployment,
   paths: Object.freeze([
     'api/_handlerPolicyRegistry.js',
     'api/_monthlyOfficeReport.js',
@@ -54,6 +55,33 @@ export const MONTHLY_OFFICE_REPORTER_RELEASE = Object.freeze({
     'tests/monthlyOfficeReportWorkbook.test.js',
   ]),
 });
+export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-31f03e526b02-dolphin-variable-charge',
+  candidate: Object.freeze({
+    sha: '31f03e526b020510dfd4a69ce2c330e42b50a1ef',
+    sourceDigest: 'b1bcd9743fb84c0601596ef699ddad1762832461f75e627fa7ac347a123744c6',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: Object.freeze({
+    ...stemFixedReporterDeployment,
+    sha: MONTHLY_OFFICE_REPORTER_RELEASE.candidate.sha,
+    deploymentId: 'dpl_DvBUrTPHUKy3ufkv6BehJHYZMdXz',
+  }),
+  paths: Object.freeze([
+    'e2e/fixtures/variable-charge-review.jsx',
+    'e2e/variable-charge-review.spec.js',
+    'src/components/payments/VariableCharges.jsx',
+    'src/lib/variableChargeRules.js',
+    'tests/variableChargeRules.test.js',
+  ]),
+});
+export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
+const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE];
+
+export function appReporterReleaseForCandidate(sha) {
+  return appReporterReleases.find(pin => pin.candidate.sha === sha);
+}
+
 export const STEM_FIXED_STAFF_PAYMENT_BASELINE = Object.freeze({
   candidateSha: '958a485315cc24d7f056462eac659ebb4825e06e',
   sha: 'e377f61efdbf83a911d43748cb7ccea0d6762fd4',
@@ -143,15 +171,26 @@ export function retainsStaffPaymentReporter(manifest) {
 
 export const monthlyOfficeWorkbookRecoveryReleaseId = MONTHLY_OFFICE_REPORTER_RELEASE.releaseId + '-workbook-recovery';
 
-export function isMonthlyOfficeReporterContinuation(manifest) {
-  const pin = MONTHLY_OFFICE_REPORTER_RELEASE;
-  return usesTradeFxDedicatedReporter(manifest) && [pin.releaseId, monthlyOfficeWorkbookRecoveryReleaseId].includes(manifest.releaseId)
+function matchesReporterReleaseId(pin, releaseId) {
+  return pin.releaseId === releaseId || (pin === MONTHLY_OFFICE_REPORTER_RELEASE && releaseId === monthlyOfficeWorkbookRecoveryReleaseId);
+}
+
+function matchesReporterContinuation(manifest, pin) {
+  return usesTradeFxDedicatedReporter(manifest) && matchesReporterReleaseId(pin, manifest.releaseId)
     && Object.entries(pin.candidate).every(([key, value]) => manifest.candidate?.[key] === value)
     && Object.entries(pin.previous).every(([key, value]) => manifest.previous?.[key] === value);
 }
 
+export function isMonthlyOfficeReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, MONTHLY_OFFICE_REPORTER_RELEASE);
+}
+
+export function inheritsStemFixedReporter(manifest) {
+  return appReporterReleases.some(pin => matchesReporterContinuation(manifest, pin));
+}
+
 export function requiresStaffPaymentStageBinding(manifest) {
-  return isStaffPaymentStageRecovery(manifest) || retainsStaffPaymentReporter(manifest) || isMonthlyOfficeReporterContinuation(manifest);
+  return isStaffPaymentStageRecovery(manifest) || retainsStaffPaymentReporter(manifest) || inheritsStemFixedReporter(manifest);
 }
 
 function reporterDigest(manifest) {
@@ -191,16 +230,29 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   else enforce(reviewedRateCases === undefined,'TRADE_FX_REVIEWED_RATE_CASES_OUT_OF_SCOPE');
   enforce(profile === TRADE_FX_DEDICATED_REPORTER_PROFILE ? /^[a-f0-9]{64}$/u.test(reporterConfigDigest) : reporterConfigDigest === undefined,
     'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
-  const monthlyReport = MONTHLY_OFFICE_REPORTER_RELEASE;
-  if ([monthlyReport.releaseId, monthlyOfficeWorkbookRecoveryReleaseId].includes(releaseId) || profile === TRADE_FX_DEDICATED_REPORTER_PROFILE && candidate?.sha === monthlyReport.candidate.sha) {
-    enforce(isMonthlyOfficeReporterContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
+  // The independently protected handover qualifies an unchanged application.
+  // Ordinary release admission still requires the live Trading FX binding.
+  if (releaseId === DOLPHIN_CONTROLLER_QUALIFICATION_ID) {
+    enforce(profile === undefined && prerequisites === null && Array.isArray(paths) && paths.length === 0
+      && Object.entries(MONTHLY_OFFICE_REPORTER_RELEASE.candidate).every(([key, value]) => candidate?.[key] === value)
+      && Object.entries(DOLPHIN_REPORTER_RELEASE.previous).every(([key, value]) => previous?.[key] === value)
+      && selection?.salesforce === false && selection.database === false && selection.broad === false,
+    'DOLPHIN_CONTROLLER_QUALIFICATION_SCOPE_INVALID');
+    return;
+  }
+  const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));
+  if (pin) {
+    const monthly = pin === MONTHLY_OFFICE_REPORTER_RELEASE;
+    const requiredModules = monthly ? ['cashflow_forecast', 'dashboard', 'markets', 'settings']
+      : ['cashflow_forecast', 'buyer_invoices', 'incoming_payments'];
+    enforce(matchesReporterContinuation({ runtimeProfile: profile, releaseId, candidate, previous }, pin)
       && prerequisites === null
       && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
       && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
       && selection?.salesforce === false && selection.database === false && selection.broad === true && selection.normalRole === true
-      && Array.isArray(selection.modules) && ['cashflow_forecast', 'dashboard', 'markets', 'settings'].every(id => selection.modules.includes(id))
-      && Array.isArray(paths) && paths.length === monthlyReport.paths.length
-      && monthlyReport.paths.every(path => paths.includes(path)), 'MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID');
+      && Array.isArray(selection.modules) && requiredModules.every(id => selection.modules.includes(id))
+      && Array.isArray(paths) && paths.length === pin.paths.length && pin.paths.every(path => paths.includes(path)),
+    monthly ? 'MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID' : 'DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID');
     return;
   }
   if (profile === undefined) return;
@@ -294,7 +346,7 @@ export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
   if (manifest.runtimeProfile === undefined) return [];
   const { environment, runtimeDigest } = runtimeIdentity(manifest);
   const staffPaymentActivation = activatesStaffPaymentReporter(manifest);
-  const staffPaymentContinuity = retainsStaffPaymentReporter(manifest) || isMonthlyOfficeReporterContinuation(manifest);
+  const staffPaymentContinuity = retainsStaffPaymentReporter(manifest) || inheritsStemFixedReporter(manifest);
   if (staffPaymentActivation || staffPaymentContinuity) {
     enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
   }
