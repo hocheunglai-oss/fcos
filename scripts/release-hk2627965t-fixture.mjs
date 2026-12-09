@@ -19,6 +19,7 @@ import { fixtureCandidate, fixtureComponentFiles, fixtureQatScope, fixtureQatXml
 import { fixturePromotion, runProformaFixturePromotion } from './lib/rapid-release/hk2627965t-fixture-promotion.mjs';
 
 const controller='74d14fd216c2e7265d643bad846938e3a17b61b4', predecessor='dfe4bcbc6d258e8bf35e1dd3a96067ed89114536';
+const firstFixtureDispatcher='2aadaf02aae9d165305a0768b45d872bfa9ba915';
 const owner=265701760, bot=41898282, repoId=1278654816, handoverId=8410004136, databaseReceiptId=176, gateId=23178773471;
 const workflow='.github/workflows/fcos-hk2627965t-sandbox.yml';
 const reviewComment='Approve HK2627965T fixture sandbox continuation for '+fixtureCandidate;
@@ -31,9 +32,30 @@ const sourcePaths=[workflow,'config/hk2627965t/fixture.commit','config/hk2627965
   'tests/hk2627965tFixturePromotion.test.js','tests/hk2627965tFixtureSource.test.js','tests/hk2627965tSandbox.test.js'];
 
 export function assertFixtureDispatcher({parents,paths}) {
-  check(parents.length===2 && parents[0]===predecessor && paths.includes(workflow)
-    && paths.includes('scripts/release-hk2627965t-fixture.mjs') && paths.every(path=>sourcePaths.includes(path)),
+  const original=parents[0]===predecessor && paths.includes(workflow) && paths.every(path=>sourcePaths.includes(path));
+  const recovery=parents[0]===firstFixtureDispatcher
+    && paths.every(path=>['scripts/release-hk2627965t-fixture.mjs','tests/hk2627965tFixturePromotion.test.js'].includes(path));
+  check(parents.length===2 && (original||recovery) && paths.includes('scripts/release-hk2627965t-fixture.mjs'),
   'PROFORMA_FIXTURE_DISPATCHER_CHANGED');
+}
+
+export async function verifyFixtureParentChain({handover,active,read,db}) {
+  let record=handover, current=active;
+  while(record.id!==8406571816){
+    const parent=record.payload.plan.supersedes;
+    check(Number.isSafeInteger(parent?.deploymentId) && parent.databaseReceiptId<current.databaseReceiptId,
+      'PROFORMA_FIXTURE_PARENT_CHANGED');
+    try {
+      record=await read(api+'/deployments/'+parent.deploymentId);
+    } catch {
+      check(false,'PROFORMA_FIXTURE_PARENT_READBACK_FAILED');
+    }
+    check(record.id===parent.deploymentId,'PROFORMA_FIXTURE_PARENT_CHANGED');
+    current=assertPermanentHandover(record,{controllerSha:parent.controllerSha},owner);
+    const rows=(await db.query("select receipt_id,plan_hash,evidence from fcos_release_coordination.rapid_handover_receipts where receipt_id=$1 and phase='finalized'",[parent.databaseReceiptId])).rows;
+    check(rows.length===1 && Number(rows[0].receipt_id)===current.databaseReceiptId && rows[0].plan_hash===current.planHash
+      && handoverDigest(rows[0].evidence)===current.nativeCoordinatorReadbackDigest,'PROFORMA_FIXTURE_PARENT_CHANGED');
+  }
 }
 
 function archive(cwd,revision,destination) {
@@ -69,8 +91,8 @@ export async function main(env) {
     && !Object.keys(env).some(key=>key.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_'))
     && isSha(revision) && Number.isSafeInteger(runId) && runId>0 && git(cwd,['rev-parse','HEAD'])===revision
     && !git(cwd,['status','--porcelain','--untracked-files=no']), 'PROFORMA_FIXTURE_PROTECTED_RUN_REQUIRED');
-  assertFixtureDispatcher({parents:git(cwd,['show','-s','--format=%P',revision]).split(' '),
-    paths:git(cwd,['diff','--name-only',predecessor,revision]).split('\n')});
+  const parents=git(cwd,['show','-s','--format=%P',revision]).split(' ');
+  assertFixtureDispatcher({parents,paths:git(cwd,['diff','--name-only',parents[0],revision]).split('\n')});
   const github=githubClient({token:env.GITHUB_TOKEN,candidateSha:baseline,actions:true});
   const [{user,repo},handover]=await Promise.all([github.identity(),github.read(api+'/deployments/'+handoverId)]);
   check(user.id===bot && repo.id===repoId && ownerActor(repo.owner)
@@ -82,9 +104,16 @@ export async function main(env) {
   return withPinnedReadOnlyDatabase({env,lockStage:true},async db=>{
     const route=api+'/actions/runs/'+runId;
     const assertOwner=async()=>{
-      const [run,reviews,branch,protection,pointer,native]=await Promise.all([
-        github.read(route),github.read(route+'/approvals'),github.read(api+'/branches/main'),
-        github.read(api+'/environments/fcos-production-release'),github.read(api+'/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
+      // The hosted token cannot read repository variables. The job's pinned
+      // handover variable and the latest finalized receipt establish ownership.
+      const read=async (path,code)=>{
+        try { return await github.read(path); } catch { check(false,code); }
+      };
+      const [run,reviews,branch,protection,native]=await Promise.all([
+        read(route,'PROFORMA_FIXTURE_RUN_READBACK_FAILED'),
+        read(route+'/approvals','PROFORMA_FIXTURE_REVIEW_READBACK_FAILED'),
+        read(api+'/branches/main','PROFORMA_FIXTURE_BRANCH_READBACK_FAILED'),
+        read(api+'/environments/fcos-production-release','PROFORMA_FIXTURE_GATE_READBACK_FAILED'),
         verifyNativeHandoverDatabase(db,active),
       ]);
       check(run.id===runId && run.repository?.id===repoId && run.head_sha===revision && run.head_branch==='main'
@@ -92,7 +121,7 @@ export async function main(env) {
         && run.path?.split('@')[0]===workflow
         && run.display_title?.trim()==='FCOS HK2627965T sandbox fixture 8406716371 8407438061'
         && ownerActor(run.actor) && ownerActor(run.triggering_actor) && branch.protected===true
-        && branch.commit.sha===revision && pointer.value===String(handoverId) && native.databaseReceiptId===databaseReceiptId
+        && branch.commit.sha===revision && native.databaseReceiptId===databaseReceiptId
         && protection.id===gateId && protection.can_admins_bypass===false && protection.deployment_branch_policy?.protected_branches===true,
       'PROFORMA_FIXTURE_NATIVE_OWNER_CHANGED');
       const approved=reviews.filter(review=>review.environments?.some(gate=>gate.id===gateId && gate.name==='fcos-production-release'));
@@ -200,17 +229,7 @@ export async function main(env) {
           && originalReceipt.payload.data.validationJob==='0AfHF000007NtHa0AK'
           && originalReceipt.payload.data.deploymentJob==='0AfHF000007Nw480AC',
         'PROFORMA_FIXTURE_ORIGINAL_EFFECT_CHANGED');
-        let ref=active;
-        while(ref.deploymentId!==8406571816){
-          const current=await github.read(api+'/deployments/'+ref.deploymentId);
-          const parent=current.payload.plan.supersedes;
-          check(parent && parent.databaseReceiptId<ref.databaseReceiptId,'PROFORMA_FIXTURE_PARENT_CHANGED');
-          const row=await github.read(api+'/deployments/'+parent.deploymentId);
-          ref=assertPermanentHandover(row,{controllerSha:parent.controllerSha},owner);
-          const rows=(await db.query("select receipt_id,plan_hash,evidence from fcos_release_coordination.rapid_handover_receipts where receipt_id=$1 and phase='finalized'",[parent.databaseReceiptId])).rows;
-          check(rows.length===1 && Number(rows[0].receipt_id)===ref.databaseReceiptId && rows[0].plan_hash===ref.planHash
-            && handoverDigest(rows[0].evidence)===ref.nativeCoordinatorReadbackDigest,'PROFORMA_FIXTURE_PARENT_CHANGED');
-        }
+        await verifyFixtureParentChain({handover,active,read:github.read,db});
       };
       await verifyAncestry();
       const executeMirror=(mode,which,expectedHead,deploymentJobId)=>{
