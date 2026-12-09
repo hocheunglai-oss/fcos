@@ -488,7 +488,7 @@ async function main(env) {
 export function checkHostedMirrorPreflight(env, checkMirror=preflightSharedMirrorPublication) {
   check(env.GITHUB_ACTIONS==='true' && env.RUNNER_ENVIRONMENT==='github-hosted'
     && env.GITHUB_REPOSITORY===targets().repository && env.GITHUB_REF==='refs/heads/main'
-    && env.GITHUB_REF_PROTECTED==='true' && env.FCOS_HK2627965T_PHASE==='qat',
+    && env.GITHUB_REF_PROTECTED==='true' && ['qat','fixture'].includes(env.FCOS_HK2627965T_PHASE),
   'PROFORMA_PROTECTED_MIRROR_PREFLIGHT_REQUIRED');
   try {
     // The existing publisher verifies the GitHub App's identity, installation, scope and draft.
