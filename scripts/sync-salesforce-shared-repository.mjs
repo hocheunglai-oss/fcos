@@ -308,6 +308,25 @@ export function preflightSharedMirrorPublication(expectedHead) {
   }
 }
 
+// Reconcile a known publication intent without writing the draft again.
+export function readSharedMirrorSuccessor({pullRequest, parent, files}) {
+  assertIdentity();
+  const selected=publicationBranch('check');
+  const sha=selected.pullRequest?.headRefOid;
+  if(selected.pullRequest?.number!==pullRequest || !/^[a-f0-9]{40}$/u.test(sha || '') || sha===parent
+    || remoteBranchHead(selected.branch)!==sha){
+    throw new Error('Shared Salesforce successor head is unavailable.');
+  }
+  const record=json('gh',['api',`repos/${PUBLICATION.repository}/commits/${sha}`],{env:ghEnvironment});
+  const changed=(record.files || []).map(entry=>entry.filename);
+  if(record.sha!==sha || record.parents?.length!==1 || record.parents[0].sha!==parent
+    || record.author?.id!==PUBLICATION.requiredAccountId || record.committer?.id!==PUBLICATION.requiredAccountId
+    || changed.length!==files.length || !files.every(file=>changed.includes(file))){
+    throw new Error('Shared Salesforce successor does not match the reviewed publication.');
+  }
+  return {pullRequest,commit:sha};
+}
+
 function cloneBranch(destination, branch, existsRemotely, mode) {
   const cloneArgs = ['repo', 'clone', PUBLICATION.repository, destination, '--'];
   const cloneSourceBranch = mode === 'publish' && !existsRemotely ? PUBLICATION.defaultBranch : branch;
