@@ -78,10 +78,10 @@ export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
 export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
 export const DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-31f03e526b02-dashboard-controller-qualification';
 export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
-  releaseId: 'rapid-ba3915bfafad-dashboard-reporting',
+  releaseId: 'rapid-538601a67b4f-dashboard-reporting',
   candidate: Object.freeze({
-    sha: 'ba3915bfafad104c34ae8e62ea0628f7310f343a',
-    sourceDigest: 'd69d665640b7d6b8e27681fc27b81f9a5963f12f6db02b5e2275b115af6982b5',
+    sha: '538601a67b4ff5a3efad5dca230b7d7ec5cf10ff',
+    sourceDigest: '134e8fe49c51b0cee2aaa4abe0a4c955e00eb39c0694dea4a9e890a24912988c',
     lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
   }),
   previous: Object.freeze({
