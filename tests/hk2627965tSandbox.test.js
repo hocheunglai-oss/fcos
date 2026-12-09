@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { parseReviewedPackage } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertDeveeSuccessor, assertDesktopReceipt, checkHostedMirrorPreflight, fixtureKey, fixtureName, readRetainedFixture, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
+import { assertDeveeSuccessor, assertDesktopReceipt, assertProformaSandboxController, checkHostedMirrorPreflight, fixtureKey, fixtureName, readRetainedFixture, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, readSavedProformaMirror, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { baseline, candidate, fingerprint, materializeProformaSource, scope, sourceHash, xml } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
 
@@ -159,4 +159,66 @@ test('QAT adopts exact DEVEE receipts through verified finalized handovers and r
     /PROFORMA_DEVEE_HANDOVER_LINEAGE_CHANGED/u);
   const wrong={...prepared,id:99};
   await assert.rejects(()=>assertDeveeSuccessor(active,initial,wrong,verifyParent),/PROFORMA_DEVEE_SUCCESSOR_REQUIRED/u);
+});
+
+
+test('a verified push with a lost result is read back exactly once before QAT', async () => {
+  const revision='74d14fd216c2e7265d643bad846938e3a17b61b4';
+  const commit='32a8806009c9c18dc39c98811437e43ab9cff90f';
+  const actor={id:265701760,login:'hocheunglai-oss'};
+  const checkpoint={fingerprint,stage:'shared_mirror',operation:'publication',outcome:'pending'};
+  const original={id:8410177819,created_at:'2026-12-09T13:03:13Z',payload:{
+    recordHash:'f94c2b4f4e3add8aab27f054bce3b28a028493c8fe90c126daaee3a2849edd17',
+    event:'salesforce.checkpoint',data:checkpoint,
+  }};
+  const job={id:148314909373,run_id:48307159841,run_attempt:1,name:'sandbox',conclusion:'failure',steps:[
+    {name:'Publish mirror and run QAT phase',conclusion:'failure',started_at:'2026-12-09T13:02:00Z',completed_at:'2026-12-09T13:03:26Z'},
+  ]};
+  const run={id:48307159841,run_attempt:1,repository:{id:1278654816},event:'workflow_dispatch',head_branch:'main',
+    head_sha:revision,status:'completed',conclusion:'failure',path:'.github/workflows/fcos-hk2627965t-sandbox.yml',
+    display_title:'FCOS HK2627965T sandbox qat 8406716371 8407438061',actor,triggering_actor:actor};
+  const reviews=[{state:'approved',user:actor,environments:[{id:23178773471,name:'fcos-production-release'}]}];
+  const path='/repos/hocheunglai-oss/fcos/actions/runs/48307159841';
+  const answers=new Map([[path,run],[path+'/attempts/1/jobs?per_page=100',{total_count:2,jobs:[job]}],[path+'/approvals',reviews]]);
+  const read=async route=>structuredClone(answers.get(route));
+  const report={commit,sourceTreeHash:sourceHash,pullRequest:{number:9,headRefOid:commit}};
+  const calls=[];
+  const readMirror=async pinned=>{
+    assert.deepEqual(pinned,{pullRequest:9,commit});
+    calls.push('read');
+    return report;
+  };
+  const recordMirror=async (result,evidence)=>{
+    assert.deepEqual(result,report);
+    assert.deepEqual(evidence,{originalIntentId:original.id,originalIntentHash:original.payload.recordHash,originalRunId:run.id,originalJobId:job.id});
+    calls.push('record');
+  };
+  const args={checkpoint,records:[original],read,readMirror,recordMirror};
+
+  assert.equal(await readSavedProformaMirror(args),report);
+  assert.deepEqual(calls,['read','record']);
+  calls.length=0;
+  await assert.rejects(readSavedProformaMirror({...args,records:[{...original,id:1}]}),/READBACK_REQUIRED/u);
+  answers.set(path,{...run,head_sha:'a'.repeat(40)});
+  await assert.rejects(readSavedProformaMirror(args),/RUN_CHANGED/u);
+  answers.set(path,run);
+  await assert.rejects(readSavedProformaMirror({...args,readMirror:async()=>({...report,sourceTreeHash:'b'.repeat(64)})}),/COMMIT_CHANGED/u);
+  assert.deepEqual(calls,[]);
+  assert.equal(await readSavedProformaMirror({...args,checkpoint:{outcome:'resolved',mirror:{pullRequest:9,commit}}}),report);
+  assert.deepEqual(calls,['read']);
+  assert.equal(await readSavedProformaMirror({...args,checkpoint:undefined}),null);
+});
+
+
+test('the mirror recovery dispatcher is limited to the active controller and sandbox paths', () => {
+  const controller='74d14fd216c2e7265d643bad846938e3a17b61b4';
+  const release={revision:'a'.repeat(40),controller,phase:'qat',handoverId:8410004136,
+    parents:[controller,'b'.repeat(40)],
+    changedPaths:['scripts/release-hk2627965t-sandbox.mjs','tests/hk2627965tSandbox.test.js']};
+  assert.equal(assertProformaSandboxController(release),true);
+  assert.equal(assertProformaSandboxController({...release,revision:controller}),false);
+  for(const drift of [
+    {phase:'devee'},{handoverId:1},{parents:['b'.repeat(40),controller]},
+    {changedPaths:[...release.changedPaths,'.github/workflows/fcos-rapid-handover.yml']},
+  ]) assert.throws(()=>assertProformaSandboxController({...release,...drift}),/RECOVERY_DISPATCHER_CHANGED/u);
 });
