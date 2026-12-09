@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createManifest, digest, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
+import { fxBuildAdoptionRunId } from '../scripts/lib/rapid-release/fx-verified-build-adoption.mjs';
 import { assertSmokeProof } from '../scripts/lib/rapid-release/engine.mjs';
 import { readMonthlyOfficeReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
@@ -10,6 +11,7 @@ import {
   activatesStaffPaymentReporter,
   assertTradeFxRuntimeContinuity,
   isMonthlyOfficeReporterContinuation,
+  monthlyOfficeWorkbookRecoveryReleaseId,
   requiresStaffPaymentStageBinding,
   retainsStaffPaymentReporter,
   tradeFxRuntimeProfileArgs,
@@ -94,6 +96,18 @@ test('the monthly office report profile rejects changes to its exact app-only sc
     /MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID/u);
 });
 
+
+test('workbook recovery remains app-only and requests the original protected build run', () => {
+  const original = monthlyOfficeManifest();
+  const manifest = { ...original, releaseId: monthlyOfficeWorkbookRecoveryReleaseId };
+  assert.equal(fxBuildAdoptionRunId(original), null);
+  assert.equal(fxBuildAdoptionRunId(manifest), 48329706056);
+  assert.equal(validateManifest(manifest), digest(manifest));
+  assert.equal(requiresStaffPaymentStageBinding(manifest), true);
+  assert.throws(() => validateManifest({ ...manifest, prerequisites: { plan: {} } }));
+  assert.throws(() => validateManifest({ ...manifest, releaseId: monthlyOfficeWorkbookRecoveryReleaseId + '-another' }),
+    /MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID/u);
+});
 
 test('promotion cannot reuse staging evidence without the authenticated report download and Hong Kong cutoff', () => {
   const manifest = monthlyOfficeManifest();

@@ -5,7 +5,7 @@ import { DeploymentJournal, pendingOperations } from './journal.mjs';
 import { sameStemChargeSuccessor, stemChargeOriginal, stemChargeSuccessorReleaseId, verifyStemChargeBuildAdoption } from './stem-charge-bootstrap-recovery.mjs';
 import { isStemProductionSuccessor, readStemProductionHistory, readStemProductionRecovery, sameStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { readStemFixedQatClosure, stemFixedQatOriginal } from './stem-fixed-qat-closure.mjs';
-import { stemFixedPaymentLayoutReleaseId, stemFixedUnitSuccessorId, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
+import { isMonthlyOfficeReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, MONTHLY_OFFICE_REPORTER_RELEASE, stemFixedPaymentLayoutReleaseId, stemFixedUnitSuccessorId, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
 import { invoiceProfileOriginal, readInvoiceProfileClosure } from '../../rapid-release-invoice-profile-preflight-closure.mjs';
 import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
 import { invoiceFinalDeveeOriginal, invoiceFinalDeveeSuccessorReleaseId, readInvoiceFinalDeveeClosure } from '../../rapid-release-invoice-final-devee-closure.mjs';
@@ -54,7 +54,20 @@ const stemFixedUnitArchive = Object.freeze({
   journalTail: 'c24bf4af5663fcd9e4aa22bb7f1f34acd347000103f7b2b871574bce09b07680',
 });
 
+const monthlyOfficeWorkbookArchive = Object.freeze({
+  runId: 48329706056,
+  dispatcher: 'dcfa3177ac32b8cdcba19bc4302f6309a94ee2a5',
+  controller: '74d14fd216c2e7265d643bad846938e3a17b61b4',
+  workflowBlob: '0d6989e63a908e1d1c617a96d251dc80bb80fa18',
+  archiveId: 16299316195,
+  archiveDigest: 'sha256:b106a5d2a540cf2dad4ab52c7a2b83339976c2e480ff47f7cbab8a4afe7103ba',
+  expiresAt: '2026-12-16T15:03:31Z',
+  manifestHash: 'a51adc064648ab2c4ecae162d0bd04d051c93cdbee77f4c2a283a32abe2872a0',
+  receiptDigest: '87b0839ac99d9ea1af9e87414f15b08bbb90f340f1185e0bffdf01de22a851d1',
+  journalTail: '4046d2fb00a311228b22c25175084d5aa901e689b591a0ed2280d0fa14d33830',
+});
 export function fxBuildAdoptionRunId(manifest) {
+  if (manifest.releaseId === monthlyOfficeWorkbookRecoveryReleaseId) return monthlyOfficeWorkbookArchive.runId;
   if ([stemFixedUnitSuccessorId, stemFixedPaymentLayoutReleaseId].includes(manifest.releaseId)) return stemFixedUnitArchive.runId;
   if (isStaffPaymentStageRecovery(manifest)) return staffPaymentStageRecovery.qualityRun;
   if (isFxRuntimeContinuationBuildAdoption(manifest)) return stemProductionOriginal.runId;
@@ -67,6 +80,9 @@ export function fxBuildAdoptionRunId(manifest) {
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
 
 export function sameRecoveredFxBuild(receipt, manifest) {
+  if (manifest.releaseId === monthlyOfficeWorkbookRecoveryReleaseId) {
+    return isMonthlyOfficeReporterContinuation(manifest) && digest(receipt) === monthlyOfficeWorkbookArchive.receiptDigest;
+  }
   if ([stemFixedUnitSuccessorId, stemFixedPaymentLayoutReleaseId].includes(manifest.releaseId)) return manifest.candidate?.sha === stemFixedUnitArchive.candidate
     && digest(receipt) === stemFixedUnitArchive.receiptDigest;
   if (isStaffPaymentStageRecovery(manifest)) return digest(receipt) === staffPaymentStageRecovery.buildReceiptDigest;
@@ -115,6 +131,32 @@ function matchesStemFixedArchive(archive, pin) {
 }
 
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
+  if (manifest.releaseId === monthlyOfficeWorkbookRecoveryReleaseId) {
+    const pin = monthlyOfficeWorkbookArchive;
+    const originalReleaseId = MONTHLY_OFFICE_REPORTER_RELEASE.releaseId;
+    const original = { ...manifest, releaseId: originalReleaseId, controllerSha: pin.controller,
+      createdAt: sourceManifest.createdAt, previous: { ...manifest.previous, observedAt: sourceManifest.previous.observedAt } };
+    check(validateManifest(sourceManifest) === pin.manifestHash && digest(original) === pin.manifestHash
+      && validateManifest(manifest) && sameRecoveredFxBuild(build, manifest)
+      && git(controller, ['rev-parse', 'HEAD']) === manifest.controllerSha && manifest.controllerSha !== pin.controller
+      && workflowProof.blobSha === pin.workflowBlob && run.id === pin.runId && run.head_sha === pin.dispatcher
+      && run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'failure',
+    'MONTHLY_OFFICE_WORKBOOK_RECOVERY_SOURCE_CHANGED');
+    const journal = new DeploymentJournal({ github: { ...github, candidateSha: MONTHLY_OFFICE_REPORTER_RELEASE.candidate.sha },
+      releaseId: originalReleaseId, manifestHash: pin.manifestHash, actorIds: [41898282] });
+    const [archive, chain] = await Promise.all([
+      github.read(`/repos/${targets().repository}/actions/artifacts/${pin.archiveId}`), journal.read(),
+    ]);
+    check(chain.at(-1)?.payload.recordHash === pin.journalTail && pendingOperations(chain).length === 0,
+      'MONTHLY_OFFICE_WORKBOOK_RECOVERY_HISTORY_CHANGED');
+    check(archive.id === pin.archiveId && archive.name === `rapid-build-${pin.runId}`
+      && archive.digest === pin.archiveDigest && archive.workflow_run?.id === pin.runId
+      && archive.workflow_run.head_sha === pin.dispatcher && archive.expired === false
+      && archive.expires_at === pin.expiresAt && Date.parse(archive.expires_at) > Date.now(),
+    'MONTHLY_OFFICE_WORKBOOK_RECOVERY_ARCHIVE_CHANGED');
+    return;
+  }
+
   if (manifest.releaseId === stemFixedPaymentLayoutReleaseId) {
     const pin = stemFixedUnitArchive;
     // The replacement narrows the Salesforce prerequisite to the reviewed LWC bundle.
