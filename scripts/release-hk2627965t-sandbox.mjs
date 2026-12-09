@@ -45,17 +45,69 @@ export async function preflightSandboxJournal(github,{actions=false}={}) {
   return {recordCount:records.length,journalDigest:digest(records.map(row=>row.payload.recordHash))};
 }
 
+export const fixtureKey = 'HK2699809T';
+export const fixtureName = fixtureKey + ' - FCOS BUYER PROFORMA UI TEST ONLY';
+const originalDevee = {
+  revision:'bd8497c7f1fa3ac1847cece042aee08a052cbda0',
+  handoverId:8406571816, databaseReceiptId:170, runId:48282761551, receiptId:8406716371,
+  planHash:'d33cf627efca05b2a773408777c9f3f486d0e0a4a18d9efd5265595620fede3e',
+  validationJob:'0AfHF000007NtHa0AK', deploymentJob:'0AfHF000007Nw480AC',
+};
+
+export function assertDeveeSuccessor(active, initialized, prepared) {
+  const parent=active.plan?.supersedes;
+  const first=initialized?.payload.data, last=prepared?.payload.data;
+  check(parent?.controllerSha===originalDevee.revision && parent.deploymentId===originalDevee.handoverId
+    && parent.databaseReceiptId===originalDevee.databaseReceiptId && parent.planHash===originalDevee.planHash
+    && first?.revision===originalDevee.revision && first.handoverId===originalDevee.handoverId
+    && first.runId===originalDevee.runId && first.baseline===baseline && first.scope===scope && first.sourceHash===sourceHash
+    && prepared?.id===originalDevee.receiptId && last?.revision===originalDevee.revision && last.runId===originalDevee.runId
+    && last.candidate===candidate && last.sourceHash===sourceHash && last.fingerprint===fingerprint
+    && last.validationJob===originalDevee.validationJob && last.deploymentJob===originalDevee.deploymentJob
+    && last.state==='awaiting_desktop_acceptance','PROFORMA_DEVEE_SUCCESSOR_REQUIRED');
+}
+
 export function assertDesktopReceipt(record, id, deveeRecord) {
   const p = record?.payload;
   check(receiptId(id) && record.id === Number(id) && ownerActor(record.creator)
     && record.sha === baseline && record.environment === 'fcos-sandbox-desktop-acceptance-v1'
-    && p?.kind === 'fcos_hk2627965t_desktop_acceptance_v1' && p.fingerprint === fingerprint
+    && p?.kind === 'fcos_hk2627965t_desktop_acceptance_v2' && p.fingerprint === fingerprint
     && p.candidate === candidate && p.deveeReceiptId === deveeRecord.id
     && p.deveeDeploymentJob === deveeRecord.payload.data.deploymentJob
     && p.orgId === fcosSalesforceEnvironment('devee').orgId && p.synthetic === true && p.literalBrowser === true
     && p.reviewed === true && p.recorded === true && p.proformas === 1 && p.pdfFiles === 1 && p.operationIds === 1
-    && p.pdfVerified === true && p.settingsRestored === true && p.fixtureRemoved === true && isDigest(p.evidenceDigest)
+    && p.pdfVerified === true && p.settingsRestored === true && p.permissionsRestored === true && p.fixtureDisposition === 'retained'
+    && p.fixtureKey === fixtureKey && isDigest(p.fixtureDigest) && isDigest(p.evidenceDigest)
     && Date.parse(record.created_at) > Date.parse(deveeRecord.created_at), 'PROFORMA_DESKTOP_ACCEPTANCE_REQUIRED');
+}
+
+export function readRetainedFixture(query) {
+  const one=(soql)=> {
+    const result=query(soql);
+    check(result.done===true && result.totalSize===1 && result.records?.length===1,'PROFORMA_RETAINED_FIXTURE_CHANGED');
+    return result.records[0];
+  };
+  const id=value=>{
+    check(/^[a-zA-Z0-9]{18}$/u.test(value || ''),'PROFORMA_RETAINED_FIXTURE_CHANGED'); return value;
+  };
+  const stem=one("SELECT Id, Name FROM STEM__c WHERE KeyStem__c = '"+fixtureKey+"'");
+  const product=one("SELECT Id, Issued__c FROM STEM_Line_Item__c WHERE STEM__c = '"+id(stem.Id)+"'");
+  const invoice=one("SELECT Id, Proforma__c, Deprecated__c, Document_Operation_Id__c, Document_Request_Fingerprint__c, Document_FX_Fingerprint__c, File__c FROM Invoice__c WHERE STEM__c = '"+id(stem.Id)+"'");
+  const valuation=one("SELECT Id, Source_Record_Id__c FROM Trade_Document_Line__c WHERE Buyer_Invoice__c = '"+id(invoice.Id)+"'");
+  const link=one("SELECT ContentDocumentId FROM ContentDocumentLink WHERE LinkedEntityId = '"+id(invoice.Id)+"'");
+  const attachment=one("SELECT Id, Title, ContentSize, FileExtension, FirstPublishLocationId, VersionNumber, Description FROM ContentVersion WHERE IsLatest = true AND ContentDocumentId = '"+id(link.ContentDocumentId)+"'");
+  check(stem.Name===fixtureName && product.Issued__c===false && invoice.Proforma__c===true && invoice.Deprecated__c!==true
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(invoice.Document_Operation_Id__c)
+    && isDigest(invoice.Document_Request_Fingerprint__c) && isDigest(invoice.Document_FX_Fingerprint__c)
+    && invoice.File__c?.endsWith(link.ContentDocumentId) && valuation.Source_Record_Id__c===product.Id
+    && attachment.FirstPublishLocationId===invoice.Id && String(attachment.VersionNumber)==='1'
+    && attachment.FileExtension?.toLowerCase()==='pdf' && attachment.ContentSize>0
+    && attachment.Description==='FCOS buyer proforma v2 '+invoice.Id+' '+invoice.Document_Request_Fingerprint__c+' '+invoice.Document_FX_Fingerprint__c,
+  'PROFORMA_RETAINED_FIXTURE_CHANGED');
+  return {stemId:stem.Id,productId:product.Id,invoiceId:invoice.Id,valuationId:valuation.Id,
+    documentId:link.ContentDocumentId,versionId:attachment.Id,bytes:attachment.ContentSize,
+    operationId:invoice.Document_Operation_Id__c,requestHash:invoice.Document_Request_Fingerprint__c,
+    valuationHash:invoice.Document_FX_Fingerprint__c};
 }
 
 export function assertSingleBundleJob(report, environment, id, validation, quickValidation) {
@@ -109,6 +161,7 @@ async function main(env) {
   await withPinnedReadOnlyDatabase({env,lockStage:true},async db=>{
     const ownerDigest=await assertOwner(db);
     const records=await assertSandboxJournalReady(journal);
+    let desktop;
     const initialized=records.find(row=>row.payload.event === 'release.prepared');
     // The DEVEE receipt uses the generic release.waiting event because this
     // boundary is an exact sandbox stop, not a completed Production release.
@@ -117,19 +170,21 @@ async function main(env) {
     else {
       check(preparedDevee?.id === Number(deveeId) && preparedDevee.payload.data.fingerprint === fingerprint
         && preparedDevee.payload.data.sourceHash === sourceHash,'PROFORMA_DEVEE_RECEIPT_REQUIRED');
+      assertDeveeSuccessor(active,initialized,preparedDevee);
       const priorPath=api+'/actions/runs/'+preparedDevee.payload.data.runId;
       const prior=await github.read(priorPath);
-      check(prior.id === preparedDevee.payload.data.runId && prior.head_sha === revision && prior.run_attempt === 1
+      check(prior.id === preparedDevee.payload.data.runId && prior.head_sha === originalDevee.revision && prior.run_attempt === 1
         && prior.conclusion === 'success' && prior.status === 'completed' && prior.path?.split('@')[0] === workflow
         && ownerActor(prior.actor) && ownerActor(prior.triggering_actor),'PROFORMA_DEVEE_RUN_NOT_VERIFIED');
-      assertDesktopReceipt(await github.read(api+'/deployments/'+desktopId),desktopId,preparedDevee);
+      desktop=await github.read(api+'/deployments/'+desktopId);
+      assertDesktopReceipt(desktop,desktopId,preparedDevee);
     }
     if(!initialized) {
       check(phase === 'devee','PROFORMA_OWNER_RECEIPT_REQUIRED');
       await journal.append('release.prepared',{runId,revision,baseline,candidate,fingerprint,scope,sourceHash,ownerDigest,handoverId});
     } else {
-      check(initialized.payload.data.revision === revision && initialized.payload.data.candidate === candidate
-        && initialized.payload.data.fingerprint === fingerprint && initialized.payload.data.handoverId === handoverId,'PROFORMA_SOURCE_OWNERSHIP_CHANGED');
+      check(initialized.payload.data.candidate === candidate && initialized.payload.data.fingerprint === fingerprint
+        && (phase === 'qat' || initialized.payload.data.revision === revision && initialized.payload.data.handoverId === handoverId),'PROFORMA_SOURCE_OWNERSHIP_CHANGED');
     }
 
     const temp=mkdtempSync(join(env.RUNNER_TEMP,'fcos-proforma-sandbox-'));
@@ -240,6 +295,8 @@ async function main(env) {
       assertSingleBundleJob(validation,devee,validationJob,true);
       assertSingleBundleJob(native.report(devee,deploymentJob),devee,deploymentJob,false,{id:validationJob,report:validation});
       check(readBundle(devee,'after')===bundleDigest,'PROFORMA_DEVEE_READBACK_CHANGED');
+      const fixture=readRetainedFixture(query=>sf(devee,'data','query','--query',query));
+      check(digest(fixture)===desktop.payload.fixtureDigest,'PROFORMA_RETAINED_FIXTURE_DIGEST_MISMATCH');
       const mirror=(mode,which,expectedHead)=>{
         verifySource();
         return executeSharedMirror({mode,metadataRoot:roots[which],expectedHead,assertPublicationCurrent:verifySource,

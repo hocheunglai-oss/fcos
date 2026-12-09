@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { parseReviewedPackage } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertDesktopReceipt, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
+import { assertDesktopReceipt, fixtureKey, fixtureName, readRetainedFixture, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { baseline, candidate, fingerprint, materializeProformaSource, scope, xml } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
 
@@ -15,12 +15,12 @@ test('only the exact reviewed invoice bundle is packaged', () => {
 test('QAT requires owner-created literal desktop and PDF evidence for this DEVEE deployment', () => {
   const devee={id:123,created_at:'2026-12-09T08:00:00Z',payload:{data:{deploymentJob:'0AfHF000007NoGH0A0'}}};
   const receipt={id:456,created_at:'2026-12-09T08:10:00Z',sha:baseline,environment:'fcos-sandbox-desktop-acceptance-v1',
-    creator:{id:265701760,login:'hocheunglai-oss'},payload:{kind:'fcos_hk2627965t_desktop_acceptance_v1',fingerprint,candidate,
+    creator:{id:265701760,login:'hocheunglai-oss'},payload:{kind:'fcos_hk2627965t_desktop_acceptance_v2',fingerprint,candidate,
       deveeReceiptId:devee.id,deveeDeploymentJob:devee.payload.data.deploymentJob,orgId:fcosSalesforceEnvironment('devee').orgId,
       synthetic:true,literalBrowser:true,reviewed:true,recorded:true,proformas:1,pdfFiles:1,operationIds:1,
-      pdfVerified:true,settingsRestored:true,fixtureRemoved:true,evidenceDigest:'a'.repeat(64)}};
+      pdfVerified:true,settingsRestored:true,permissionsRestored:true,fixtureDisposition:'retained',fixtureKey,fixtureDigest:'b'.repeat(64),evidenceDigest:'a'.repeat(64)}};
   assert.doesNotThrow(()=>assertDesktopReceipt(receipt,456,devee));
-  for (const change of [{pdfVerified:false},{pdfFiles:2},{fixtureRemoved:false},{deveeReceiptId:999}]){
+  for (const change of [{pdfVerified:false},{pdfFiles:2},{fixtureDisposition:'removed'},{fixtureDigest:''},{permissionsRestored:false},{deveeReceiptId:999}]){
     assert.throws(()=>assertDesktopReceipt({...receipt,payload:{...receipt.payload,...change}},456,devee),/DESKTOP_ACCEPTANCE_REQUIRED/u);
   }
   assert.throws(()=>assertDesktopReceipt({...receipt,creator:{id:41898282,login:'github-actions[bot]'}},456,devee),/DESKTOP_ACCEPTANCE_REQUIRED/u);
@@ -91,4 +91,28 @@ test('read-only preflight stops on unresolved trusted history, invalid chains an
   await assert.rejects(()=>preflightSandboxJournal({identity,pages:async()=>[damaged]},{actions:true}),/JOURNAL_DIGEST_INVALID/u);
   const wrongIdentity=async()=>({user:{id:123,login:'someone-else'},repo:{id:1278654816,owner:{id:265701760,login:'hocheunglai-oss'}}});
   await assert.rejects(()=>preflightSandboxJournal({identity:wrongIdentity,pages:async()=>[]},{actions:true}),/GITHUB_IDENTITY_CHANGED/u);
+});
+
+test('retained fixture proves one labeled proforma, unchanged source and exact initial PDF', () => {
+  const id=n=>'a'.repeat(17)+n;
+  const [stem,product,invoice,valuation,doc,version]=[1,2,3,4,5,6].map(id);
+  const [request,fx]=['a'.repeat(64),'b'.repeat(64)];
+  const rows=[
+    {Id:stem,Name:fixtureName}, {Id:product,Issued__c:false},
+    {Id:invoice,Proforma__c:true,Document_Operation_Id__c:'11111111-1111-4111-8111-111111111111',
+      Document_Request_Fingerprint__c:request,Document_FX_Fingerprint__c:fx,File__c:'https://example.invalid/'+doc},
+    {Id:valuation,Source_Record_Id__c:product}, {ContentDocumentId:doc},
+    {Id:version,ContentSize:4096,FileExtension:'pdf',FirstPublishLocationId:invoice,VersionNumber:'1',
+      Description:'FCOS buyer proforma v2 '+invoice+' '+request+' '+fx},
+  ];
+  const verify=(overrides={})=>{
+    let read=0;
+    return readRetainedFixture(()=>{
+      const n=read++;
+      return {done:true,totalSize:1,records:[{...rows[n],...overrides[n]}]};
+    });
+  };
+  assert.equal(verify().invoiceId,invoice);
+  for (const changed of [{0:{Name:'Real STEM'}},{1:{Issued__c:true}},{3:{Source_Record_Id__c:stem}},{5:{VersionNumber:'2'}}])
+    assert.throws(()=>verify(changed),/PROFORMA_RETAINED_FIXTURE_CHANGED/u);
 });
