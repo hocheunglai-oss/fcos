@@ -2,7 +2,7 @@ import { digest, requireCondition, targets } from './contract.mjs';
 import { DeploymentJournal, pendingOperations, validateChain } from './journal.mjs';
 import { inspectMirrorRecovery, mirrorRecovery, originalMirrorJournal, verifyMirrorRecoveryRun } from './stem-fixed-mirror-recovery.mjs';
 import { stemFixedSourceIdentity } from './stem-fixed-source.mjs';
-import { stemFixedUnitSuccessorId } from './trade-fx-runtime-profile.mjs';
+import { stemFixedPaymentLayoutReleaseId, stemFixedUnitSuccessorId } from './trade-fx-runtime-profile.mjs';
 import { stemFixedValidation } from './stem-fixed-devee-preparation.mjs';
 
 export const stemFixedPreparationWorkflow = '.github/workflows/fcos-stem-fixed-devee-preparation.yml';
@@ -69,7 +69,7 @@ export async function verifyStemFixedPreparation({ github, manifest, handoverId 
     const { receipt } = inspectMirrorRecovery(records, stemFixedValidation.fingerprint);
     requireCondition(receipt, 'STEM_FIXED_MIRROR_RECOVERY_RECEIPT_REQUIRED');
     const { runId, revision } = receipt.payload.data.evidence;
-    const originalReceiptOnSuccessor = manifest.releaseId === stemFixedUnitSuccessorId
+    const originalReceiptOnSuccessor = [stemFixedUnitSuccessorId, stemFixedPaymentLayoutReleaseId].includes(manifest.releaseId)
       && manifest.prerequisites?.plan?.stemFixedMirrorReceiptId === 8398624458
       && receipt.id === 8398624458 && revision === '7a46d5003dcd9f0800078430eaefb4e706edb6c1';
     requireCondition(revision === dispatcher || originalReceiptOnSuccessor, 'STEM_FIXED_MIRROR_RECOVERY_CONTROLLER_MISMATCH');

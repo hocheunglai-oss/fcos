@@ -2,6 +2,14 @@
   "schemaVersion": 1,
   "adapters": [
     {
+      "id": "stem-fixed-scoped-bundle",
+      "status": "qualified",
+      "sourceDigest": "2b6d53298678fa7320ce859febc9ba8569fb049070c386286f83605031967982",
+      "path": "scripts/lib/rapid-release/stem-fixed-scoped-bundle.mjs",
+      "salesforce": true,
+      "database": false
+    },
+    {
       "id": "stem-fixed-complete-source",
       "status": "qualified",
       "sourceDigest": "7559a7fc9ca3ffacddc50033073d00862549b21f9b21ae2157332583d97cbc5b",
