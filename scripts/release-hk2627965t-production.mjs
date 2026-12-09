@@ -13,7 +13,7 @@ import { assertPermanentHandover, githubClient } from './lib/rapid-release/provi
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { baseline, baselineHash, bundle, candidate, files, fingerprint, materializeProformaSource, metadata,
   scope, sourceHash, testPlan, xml } from './lib/rapid-release/hk2627965t-source.mjs';
-import { readProductionAdoption } from './lib/rapid-release/hk2627965t-production-adoption.mjs';
+import { approvedQatRevision, readProductionAdoption } from './lib/rapid-release/hk2627965t-production-adoption.mjs';
 import { applyProductionInvoiceForm } from './lib/rapid-release/hk2627965t-production-writer.mjs';
 
 const controller='74d14fd216c2e7265d643bad846938e3a17b61b4', handoverId=8410004136, databaseReceiptId=176;
@@ -70,8 +70,9 @@ async function main(mode,env) {
   const cwd=process.cwd(), revision=env.GITHUB_SHA, runId=Number(env.GITHUB_RUN_ID), qatRunId=Number(env.FCOS_PROFORMA_QAT_RUN);
   check(Number.isSafeInteger(runId) && runId>0 && git(cwd,['rev-parse','HEAD'])===revision
     && !git(cwd,['status','--porcelain','--untracked-files=no']),'PROFORMA_PRODUCTION_CHECKOUT_CHANGED');
-  check(git(cwd,['merge-base',controller,revision])===controller
-    && git(cwd,['diff','--name-only',controller,revision]).split('\n').filter(Boolean).every(path=>ownPaths.has(path)),
+  check(git(cwd,['rev-parse',approvedQatRevision+'^1'])===controller
+    && git(cwd,['rev-parse',revision+'^1'])===approvedQatRevision
+    && git(cwd,['diff','--name-only',approvedQatRevision,revision]).split('\n').filter(Boolean).every(path=>ownPaths.has(path)),
   'PROFORMA_PRODUCTION_CONTROLLER_SOURCE_CHANGED');
   check(!env.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID && !env.FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID
     && !env.FCOS_RAPID_SUPABASE_ACCESS_TOKEN,'PROFORMA_PRODUCTION_CREDENTIAL_SCOPE');

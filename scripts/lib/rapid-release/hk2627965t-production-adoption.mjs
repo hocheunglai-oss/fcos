@@ -4,6 +4,7 @@ import { assertDesktopReceipt, createSandboxJournal } from '../../release-hk2627
 import { baseline, candidate, fingerprint, scope, sourceHash } from './hk2627965t-source.mjs';
 
 const approvedQatController='74d14fd216c2e7265d643bad846938e3a17b61b4';
+export const approvedQatRevision='dfe4bcbc6d258e8bf35e1dd3a96067ed89114536';
 const workflow='.github/workflows/fcos-hk2627965t-sandbox.yml';
 const api='/repos/hocheunglai-oss/fcos';
 const owner=265701760;
@@ -25,7 +26,7 @@ export async function readProductionAdoption(github, qatRunId, controller) {
   assert.equal(final?.payload.event,'release.complete','QAT must complete before generating a Production proposal.');
   const data=final.payload.data;
   assert.deepEqual([data.runId,data.revision,data.deveeReceiptId,data.desktopReceiptId,data.candidate,data.sourceHash,data.fingerprint,data.productionWrites],
-    [qatRunId,approvedQatController,original.id,8407438061,candidate,sourceHash,fingerprint,0]);
+    [qatRunId,approvedQatRevision,original.id,8407438061,candidate,sourceHash,fingerprint,0]);
   assert.ok(jobId(data.validationJob) && jobId(data.deploymentJob) && data.validationJob!==data.deploymentJob);
   assert.ok(sha(data.mirrorCommit));
   assert.match(data.bundleDigest || '',/^[a-f0-9]{64}$/u);
@@ -37,7 +38,7 @@ export async function readProductionAdoption(github, qatRunId, controller) {
   ]);
   assert.deepEqual([run.id,run.repository?.id,run.head_sha,run.head_branch,run.actor?.id,run.triggering_actor?.id,
     run.run_attempt,run.path?.split('@')[0],run.status,run.conclusion,run.event,run.display_title?.trim()],
-    [qatRunId,1278654816,approvedQatController,'main',owner,owner,1,workflow,'completed','success','workflow_dispatch',
+    [qatRunId,1278654816,approvedQatRevision,'main',owner,owner,1,workflow,'completed','success','workflow_dispatch',
       'FCOS HK2627965T sandbox qat 8406716371 8407438061']);
   assert.deepEqual(jobs.jobs.map(row=>[row.name,row.conclusion]).sort(),[['preflight','success'],['sandbox','success']]);
   assert.equal(jobs.total_count,2);
@@ -56,7 +57,7 @@ export async function readProductionAdoption(github, qatRunId, controller) {
     [data.validationJob,data.deploymentJob,data.validationJob]);
   assert.equal(entry('devee','validation').job.packageSha256,proformaPackageSha256);
   assert.equal(entry('qat','validation').job.packageSha256,proformaPackageSha256);
-  return {packageSha256:proformaPackageSha256,baseline,candidate,sourceHash,fingerprint,scope,controller:approvedQatController,
+  return {packageSha256:proformaPackageSha256,baseline,candidate,sourceHash,fingerprint,scope,controller:approvedQatController,qatRevision:approvedQatRevision,
     deveeReceiptId:original.id,desktopReceiptId:desktop.id,qatRunId,qatReceiptId:final.id,mirrorCommit:data.mirrorCommit,
     qatValidation:data.validationJob,qatDeployment:data.deploymentJob,bundleDigest:data.bundleDigest};
 }

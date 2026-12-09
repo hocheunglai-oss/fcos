@@ -7,6 +7,7 @@ import { baseline,candidate,sourceHash,fingerprint } from '../scripts/lib/rapid-
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 
 const controller='74d14fd216c2e7265d643bad846938e3a17b61b4', runId=12345, deveeId=8406716371, desktopId=8407438061;
+const approvedRevision='dfe4bcbc6d258e8bf35e1dd3a96067ed89114536';
 const dv='0AfHF000007NtHa0AK', dd='0AfHF000007Nw480AC', qv='0AfHF000007NoGH0A0', qd='0AfHF000007Ns5J0AS';
 function fixture() {
   const rows=[];
@@ -18,20 +19,21 @@ function fixture() {
   let n=1;
   for (const [stage,operation,job,validationId] of [['devee','validation',dv,null],['devee','deployment',dd,dv],['qat','validation',qv,null],['qat','deployment',qd,qv]]) append(n++,'salesforce.checkpoint',{fingerprint,stage,operation,outcome:'resolved',job:{id:job,validationId,...(operation==='validation'&&{packageSha256:proformaPackageSha256})}});
   append(n++,'salesforce.checkpoint',{fingerprint,stage:'shared_mirror',operation:'publication',outcome:'resolved',mirror:{pullRequest:9,commit:'a'.repeat(40)}});
-  append(99,'release.complete',{runId,revision:controller,deveeReceiptId:deveeId,desktopReceiptId:desktopId,candidate,sourceHash,fingerprint,productionWrites:0,validationJob:qv,deploymentJob:qd,mirrorCommit:'a'.repeat(40),bundleDigest:'b'.repeat(64)});
+  append(99,'release.complete',{runId,revision:approvedRevision,deveeReceiptId:deveeId,desktopReceiptId:desktopId,candidate,sourceHash,fingerprint,productionWrites:0,validationJob:qv,deploymentJob:qd,mirrorCommit:'a'.repeat(40),bundleDigest:'b'.repeat(64)});
   const desktop={id:desktopId,created_at:'2026-12-09T08:10:00Z',sha:baseline,environment:'fcos-sandbox-desktop-acceptance-v1',creator:{id:265701760,login:'hocheunglai-oss'},payload:{kind:'fcos_hk2627965t_desktop_acceptance_v2',fingerprint,candidate,deveeReceiptId:deveeId,deveeDeploymentJob:dd,orgId:fcosSalesforceEnvironment('devee').orgId,synthetic:true,literalBrowser:true,reviewed:true,recorded:true,proformas:1,pdfFiles:1,operationIds:1,pdfVerified:true,settingsRestored:true,permissionsRestored:true,fixtureDisposition:'retained',fixtureKey,fixtureDigest:'a'.repeat(64),evidenceDigest:'b'.repeat(64)}};
-  const run={id:runId,repository:{id:1278654816},head_sha:controller,head_branch:'main',actor:{id:265701760},triggering_actor:{id:265701760},run_attempt:1,path:'.github/workflows/fcos-hk2627965t-sandbox.yml@refs/heads/main',status:'completed',conclusion:'success',event:'workflow_dispatch',display_title:'FCOS HK2627965T sandbox qat 8406716371 8407438061'};
+  const run={id:runId,repository:{id:1278654816},head_sha:approvedRevision,head_branch:'main',actor:{id:265701760},triggering_actor:{id:265701760},run_attempt:1,path:'.github/workflows/fcos-hk2627965t-sandbox.yml@refs/heads/main',status:'completed',conclusion:'success',event:'workflow_dispatch',display_title:'FCOS HK2627965T sandbox qat 8406716371 8407438061'};
   const jobs={total_count:2,jobs:[{name:'preflight',conclusion:'success'},{name:'sandbox',conclusion:'success'}]};
   return {rows,desktop,run,jobs,github:{candidateSha:baseline,pages:async()=>rows,read:async path=>path.endsWith('/jobs?filter=all&per_page=100')?jobs:path.endsWith('/deployments/'+desktopId)?desktop:run}};
 }
 
 test('adopts exact completed sandbox lineage',async()=>{
   const f=fixture(), result=await readProductionAdoption(f.github,runId,controller);
-  assert.equal(result.qatDeployment,qd); assert.equal(result.deveeReceiptId,deveeId); assert.equal(result.sourceHash,sourceHash);
+  assert.equal(result.qatDeployment,qd); assert.equal(result.deveeReceiptId,deveeId); assert.equal(result.sourceHash,sourceHash); assert.equal(result.qatRevision,approvedRevision);
 });
 test('rejects unapproved controller, altered desktop, failed workflow, and broken lineage',async()=>{
   let f=fixture(); await assert.rejects(()=>readProductionAdoption(f.github,runId,'a'.repeat(40)));
   f=fixture(); f.desktop.payload.pdfVerified=false; await assert.rejects(()=>readProductionAdoption(f.github,runId,controller));
+  f=fixture(); f.run.head_sha=controller; await assert.rejects(()=>readProductionAdoption(f.github,runId,controller));
   f=fixture(); f.run.conclusion='failure'; await assert.rejects(()=>readProductionAdoption(f.github,runId,controller));
   f=fixture(); f.rows[0].payload.data.deploymentJob=qd; await assert.rejects(()=>readProductionAdoption(f.github,runId,controller));
 });
