@@ -5,6 +5,7 @@ const PURPOSE_KEYS = new Set([
   'payment_reminders',
   'outstanding_invoice_reports',
   'missing_nom_b_reminders',
+  'missing_nom_b_weekly',
   'incoming_payment_reports',
   'growth_coaching',
   'fcos_updates',

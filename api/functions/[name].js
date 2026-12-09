@@ -3,7 +3,7 @@ import { createTradeFxFunctionHandlers, sendTradeFxPreflight, TRADE_FX_FUNCTION_
 import { setManagedUserActivation } from '../_fcunoManagedActivation.js';
 import { deploymentSafeSupabaseFetch } from '../_deploymentReadOnlyFetch.js';
 import { withDeploymentRequestSafety } from '../_deploymentReadOnly.js';
-import { deploymentHeader, marketCronDeploymentId, relayLiveMarketCron } from '../_marketCronIngress.js';
+import { deploymentHeader, marketCronDeploymentId, relayLiveReportCron } from '../_marketCronIngress.js';
 import { activeStemLineItems } from '../../src/lib/stemLineVisibility.js';
 import { loadEffectiveGroupAccess, permissionCanView, reportArchiveAccessLevel, REPORT_ARCHIVE_MODULE_ID, readAllAccessRows, serializeGroupUser, accessOperationError } from '../_accessGroups.js';
 import { AUTO_AI_MODEL, AI_MODEL_SELECTIONS, AI_ROUTING_VERSION, isAllowedAiSelection, automaticRoutingFor, resolveAiModel } from '../_aiModelRouting.js';
@@ -319,6 +319,7 @@ import {
 } from '../_emailRouterHandlers.js';
 import { createEmailRouterServiceClient, currentEmailRouterMailbox, emailRouterGraphFetch, maintainEmailRouterSubscriptions, processEmailRouterOutbox, recordEmailRouterAlert, resolveEmailRouterAlert, syncEmailRouterFolderFromStoredCursor } from '../_emailRouterCore.js';
 import { processEmailRouterLearningJobs } from '../_emailRouterLearning.js';
+import { createNomBWeeklyHandlers } from '../_missingNomBWeekly.js';
 import { missingNomBList as missingNomBListService, missingNomBUpload as missingNomBUploadService, runMissingNomBReminders, missingNomBStatus } from '../_missingNomB.js';
 import {
   importCashflowBankStatement as importCashflowBankStatementService,
@@ -1155,12 +1156,14 @@ async function listAccessModel(client) {
   return { userTypes, typePermissions, typeCapabilities };
 }
 
-const AUTH_EXEMPT_HANDLERS = new Set(['outstandingBuyerInvoicesEmailCron', 'paymentCollectionsReconcileCron', 'portalEntitlementSyncCron', 'collaborationDailyCron', 'growthCoachingDailyCron', 'hedgeDeskMaintenanceCron', 'marketReportDriveSyncCron', 'masterContractReconcileCron', 'emailRouterMaintenanceCron', 'missingNomBReminderCron']);
+const AUTH_EXEMPT_HANDLERS = new Set(['outstandingBuyerInvoicesEmailCron', 'paymentCollectionsReconcileCron', 'portalEntitlementSyncCron', 'collaborationDailyCron', 'growthCoachingDailyCron', 'hedgeDeskMaintenanceCron', 'marketReportDriveSyncCron', 'masterContractReconcileCron', 'emailRouterMaintenanceCron', 'missingNomBReminderCron', 'missingNomBWeeklyCron']);
 
 const HANDLER_MODULE_ACCESS = {
   missingNomBList: ['dashboard'],
   missingNomBUpload: ['dashboard'],
   missingNomBReminderCron: [],
+  missingNomBWeeklySnapshot: ['dashboard'],
+  missingNomBWeeklyCron: [],
   authContext: [],
   portalApplicationsList: [],
   portalApplicationLaunch: [],
@@ -19095,6 +19098,7 @@ const handlers = {
   missingNomBList,
   missingNomBUpload,
   missingNomBReminderCron,
+  ...createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdminClient }),
   authContext,
   portalApplicationsList,
   portalApplicationLaunch,
@@ -19489,8 +19493,8 @@ async function handler(req, res) {
           res.setHeader('X-FCOS-Handler-Mutation', handlerPolicy.mutation ? '1' : '0');
           res.setHeader('X-FCOS-External-Action', handlerPolicy.externalAction ? '1' : '0');
         }
-        if (name === 'marketReportDriveSyncCron' && isDeploymentReadOnly()) {
-          const relayed = await relayLiveMarketCron(req);
+        if (isDeploymentReadOnly()) {
+          const relayed = await relayLiveReportCron(name, req);
           if (relayed) {
             res.setHeader('cache-control', 'no-store');
             return sendJson(res, await relayed.json(), relayed.status);
