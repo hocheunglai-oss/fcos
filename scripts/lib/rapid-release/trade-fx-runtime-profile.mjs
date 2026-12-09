@@ -78,10 +78,10 @@ export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
 export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
 export const DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-31f03e526b02-dashboard-controller-qualification';
 export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
-  releaseId: 'rapid-538601a67b4f-dashboard-reporting',
+  releaseId: 'rapid-23185d61bbd4-dashboard-reporting',
   candidate: Object.freeze({
-    sha: '538601a67b4ff5a3efad5dca230b7d7ec5cf10ff',
-    sourceDigest: '134e8fe49c51b0cee2aaa4abe0a4c955e00eb39c0694dea4a9e890a24912988c',
+    sha: '23185d61bbd425e06d35e0a0e294ce1fa2da15a4',
+    sourceDigest: '338729d0a5dad0dfa61ba43aad2865f9943b06ce18710472117e9b5c8e2e9887',
     lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
   }),
   previous: Object.freeze({
@@ -101,6 +101,7 @@ export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
     'scripts/verify-migrations.mjs',
     'src/components/Layout.jsx',
     'src/components/dashboard/DashboardAnalytics.jsx',
+    'tests/buildProvenance.test.js',
     'tests/dashboardDateScope.test.js',
     'tests/decisionDashboard.test.js',
     'tests/releaseAuditMigrationReplay.test.js',
