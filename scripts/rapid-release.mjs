@@ -3,7 +3,7 @@ import { verifyHostedTradingFxSalesSupportDenial } from './lib/rapid-release/tra
 import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync } from 'node:fs';
-import { approvalWindowOpen, createManifest, changedPaths, digest, git, requireCondition, sourceSnapshot, targets, validateManifest } from './lib/rapid-release/contract.mjs';
+import { approvalWindowOpen, createManifest, changedPaths, digest, git, isDigest, requireCondition, sourceSnapshot, targets, validateManifest } from './lib/rapid-release/contract.mjs';
 import { fxBuildAdoptionRunId, isFxBuildAdoption, verifyFxBuildAdoption } from './lib/rapid-release/fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, readStemProductionRecovery } from './lib/rapid-release/stem-production-resumption.mjs';
 import { assertBuildArtifact, qualityAndBuild } from './lib/rapid-release/build.mjs';
@@ -24,7 +24,8 @@ import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-
 import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
 import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, TRADE_FX_DEDICATED_REPORTER_PROFILE,
   usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, retainsStaffPaymentReporter, stemFixedPaymentLayoutReleaseId, STEM_FIXED_STAFF_PAYMENT_BASELINE, staffPaymentReleaseSuffix,
-  tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
+  tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity, isMonthlyOfficeReporterContinuation,
+  MONTHLY_OFFICE_REPORTER_RELEASE } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
 import { tradeFxReportingReadinessVerifier, collectTradeFxProductionEntrySettings } from './lib/rapid-release/trade-fx-reporting-readiness.mjs';
@@ -64,7 +65,9 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const provider = vercelProvider({ env });
     const current = await provider.currentProduction();
     const receipt = await nativeCompatibilityReader({ provider, env })({ manifest: {}, previous: { deploymentId: current.id } });
-    write(opts.output, { deploymentId: current.id, sha: current.sha, configurationDigest: receipt.configurationDigest, schemaDigest: receipt.schemaDigest });
+    write(opts.output, { deploymentId: current.id, sha: current.sha, configurationDigest: receipt.configurationDigest,
+      schemaDigest: receipt.schemaDigest, observedAt: receipt.observedAt,
+      tradeFxRuntimeDigest: receipt.tradeFxRuntimeDigest, tradeFxReporterDigest: receipt.tradeFxReporterDigest });
     return { state: 'baseline_collected', deploymentId: current.id, sha: current.sha, observedAt: receipt.observedAt };
   }
   if (command === 'prepare') {
@@ -73,6 +76,9 @@ async function rapidReleaseCommand(argv, env, runtime) {
       'TRADE_FX_NEW_RELEASE_PROFILE_UNSUPPORTED');
     const candidate = resolve(opts.candidate), baseline = read(opts.baseline), snapshot = sourceSnapshot(candidate);
     const prerequisites = opts.prerequisites ? read(opts.prerequisites) : null;
+    const monthlyOffice = snapshot.sha === MONTHLY_OFFICE_REPORTER_RELEASE.candidate.sha;
+    if (monthlyOffice) requireCondition(opts['runtime-profile'] === TRADE_FX_DEDICATED_REPORTER_PROFILE
+      && isDigest(baseline.tradeFxRuntimeDigest) && isDigest(baseline.tradeFxReporterDigest), 'MONTHLY_OFFICE_REPORTER_BASELINE_REQUIRED');
     const staffPaymentReleaseId = prerequisites?.plan?.staffPaymentPrerequisitesAdoptionReceiptId
       ? staffPaymentStageRecovery.releaseId : prerequisites?.plan?.deveeBootstrapAdoption
       ? staffPaymentBootstrapPin.successorReleaseId : 'rapid-' + snapshot.sha.slice(0, 12) + staffPaymentReleaseSuffix;
@@ -81,11 +87,12 @@ async function rapidReleaseCommand(argv, env, runtime) {
       runtimeProfile: opts['runtime-profile'], reportingActorHash: opts['reporting-actor-hash'], reporterConfigDigest: opts['reporter-config-digest'],
       staffAccessDigest: opts['reviewed-fx-staff'] ? bindTradeFxStaffAccess(read(opts['reviewed-fx-staff'])) : undefined,
       reviewedRateCases:opts['reviewed-fx-rate-cases'] ? bindReviewedTradeFxRates(read(opts['reviewed-fx-rate-cases'])) : undefined,
-      releaseId: opts['runtime-profile'] === TRADE_FX_CONTINUATION_RUNTIME_PROFILE
+      releaseId: monthlyOffice ? MONTHLY_OFFICE_REPORTER_RELEASE.releaseId : opts['runtime-profile'] === TRADE_FX_CONTINUATION_RUNTIME_PROFILE
         ? 'rapid-61b883c04f0e-fx-runtime-continuation'
         : opts['runtime-profile'] === TRADE_FX_DEDICATED_REPORTER_PROFILE
           ? (prerequisites?.plan?.staffPaymentCarryForward === true ? STEM_FIXED_STAFF_PAYMENT_BASELINE.releaseId
             : prerequisites?.plan?.staffPaymentOption1 ? staffPaymentReleaseId : 'rapid-36a13b88687d-fx-dedicated-reporter') : `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
+    if (monthlyOffice) assertTradeFxRuntimeContinuity(manifest, baseline);
     write(opts.output, manifest); return { state: 'prepared', releaseId: manifest.releaseId, selection: manifest.selection, manifestHash: digest(manifest) };
   }
   if (command === 'handover-audit') {
@@ -218,7 +225,10 @@ async function rapidReleaseCommand(argv, env, runtime) {
       && (await journal.read()).some(row => row.payload.event === 'promote.intent');
     requireCondition((previous || promoted) && current.configurationDigest === manifest.previous.configurationDigest
       && current.schemaDigest === manifest.previous.schemaDigest, 'TRADE_FX_DEDICATED_REPORTER_BASELINE_CHANGED');
-    const base = { github, productionManifest: manifest };
+    const productionManifest = isMonthlyOfficeReporterContinuation(manifest)
+      ? await (await import('./lib/rapid-release/monthly-office-reporter-lineage.mjs')).readMonthlyOfficeReporterPredecessor({ github, manifest })
+      : manifest;
+    const base = { github, productionManifest };
     const proof = phase === 'stage' ? await lineage.verifyDedicatedReporterPermissionHistory(base)
       : await lineage.verifyDedicatedReporterPermissionLineage({ ...base,
         readCurrentPermissionScope: () => reporter.readDedicatedReporterPermissionScope({ manifest, env, cwd: controller }) });
