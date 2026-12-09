@@ -16,7 +16,7 @@ import { baseline, baselineHash, bundle, candidate, files, fingerprint, material
 import { readProductionAdoption } from './lib/rapid-release/hk2627965t-production-adoption.mjs';
 import { applyProductionInvoiceForm } from './lib/rapid-release/hk2627965t-production-writer.mjs';
 
-const controller='8c679601f8d7757d7b3e6409d9fdf4a4c1800b80', handoverId=8407844281, databaseReceiptId=172;
+const controller='74d14fd216c2e7265d643bad846938e3a17b61b4', handoverId=8410004136, databaseReceiptId=176;
 const owner=265701760, bot=41898282, repoId=1278654816, gateId=23178773471;
 const environmentName='fcos-production-release';
 const workflow='.github/workflows/fcos-hk2627965t-production.yml';

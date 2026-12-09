@@ -6,7 +6,7 @@ import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { baseline,candidate,sourceHash,fingerprint } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 
-const controller='8c679601f8d7757d7b3e6409d9fdf4a4c1800b80', runId=12345, deveeId=8406716371, desktopId=8407438061;
+const controller='74d14fd216c2e7265d643bad846938e3a17b61b4', runId=12345, deveeId=8406716371, desktopId=8407438061;
 const dv='0AfHF000007NtHa0AK', dd='0AfHF000007Nw480AC', qv='0AfHF000007NoGH0A0', qd='0AfHF000007Ns5J0AS';
 function fixture() {
   const rows=[];

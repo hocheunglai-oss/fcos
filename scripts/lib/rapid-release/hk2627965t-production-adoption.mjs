@@ -3,7 +3,7 @@ import { pendingOperations } from './journal.mjs';
 import { assertDesktopReceipt, createSandboxJournal } from '../../release-hk2627965t-sandbox.mjs';
 import { baseline, candidate, fingerprint, scope, sourceHash } from './hk2627965t-source.mjs';
 
-const approvedQatController='8c679601f8d7757d7b3e6409d9fdf4a4c1800b80';
+const approvedQatController='74d14fd216c2e7265d643bad846938e3a17b61b4';
 const workflow='.github/workflows/fcos-hk2627965t-sandbox.yml';
 const api='/repos/hocheunglai-oss/fcos';
 const owner=265701760;
