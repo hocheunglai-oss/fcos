@@ -141,3 +141,13 @@ for (const [name, options, first, second, expectedCalls, pending] of [
     assertOriginalValidationClosed(records);
   });
 }
+
+
+test('fixture recovery admits only its immediate failed dispatcher and the ownership correction', async () => {
+  const {assertFixtureDispatcher}=await import('../scripts/release-hk2627965t-fixture.mjs');
+  const first='2aadaf02aae9d165305a0768b45d872bfa9ba915';
+  const paths=['scripts/release-hk2627965t-fixture.mjs','tests/hk2627965tFixturePromotion.test.js'];
+  assert.doesNotThrow(()=>assertFixtureDispatcher({parents:[first,'a'.repeat(40)],paths}));
+  assert.throws(()=>assertFixtureDispatcher({parents:[first,'a'.repeat(40)],paths:[...paths,'.github/workflows/fcos-hk2627965t-sandbox.yml']}),/DISPATCHER_CHANGED/u);
+  assert.throws(()=>assertFixtureDispatcher({parents:['b'.repeat(40),'a'.repeat(40)],paths}),/DISPATCHER_CHANGED/u);
+});
