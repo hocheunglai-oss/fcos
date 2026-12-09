@@ -25,22 +25,17 @@ on:
         type: string
 permissions:
   contents: read
-concurrency:
-  group: fcos-production-release
-  cancel-in-progress: false
-  queue: max
 jobs:
-  handover-apply:
-    name: handover-apply
+  handover-preflight:
+    name: handover-preflight
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    environment: fcos-production-release
+    timeout-minutes: 4
     permissions:
       contents: read
-      actions: read
       checks: read
-      deployments: write
+    outputs:
+      controller_sha: ${{ steps.admit-controller.outputs.controller_sha }}
     steps:
       - name: Admit the qualified installed controller before checkout
         id: admit-controller
@@ -72,9 +67,35 @@ jobs:
             const quality=checks.check_runs.filter(row=>row.head_sha===sha&&row.name==='code-and-database'&&row.app?.id===15368).sort((a,b)=>b.id-a.id)[0];
             check(checks.total_count<=100&&quality?.status==='completed'&&quality.conclusion==='success');
             core.setOutput('controller_sha',sha);
+  handover-apply:
+    name: handover-apply
+    needs: handover-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency:
+      group: fcos-production-release
+      cancel-in-progress: false
+      queue: max
+    environment: fcos-production-release
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      deployments: write
+    steps:
+      - name: Recheck the protected dispatcher after the approval and queue
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const {data:repository}=await github.rest.repos.get({owner,repo});
+            const {data:branch}=await github.rest.repos.getBranch({owner,repo,branch:repository.default_branch});
+            if(branch.protected!==true||branch.commit.sha!==context.sha){
+              throw Error('HANDOVER_PROTECTED_DISPATCHER_CHANGED');
+            }
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ steps.admit-controller.outputs.controller_sha }}
+          ref: ${{ needs.handover-preflight.outputs.controller_sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:

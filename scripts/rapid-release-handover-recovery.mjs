@@ -85,10 +85,16 @@ async function verifyOriginalRun({ input, github, repo, runId, originalBlob }) {
   const [run, jobs] = await Promise.all([
     github.read(`${base()}/actions/runs/${runId}`), github.pages(`${base()}/actions/runs/${runId}/jobs`, 'jobs'),
   ]);
-  const [job] = jobs;
+  const job = jobs.find(item => item.name === 'handover-apply');
+  const preflight = jobs.find(item => item.name === 'handover-preflight');
+  const boundCompletedJob = item => positive(item?.id) && item.run_id === runId
+    && item.head_sha === run.head_sha && item.status === 'completed';
+  // Historical runs only had apply. New runs must also prove that their
+  // credential-free admission completed for the same dispatcher and run.
+  const exactJobs = jobs.length === 1 || (jobs.length === 2 && boundCompletedJob(preflight)
+    && preflight.id !== job?.id && preflight.conclusion === 'success');
   check(run.id === runId && nativeRun(run, repo, handoverPath, title) && run.status === 'completed' && terminal.includes(run.conclusion)
-    && jobs.length === 1 && positive(job.id) && job.run_id === runId && job.head_sha === run.head_sha
-    && job.name === 'handover-apply' && job.status === 'completed' && terminal.includes(job.conclusion)
+    && exactJobs && boundCompletedJob(job) && terminal.includes(job.conclusion)
     && await sourceBlob(github, handoverPath, run.head_sha) === originalBlob, 'HANDOVER_RECOVERY_ORIGINAL_TERMINAL_RUN_REQUIRED');
   return { run, job };
 }
