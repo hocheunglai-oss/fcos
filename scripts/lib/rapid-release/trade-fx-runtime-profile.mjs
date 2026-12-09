@@ -141,9 +141,11 @@ export function retainsStaffPaymentReporter(manifest) {
   return usesTradeFxDedicatedReporter(manifest) && manifest.prerequisites?.plan?.staffPaymentCarryForward === true;
 }
 
+export const monthlyOfficeWorkbookRecoveryReleaseId = MONTHLY_OFFICE_REPORTER_RELEASE.releaseId + '-workbook-recovery';
+
 export function isMonthlyOfficeReporterContinuation(manifest) {
   const pin = MONTHLY_OFFICE_REPORTER_RELEASE;
-  return usesTradeFxDedicatedReporter(manifest) && manifest.releaseId === pin.releaseId
+  return usesTradeFxDedicatedReporter(manifest) && [pin.releaseId, monthlyOfficeWorkbookRecoveryReleaseId].includes(manifest.releaseId)
     && Object.entries(pin.candidate).every(([key, value]) => manifest.candidate?.[key] === value)
     && Object.entries(pin.previous).every(([key, value]) => manifest.previous?.[key] === value);
 }
@@ -190,7 +192,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   enforce(profile === TRADE_FX_DEDICATED_REPORTER_PROFILE ? /^[a-f0-9]{64}$/u.test(reporterConfigDigest) : reporterConfigDigest === undefined,
     'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
   const monthlyReport = MONTHLY_OFFICE_REPORTER_RELEASE;
-  if (releaseId === monthlyReport.releaseId || profile === TRADE_FX_DEDICATED_REPORTER_PROFILE && candidate?.sha === monthlyReport.candidate.sha) {
+  if ([monthlyReport.releaseId, monthlyOfficeWorkbookRecoveryReleaseId].includes(releaseId) || profile === TRADE_FX_DEDICATED_REPORTER_PROFILE && candidate?.sha === monthlyReport.candidate.sha) {
     enforce(isMonthlyOfficeReporterContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
       && prerequisites === null
       && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
