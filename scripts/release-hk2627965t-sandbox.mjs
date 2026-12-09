@@ -4,11 +4,12 @@ import { join, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { cliSalesforceProvider } from './deploy-salesforce-reviewed-manifest.mjs';
-import { executeSharedMirror, sourceInventory } from './sync-salesforce-shared-repository.mjs';
+import { executeSharedMirror, preflightSharedMirrorPublication, sourceInventory } from './sync-salesforce-shared-repository.mjs';
 import { assertReviewedJobReport, readReviewedInventory } from './lib/salesforce-reviewed-release.mjs';
 import { withPinnedReadOnlyDatabase, verifyNativeHandoverDatabase } from './lib/rapid-release/compatibility.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { DeploymentJournal } from './lib/rapid-release/journal.mjs';
+import { handoverDigest } from './lib/rapid-release/handover.mjs';
 import { assertPermanentHandover, githubClient } from './lib/rapid-release/providers.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { baseline, baselineHash, bundle, candidate, files, fingerprint, materializeProformaSource, metadata,
@@ -54,17 +55,38 @@ const originalDevee = {
   validationJob:'0AfHF000007NtHa0AK', deploymentJob:'0AfHF000007Nw480AC',
 };
 
-export function assertDeveeSuccessor(active, initialized, prepared) {
-  const parent=active.plan?.supersedes;
+export async function assertDeveeSuccessor(active, initialized, prepared, verifyParent) {
   const first=initialized?.payload.data, last=prepared?.payload.data;
-  check(parent?.controllerSha===originalDevee.revision && parent.deploymentId===originalDevee.handoverId
-    && parent.databaseReceiptId===originalDevee.databaseReceiptId && parent.planHash===originalDevee.planHash
-    && first?.revision===originalDevee.revision && first.handoverId===originalDevee.handoverId
+  check(first?.revision===originalDevee.revision && first.handoverId===originalDevee.handoverId
     && first.runId===originalDevee.runId && first.baseline===baseline && first.scope===scope && first.sourceHash===sourceHash
     && prepared?.id===originalDevee.receiptId && last?.revision===originalDevee.revision && last.runId===originalDevee.runId
     && last.candidate===candidate && last.sourceHash===sourceHash && last.fingerprint===fingerprint
     && last.validationJob===originalDevee.validationJob && last.deploymentJob===originalDevee.deploymentJob
     && last.state==='awaiting_desktop_acceptance','PROFORMA_DEVEE_SUCCESSOR_REQUIRED');
+
+  // Each parent must be the exact native handover referenced by its child, with a finalized database receipt.
+  const visited=new Set([active.databaseReceiptId]);
+  let child=active;
+  for(let depth=0;depth<12;depth++){
+    const parent=child.plan?.supersedes;
+    check(receiptId(parent?.deploymentId) && Number.isSafeInteger(parent.databaseReceiptId)
+      && parent.databaseReceiptId>0 && parent.databaseReceiptId<child.databaseReceiptId
+      && !visited.has(parent.databaseReceiptId) && isSha(parent.controllerSha) && isDigest(parent.planHash),
+    'PROFORMA_DEVEE_HANDOVER_LINEAGE_CHANGED');
+    visited.add(parent.databaseReceiptId);
+    const observed=await verifyParent(parent);
+    check(observed.controllerSha===parent.controllerSha && observed.databaseReceiptId===parent.databaseReceiptId
+      && observed.handoverId===parent.handoverId && observed.planHash===parent.planHash
+      && observed.nativeCoordinatorReadbackDigest===parent.nativeCoordinatorReadbackDigest,
+    'PROFORMA_DEVEE_HANDOVER_LINEAGE_CHANGED');
+    if(parent.deploymentId===originalDevee.handoverId){
+      check(parent.controllerSha===originalDevee.revision && parent.databaseReceiptId===originalDevee.databaseReceiptId
+        && parent.planHash===originalDevee.planHash,'PROFORMA_DEVEE_HANDOVER_LINEAGE_CHANGED');
+      return;
+    }
+    child=observed;
+  }
+  check(false,'PROFORMA_DEVEE_HANDOVER_LINEAGE_CHANGED');
 }
 
 export function assertDesktopReceipt(record, id, deveeRecord) {
@@ -170,7 +192,16 @@ async function main(env) {
     else {
       check(preparedDevee?.id === Number(deveeId) && preparedDevee.payload.data.fingerprint === fingerprint
         && preparedDevee.payload.data.sourceHash === sourceHash,'PROFORMA_DEVEE_RECEIPT_REQUIRED');
-      assertDeveeSuccessor(active,initialized,preparedDevee);
+      await assertDeveeSuccessor(active,initialized,preparedDevee,async ref=>{
+        const record=await github.read(api+'/deployments/'+ref.deploymentId);
+        check(record.id===ref.deploymentId,'PROFORMA_DEVEE_HANDOVER_LINEAGE_CHANGED');
+        const parent=assertPermanentHandover(record,{controllerSha:ref.controllerSha},owner);
+        const {rows}=await db.query("select receipt_id,handover_id,plan_hash,evidence from fcos_release_coordination.rapid_handover_receipts where receipt_id=$1 and phase='finalized'",[ref.databaseReceiptId]);
+        check(rows.length===1 && Number(rows[0].receipt_id)===parent.databaseReceiptId
+          && rows[0].handover_id===parent.handoverId && rows[0].plan_hash===parent.planHash
+          && handoverDigest(rows[0].evidence)===parent.nativeCoordinatorReadbackDigest,'PROFORMA_DEVEE_HANDOVER_LINEAGE_CHANGED');
+        return parent;
+      });
       const priorPath=api+'/actions/runs/'+preparedDevee.payload.data.runId;
       const prior=await github.read(priorPath);
       check(prior.id === preparedDevee.payload.data.runId && prior.head_sha === originalDevee.revision && prior.run_attempt === 1
@@ -334,6 +365,20 @@ async function main(env) {
   });
 }
 
+export function checkHostedMirrorPreflight(env, checkMirror=preflightSharedMirrorPublication) {
+  check(env.GITHUB_ACTIONS==='true' && env.RUNNER_ENVIRONMENT==='github-hosted'
+    && env.GITHUB_REPOSITORY===targets().repository && env.GITHUB_REF==='refs/heads/main'
+    && env.GITHUB_REF_PROTECTED==='true' && env.FCOS_HK2627965T_PHASE==='qat',
+  'PROFORMA_PROTECTED_MIRROR_PREFLIGHT_REQUIRED');
+  try {
+    // The existing publisher verifies the GitHub App's identity, installation, scope and draft.
+    // The main job rechecks the expected draft head against its journal before any publication.
+    checkMirror();
+  } catch {
+    check(false,'PROFORMA_HOSTED_MIRROR_PREFLIGHT_FAILED');
+  }
+}
+
 async function journalPreflightCommand(env) {
   const actions=env.GITHUB_ACTIONS==='true';
   const token=actions ? env.GITHUB_TOKEN : execFileSync('gh',['auth','token'],{
@@ -348,6 +393,8 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   const args=process.argv.slice(2);
   const command=args.length===0 ? main(process.env)
     : args.length===1 && args[0]==='--journal-preflight' ? journalPreflightCommand(process.env)
+    : args.length===1 && args[0]==='--mirror-preflight'
+      ? Promise.resolve().then(()=>checkHostedMirrorPreflight(process.env))
     : Promise.reject(Object.assign(new Error('PROFORMA_ARGUMENTS_REFUSED'),{code:'PROFORMA_ARGUMENTS_REFUSED'}));
   command.catch(error=>{
     const code=error.code || error.message;
