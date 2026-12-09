@@ -19,7 +19,54 @@ import {
   collectTradeFxStagedDenials, requireTradeFxStageDenials, verifyTradeFxCanonicalActivation, requireTradeFxRuntimeAdmission, TRADE_FX_RUNTIME_PROFILE, tradeFxRuntimeProfileArgs,
   tradeFxRuntimeProfileBinding, TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE,
   requireSignedTradeFxLiveReadiness, assertTradeFxRuntimeContinuity,
+  dashboardGrossProfitContinuityReleaseId, isStemFixedStaffPaymentContinuity, requiresStaffPaymentStageBinding,
+  STAFF_PAYMENT_REPORTER_PREDECESSOR, STEM_FIXED_STAFF_PAYMENT_BASELINE, TRADE_FX_DEDICATED_REPORTER_PROFILE,
+  validateTradeFxRuntimeProfile,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+
+test('the exact gross profit chart release carries forward the live trading and staff payment configuration', () => {
+  const candidate = {
+    sha: '551623f07c3d4797aab710a2d63a666431594264',
+    sourceDigest: 'e1a92c5cff628afa091d2a70ee752255bb43079fda8b68ac7c2a2fa8a120c683',
+  };
+  const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+  const manifest = {
+    candidate, previous: STEM_FIXED_STAFF_PAYMENT_BASELINE,
+    releaseId: dashboardGrossProfitContinuityReleaseId(candidate.sha),
+    runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE, reportingActorHash, reporterConfigDigest,
+    prerequisites: null, controllerSha: 'a'.repeat(40),
+    selection: { salesforce: false, database: false, normalRole: true, modules: ['dashboard', 'markets', 'cashflow_forecast'] },
+    paths: ['api/_dashboardDateScope.js', 'api/_decisionDashboard.js', 'api/functions/[name].js',
+      'src/components/dashboard/DashboardAnalytics.jsx', 'tests/dashboardDateScope.test.js', 'tests/decisionDashboard.test.js'],
+  };
+  const live = {
+    tradeFxRuntimeDigest: '62dddf7376b406f190d6949da2e1795467efd29815efd896cd41bb24743c9853',
+    tradeFxReporterDigest: '1684bb98a1dbe7b4fd34895f575409da8b1b8a52bc1e21108863a0abe314e000',
+  };
+  assert.deepEqual(tradeFxRuntimeProfileBinding(manifest), live);
+  assert.doesNotThrow(() => assertTradeFxRuntimeContinuity(manifest, live));
+  assert.throws(() => assertTradeFxRuntimeContinuity({}, live), /TRADE_FX_ACTIVE_RUNTIME_WOULD_BE_LOST/u);
+  assert.equal(requiresStaffPaymentStageBinding(manifest), true);
+  assert.equal(isStemFixedStaffPaymentContinuity(manifest), false);
+  const hash = 'b'.repeat(64);
+  const args = tradeFxRuntimeProfileArgs(manifest, hash);
+  assert.ok(args.includes('FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true'));
+  assert.ok(args.includes('FCOS_STAFF_PAYMENT_MANIFEST_HASH=' + hash));
+  assert.ok(args.includes('FCOS_STAFF_PAYMENT_WORKFLOW_SHA=' + manifest.controllerSha));
+  for (const changes of [
+    { candidate: { ...candidate, sha: 'a'.repeat(40) } },
+    { candidate: { ...candidate, sourceDigest: 'a'.repeat(64) } },
+    { previous: { ...manifest.previous, deploymentId: 'dpl_Other' } },
+    { reportingActorHash: 'a'.repeat(64) },
+    { reporterConfigDigest: 'a'.repeat(64) },
+    { prerequisites: {} },
+    { paths: [...manifest.paths, 'unrelated.js'] },
+    { selection: { ...manifest.selection, normalRole: false } },
+  ]) {
+    assert.throws(() => validateTradeFxRuntimeProfile(manifest.runtimeProfile, { ...manifest, ...changes }),
+      /DASHBOARD_GROSS_PROFIT_CONTINUITY_SCOPE_INVALID/u);
+  }
+});
 
 const sha='8fc6311930ecab74dd700fe11055a808901cdf7c';
 const signedSha='4648286713f1b5fa1631dfe8c53ba73766737372';

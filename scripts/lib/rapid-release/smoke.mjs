@@ -1,4 +1,5 @@
-import { requiresStaffPaymentStageBinding } from './trade-fx-runtime-profile.mjs';
+import { isDashboardGrossProfitContinuity, requiresStaffPaymentStageBinding } from './trade-fx-runtime-profile.mjs';
+import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.mjs';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
 import { isReadOnlyHedgeDeskAction } from '../../../api/_deploymentReadActions.js';
@@ -662,12 +663,18 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       }
       requireFact(denialReceipts.length === CI_DENIAL_PROBES.length, 'SMOKE_RESTRICTED_ACCESS_NOT_PROVEN');
     }
+    let dashboardGrossProfit;
+    if (normal && isDashboardGrossProfitContinuity(manifest)) {
+      phase = 'DASHBOARD_GROSS_PROFIT';
+      dashboardGrossProfit = await verifyDashboardGrossProfitChart({ page, origin, role: credentials.role });
+    }
     gate.assertHealthy();
     return { role: credentials.role, requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
       ...gate.summary(), candidateSha: manifest.candidate.sha, ...(manifest.paths?.includes('api/release-label.js') ? { releaseLabelStagingVerified: true } : {}), ...(companyFxHistory ? { companyFxHistory } : {}),
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
-      ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}) };
+      ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
+      ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
   } catch (error) {
     const cause = probeError || error;
     // A context deliberately closed by the request gate is a hard failure.

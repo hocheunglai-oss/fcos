@@ -35,6 +35,28 @@ const stemFixedPaths = [
   'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.js',
   'tests/stemExtraChargeFixedUnit.test.js',
 ];
+const dashboardGrossProfitContinuity = Object.freeze({
+  releaseId: 'rapid-551623f07c3d-dashboard-gp-continuity',
+  sha: '551623f07c3d4797aab710a2d63a666431594264',
+  sourceDigest: 'e1a92c5cff628afa091d2a70ee752255bb43079fda8b68ac7c2a2fa8a120c683',
+  paths: Object.freeze([
+    'api/_dashboardDateScope.js',
+    'api/_decisionDashboard.js',
+    'api/functions/[name].js',
+    'src/components/dashboard/DashboardAnalytics.jsx',
+    'tests/dashboardDateScope.test.js',
+    'tests/decisionDashboard.test.js',
+  ]),
+});
+
+export function dashboardGrossProfitContinuityReleaseId(candidateSha) {
+  return candidateSha === dashboardGrossProfitContinuity.sha ? dashboardGrossProfitContinuity.releaseId : undefined;
+}
+
+export function isDashboardGrossProfitContinuity(manifest) {
+  return usesTradeFxDedicatedReporter(manifest) && manifest.releaseId === dashboardGrossProfitContinuity.releaseId
+    && manifest.candidate?.sha === dashboardGrossProfitContinuity.sha;
+}
 export const staffPaymentReleaseSuffix = '-fx-staff-payment';
 const staffPaymentPaths = [
   'api/_tradeCashValuationReportService.js',
@@ -98,8 +120,12 @@ export function activatesStaffPaymentReporter(manifest) {
   return usesStaffPaymentReporterSuccessor(manifest) && Boolean(manifest.prerequisites.plan.staffPaymentOption1.activation);
 }
 
-export function retainsStaffPaymentReporter(manifest) {
+export function isStemFixedStaffPaymentContinuity(manifest) {
   return usesTradeFxDedicatedReporter(manifest) && manifest.prerequisites?.plan?.staffPaymentCarryForward === true;
+}
+
+export function retainsStaffPaymentReporter(manifest) {
+  return isStemFixedStaffPaymentContinuity(manifest) || isDashboardGrossProfitContinuity(manifest);
 }
 
 export function requiresStaffPaymentStageBinding(manifest) {
@@ -136,6 +162,20 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   if (profile === undefined) return;
   if (profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) {
     const plan = prerequisites?.plan;
+    if (releaseId === dashboardGrossProfitContinuity.releaseId) {
+      const pin = dashboardGrossProfitContinuity;
+      const baseline = STEM_FIXED_STAFF_PAYMENT_BASELINE;
+      const reporter = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+      enforce(candidate?.sha === pin.sha && candidate.sourceDigest === pin.sourceDigest
+        && previous?.sha === baseline.sha && previous.deploymentId === baseline.deploymentId
+        && reportingActorHash === reporter.reportingActorHash && reporterConfigDigest === reporter.reporterConfigDigest
+        && prerequisites === null && selection?.salesforce === false && selection.database === false
+        && selection.normalRole === true && ['dashboard', 'markets', 'cashflow_forecast'].every(
+          module => selection.modules.includes(module))
+        && Array.isArray(paths) && paths.length === pin.paths.length
+        && pin.paths.every(path => paths.includes(path)), 'DASHBOARD_GROSS_PROFIT_CONTINUITY_SCOPE_INVALID');
+      return;
+    }
     if (plan?.staffPaymentCarryForward !== undefined) {
       const baseline = STEM_FIXED_STAFF_PAYMENT_BASELINE;
       enforce(plan.staffPaymentCarryForward === true && plan.staffPaymentOption1 === undefined
