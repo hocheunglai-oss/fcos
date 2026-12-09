@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { parseReviewedPackage } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertDesktopReceipt, checkHostedMirrorPreflight, fixtureKey, fixtureName, readRetainedFixture, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
+import { assertDeveeSuccessor, assertDesktopReceipt, checkHostedMirrorPreflight, fixtureKey, fixtureName, readRetainedFixture, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
-import { baseline, candidate, fingerprint, materializeProformaSource, scope, xml } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
+import { baseline, candidate, fingerprint, materializeProformaSource, scope, sourceHash, xml } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
 
 test('only the exact reviewed invoice bundle is packaged', () => {
   assert.deepEqual(parseReviewedPackage(xml),[scope]);
@@ -133,4 +133,30 @@ test('QAT mirror preflight gives a safe diagnostic when the scoped credential ha
   const workflow=readFileSync('.github/workflows/fcos-hk2627965t-sandbox.yml','utf8');
   assert.ok(workflow.indexOf('--mirror-preflight')<workflow.indexOf('npm install --global @salesforce/cli'));
   assert.match(workflow,/name: Verify hosted mirror credential before Salesforce work\s+if: inputs.phase == 'qat'/u);
+});
+
+test('QAT adopts exact DEVEE receipts through verified finalized handovers and refuses a broken link',async()=>{
+  const original={controllerSha:'bd8497c7f1fa3ac1847cece042aee08a052cbda0',deploymentId:8406571816,
+    databaseReceiptId:170,planHash:'d33cf627efca05b2a773408777c9f3f486d0e0a4a18d9efd5265595620fede3e',
+    handoverId:'original-devee',nativeCoordinatorReadbackDigest:'a'.repeat(64)};
+  const intermediate={controllerSha:'8c679601f8d7757d7b3e6409d9fdf4a4c1800b80',deploymentId:8407844281,
+    databaseReceiptId:172,planHash:'b'.repeat(64),handoverId:'intermediate-controller',nativeCoordinatorReadbackDigest:'c'.repeat(64)};
+  const active={databaseReceiptId:174,plan:{supersedes:intermediate}};
+  const initial={payload:{data:{revision:original.controllerSha,handoverId:original.deploymentId,runId:48282761551,
+    baseline,scope,sourceHash}}};
+  const prepared={id:8406716371,payload:{data:{revision:original.controllerSha,runId:48282761551,candidate,
+    sourceHash,fingerprint,validationJob:'0AfHF000007NtHa0AK',deploymentJob:'0AfHF000007Nw480AC',state:'awaiting_desktop_acceptance'}}};
+  const reads=[];
+  const verifyParent=async ref=>{
+    reads.push(ref.deploymentId);
+    return ref===intermediate ? {...intermediate,plan:{supersedes:original}} : original;
+  };
+  await assert.doesNotReject(()=>assertDeveeSuccessor(active,initial,prepared,verifyParent));
+  assert.deepEqual(reads,[intermediate.deploymentId,original.deploymentId]);
+  await assert.rejects(()=>assertDeveeSuccessor(active,initial,prepared,async ref=>({...ref,planHash:'d'.repeat(64)})),
+    /PROFORMA_DEVEE_HANDOVER_LINEAGE_CHANGED/u);
+  await assert.rejects(()=>assertDeveeSuccessor(active,initial,prepared,async ref=>({...ref,plan:{supersedes:intermediate}})),
+    /PROFORMA_DEVEE_HANDOVER_LINEAGE_CHANGED/u);
+  const wrong={...prepared,id:99};
+  await assert.rejects(()=>assertDeveeSuccessor(active,initial,wrong,verifyParent),/PROFORMA_DEVEE_SUCCESSOR_REQUIRED/u);
 });
