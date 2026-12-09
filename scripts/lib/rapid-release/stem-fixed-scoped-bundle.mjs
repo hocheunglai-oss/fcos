@@ -23,6 +23,10 @@ const metadataDirectory = 'force-app/main/default';
 const qatValidation = '0AfBh000006qPzmKAE';
 const qatSubmittedAt = '2026-12-09T07:03:53.000Z';
 const qatTestMethod = 'exposesOnlyParentCanonicalSideAndOwnNativeAmounts';
+const paymentLayoutDigests = Object.freeze({
+  qat: '9d597eb8f34e685aa19e37b037a04f3ad04616091791361735a89716b3355096',
+  production: '22b1956e3fe924c39f3c238dd4d83ba68e0c5a4b073ad264f9fcd5516fd9ff11',
+});
 const testClass = 'FcosTradeCurrencyExtraCostControllerTest';
 const testPlan = { level: 'RunSpecifiedTests', minimumTests: 1, tests: [testClass] };
 const reviewedXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -89,6 +93,7 @@ function readBoundary(environment, commandEnvironment) {
     const layout = runSf(environment, ['project', 'retrieve', 'start', '--metadata', 'Layout:Payment__c-Payment Layout', '--wait', '1'], options);
     requireCondition(layout.success === true && layout.done === true && layout.status === 'Succeeded', 'STEM_FIXED_PAYMENT_LAYOUT_READ_FAILED');
     const layoutHash = digest(readFileSync(join(directory, metadataDirectory, 'layouts', 'Payment__c-Payment Layout.layout-meta.xml')));
+    requireCondition(layoutHash === paymentLayoutDigests[environment.key], 'STEM_FIXED_PAYMENT_LAYOUT_CHANGED');
     if (environment.key === 'production') {
       const settings = runSf(environment, ['data', 'query', '--query',
         "SELECT Enabled__c, Cash_Enabled__c FROM Fcos_Trading_FX_Setting__c WHERE SetupOwnerId = '" + environment.orgId + "' LIMIT 2"], options);
@@ -146,27 +151,37 @@ export async function applyReviewedPrerequisites({ manifest, approval, env, sale
       const checkpoints = await salesforce.journal.readCheckpoints();
       const gate = operation => salesforce.ownership.assert({ fingerprint, stage, orgId: environment.orgId, operation });
       const checkpoint = (operation, record) => salesforce.journal.checkpoint({ fingerprint, stage, operation, record });
-      async function job(operation, validationJobId, submit, adoptedId) {
+      async function job(operation, validationJobId, submit, { adoptedId, prepare } = {}) {
         const existing = checkpoints.find(row => row.stage === stage && row.operation === operation);
         if (existing) {
           requireCondition(existing.fingerprint === fingerprint && existing.job?.id && existing.job.validationId === validationJobId
-            && (!adoptedId || existing.job.id === adoptedId && existing.job.submittedAt === qatSubmittedAt), 'STEM_FIXED_SCOPED_ORIGINAL_JOB_READBACK_REQUIRED');
-          return { jobId: existing.job.id, validationJobId, submittedAt: existing.job.submittedAt };
+            && (!adoptedId || existing.job.id === adoptedId && existing.job.submittedAt === qatSubmittedAt)
+            && (!prepare || /^[a-f0-9]{64}$/u.test(existing.job.packageSha256 || '')),
+          'STEM_FIXED_SCOPED_ORIGINAL_JOB_READBACK_REQUIRED');
+          return { jobId: existing.job.id, validationJobId, submittedAt: existing.job.submittedAt,
+            ...(existing.job.packageSha256 && { packageSha256: existing.job.packageSha256 }) };
         }
-        const ownership = await gate(operation);
-        const intent = { validationJobId, submittedAt: adoptedId ? qatSubmittedAt : new Date().toISOString() };
-        if (!adoptedId) {
-          await checkpoint(operation, { ...intent, jobId: null, status: 'submitting' });
-          verifySource();
-          requireCondition(Date.parse(ownership.expiresAt) > Date.now(), 'STEM_FIXED_SCOPED_OWNERSHIP_EXPIRED');
+        const prepared = prepare?.();
+        try {
+          const ownership = await gate(operation);
+          const intent = { validationJobId, submittedAt: adoptedId ? qatSubmittedAt : new Date().toISOString(),
+            ...(prepared && { packageSha256: prepared.packageSha256 }) };
+          if (!adoptedId) {
+            await checkpoint(operation, { ...intent, jobId: null, status: 'submitting' });
+            verifySource();
+            requireCondition(Date.parse(ownership.expiresAt) > Date.now(), 'STEM_FIXED_SCOPED_OWNERSHIP_EXPIRED');
+          }
+          const jobId = adoptedId ?? (prepared ? prepared.submit() : submit())?.id;
+          requireCondition(/^0Af[A-Za-z0-9]{15}$/u.test(jobId || ''), 'STEM_FIXED_SCOPED_ORIGINAL_JOB_READBACK_REQUIRED');
+          const saved = { ...intent, jobId };
+          if (!adoptedId) await checkpoint(operation, { ...saved, status: 'Submitted' });
+          return saved;
+        } finally {
+          prepared?.cleanup();
         }
-        const jobId = adoptedId ?? submit()?.id;
-        requireCondition(/^0Af[A-Za-z0-9]{15}$/u.test(jobId || ''), 'STEM_FIXED_SCOPED_ORIGINAL_JOB_READBACK_REQUIRED');
-        const saved = { ...intent, jobId };
-        if (!adoptedId) await checkpoint(operation, { ...saved, status: 'Submitted' });
-        return saved;
       }
-      const validation = await job('validation', null, () => native.validate(environment, scoped), stage === 'qat' ? qatValidation : undefined);
+      const validation = await job('validation', null, undefined, stage === 'qat'
+        ? { adoptedId: qatValidation } : { prepare: () => native.prepareValidation(environment, scoped) });
       const validationReport = native.report(environment, validation.jobId);
       const validationProof = verifyScopedStemJob(validationReport, { environment, jobId: validation.jobId, validation: true });
       if (!checkpoints.some(row => row.stage === stage && row.operation === 'validation' && row.outcome === 'resolved')) {
