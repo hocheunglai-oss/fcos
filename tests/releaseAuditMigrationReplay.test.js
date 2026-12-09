@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { releaseAuditMigrationName, releaseAuditReplayFixture } from '../scripts/fixtures/release-audit-migration-replay.mjs';
@@ -53,4 +57,20 @@ test('quality starts and stops Supabase in the same disposable replay directory'
   assert.ok(start && stop, 'Supabase start and stop must specify the runner fixture directory.');
   assert.equal(start[1], '${{ runner.temp }}/fcos-ci-migration-replay/fcos');
   assert.equal(stop[1], start[1]);
+});
+
+test('a busy CI replay port is rejected before modifying the fixture', async () => {
+  const server = createServer();
+  server.listen(0, '0.0.0.0');
+  await once(server, 'listening');
+  const { port } = server.address();
+  try {
+    await assert.rejects(promisify(execFile)(process.execPath, ['scripts/prepare-ci-supabase-replay.mjs'], {
+      cwd: new URL('..', import.meta.url),
+      env: { ...process.env, GITHUB_ACTIONS: 'true', RUNNER_TEMP: '/unused-on-port-conflict', FCOS_CI_REPLAY_DB_PORT: String(port) },
+    }), error => error.stderr.includes(`Disposable CI database port ${port} is unavailable (EADDRINUSE).`));
+    assert.equal(server.listening, true);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
 });
