@@ -29,6 +29,7 @@ export const STEM_FIXED_STAFF_PAYMENT_BASELINE = Object.freeze({
   releaseId: 'rapid-958a485315cc-stem-fixed-unit',
   manifestHash: 'e3bd709b80af2e4463b69268c609078e98f86aceeffea2ea20c9ce7720a440d4',
 });
+export const stemFixedUnitSuccessorId = STEM_FIXED_STAFF_PAYMENT_BASELINE.releaseId + '-checkpoint-recovery';
 const stemFixedPaths = [
   'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.html',
   'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.js',
@@ -141,7 +142,10 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && plan.deferSchemaDependentSmoke !== true && plan.deferredModules === undefined
         && plan.backwardCompatible === true && prerequisites.adapter === 'stem-fixed-complete-source'
         && candidate?.sha === baseline.candidateSha && previous?.sha === baseline.sha
-        && previous.deploymentId === baseline.deploymentId && releaseId === baseline.releaseId
+        && previous.deploymentId === baseline.deploymentId
+        && (releaseId === baseline.releaseId && plan.stemFixedPreQatClosureId === undefined
+          || releaseId === stemFixedUnitSuccessorId && Number.isSafeInteger(plan.stemFixedPreQatClosureId)
+            && plan.stemFixedPreQatClosureId > 0)
         && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
         && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
         && selection?.salesforce === true && selection.database === false && selection.normalRole === true
