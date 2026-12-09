@@ -1,13 +1,13 @@
 import { normalizeExceptionReviewDateWindows } from '../src/lib/exceptionReviewSchedule.js';
 
-export function buildDashboardDateScopeWhere(dateWindows, availableFields = []) {
+export function buildDashboardDateScopeWhere(dateWindows, availableFields = [], { actualOnly = false } = {}) {
   const fields = new Set(availableFields || []);
   if (!fields.has('Delivery_Date__c')) {
     throw new Error('Dashboard date filtering is unavailable because Salesforce Delivery Date metadata could not be validated.');
   }
 
   const windows = normalizeExceptionReviewDateWindows(dateWindows);
-  const expectedDeliveryAvailable = fields.has('Expected_Delivery_Date__c');
+  const expectedDeliveryAvailable = !actualOnly && fields.has('Expected_Delivery_Date__c');
   return windows
     .map(({ startDate, endDate }) => {
       const delivered = `(Delivery_Date__c >= ${startDate} AND Delivery_Date__c <= ${endDate})`;
