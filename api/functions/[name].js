@@ -40,7 +40,7 @@ import { grossMarginPercent } from '../_dashboardMetrics.js';
 import { buildDashboardDateScopeWhere } from '../_dashboardDateScope.js';
 import { dashboardExportScope } from '../_dashboardExportScope.js';
 import { addDashboardMetricTonQuantity, dashboardLineItemVolume, dashboardMetricTonQuantity, dashboardVolumeLabel, findDashboardUomField } from '../_dashboardVolume.js';
-import { addReportedDashboardQuantity, dashboardCurrency, dashboardCurrentYearDateWindows, dashboardDirectoryFinancialFilters, dashboardDisputeCondition, dashboardMonthlyComparison, dashboardMonthlyFinancialTrend, dashboardMonthlyYearOverYear, dashboardStemCancelled, dashboardStemStatusFields, dashboardSupplierProductRows, dashboardVolumeWarnings, decodeDashboardCursor, decisionDashboardCompleteness, decisionDashboardSummary, decisionDashboardSupplierAmount, encodeDashboardCursor, normalizeDecisionDashboardFilters, priorEquivalentDateWindows, yearOverYearDateWindows } from '../_decisionDashboard.js';
+import { addReportedDashboardQuantity, dashboardCurrency, dashboardCurrentYearDateWindows, dashboardDirectoryFinancialFilters, dashboardDisputeCondition, dashboardMonthlyComparison, dashboardMonthlyFinancialTrend, dashboardMonthlyInvoiceAmounts, dashboardMonthlyInvoiceFinancials, dashboardMonthlyInvoiceSelectFields, dashboardMonthlyYearOverYear, dashboardStemCancelled, dashboardStemStatusFields, dashboardSupplierProductRows, dashboardVolumeWarnings, decodeDashboardCursor, decisionDashboardCompleteness, decisionDashboardSummary, decisionDashboardSupplierAmount, encodeDashboardCursor, normalizeDecisionDashboardFilters, priorEquivalentDateWindows, yearOverYearDateWindows } from '../_decisionDashboard.js';
 import { dashboardAccountRankings } from '../../src/lib/dashboardAccountRankings.js';
 import { loadDashboardAccountInsight } from '../_dashboardAccountInsightService.js';
 import { generateDashboardAccountInsightExport } from '../_dashboardAccountInsightExport.js';
@@ -8079,7 +8079,7 @@ function decisionDashboardCompareStems(left, right, sort) {
   return primary || String(left.Id).localeCompare(String(right.Id)) * direction;
 }
 
-async function loadDecisionDashboardScope(body = {}, req = null, accessContext = null, { additionalWhere = '', pageOnly = false } = {}) {
+async function loadDecisionDashboardScope(body = {}, req = null, accessContext = null, { additionalWhere = '', pageOnly = false, monthlyInvoiceBasis = false } = {}) {
   const startedAt = Date.now();
   const exporting = pageOnly && body.exportSnapshot === true;
   const force = exporting || requestForcesRefresh(body, req);
@@ -8114,7 +8114,7 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
   const accountField = stemFields.has('Account__c') ? 'Account__c' : stemFields.has('AccountId') ? 'AccountId' : null;
   const portField = stemFields.has('Port__c') ? 'Port__c' : null;
   const dateWhere = Array.isArray(body.dateWindows) && body.dateWindows.length
-    ? buildDashboardDateScopeWhere(body.dateWindows, [...stemFields])
+    ? buildDashboardDateScopeWhere(body.dateWindows, [...stemFields], { actualOnly: monthlyInvoiceBasis })
     : additionalWhere
       ? ''
       : (() => { throw appError('Select a valid dashboard date range.', 400, 'INVALID_DASHBOARD_DATE_SCOPE'); })();
@@ -8164,6 +8164,7 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
   if (pageOnly && body.cursor && !cursor) throw appError('Dashboard cursor is invalid.', 400, 'DASHBOARD_CURSOR_INVALID');
   const parentSelect = ['Id', 'Name', 'CreatedDate'];
   const exportScope = exporting ? dashboardExportScope(stemFields) : null;
+  if (monthlyInvoiceBasis) parentSelect.push(...dashboardMonthlyInvoiceSelectFields(stemFields, extraFields));
   if (exportScope) parentSelect.push(exportScope.revisionField);
   for (const name of ['Delivery_Date__c', 'Expected_Delivery_Date__c', 'Status__c', 'Invoice_Status__c', 'Type__c', 'Dispute__c', 'Dispute_Status__c', 'CurrencyIsoCode', 'Total_Invoice_Amount__c', 'Total_Invoiced_Amount_From_Suppliers__c', 'Costs_Total__c', 'QLIK_STEM_Line_Item_Total_Cost__c', 'QLIK_Costs_Total_Cost__c']) if (stemFields.has(name)) parentSelect.push(name);
   if (accountField) parentSelect.push(accountField, 'Account__r.Name', 'Account__r.Inactive_Suspended__c');
@@ -8253,14 +8254,17 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
   if (extraSupplier.valid) extraSelect.push(extraSupplier.fieldName);
   if (extraSupplier.valid && extraSupplier.relationshipName) extraSelect.push(`${extraSupplier.relationshipName}.Name`);
   if (extraSupplier.valid && extraSupplier.relationshipName) extraSelect.push(`${extraSupplier.relationshipName}.Inactive_Suspended__c`);
-  const [lineItems, extraCosts, buyerBrokers, buyerInvoices] = stemIds.length ? await Promise.all([
+  const [lineItems, extraCosts, buyerBrokers, buyerInvoices, supplierInvoices, commissionInvoices] = stemIds.length ? await Promise.all([
     decisionDashboardRowsForStemIds('STEM_Line_Item__c', [...new Set(lineSelect)], stemIds),
     decisionDashboardRowsForStemIds('STEM_Extra_Cost__c', [...new Set(extraSelect)], stemIds),
     buyerBrokerCommissionField
       ? decisionDashboardRowsForStemIds('STEM_Buyer_Broker__c', ['STEM__c', buyerBrokerCommissionField], stemIds)
       : Promise.resolve([]),
-    decisionDashboardRowsForStemIds('Invoice__c', ['Id', 'Name', 'STEM__c', 'Proforma__c', 'Deprecated__c'], stemIds),
-  ]) : [[], [], [], []];
+    decisionDashboardRowsForStemIds('Invoice__c', ['Id', 'Name', 'STEM__c', 'Proforma__c', 'Deprecated__c', ...(monthlyInvoiceBasis ? ['Amount__c'] : [])], stemIds),
+    monthlyInvoiceBasis ? decisionDashboardRowsForStemIds('Supplier_Invoice__c', ['Id', 'STEM__c', 'Proforma__c', 'Invoice_Amount__c'], stemIds) : [],
+    monthlyInvoiceBasis ? decisionDashboardRowsForStemIds('Commission_Invoice__c', ['STEM__c', 'Invoice_Amount__c'], stemIds) : [],
+  ]) : [[], [], [], [], [], []];
+  const monthlyAmounts = monthlyInvoiceBasis ? dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices, extraCosts }) : null;
   const salesforceCompletedAt = Date.now();
   const lineByStem = new Map();
   const extraByStem = new Map();
@@ -8433,6 +8437,7 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
       volumeMt: lineTotals.volumeMt,
       productVolumes: Object.values(lineTotals.productVolumes),
       productQuantities: lineTotals.productQuantities,
+      ...(monthlyAmounts ? dashboardMonthlyInvoiceFinancials(stem, monthlyAmounts) : {}),
       _cursorRecord: stem,
     };
   });
@@ -8583,8 +8588,8 @@ async function dashboardAnalyticsUncached(body = {}, req = null, accessContext =
   const [current, prior, calendarYear, priorYear, internalAccounts] = await Promise.all([
     loadDecisionDashboardScope(body, req, accessContext),
     loadDecisionDashboardScope({ ...body, dateWindows: previousDateWindows }, req, accessContext),
-    loadDecisionDashboardScope({ ...body, dateWindows: currentYearDateWindows }, req, accessContext),
-    loadDecisionDashboardScope({ ...body, dateWindows: yearOverYearWindows }, req, accessContext),
+    loadDecisionDashboardScope({ ...body, dateWindows: currentYearDateWindows }, req, accessContext, { monthlyInvoiceBasis: true }),
+    loadDecisionDashboardScope({ ...body, dateWindows: yearOverYearWindows }, req, accessContext, { monthlyInvoiceBasis: true }),
     decisionDashboardInternalAccountIdentity(body, req, accessContext),
   ]);
   const internalAccountIds = new Set(internalAccounts?.accountIds || []);
@@ -8600,7 +8605,8 @@ async function dashboardAnalyticsUncached(body = {}, req = null, accessContext =
     result[label] = (result[label] || 0) + 1;
     return result;
   }, {})).map(([label, count]) => ({ label, count })).sort((left, right) => right.count - left.count || left.label.localeCompare(right.label));
-  const monthlyTrend = dashboardMonthlyFinancialTrend(calendarYear.rows);
+  const monthlyTrend = dashboardMonthlyFinancialTrend(calendarYear.rows, { invoiceBasis: true });
+  const priorMonthlyTrend = dashboardMonthlyFinancialTrend(priorYear.rows, { invoiceBasis: true });
   const monthlyVolume = Object.values(calendarYear.rows.reduce((result, row) => {
     const month = String(row.deliveryDate || '').slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(month)) return result;
@@ -8626,12 +8632,11 @@ async function dashboardAnalyticsUncached(body = {}, req = null, accessContext =
   }, {}));
   const yearOverYearComplete = calendarYear.completeness.complete && priorYear.completeness.complete;
   const monthlyYearOverYear = yearOverYearComplete
-    ? dashboardMonthlyYearOverYear(monthlyTrend, dashboardMonthlyFinancialTrend(priorYear.rows), { valueField: 'grossMarginPct', dimensions: ['currency'] })
+    ? dashboardMonthlyYearOverYear(monthlyTrend, priorMonthlyTrend, { valueField: 'grossMarginPct', dimensions: ['currency'] })
     : [];
   const monthlyVolumeYearOverYear = yearOverYearComplete
     ? dashboardMonthlyYearOverYear(aggregateMonthlyVolume(current.rows), aggregateMonthlyVolume(priorYear.rows), { valueField: 'quantity', dimensions: ['currency', 'unitOfMeasure'] })
     : [];
-  const priorMonthlyTrend = dashboardMonthlyFinancialTrend(priorYear.rows);
   const priorMonthlyVolume = Object.values(priorYear.rows.reduce((result, row) => {
     const month = String(row.deliveryDate || '').slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(month)) return result;
