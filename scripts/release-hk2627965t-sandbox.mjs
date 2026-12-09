@@ -197,6 +197,19 @@ export function readRetainedFixture(query) {
     valuationHash:invoice.Document_FX_Fingerprint__c};
 }
 
+export function proformaValidationFailure(report,id) {
+  if(!nativeJobId(id) || report?.id!==id || report.checkOnly!==true || report.rollbackOnError!==true
+    || report.done!==true || report.success!==false || report.status!=='Failed') return null;
+  const failures=[report.details?.runTestResult?.failures || []].flat();
+  const uploadConfigurationUnavailable=failures.length>0 && failures.every(failure=>
+    failure.name===testPlan.tests[0] && typeof failure.stackTrace==='string'
+    && /^Class\.MovementCompanyQueueable\.getUploadToken: line [0-9]+, column [0-9]+/u.test(failure.stackTrace));
+  return {
+    code:uploadConfigurationUnavailable?'PROFORMA_VESSEL_UPLOAD_CONFIGURATION_UNAVAILABLE':'PROFORMA_NATIVE_VALIDATION_FAILED',
+    jobId:id,testErrors:Number(report.numberTestErrors)||0,componentErrors:Number(report.numberComponentErrors)||0,
+  };
+}
+
 export function assertSingleBundleJob(report, environment, id, validation, quickValidation) {
   const proof = assertReviewedJobReport(report,{environment,jobId:id,validation,testPlan,expectedComponents:[scope],quickValidation});
   const entries = [report.details?.componentSuccesses || []].flat().filter(entry =>
@@ -377,6 +390,16 @@ async function main(env) {
         if(!prior.some(row=>row.stage===environment.key&&row.operation==='deployment')) readBundle(environment,'before');
         const validation=await submit(environment,'validation',null,()=>native.prepareValidation(environment,plan));
         const report=native.report(environment,validation.id);
+        const failure=proformaValidationFailure(report,validation.id);
+        if(failure){
+          if(validation.outcome!=='resolved'){
+            await assertOwner(db);
+            await save(environment.key,'validation',{status:'Failed',jobId:validation.id,validationJobId:null,
+              submittedAt:validation.submittedAt,...(validation.packageSha256&&{packageSha256:validation.packageSha256}),reportDigest:digest(report)});
+          }
+          console.error(JSON.stringify({environment:environment.key,...failure}));
+          check(false,failure.code);
+        }
         const validationProof=assertSingleBundleJob(report,environment,validation.id,true);
         const resolve=(operation,job,extras)=>save(environment.key,operation,{status:'Succeeded',jobId:job.id,submittedAt:job.submittedAt,
           validationJobId:operation==='validation'?null:validation.id,...(job.packageSha256&&{packageSha256:job.packageSha256}),...extras});

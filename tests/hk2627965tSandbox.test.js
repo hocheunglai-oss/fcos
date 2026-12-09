@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { parseReviewedPackage } from '../scripts/lib/salesforce-reviewed-release.mjs';
-import { assertDeveeSuccessor, assertDesktopReceipt, assertProformaSandboxController, checkHostedMirrorPreflight, fixtureKey, fixtureName, readRetainedFixture, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, readSavedProformaMirror, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
+import { assertDeveeSuccessor, assertDesktopReceipt, assertProformaSandboxController, checkHostedMirrorPreflight, fixtureKey, fixtureName, readRetainedFixture, assertSingleBundleJob, createSandboxJournal, preflightSandboxJournal, proformaValidationFailure, readSavedProformaMirror, sandboxPlanDigest, sandboxReleaseId } from '../scripts/release-hk2627965t-sandbox.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { baseline, candidate, fingerprint, materializeProformaSource, scope, sourceHash, xml } from '../scripts/lib/rapid-release/hk2627965t-source.mjs';
 
@@ -221,4 +221,18 @@ test('the mirror recovery dispatcher is limited to the active controller and san
     {phase:'devee'},{handoverId:1},{parents:['b'.repeat(40),controller]},
     {changedPaths:[...release.changedPaths,'.github/workflows/fcos-rapid-handover.yml']},
   ]) assert.throws(()=>assertProformaSandboxController({...release,...drift}),/RECOVERY_DISPATCHER_CHANGED/u);
+});
+
+
+test('a terminal failed validation retains its native job and reports the test dependency without raw logs', () => {
+  const id='0AfBh000006qXfeKAE';
+  const report={id,checkOnly:true,rollbackOnError:true,done:true,success:false,status:'Failed',numberTestErrors:6,
+    details:{runTestResult:{failures:[{name:'FcosBuyerInvoiceValuationV2Test',
+      stackTrace:'Class.MovementCompanyQueueable.getUploadToken: line 160, column 1\nClass.MovementCompanyQueueable.execute: line 59, column 1',
+      message:'provider details that must not be printed'}]}}};
+  assert.deepEqual(proformaValidationFailure(report,id),{code:'PROFORMA_VESSEL_UPLOAD_CONFIGURATION_UNAVAILABLE',jobId:id,testErrors:6,componentErrors:0});
+  assert.equal(proformaValidationFailure({...report,done:false},id),null);
+  assert.equal(proformaValidationFailure({...report,checkOnly:false},id),null);
+  assert.equal(proformaValidationFailure(report,'0AfBh000006qXffKAE'),null);
+  assert.equal(proformaValidationFailure({...report,details:{}},id).code,'PROFORMA_NATIVE_VALIDATION_FAILED');
 });
