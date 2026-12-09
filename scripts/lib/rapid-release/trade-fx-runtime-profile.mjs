@@ -56,13 +56,17 @@ export const MONTHLY_OFFICE_REPORTER_RELEASE = Object.freeze({
   ]),
 });
 export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
-  releaseId: 'rapid-dfc0bd61027d-dolphin-variable-charge',
+  releaseId: 'rapid-31f03e526b02-dolphin-variable-charge',
   candidate: Object.freeze({
-    sha: 'dfc0bd61027da36dd4e6762773d911b4c4690099',
-    sourceDigest: '6bdfed559348ab19ab513b195093ec58fb7b481edc699fddfccecee1d96e9db2',
-    lockDigest: '9b3d6eb4824ea8688022b9ba249041e25c44b8cebc5443d59c55d8a2da5da378',
+    sha: '31f03e526b020510dfd4a69ce2c330e42b50a1ef',
+    sourceDigest: 'b1bcd9743fb84c0601596ef699ddad1762832461f75e627fa7ac347a123744c6',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
   }),
-  previous: stemFixedReporterDeployment,
+  previous: Object.freeze({
+    ...stemFixedReporterDeployment,
+    sha: MONTHLY_OFFICE_REPORTER_RELEASE.candidate.sha,
+    deploymentId: 'dpl_DvBUrTPHUKy3ufkv6BehJHYZMdXz',
+  }),
   paths: Object.freeze([
     'e2e/fixtures/variable-charge-review.jsx',
     'e2e/variable-charge-review.spec.js',

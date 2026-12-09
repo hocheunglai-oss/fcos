@@ -1,9 +1,17 @@
 import { digest, requireCondition, targets, validateManifest } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
-import { inheritsStemFixedReporter, isMonthlyOfficeReporterContinuation, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
+import { inheritsStemFixedReporter, isMonthlyOfficeReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
-const releaseId = 'rapid-958a485315cc-stem-fixed-payment-layout-preservation';
-const manifestHash = 'c5a042e6b4e8e2a3054bdfd8ca253a42d06ffb7e388d6fe95c2884827dd63b0f';
+const stemRelease = Object.freeze({
+  releaseId: 'rapid-958a485315cc-stem-fixed-payment-layout-preservation',
+  manifestHash: 'c5a042e6b4e8e2a3054bdfd8ca253a42d06ffb7e388d6fe95c2884827dd63b0f',
+  prepared: 8403108343, promotion: 8403629898, live: 8403744858, completed: 8403745227,
+});
+const workbookRelease = Object.freeze({
+  releaseId: monthlyOfficeWorkbookRecoveryReleaseId,
+  manifestHash: '45996215b5e4a3fe3b79ec0be31c551acceedd8a4079e294ebe51c3573d874da',
+  prepared: 8415025696, promotion: 8415327211, live: 8415486409, completed: 8415487040,
+});
 const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
@@ -15,6 +23,14 @@ export async function readMonthlyOfficeReporterPredecessor({ github, manifest })
 export async function readStemFixedReporterPredecessor({ github, manifest }) {
   const error = isMonthlyOfficeReporterContinuation(manifest) ? monthlyError : 'STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED';
   requireCondition(inheritsStemFixedReporter(manifest), error);
+  const stemSuccessor = isMonthlyOfficeReporterContinuation(manifest)
+    ? manifest : await readCompletedReporter({ github, manifest, pin: workbookRelease, error });
+  requireCondition(isMonthlyOfficeReporterContinuation(stemSuccessor), error);
+  return readCompletedReporter({ github, manifest: stemSuccessor, pin: stemRelease, error });
+}
+
+async function readCompletedReporter({ github, manifest, pin, error }) {
+  const { releaseId, manifestHash } = pin;
   const { repository } = targets();
   const { sha, deploymentId } = manifest.previous;
   const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
@@ -29,11 +45,11 @@ export async function readStemFixedReporterPredecessor({ github, manifest }) {
     requireCondition(record?.payload.event === type, error);
     return record.payload.data;
   }
-  const original = event(8403108343, 'release.prepared').manifest;
+  const original = event(pin.prepared, 'release.prepared').manifest;
   validateManifest(original);
-  const promotion = event(8403629898, 'promote.result');
-  const live = event(8403744858, 'live.passed');
-  const completion = event(8403745227, 'release.complete');
+  const promotion = event(pin.promotion, 'promote.result');
+  const live = event(pin.live, 'live.passed');
+  const completion = event(pin.completed, 'release.complete');
   const binding = tradeFxRuntimeProfileBinding(manifest);
   const report = live.tradeFxDedicatedReporter;
   requireCondition(digest(original) === manifestHash && original.candidate.sha === sha
