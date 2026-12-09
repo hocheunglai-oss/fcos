@@ -54,7 +54,8 @@ jobs:
           node scripts/prepare-ci-supabase-replay.mjs
           supabase --workdir "$RUNNER_TEMP/fcos-ci-migration-replay/fcos" init
       - id: start-supabase
-        run: supabase --workdir "$RUNNER_TEMP/fcos-ci-migration-replay/fcos" start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
+        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
+        working-directory: ${{ runner.temp }}/fcos-ci-migration-replay/fcos
         env:
           # setup-cli forces GHCR; a blank override restores the pinned CLI's
           # built-in registry fallback when that registry throttles downloads.
@@ -121,7 +122,8 @@ jobs:
           FCOS_CAMPAIGN_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       - name: Stop temporary Supabase services
         if: ${{ always() && steps.start-supabase.outcome != 'skipped' && steps.start-supabase.outcome != '' }}
-        run: supabase --workdir "$RUNNER_TEMP/fcos-ci-migration-replay/fcos" stop --no-backup
+        run: supabase stop --no-backup
+        working-directory: ${{ runner.temp }}/fcos-ci-migration-replay/fcos
 
   authenticated-browser:
     # This job deliberately has no checkout, repository secrets, protected
