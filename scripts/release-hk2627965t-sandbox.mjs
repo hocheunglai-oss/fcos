@@ -55,6 +55,71 @@ const originalDevee = {
   validationJob:'0AfHF000007NtHa0AK', deploymentJob:'0AfHF000007Nw480AC',
 };
 
+const mirrorRecovery = {
+  revision:'74d14fd216c2e7265d643bad846938e3a17b61b4', runId:48307159841, jobId:148314909373,
+  intentId:8410177819, intentHash:'f94c2b4f4e3add8aab27f054bce3b28a028493c8fe90c126daaee3a2849edd17',
+  commit:'32a8806009c9c18dc39c98811437e43ab9cff90f',
+};
+
+const mirrorRecoveryHandoverId=8410004136;
+const mirrorRecoveryPaths=[
+  'scripts/release-hk2627965t-sandbox.mjs',
+  'tests/hk2627965tSandbox.test.js',
+];
+
+export function assertProformaSandboxController({revision,controller,phase,handoverId,parents,changedPaths}) {
+  if(revision===controller) return false;
+  check(phase==='qat' && controller===mirrorRecovery.revision && handoverId===mirrorRecoveryHandoverId
+    && parents.length===2 && parents[0]===controller
+    && changedPaths.length===mirrorRecoveryPaths.length && mirrorRecoveryPaths.every(path=>changedPaths.includes(path)),
+  'PROFORMA_MIRROR_RECOVERY_DISPATCHER_CHANGED');
+  return true;
+}
+
+export async function readSavedProformaMirror({checkpoint,records,read,readMirror,recordMirror}) {
+  if (!checkpoint) return null;
+  if (checkpoint.outcome === 'resolved') {
+    check(checkpoint.mirror?.pullRequest === oldMirror.pullRequest && isSha(checkpoint.mirror.commit),
+      'PROFORMA_ORIGINAL_MIRROR_READBACK_REQUIRED');
+    return readMirror(checkpoint.mirror);
+  }
+
+  const original=records.at(-1);
+  check(checkpoint.outcome === 'pending' && original?.id === mirrorRecovery.intentId
+    && original.payload.recordHash === mirrorRecovery.intentHash && original.payload.event === 'salesforce.checkpoint'
+    && original.payload.data.fingerprint === fingerprint && original.payload.data.stage === 'shared_mirror'
+    && original.payload.data.operation === 'publication' && original.payload.data.outcome === 'pending',
+  'PROFORMA_ORIGINAL_MIRROR_READBACK_REQUIRED');
+  const originalPath=api+'/actions/runs/'+mirrorRecovery.runId;
+  const [run,jobs,reviews]=await Promise.all([
+    read(originalPath),read(originalPath+'/attempts/1/jobs?per_page=100'),read(originalPath+'/approvals'),
+  ]);
+  const job=jobs.jobs?.find(row=>row.id===mirrorRecovery.jobId);
+  const publication=job?.steps?.find(step=>step.name==='Publish mirror and run QAT phase');
+  const reviewsForGate=reviews.filter(review=>review.environments?.some(env=>env.id===gateId && env.name==='fcos-production-release'));
+  check(run.id===mirrorRecovery.runId && run.run_attempt===1 && run.repository?.id===repoId
+    && run.event==='workflow_dispatch' && run.head_branch==='main' && run.head_sha===mirrorRecovery.revision
+    && run.status==='completed' && run.conclusion==='failure' && run.path?.split('@')[0]===workflow
+    && run.display_title?.trim()==='FCOS HK2627965T sandbox qat 8406716371 8407438061'
+    && ownerActor(run.actor) && ownerActor(run.triggering_actor) && jobs.total_count===2
+    && job?.name==='sandbox' && job.run_id===run.id && job.run_attempt===1 && job.conclusion==='failure'
+    && publication?.conclusion==='failure'
+    && Date.parse(publication.started_at)<=Date.parse(original.created_at)
+    && Date.parse(original.created_at)<=Date.parse(publication.completed_at)
+    && reviewsForGate.length===1 && reviewsForGate[0].state==='approved' && ownerActor(reviewsForGate[0].user),
+  'PROFORMA_ORIGINAL_MIRROR_RUN_CHANGED');
+
+  // The immutable commit was independently attributed to the original push.
+  // Recheck the live draft head, author and all owned bytes before resolving it.
+  const report=await readMirror({pullRequest:oldMirror.pullRequest,commit:mirrorRecovery.commit});
+  check(report.commit===mirrorRecovery.commit && report.pullRequest?.number===oldMirror.pullRequest
+    && report.pullRequest.headRefOid===mirrorRecovery.commit && report.sourceTreeHash===sourceHash,
+  'PROFORMA_ORIGINAL_MIRROR_COMMIT_CHANGED');
+  await recordMirror(report,{originalIntentId:original.id,originalIntentHash:mirrorRecovery.intentHash,
+    originalRunId:run.id,originalJobId:job.id});
+  return report;
+}
+
 export async function assertDeveeSuccessor(active, initialized, prepared, verifyParent) {
   const first=initialized?.payload.data, last=prepared?.payload.data;
   check(first?.revision===originalDevee.revision && first.handoverId===originalDevee.handoverId
@@ -132,6 +197,19 @@ export function readRetainedFixture(query) {
     valuationHash:invoice.Document_FX_Fingerprint__c};
 }
 
+export function proformaValidationFailure(report,id) {
+  if(!nativeJobId(id) || report?.id!==id || report.checkOnly!==true || report.rollbackOnError!==true
+    || report.done!==true || report.success!==false || report.status!=='Failed') return null;
+  const failures=[report.details?.runTestResult?.failures || []].flat();
+  const uploadConfigurationUnavailable=failures.length>0 && failures.every(failure=>
+    failure.name===testPlan.tests[0] && typeof failure.stackTrace==='string'
+    && /^Class\.MovementCompanyQueueable\.getUploadToken: line [0-9]+, column [0-9]+/u.test(failure.stackTrace));
+  return {
+    code:uploadConfigurationUnavailable?'PROFORMA_VESSEL_UPLOAD_CONFIGURATION_UNAVAILABLE':'PROFORMA_NATIVE_VALIDATION_FAILED',
+    jobId:id,testErrors:Number(report.numberTestErrors)||0,componentErrors:Number(report.numberComponentErrors)||0,
+  };
+}
+
 export function assertSingleBundleJob(report, environment, id, validation, quickValidation) {
   const proof = assertReviewedJobReport(report,{environment,jobId:id,validation,testPlan,expectedComponents:[scope],quickValidation});
   const entries = [report.details?.componentSuccesses || []].flat().filter(entry =>
@@ -158,7 +236,14 @@ async function main(env) {
   const {user,repo}=await github.identity();
   check(user.id === bot && repo.id === repoId && ownerActor(repo.owner),'PROFORMA_GITHUB_IDENTITY_CHANGED');
   const route=api+'/actions/runs/'+runId;
-  const active=assertPermanentHandover(await github.read(api+'/deployments/'+handoverId),{controllerSha:revision},owner);
+  const nativeHandover=await github.read(api+'/deployments/'+handoverId);
+  const candidateController=nativeHandover.payload?.controllerSha;
+  const recovery=assertProformaSandboxController({
+    revision,controller:candidateController,phase,handoverId,
+    parents:git(process.cwd(),['show','-s','--format=%P',revision]).split(' '),
+    changedPaths:revision===candidateController ? [] : git(process.cwd(),['diff','--name-only',mirrorRecovery.revision,revision]).split('\n'),
+  });
+  const active=assertPermanentHandover(nativeHandover,{controllerSha:recovery?mirrorRecovery.revision:revision},owner);
   async function assertOwner(db) {
     const [run, reviews, branch, protection, native] = await Promise.all([
       github.read(route),github.read(route+'/approvals'),github.read(api+'/branches/main'),
@@ -170,6 +255,7 @@ async function main(env) {
       && run.path?.split('@')[0] === workflow && run.display_title?.trim() === `FCOS HK2627965T sandbox ${phase} ${deveeId} ${desktopId}`.trim()
       && ownerActor(run.actor) && ownerActor(run.triggering_actor) && branch.protected === true && branch.commit.sha === revision
       && native.databaseReceiptId === active.databaseReceiptId && protection.id === gateId
+      && (!recovery || active.databaseReceiptId===176)
       && protection.can_admins_bypass === false && protection.deployment_branch_policy?.protected_branches === true,
     'PROFORMA_NATIVE_OWNER_CHANGED');
     const approvals=reviews.filter(review=>review.environments?.some(g=>g.id === gateId && g.name === 'fcos-production-release'));
@@ -183,6 +269,11 @@ async function main(env) {
   await withPinnedReadOnlyDatabase({env,lockStage:true},async db=>{
     const ownerDigest=await assertOwner(db);
     const records=await assertSandboxJournalReady(journal);
+    if(recovery){
+      check(records.some(row=>row.id===mirrorRecovery.intentId && row.payload.recordHash===mirrorRecovery.intentHash)
+        && !records.some(row=>row.payload.event==='salesforce.checkpoint' && row.payload.data.stage==='production'),
+      'PROFORMA_ORIGINAL_MIRROR_READBACK_REQUIRED');
+    }
     let desktop;
     const initialized=records.find(row=>row.payload.event === 'release.prepared');
     // The DEVEE receipt uses the generic release.waiting event because this
@@ -299,6 +390,16 @@ async function main(env) {
         if(!prior.some(row=>row.stage===environment.key&&row.operation==='deployment')) readBundle(environment,'before');
         const validation=await submit(environment,'validation',null,()=>native.prepareValidation(environment,plan));
         const report=native.report(environment,validation.id);
+        const failure=proformaValidationFailure(report,validation.id);
+        if(failure){
+          if(validation.outcome!=='resolved'){
+            await assertOwner(db);
+            await save(environment.key,'validation',{status:'Failed',jobId:validation.id,validationJobId:null,
+              submittedAt:validation.submittedAt,...(validation.packageSha256&&{packageSha256:validation.packageSha256}),reportDigest:digest(report)});
+          }
+          console.error(JSON.stringify({environment:environment.key,...failure}));
+          check(false,failure.code);
+        }
         const validationProof=assertSingleBundleJob(report,environment,validation.id,true);
         const resolve=(operation,job,extras)=>save(environment.key,operation,{status:'Succeeded',jobId:job.id,submittedAt:job.submittedAt,
           validationJobId:operation==='validation'?null:validation.id,...(job.packageSha256&&{packageSha256:job.packageSha256}),...extras});
@@ -339,24 +440,43 @@ async function main(env) {
           }});
       };
       const mirrorCheckpoint=(await checkpoints()).find(row=>row.stage==='shared_mirror'&&row.operation==='publication');
-      let mirrored;
-      if(mirrorCheckpoint){
-        check(mirrorCheckpoint.outcome==='resolved' && mirrorCheckpoint.mirror?.pullRequest===9,
-          'PROFORMA_ORIGINAL_MIRROR_READBACK_REQUIRED');
-        mirrored=mirror('check','after',{pullRequest:9,commit:mirrorCheckpoint.mirror.commit});
-      } else {
-        mirror('check','before',oldMirror);
+      const checkMirror=expectedHead=>{
+        try {
+          return mirror('check','after',expectedHead);
+        } catch {
+          check(false,'PROFORMA_MIRROR_READBACK_FAILED');
+        }
+      };
+      let mirrored=await readSavedProformaMirror({
+        checkpoint:mirrorCheckpoint,records,read:github.read,readMirror:checkMirror,
+        recordMirror:async (result,recovery)=>{
+          await assertOwner(db);
+          await save('shared_mirror','publication',{status:'Succeeded',result,recovery});
+        },
+      });
+      if(!mirrored){
+        check(!recovery,'PROFORMA_ORIGINAL_MIRROR_READBACK_REQUIRED');
+        try {
+          mirror('check','before',oldMirror);
+        } catch {
+          check(false,'PROFORMA_MIRROR_BASELINE_READBACK_FAILED');
+        }
         const publicationOwner=await assertOwner(db);
         await save('shared_mirror','publication',{status:'submitting',ownerDigest:publicationOwner,expectedHead:oldMirror.commit,
           deveeReceiptId:preparedDevee.id,desktopReceiptId:Number(desktopId)});
-        const published=mirror('publish','after',oldMirror);
+        let published;
+        try {
+          published=mirror('publish','after',oldMirror);
+        } catch {
+          check(false,'PROFORMA_MIRROR_PUBLICATION_OUTCOME_REQUIRES_READBACK');
+        }
         check(published.changed === true && published.pullRequestNumber===9 && isSha(published.commit),'PROFORMA_MIRROR_PUBLICATION_CHANGED');
-        mirrored=mirror('check','after',{pullRequest:9,commit:published.commit});
+        mirrored=checkMirror({pullRequest:9,commit:published.commit});
         await save('shared_mirror','publication',{status:'Succeeded',result:mirrored});
       }
       const jobs=await promote(qat);
       verifyDeveeLineage([validationJob,deploymentJob]);
-      mirror('check','after',{pullRequest:9,commit:mirrored.commit});
+      checkMirror({pullRequest:9,commit:mirrored.commit});
       const row=await journal.append('release.complete',{runId,revision,candidate,fingerprint,sourceHash,ownerDigest,
         deveeReceiptId:preparedDevee.id,desktopReceiptId:Number(desktopId),mirrorCommit:mirrored.commit,...jobs,
         productionWrites:0});
@@ -368,7 +488,7 @@ async function main(env) {
 export function checkHostedMirrorPreflight(env, checkMirror=preflightSharedMirrorPublication) {
   check(env.GITHUB_ACTIONS==='true' && env.RUNNER_ENVIRONMENT==='github-hosted'
     && env.GITHUB_REPOSITORY===targets().repository && env.GITHUB_REF==='refs/heads/main'
-    && env.GITHUB_REF_PROTECTED==='true' && env.FCOS_HK2627965T_PHASE==='qat',
+    && env.GITHUB_REF_PROTECTED==='true' && ['qat','fixture'].includes(env.FCOS_HK2627965T_PHASE),
   'PROFORMA_PROTECTED_MIRROR_PREFLIGHT_REQUIRED');
   try {
     // The existing publisher verifies the GitHub App's identity, installation, scope and draft.
