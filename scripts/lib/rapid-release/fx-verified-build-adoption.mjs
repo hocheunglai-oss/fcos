@@ -1,10 +1,10 @@
 import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-payment-cutover-policy.mjs';
 import { digest, git, requireCondition as check, targets, validateManifest } from './contract.mjs';
 import { original, verifyOriginal } from './fx-vercel-terminal-closure.mjs';
-import { DeploymentJournal } from './journal.mjs';
+import { DeploymentJournal, pendingOperations } from './journal.mjs';
 import { sameStemChargeSuccessor, stemChargeOriginal, stemChargeSuccessorReleaseId, verifyStemChargeBuildAdoption } from './stem-charge-bootstrap-recovery.mjs';
 import { isStemProductionSuccessor, readStemProductionHistory, readStemProductionRecovery, sameStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
-import { usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
+import { stemFixedUnitSuccessorId, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
 import { invoiceProfileOriginal, readInvoiceProfileClosure } from '../../rapid-release-invoice-profile-preflight-closure.mjs';
 import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
 import { invoiceFinalDeveeOriginal, invoiceFinalDeveeSuccessorReleaseId, readInvoiceFinalDeveeClosure } from '../../rapid-release-invoice-final-devee-closure.mjs';
@@ -39,7 +39,21 @@ const invoiceProfileBuild = {
   createdAt: '2026-12-03T02:59:26.036Z',
 };
 
+const stemFixedUnitArchive = Object.freeze({
+  runId: 48220652453,
+  archiveId: 16245197891,
+  archiveDigest: 'sha256:d4432b4c0d484d298902cf9178f0ea89318c1aa5cdaad8996bbaac8cdfc7f6f6',
+  receiptDigest: '3b7c153e7df5aeb4cb4852c2a5f4337baed079a6e98bc601701ad28024b4fa2e',
+  manifestHash: '48eeec8a5ddcb2078139b10b31fa17c6a0c92689c9a8dd540b413424d7922c0b',
+  controller: '7a46d5003dcd9f0800078430eaefb4e706edb6c1',
+  workflowBlob: '0d6989e63a908e1d1c617a96d251dc80bb80fa18',
+  releaseId: 'rapid-958a485315cc-stem-fixed-unit',
+  candidate: '958a485315cc24d7f056462eac659ebb4825e06e',
+  journalTail: 'c24bf4af5663fcd9e4aa22bb7f1f34acd347000103f7b2b871574bce09b07680',
+});
+
 export function fxBuildAdoptionRunId(manifest) {
+  if (manifest.releaseId === stemFixedUnitSuccessorId) return stemFixedUnitArchive.runId;
   if (isStaffPaymentStageRecovery(manifest)) return staffPaymentStageRecovery.qualityRun;
   if (isFxRuntimeContinuationBuildAdoption(manifest)) return stemProductionOriginal.runId;
   if (isStemProductionSuccessor(manifest)) return stemProductionOriginal.runId;
@@ -51,6 +65,8 @@ export function fxBuildAdoptionRunId(manifest) {
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
 
 export function sameRecoveredFxBuild(receipt, manifest) {
+  if (manifest.releaseId === stemFixedUnitSuccessorId) return manifest.candidate?.sha === stemFixedUnitArchive.candidate
+    && digest(receipt) === stemFixedUnitArchive.receiptDigest;
   if (isStaffPaymentStageRecovery(manifest)) return digest(receipt) === staffPaymentStageRecovery.buildReceiptDigest;
   if (isFxRuntimeContinuationBuildAdoption(manifest)) {
     return digest(receipt) === stemProductionOriginal.buildReceiptDigest
@@ -91,6 +107,34 @@ export function sameRecoveredFxBuild(receipt, manifest) {
 }
 
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
+  if (manifest.releaseId === stemFixedUnitSuccessorId) {
+    const pin = stemFixedUnitArchive;
+    const { stemFixedPreQatClosureId: closureId, ...plan } = manifest.prerequisites.plan;
+    const original = { ...manifest, releaseId: pin.releaseId, controllerSha: pin.controller, createdAt: sourceManifest.createdAt,
+      previous: { ...manifest.previous, observedAt: sourceManifest.previous.observedAt },
+      prerequisites: { ...manifest.prerequisites, plan } };
+    check(validateManifest(sourceManifest) === pin.manifestHash && digest(original) === pin.manifestHash
+      && validateManifest(manifest) && sameRecoveredFxBuild(build, manifest)
+      && git(controller, ['rev-parse', 'HEAD']) === manifest.controllerSha && manifest.controllerSha !== pin.controller
+      && workflowProof.blobSha === pin.workflowBlob && run.id === pin.runId && run.head_sha === pin.controller && run.run_attempt === 1,
+    'STEM_FIXED_UNIT_RECOVERY_BUILD_CHANGED');
+    const journal = new DeploymentJournal({ github: { ...github, candidateSha: pin.candidate },
+      releaseId: pin.releaseId, manifestHash: pin.manifestHash, actorIds: [41898282, 265701760] });
+    const [archive, chain] = await Promise.all([
+      github.read('/repos/' + targets().repository + '/actions/artifacts/' + pin.archiveId), journal.read(),
+    ]);
+    check(archive.id === pin.archiveId && archive.name === 'rapid-build-' + pin.runId
+      && archive.digest === pin.archiveDigest && archive.workflow_run?.id === pin.runId
+      && archive.workflow_run.head_sha === pin.controller && archive.expired === false && Date.parse(archive.expires_at) > Date.now(),
+    'STEM_FIXED_UNIT_RECOVERY_ARCHIVE_CHANGED');
+    const closure = chain.at(-1);
+    check(closure?.id === closureId && closure.creator?.id === 41898282 && closure.payload.previousHash === pin.journalTail
+      && closure.payload.event === 'prerequisites.result' && closure.payload.data.outcome === 'not_applied'
+      && closure.payload.data.reason === 'checkpoint_rejected_before_qat_submission'
+      && pendingOperations(chain).length === 0, 'STEM_FIXED_UNIT_RECOVERY_CLOSURE_REQUIRED');
+    return;
+  }
+
   if (isStaffPaymentStageRecovery(manifest)) {
     const pin = staffPaymentStageRecovery;
     check(validateManifest(sourceManifest) === pin.originalManifest && validateManifest(manifest)

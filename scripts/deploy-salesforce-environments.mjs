@@ -238,6 +238,12 @@ export function completeOwnedSalesforcePlan(sourceTreeHash) {
   return { binding, fingerprint: salesforcePromotionHash(binding) };
 }
 
+export function completeSalesforceCheckpoint(fingerprint, stage, operation, record) {
+  // Validation starts a job chain. The durable journal requires an explicit null parent ID.
+  const job = operation === 'validation' ? { validationJobId: null, ...record } : record;
+  return { fingerprint, stage, operation, record: job };
+}
+
 export async function main(argv = process.argv.slice(2), { prepareDevee, resumePrepared } = {}) {
   const options = parseDeploymentArguments(argv);
   if (salesforce.environments.map(({ key }) => key).join(',') !== EXPECTED_ORDER.join(',')) throw new Error('Salesforce promotion order must be DEVEE, QAT, then Production.');
@@ -288,7 +294,7 @@ export async function main(argv = process.argv.slice(2), { prepareDevee, resumeP
   }
   const checkpoint = async (environment, operation, record) => {
     if (typeof adapter?.journal?.checkpoint !== 'function') throw new Error('Complete-tree writes require an external durable release journal adapter.');
-    await adapter.journal.checkpoint({ fingerprint: releasePlan.fingerprint, stage: environment.key, operation, record });
+    await adapter.journal.checkpoint(completeSalesforceCheckpoint(releasePlan.fingerprint, environment.key, operation, record));
   };
   const assertCurrentProductionAuthorization = async () => {
     if (!options.authorization && !resumePrepared) throw new Error('Complete-tree Production deployment requires exact unexpired source/org authorization.');
