@@ -76,6 +76,7 @@ export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
   ]),
 });
 export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
+export const DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-31f03e526b02-dashboard-controller-qualification';
 export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
   releaseId: 'rapid-48e8cd492519-dashboard-reporting',
   candidate: Object.freeze({
@@ -328,12 +329,15 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
   // The independently protected handover qualifies an unchanged application.
   // Ordinary release admission still requires the live Trading FX binding.
-  if (releaseId === DOLPHIN_CONTROLLER_QUALIFICATION_ID) {
+  if ([DOLPHIN_CONTROLLER_QUALIFICATION_ID, DASHBOARD_CONTROLLER_QUALIFICATION_ID].includes(releaseId)) {
+    const dashboard = releaseId === DASHBOARD_CONTROLLER_QUALIFICATION_ID;
+    const liveSource = dashboard ? DOLPHIN_REPORTER_RELEASE.candidate : MONTHLY_OFFICE_REPORTER_RELEASE.candidate;
+    const liveDeployment = dashboard ? DASHBOARD_REPORTER_RELEASE.previous : DOLPHIN_REPORTER_RELEASE.previous;
     enforce(profile === undefined && prerequisites === null && Array.isArray(paths) && paths.length === 0
-      && Object.entries(MONTHLY_OFFICE_REPORTER_RELEASE.candidate).every(([key, value]) => candidate?.[key] === value)
-      && Object.entries(DOLPHIN_REPORTER_RELEASE.previous).every(([key, value]) => previous?.[key] === value)
+      && Object.entries(liveSource).every(([key, value]) => candidate?.[key] === value)
+      && Object.entries(liveDeployment).every(([key, value]) => previous?.[key] === value)
       && selection?.salesforce === false && selection.database === false && selection.broad === false,
-    'DOLPHIN_CONTROLLER_QUALIFICATION_SCOPE_INVALID');
+    dashboard ? 'DASHBOARD_CONTROLLER_QUALIFICATION_SCOPE_INVALID' : 'DOLPHIN_CONTROLLER_QUALIFICATION_SCOPE_INVALID');
     return;
   }
   const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));

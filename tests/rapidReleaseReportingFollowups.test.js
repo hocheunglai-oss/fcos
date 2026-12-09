@@ -4,7 +4,9 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { assertDashboardGrossProfitChartReceipt } from '../scripts/lib/rapid-release/dashboard-gross-profit-smoke.mjs';
 import { nomBWeeklyMigration } from '../scripts/lib/rapid-release/nom-b-weekly-migration-adapter.mjs';
 import {
-  DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
+  DASHBOARD_CONTROLLER_QUALIFICATION_ID, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
+  NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
+  assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
   isDashboardReporterContinuation, requiresMonthlyOfficeWorkbookSmoke,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
@@ -24,6 +26,27 @@ const prerequisites = {
   adapterDigest: 'df0a842482d41916031afb06e625a3b426fe6b9612f7aee0c54ecc1a25567ad2',
   plan: { migrations: [nomBWeeklyMigration] },
 };
+
+test('Dashboard controller qualifies the exact unchanged DOLPHIN baseline only', () => {
+  const input = {
+    candidate: DOLPHIN_REPORTER_RELEASE.candidate,
+    previous: DASHBOARD_REPORTER_RELEASE.previous,
+    paths: [],
+    releaseId: DASHBOARD_CONTROLLER_QUALIFICATION_ID,
+    controllerSha: reportingConfig.controllerSha,
+    publicEnvironment: reportingConfig.publicEnvironment,
+  };
+  const qualification = createManifest(input);
+  assert.ok(validateManifest(qualification));
+  const liveBinding = tradeFxRuntimeProfileBinding(createManifest({ ...DOLPHIN_REPORTER_RELEASE, ...reportingConfig }));
+  assert.throws(() => assertTradeFxRuntimeContinuity(qualification, liveBinding), /TRADE_FX_ACTIVE_/u);
+  for (const change of [
+    { candidate: DASHBOARD_REPORTER_RELEASE.candidate },
+    { previous: { ...input.previous, deploymentId: 'dpl_other' } },
+    { previous: { ...input.previous, schemaDigest: 'a'.repeat(64) } },
+    { paths: DASHBOARD_REPORTER_RELEASE.paths },
+  ]) assert.throws(() => createManifest({ ...input, ...change }), /DASHBOARD_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+});
 
 test('Dashboard binds signed-in chart and audit proof to the complete verified workbook', () => {
   const manifest = createManifest({ ...DASHBOARD_REPORTER_RELEASE, ...reportingConfig });
