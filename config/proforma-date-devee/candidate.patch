@@ -1,0 +1,402 @@
+diff --git a/force-app/main/default/classes/FcosBuyerInvoiceForeignV2Fixtures.cls b/force-app/main/default/classes/FcosBuyerInvoiceForeignV2Fixtures.cls
+index 743f862833435146bebc2f1bc2c95e3ebdff43f0..8ff393b8f1e5d76d79d83388a4c4283256b74f02 100644
+--- a/force-app/main/default/classes/FcosBuyerInvoiceForeignV2Fixtures.cls
++++ b/force-app/main/default/classes/FcosBuyerInvoiceForeignV2Fixtures.cls
+@@ -8,0 +9,23 @@ public class FcosBuyerInvoiceForeignV2Fixtures {
++    public static void prepareInvoiceStem() {
++        TestDataFactory.prepareEnquiryToQuoteData();
++        Vessel__c vessel = TestDataFactory.createTestVessel('TEST', '1234567', null, true);
++        Quote offer = [SELECT Id, OpportunityId, Status FROM Quote LIMIT 1];
++        update new Opportunity(Id=offer.OpportunityId, Vessel__c=vessel.Id);
++        Map<Id, Quote> before = new Map<Id, Quote>{offer.Id=>offer.clone(true)};
++        offer.Status = 'Closed Won';
++        Map<Id, Quote> after = new Map<Id, Quote>{offer.Id=>offer};
++        Boolean originalSkip = ContextManager.skipTriggers;
++        Boolean originalRecursion = ContextManager.avoidStemRecursion;
++        // The synthetic STEM needs pricing and a buyer confirmation. Skipping its creation triggers
++        // keeps the separate vessel-report upload out of the test transaction.
++        try {
++            ContextManager.skipTriggers = true;
++            update offer;
++            QuoteTriggerHandler.createStemForPortAndStemLineItemForProducts(after, before);
++        } finally {
++            ContextManager.skipTriggers = originalSkip;
++            ContextManager.avoidStemRecursion = originalRecursion;
++        }
++        QuoteTriggerHandler.createNominationForBuyer(before, new List<Quote>{offer});
++    }
++
+@@ -37 +60 @@ public class FcosBuyerInvoiceForeignV2Fixtures {
+-            TestDataFactory.prepareDataForNominationConfirmationFlow();
++            prepareInvoiceStem();
+diff --git a/force-app/main/default/classes/FcosBuyerInvoicePdfV2.cls b/force-app/main/default/classes/FcosBuyerInvoicePdfV2.cls
+index 342c26a8f78cd1eb48a89abc98d13696dde6162b..bfe93beca62145237e3185b292ab9ae025768d26 100644
+--- a/force-app/main/default/classes/FcosBuyerInvoicePdfV2.cls
++++ b/force-app/main/default/classes/FcosBuyerInvoicePdfV2.cls
+@@ -22,5 +22,3 @@ public with sharing class FcosBuyerInvoicePdfV2 {
+-        exactInvoice(invoiceId, false);
+-        // The page independently reconciles immutable saved lines and presentation;
+-        // it never invokes the legacy invoice preview or recalculates source rows.
+-        PageReference page = Page.FcosNativeInvoice;
+-        page.getParameters().put('id', String.valueOf(invoiceId));
++        Invoice__c saved = exactInvoice(invoiceId, false);
++        // Both pages reconcile immutable saved lines and presentation.
++        PageReference page = FcosNativeInvoiceController.pdfPage(saved.Id, saved.Proforma__c);
+diff --git a/force-app/main/default/classes/FcosBuyerInvoiceValuationV2.cls b/force-app/main/default/classes/FcosBuyerInvoiceValuationV2.cls
+index cfc95864138cbd5f93bade5a7d9b3ddbb7d07253..a17d6346f94c1e5c91b2fc6136d02441b42eb471 100644
+--- a/force-app/main/default/classes/FcosBuyerInvoiceValuationV2.cls
++++ b/force-app/main/default/classes/FcosBuyerInvoiceValuationV2.cls
+@@ -249 +249 @@ public with sharing class FcosBuyerInvoiceValuationV2 {
+-            FcosNativeInvoiceController.capturePresentation(request.stemId, request.proforma), Map<String,String>.class);
++            FcosNativeInvoiceController.capturePresentation(request.stemId, request.proforma, request.proforma), Map<String,String>.class);
+diff --git a/force-app/main/default/classes/FcosBuyerInvoiceValuationV2Test.cls b/force-app/main/default/classes/FcosBuyerInvoiceValuationV2Test.cls
+index 5200dc7dae02a1f0a28cebcdb24debfe5973bf06..86883ebe582cf6640070b4387973b427f6dadaa1 100644
+--- a/force-app/main/default/classes/FcosBuyerInvoiceValuationV2Test.cls
++++ b/force-app/main/default/classes/FcosBuyerInvoiceValuationV2Test.cls
+@@ -39 +39 @@ private class FcosBuyerInvoiceValuationV2Test {
+-            TestDataFactory.prepareDataForNominationConfirmationFlow();
++            FcosBuyerInvoiceForeignV2Fixtures.prepareInvoiceStem();
+@@ -148 +148 @@ private class FcosBuyerInvoiceValuationV2Test {
+-        STEM_Line_Item__c selected = [SELECT Id, STEM__c FROM STEM_Line_Item__c
++        STEM_Line_Item__c selected = [SELECT Id, STEM__c, Unit_Sell_At__c, Sell_USD_Unit_Price_Precise__c FROM STEM_Line_Item__c
+@@ -173 +173,8 @@ private class FcosBuyerInvoiceValuationV2Test {
+-            PageReference proformaPage = Page.FcosNativeInvoice;
++            PageReference proformaPage = FcosNativeInvoiceController.pdfPage(proformaId, true);
++            System.assertEquals(Page.FcosBuyerProforma.getUrl(),proformaPage.getUrl().substringBefore('?'));
++            System.assertEquals(Page.FcosNativeInvoice.getUrl(),
++                FcosNativeInvoiceController.pdfPage(proformaId, false).getUrl().substringBefore('?'));
++            Trade_Document_Line__c savedPrice = [SELECT Native_Unit_Price__c FROM Trade_Document_Line__c
++                WHERE Buyer_Invoice__c=:proformaId];
++            System.assertEquals(selected.Sell_USD_Unit_Price_Precise__c ?? selected.Unit_Sell_At__c,
++                savedPrice.Native_Unit_Price__c);
+@@ -175 +181,0 @@ private class FcosBuyerInvoiceValuationV2Test {
+-            proformaPage.getParameters().put('id', String.valueOf(proformaId));
+diff --git a/force-app/main/default/classes/FcosNativeEntryIntegrationTest.cls b/force-app/main/default/classes/FcosNativeEntryIntegrationTest.cls
+index ea046dc85d1160d456f9be018cc792cacc1b777f..35f7eb33da38a0e618e0d8620ca516c86a2cfe87 100644
+--- a/force-app/main/default/classes/FcosNativeEntryIntegrationTest.cls
++++ b/force-app/main/default/classes/FcosNativeEntryIntegrationTest.cls
+@@ -56 +56 @@ private class FcosNativeEntryIntegrationTest {
+-                TestDataFactory.prepareDataForNominationConfirmationFlow();
++                FcosBuyerInvoiceForeignV2Fixtures.prepareInvoiceStem();
+diff --git a/force-app/main/default/classes/FcosNativeInvoiceController.cls b/force-app/main/default/classes/FcosNativeInvoiceController.cls
+index 76e7fb4e2610e944bd3cd16490087702452ab1a9..6a237dc1156da1414e5752a9652ce2b33805f48b 100644
+--- a/force-app/main/default/classes/FcosNativeInvoiceController.cls
++++ b/force-app/main/default/classes/FcosNativeInvoiceController.cls
+@@ -9,0 +10,3 @@ public with sharing class FcosNativeInvoiceController {
++        public String proformaQuantity {get;set;}
++        public String proformaUnitPrice {get;set;}
++        public String proformaAmount {get;set;}
+@@ -30,0 +34,74 @@ public with sharing class FcosNativeInvoiceController {
++    public static PageReference pdfPage(Id invoiceId, Boolean proforma) {
++        PageReference page = proforma == true ? Page.FcosBuyerProforma : Page.FcosNativeInvoice;
++        page.getParameters().put('id', String.valueOf(invoiceId));
++        return page;
++    }
++
++    public String getProformaInvoiceDate() { return proformaDate(invoice.Invoice_Date__c); }
++    public String getProformaDueDate() { return proformaDate(invoice.Invoice_Due_Date__c); }
++    public String getProformaDepositDate() { return proformaDate(depositDueDate); }
++    public String getProformaDepositRequested() { return groupedNumber(depositRequested, 2); }
++    public String getProformaDepositUsdEquivalent() { return groupedNumber(depositUsdEquivalent, 2); }
++    public String getProformaTotal() { return groupedNumber(nativeTotal, 2); }
++    public String getProformaAccountingTotal() { return groupedNumber(accountingTotal, 2); }
++    public String getProformaCompanyRate() { return groupedNumber(companyRate, 6); }
++
++    public String getProformaPaymentTerm() {
++        String description = presentation.get('proformaPaymentTerm');
++        return String.isBlank(description) ? presentation.get('paymentTerm') : description;
++    }
++
++    public String getProformaInvoiceReference() {
++        String reference = presentation.get('proformaInvoiceReference');
++        if (String.isNotBlank(reference)) return reference;
++        reference = presentation.get('reference');
++        return String.isBlank(reference) ? invoice.Name : reference.substringBefore(' / P/O VOYAGE # ');
++    }
++
++    public String getProformaPo() {
++        String po = presentation.get('proformaPo');
++        if (String.isNotBlank(po)) return po;
++        String reference = presentation.get('reference');
++        return reference != null && reference.contains(' / P/O VOYAGE # ')
++            ? reference.substringAfter(' / P/O VOYAGE # ') : '';
++    }
++
++    public Boolean getProformaHasPo() { return String.isNotBlank(getProformaPo()); }
++
++    public Boolean getProformaHasIntermediaryBank() {
++        return String.isNotBlank(presentation.get('intermediaryBank'));
++    }
++
++    public Boolean getProformaShowStamp() {
++        String stamp = presentation.get('proformaStamp');
++        return stamp == 'round' || stamp == 'signed' ||
++            (String.isBlank(stamp) && presentation.get('legalEntity') == 'FRATELLI COSULICH BUNKERS (HK) LTD');
++    }
++
++    public Boolean getProformaSignedStamp() { return presentation.get('proformaStamp') == 'signed'; }
++
++    private String proformaVesselName() {
++        String vessel = presentation.get('vessel');
++        if (String.isBlank(vessel)) return '';
++        String imo = presentation.get('imo');
++        return vessel.toUpperCase() + (String.isBlank(imo) ? '' : ' (IMO: ' + imo + ')');
++    }
++
++    public String getProformaVesselHeading() {
++        String vessel = proformaVesselName();
++        return String.isBlank(vessel) ? '' : 'M/V ' + vessel + ' & OWNERS, CHARTERERS, MANAGERS &';
++    }
++
++    public String getProformaSupplyText() {
++        String vessel = proformaVesselName();
++        String port = presentation.get('port');
++        if (String.isBlank(vessel)) return '';
++        Boolean supplied = presentation.containsKey('proformaSupplied')
++            ? presentation.get('proformaSupplied') == 'true' : invoice.Delivery_Date__c != null;
++        String scheduled = presentation.get('proformaExpectedRange');
++        String dates = supplied ? proformaDate(invoice.Delivery_Date__c) : scheduled;
++        return (supplied ? 'FOR BUNKERS SUPPLIED TO ' : 'TO BE SUPPLIED TO ') + vessel
++            + (String.isBlank(port) ? '' : ' AT ' + port.toUpperCase())
++            + (String.isBlank(dates) ? '' : ' ON ' + dates);
++    }
++
+@@ -73,0 +151,4 @@ public with sharing class FcosNativeInvoiceController {
++        return capturePresentation(stemId,allowReviewedDepositTerms,false);
++    }
++
++    public static String capturePresentation(Id stemId,Boolean allowReviewedDepositTerms,Boolean buyerProforma) {
+@@ -75,0 +157,3 @@ public with sharing class FcosNativeInvoiceController {
++            Account__r.Chop_Type_Buyer_Invoice__c,Delivery_Date__c,Expected_Delivery_Date__c,ETA_ETB__c,
++            ETA_Start_Date__c,ETA_End_Date__c,ETB_Start_Date__c,ETB_End_Date__c,
++            ETCD_Start_Date__c,ETCD_End_Date__c,ETD_Start_Date__c,ETD_End_Date__c,
+@@ -122,0 +207,12 @@ public with sharing class FcosNativeInvoiceController {
++        if (buyerProforma) {
++            header.put('proformaInvoiceReference', stem.KeyStem__c);
++            if (stem.Mailing_Requirement__c != null && stem.Mailing_Requirement__c.contains('-2')) {
++                header.put('proformaPo', stem.PO_Voyage_Number__c);
++            }
++            header.put('proformaPaymentTerm', terms[0].Description__c);
++            header.put('proformaSupplied', String.valueOf(stem.Delivery_Date__c != null));
++            header.put('proformaExpectedRange', expectedRange(stem));
++            String stamp = !trustee.isEmpty() ? 'none'
++                : stem.Account__r.Chop_Type_Buyer_Invoice__c == 'With Singature' ? 'signed' : 'round';
++            header.put('proformaStamp', stamp);
++        }
+@@ -126,0 +223,39 @@ public with sharing class FcosNativeInvoiceController {
++    @TestVisible private static String expectedRange(STEM__c stem) {
++        Date first;
++        Date last;
++        for (Date entry : new List<Date>{stem.ETA_Start_Date__c,stem.ETA_End_Date__c,
++            stem.ETB_Start_Date__c,stem.ETB_End_Date__c,stem.ETCD_Start_Date__c,stem.ETCD_End_Date__c,
++            stem.ETD_Start_Date__c,stem.ETD_End_Date__c}) {
++            if (entry == null) continue;
++            if (first == null || entry < first) first = entry;
++            if (last == null || entry > last) last = entry;
++        }
++        if (first == null || (stem.ETA_ETB__c == 'PROMPT' && stem.Expected_Delivery_Date__c != null)) {
++            first = stem.Expected_Delivery_Date__c;
++        }
++        if (first == null) return '';
++        return proformaDate(first) + (last != null && last > first ? '-' + proformaDate(last) : '');
++    }
++
++    private static String proformaDate(Date value) {
++        if (value == null) return '';
++        return Datetime.newInstanceGmt(value.year(),value.month(),value.day(),0,0,0).formatGmt('dd/MM/yyyy');
++    }
++
++    private static String groupedNumber(String value, Integer minimumDecimals) {
++        if (String.isBlank(value)) return '';
++        Boolean negative = value.startsWith('-');
++        String unsigned = negative ? value.substring(1) : value;
++        String digits = unsigned.substringBefore('.');
++        String fraction = unsigned.contains('.') ? unsigned.substringAfter('.') : '';
++        while (fraction.length() > minimumDecimals && fraction.endsWith('0')) {
++            fraction = fraction.substring(0,fraction.length()-1);
++        }
++        String integral = '';
++        for (Integer i = 0; i < digits.length(); i++) {
++            if (i > 0 && Math.mod(digits.length()-i,3) == 0) integral += ',';
++            integral += digits.substring(i,i+1);
++        }
++        return (negative ? '-' : '') + integral + (String.isBlank(fraction) ? '' : '.' + fraction);
++    }
++
+@@ -208 +343,9 @@ public with sharing class FcosNativeInvoiceController {
+-            display.amount=decimalText(legacy ? line.Accounting_USD__c : exactAmount,2);output.add(display);
++            display.amount=decimalText(legacy ? line.Accounting_USD__c : exactAmount,2);
++            if (document.Proforma__c == true) {
++                String quantity = groupedNumber(decimalText(line.Quantity__c,6),3);
++                display.proformaQuantity = String.isBlank(quantity) || String.isBlank(line.Unit__c)
++                    ? quantity : quantity + ' ' + line.Unit__c;
++                display.proformaUnitPrice = groupedNumber(display.unitPrice,2);
++                display.proformaAmount = groupedNumber(display.amount,2);
++            }
++            output.add(display);
+diff --git a/force-app/main/default/classes/FcosNativeInvoiceControllerTest.cls b/force-app/main/default/classes/FcosNativeInvoiceControllerTest.cls
+index 52bb76de92c618aa830acdfd5acd1164f11d192e..795b56ce2d926bc452225b5ccb981a38b6123564 100644
+--- a/force-app/main/default/classes/FcosNativeInvoiceControllerTest.cls
++++ b/force-app/main/default/classes/FcosNativeInvoiceControllerTest.cls
+@@ -31,0 +32,16 @@ private class FcosNativeInvoiceControllerTest {
++    @IsTest static void proformaFormatsAmountsAndUsesBookedDateRange() {
++        STEM__c stem = new STEM__c(ETA_Start_Date__c=Date.newInstance(2026,11,27),
++            ETD_End_Date__c=Date.newInstance(2026,12,2));
++        System.assertEquals('27/11/2026-02/12/2026',FcosNativeInvoiceController.expectedRange(stem));
++        STEM__c prompt = new STEM__c(ETA_ETB__c='PROMPT',Expected_Delivery_Date__c=Date.newInstance(2026,12,1));
++        System.assertEquals('01/12/2026',FcosNativeInvoiceController.expectedRange(prompt));
++
++        Invoice__c proforma = document();
++        proforma.Proforma__c = true;
++        List<FcosNativeInvoiceController.DisplayLine> rows = FcosNativeInvoiceController.project(
++            proforma,new List<Trade_Document_Line__c>{line()});
++        System.assertEquals('10.000 MT',rows[0].proformaQuantity);
++        System.assertEquals('78.01234567',rows[0].proformaUnitPrice);
++        System.assertEquals('780.12',rows[0].proformaAmount);
++    }
++
+diff --git a/force-app/main/default/classes/FcosSupplierInvoiceValuationV2Test.cls b/force-app/main/default/classes/FcosSupplierInvoiceValuationV2Test.cls
+index 9f11c597f40511dd2454cd57e54af35cbc0c2741..74d1a07757372146362a2556c1d46e1e13994f6d 100644
+--- a/force-app/main/default/classes/FcosSupplierInvoiceValuationV2Test.cls
++++ b/force-app/main/default/classes/FcosSupplierInvoiceValuationV2Test.cls
+@@ -28 +28 @@ private class FcosSupplierInvoiceValuationV2Test {
+-            TestDataFactory.prepareDataForNominationConfirmationFlow();
++            FcosBuyerInvoiceForeignV2Fixtures.prepareInvoiceStem();
+diff --git a/force-app/main/default/classes/FcosTradeDocumentValuationV2.cls b/force-app/main/default/classes/FcosTradeDocumentValuationV2.cls
+index cff3bdc1adb58bbb998c67fcf1f1b45e1c7e7636..d9afb8830c43e5978744c23a058ef6d825ed9625 100644
+--- a/force-app/main/default/classes/FcosTradeDocumentValuationV2.cls
++++ b/force-app/main/default/classes/FcosTradeDocumentValuationV2.cls
+@@ -227 +227 @@ public with sharing class FcosTradeDocumentValuationV2 {
+-            scope.lines.add(reviewLine(row, marker, direction, independent, legacyUsd));
++            scope.lines.add(reviewLine(row, marker, direction, independent, legacyUsd, proforma));
+@@ -285,0 +286 @@ public with sharing class FcosTradeDocumentValuationV2 {
++        if (fuel && !buy) fields.addAll(new List<String>{'Sell_USD_Unit_Price_Precise__c','Unit_Sell_At__c'});
+@@ -299 +300 @@ public with sharing class FcosTradeDocumentValuationV2 {
+-        SObject row, Trade_Currency_Side__c marker, String direction, Boolean independent, Boolean legacyUsd
++        SObject row, Trade_Currency_Side__c marker, String direction, Boolean independent, Boolean legacyUsd, Boolean proforma
+@@ -328,0 +330,4 @@ public with sharing class FcosTradeDocumentValuationV2 {
++            if (proforma && !buy && fuel) {
++                Decimal precise = (Decimal)row.get('Sell_USD_Unit_Price_Precise__c');
++                line.nativeUnitPrice = precise == null ? (Decimal)row.get('Unit_Sell_At__c') : precise;
++            }
+diff --git a/force-app/main/default/classes/FcosTradeProformaService.cls b/force-app/main/default/classes/FcosTradeProformaService.cls
+index a7e4177c5d206c234f8aebb464b82b177466ef9d..7999438805ce4510cb587cff773f88e8ee1e4f39 100644
+--- a/force-app/main/default/classes/FcosTradeProformaService.cls
++++ b/force-app/main/default/classes/FcosTradeProformaService.cls
+@@ -71,2 +71,2 @@ public with sharing class FcosTradeProformaService {
+-    private static String presentation(Id stemId,String direction,Id supplierId) {
+-        if(direction=='Sell') return FcosNativeInvoiceController.capturePresentation(stemId,true);
++    private static String presentation(Id stemId,String direction,Id supplierId,Boolean proforma) {
++        if(direction=='Sell') return FcosNativeInvoiceController.capturePresentation(stemId,true,proforma);
+@@ -95 +95 @@ public with sharing class FcosTradeProformaService {
+-        review.presentationJson=String.isBlank(existingPresentation)?presentation(stemId,direction,supplierId):existingPresentation;
++        review.presentationJson=String.isBlank(existingPresentation)?presentation(stemId,direction,supplierId,proformaId==null):existingPresentation;
+@@ -366 +366,4 @@ public with sharing class FcosTradeProformaService {
+-        PageReference page=buyer?Page.FcosNativeInvoice:Page.FcosNativeCredit;page.getParameters().put('id',String.valueOf(documentId));
++        PageReference page=buyer
++            ? FcosNativeInvoiceController.pdfPage(documentId,(Boolean)row.get('Proforma__c'))
++            : Page.FcosNativeCredit;
++        if(!buyer) page.getParameters().put('id',String.valueOf(documentId));
+diff --git a/force-app/main/default/classes/InvoiceController.cls b/force-app/main/default/classes/InvoiceController.cls
+index 0fa00e1fbb03bee3aba55a96f930b96453d8e8f6..f4a88e853e76f5644349f29fbf162d76b69f39be 100644
+--- a/force-app/main/default/classes/InvoiceController.cls
++++ b/force-app/main/default/classes/InvoiceController.cls
+@@ -648 +648 @@ public class InvoiceController {
+-            PageReference nativePage=Page.FcosNativeInvoice;nativePage.getParameters().put('id',invoiceId);
++            PageReference nativePage=FcosNativeInvoiceController.pdfPage(sourceInvoice.Id,sourceInvoice.Proforma__c);
+diff --git a/force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js b/force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js
+index 139ff36c2f510152bb6c1abaf0434b7cc5f21b99..fc99d23306566e5392dea425db8c613eaaeee6e3 100644
+--- a/force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js
++++ b/force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js
+@@ -352 +352 @@ export default class FcbInvoiceForm extends LightningElement {
+-        this.buyerV2Deposit = { ...this.buyerV2Deposit, [event.target.dataset.field]: event.detail.value || null };
++        this.buyerV2Deposit = { ...this.buyerV2Deposit, [event.target.dataset.field]: event.target.value || null };
+@@ -360 +360 @@ export default class FcbInvoiceForm extends LightningElement {
+-        this.buyerV2Dates = { ...this.buyerV2Dates, [field]: event.detail.value || null };
++        this.buyerV2Dates = { ...this.buyerV2Dates, [field]: event.target.value || null };
+@@ -394 +394 @@ export default class FcbInvoiceForm extends LightningElement {
+-                const pending = { ...this.buyerV2Dates, operationId: globalThis.crypto.randomUUID(),
++                const pending = { ...this.buyerV2Dates, operationId: crypto.randomUUID(),
+diff --git a/force-app/main/default/pages/FcosBuyerProforma.page b/force-app/main/default/pages/FcosBuyerProforma.page
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0fd0d6146e8f115fabf75cca597df0bd755972e
+--- /dev/null
++++ b/force-app/main/default/pages/FcosBuyerProforma.page
+@@ -0,0 +1,60 @@
++<apex:page controller="FcosNativeInvoiceController" renderAs="pdf" showHeader="false" sidebar="false" standardStylesheets="false" applyHtmlTag="false" applyBodyTag="false">
++<html><head><style>
++    @page { size: A4; margin: 10mm 14mm 42mm 14mm; @bottom-right { content: element(companyStamp); vertical-align: middle; } }
++    body { font-family: Courier, monospace; font-size: 8pt; font-weight: bold; color: #000; }
++    .header { color: #002855; text-align: center; }
++    .logo { width: 280pt; height: 100pt; }
++    .entity { font-size: 10pt; }
++    .contact { font-size: 7pt; border-top: 1px solid #002855; border-bottom: 1px solid #002855; padding: 3pt 0; }
++    table { width: 100%; border-collapse: collapse; }
++    td, th { vertical-align: top; padding: 2pt; }
++    .details { margin-top: 8pt; } .details .left { width: 57%; } .details .label { width: 17%; }
++    .text { white-space: pre-wrap; }
++    .title { text-align: center; font-size: 12pt; margin: 10pt 0; }
++    .supply { margin: 12pt 0 7pt; }
++    .products { table-layout: fixed; -fs-table-paginate: paginate; } .products thead { display: table-header-group; }
++    .products th { border-top: 1px solid #000; border-bottom: 1px solid #000; text-align: left; }
++    .products td { border-bottom: 0.5px solid #000; } .products tr { page-break-inside: avoid; }
++    .products .number, .number { text-align: right; }
++    .disclosure { margin-top: 5pt; } .payment { margin-top: 12pt; }
++    .payment tr { page-break-inside: avoid; } .payment .label { width: 28%; }
++    .notice { margin-top: 12pt; white-space: pre-wrap; }
++    .stamp-footer { position: running(companyStamp); text-align: right; } .stamp { width: 100pt; height: 90pt; }
++</style></head><body>
++<apex:outputPanel rendered="{!isProforma}" layout="none">
++<div class="stamp-footer"><apex:outputPanel rendered="{!proformaShowStamp}" layout="none"><apex:image rendered="{!proformaSignedStamp}" value="{!URLFOR($Resource.InvoiceRoundChopWithSignature)}" styleClass="stamp"/><apex:image rendered="{!NOT(proformaSignedStamp)}" value="{!URLFOR($Resource.InvoiceRoundChop)}" styleClass="stamp"/></apex:outputPanel></div>
++<div class="header">
++    <apex:image value="{!URLFOR($Resource.InvoiceHeaderLogo)}" styleClass="logo"/>
++    <div class="entity"><apex:outputText value="{!presentation['legalEntity']}"/></div>
++    <div class="contact"><apex:outputText value="{!presentation['companyContact']}"/></div>
++</div>
++<table class="details">
++<tr><td class="left"><apex:outputText value="{!proformaVesselHeading}"/></td><td class="label">INVOICE NO.</td><td>: <apex:outputText value="{!proformaInvoiceReference}"/></td></tr>
++<tr><td><apex:outputText value="{!presentation['buyerName']}"/></td><td>DATE</td><td>: <apex:outputText value="{!proformaInvoiceDate}"/></td></tr>
++<tr style="{!IF(proformaHasPo, '', 'display:none')}"><td></td><td>P/O VOYAGE #</td><td>: <apex:outputText value="{!proformaPo}"/></td></tr>
++<tr><td class="text"><apex:outputText value="{!presentation['buyerAddress']}"/></td><td></td><td></td></tr>
++</table>
++<div class="title">PROFORMA INVOICE</div>
++<div>ATTN: <apex:outputText value="{!presentation['attention']}"/></div>
++<div class="supply"><apex:outputText value="{!proformaSupplyText}"/></div>
++<table class="products">
++<colgroup><col style="width:40%"/><col style="width:20%"/><col style="width:20%"/><col style="width:20%"/></colgroup>
++<thead><tr><th>DESCRIPTION</th><th class="number">QUANTITY</th><th class="number">UNIT PRICE<br/><apex:outputText value="{!currencyCode}"/></th><th class="number">AMOUNT<br/><apex:outputText value="{!currencyCode}"/></th></tr></thead>
++<tbody><apex:repeat value="{!lines}" var="line"><tr><td><apex:outputText value="{!line.description}"/></td><td class="number"><apex:outputText value="{!line.proformaQuantity}"/></td><td class="number"><apex:outputText value="{!line.proformaUnitPrice}"/></td><td class="number"><apex:outputText value="{!line.proformaAmount}"/></td></tr></apex:repeat>
++<tr><td>TOTAL</td><td></td><td></td><td class="number"><apex:outputText value="{!proformaTotal}"/></td></tr></tbody>
++</table>
++<apex:outputPanel rendered="{!showDeposit}" layout="block" styleClass="disclosure">DEPOSIT REQUESTED: {!currencyCode} <apex:outputText value="{!proformaDepositRequested}"/><apex:outputPanel rendered="{!isForeign}" layout="none"> (USD accounting equivalent <apex:outputText value="{!proformaDepositUsdEquivalent}"/>)</apex:outputPanel>, DUE <apex:outputText value="{!proformaDepositDate}"/>.<br/><apex:outputText value="{!depositDisclosure}"/></apex:outputPanel>
++<apex:outputPanel rendered="{!isForeign}" layout="block" styleClass="disclosure">USD ACCOUNTING EQUIVALENT: USD <apex:outputText value="{!proformaAccountingTotal}"/><br/>CONFIRMED COMPANY RATE: <apex:outputText value="{!proformaCompanyRate}"/> <apex:outputText value="{!rateLabel}"/><br/>SETTLEMENT CURRENCY: <apex:outputText value="{!currencyCode}"/></apex:outputPanel>
++<div class="payment">PLEASE MAKE PAYMENT BY TELEGRAPHIC TRANSFER, FREE OF ANY BANK CHARGES</div>
++<table class="payment"><tr><td class="label">PAYMENT TERM</td><td>: <apex:outputText value="{!proformaPaymentTerm}"/></td></tr>
++<tr><td>DUE DATE</td><td>: <apex:outputText value="{!proformaDueDate}"/></td></tr>
++<tr><td>BENEFICIARY BANK</td><td class="text">: <apex:outputText value="{!presentation['beneficiaryBank']}"/></td></tr>
++<tr style="{!IF(proformaHasIntermediaryBank, '', 'display:none')}"><td>INTERMEDIARY BANK</td><td class="text">: <apex:outputText value="{!presentation['intermediaryBank']}"/></td></tr>
++<tr><td>BENEFICIARY</td><td>: <apex:outputText value="{!presentation['beneficiary']}"/></td></tr><tr><td>ACCOUNT NO</td><td>: <apex:outputText value="{!presentation['accountNumber']}"/></td></tr></table>
++<div class="notice">**IMPORTANT STATEMENT AND PAYMENT FRAUD PREVENTION ADVICE**
++WE SHALL MAINTAIN THE PRESENT BANK ACCOUNT IN THE FORESEEABLE FUTURE. PLEASE DO NOT ACCEPT ANY CHANGE ON THE PRESENT PAYMENT INSTRUCTION UNDER ANY CIRCUMSTANCES. IF YOU RECEIVE ANY NOTICE FOR CHANGE ON PAYMENT INSTRUCTION, DO NOT TRY TO VERIFY BY EMAIL BUT PLEASE CALL YOUR USUAL CONTACT IN OUR COMPANY BY PHONE.
++
++PLEASE MENTION OUR INVOICE REFERENCE NUMBER WHEN SENDING PAYMENT.</div>
++</apex:outputPanel>
++</body></html>
++</apex:page>
+diff --git a/force-app/main/default/pages/FcosBuyerProforma.page-meta.xml b/force-app/main/default/pages/FcosBuyerProforma.page-meta.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..debe198369ce6447dd6498bd4144a3fd9f3b7a7c
+--- /dev/null
++++ b/force-app/main/default/pages/FcosBuyerProforma.page-meta.xml
+@@ -0,0 +1,2 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<ApexPage xmlns="http://soap.sforce.com/2006/04/metadata"><apiVersion>65.0</apiVersion><availableInTouch>false</availableInTouch><confirmationTokenRequired>false</confirmationTokenRequired><label>Buyer Proforma Invoice</label></ApexPage>
+diff --git a/force-app/main/default/permissionsets/Fcos_Trading_FX_Access.permissionset-meta.xml b/force-app/main/default/permissionsets/Fcos_Trading_FX_Access.permissionset-meta.xml
+index 81d1626dd7f3a12d2d865c192703b36179f7a42f..8da5242b60c2ecdb21d92772d25f72b8d40bcd52 100644
+--- a/force-app/main/default/permissionsets/Fcos_Trading_FX_Access.permissionset-meta.xml
++++ b/force-app/main/default/permissionsets/Fcos_Trading_FX_Access.permissionset-meta.xml
+@@ -947,0 +948,4 @@
++    <pageAccesses>
++        <apexPage>FcosBuyerProforma</apexPage>
++        <enabled>true</enabled>
++    </pageAccesses>

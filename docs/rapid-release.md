@@ -66,6 +66,12 @@ The native journal records the approved setup before any provider submit and ret
 
 Completion records the owner-created signing receipt required by the normal stage and go-live verifier. A successful signing setup confirms provider configuration only. Runtime callback verification still runs after the exact application promotion. Keep the previous application and approved compatibility controls available as before.
 
+## Buyer proforma date correction in DEVEE
+
+The protected `fcos-proforma-date-devee.yml` workflow is limited to the five files in `LightningComponentBundle:fcbInvoiceForm` for candidate `a099f53a`, on live application `aa715cda`. Activate a qualified controller containing this workflow first. The dispatcher must have the same complete source tree as the active controller. The protected decision applies to DEVEE validation and deployment only.
+
+Run `node scripts/release-proforma-date-devee.mjs --journal-preflight` with the verified owner identity before dispatch. The workflow binds the native preimage, converted validation package, and validation and deployment intents to the protected run. If a submission lacks its original provider ID, stop for reconciliation. A successful receipt records the corrected bundle readback and stops for the synthetic desktop check. The preceding locally submitted PDF-layout jobs remain historical evidence. This workflow performs no mirror, QAT or Production action.
+
 ## HK2627965T sandbox qualification
 
 The protected `fcos-hk2627965t-sandbox.yml` workflow is limited to candidate `28799a4e687bd1b2360646981349dfbcb45edb27` following live `958a4853`. It reconstructs the exact candidate and verifies the five files in `LightningComponentBundle:fcbInvoiceForm`. Its installed revision must be the active controller in both the owner-created native handover and the read-only database receipt. It takes the same release lock and records immutable provider intents before submission. It receives Salesforce credentials for DEVEE and QAT only.

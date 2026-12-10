@@ -8,6 +8,7 @@ import {
   dashboardObservationRecoveryReleaseId, DASHBOARD_CONTROLLER_QUALIFICATION_ID, DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID,
   DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
   NOM_B_CONTROLLER_QUALIFICATION_ID, NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
+  PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, PROFORMA_DATE_CONTROLLER_LIVE,
   assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
   isDashboardReporterContinuation, requiresMonthlyOfficeWorkbookSmoke,
@@ -75,6 +76,24 @@ test('Nom B controller qualifies only the unchanged exact Dashboard predecessor'
     { previous: { ...input.previous, deploymentId: 'dpl_other' } },
     { paths: NOM_B_WEEKLY_REPORTER_RELEASE.paths },
   ]) assert.throws(() => createManifest({ ...input, ...change }), /NOM_B_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+});
+
+test('proforma date controller qualifies only the already-live Nom B deployment', () => {
+  const input = {
+    candidate: NOM_B_WEEKLY_REPORTER_RELEASE.candidate,
+    previous: PROFORMA_DATE_CONTROLLER_LIVE,
+    paths: [],
+    releaseId: PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID,
+    controllerSha: reportingConfig.controllerSha,
+    publicEnvironment: reportingConfig.publicEnvironment,
+  };
+  assert.ok(validateManifest(createManifest(input)));
+  for (const change of [
+    { candidate: DASHBOARD_REPORTER_RELEASE.candidate },
+    { previous: { ...input.previous, deploymentId: 'dpl_other' } },
+    { previous: { ...input.previous, schemaDigest: 'a'.repeat(64) } },
+    { paths: ['force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js'] },
+  ]) assert.throws(() => createManifest({ ...input, ...change }), /PROFORMA_DATE_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
 });
 
 test('Dashboard binds signed-in chart and audit proof to the complete verified workbook', () => {
