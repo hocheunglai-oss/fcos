@@ -221,8 +221,15 @@ test('failed post-prerequisite smoke resumes that check without replaying succes
   assert.equal(applied, 1); assert.equal(f.calls.filter(call => call === 'promote').length, 1);
 });
 test('failed live verification rolls back compatible previous build and verifies it', async () => {
-  const f = fixture(); await stageRelease(f); f.observe = async () => { throw Error('regression'); };
-  assert.equal((await promoteRelease(f)).state, 'rolled_back'); assert.deepEqual(f.calls.slice(-2), ['rollback', 'rollback-readback']);
+  const f = fixture(); await stageRelease(f);
+  const diagnostic = { probe:'runtime_identity', kind:'body', sample:10, completedSamples:9, elapsedMs:290000, httpStatus:200 };
+  f.observe = async () => { throw Object.assign(Error('untrusted provider details'), {
+    liveObservationFailure: { ...diagnostic, extra: 'untrusted response body' },
+  }); };
+  const result = await promoteRelease(f);
+  assert.equal(result.state, 'rolled_back');
+  assert.deepEqual(result.observationFailure, diagnostic);
+  assert.deepEqual(f.calls.slice(-2), ['rollback', 'rollback-readback']);
 });
 test('unproved rollback compatibility never mutates Production again', async () => {
   const f = fixture(); await stageRelease(f); f.observe = async () => { throw Error('regression'); };
