@@ -3,12 +3,13 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { cliSalesforceProvider } from './deploy-salesforce-reviewed-manifest.mjs';
-import { canonical, digest, isDigest, isSha, requireCondition as check } from './lib/rapid-release/contract.mjs';
+import { digest, isDigest, isSha, requireCondition as check } from './lib/rapid-release/contract.mjs';
 import { applyExactReviewedMetadata } from './lib/rapid-release/exact-reviewed-metadata-operations.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { githubClient } from './lib/rapid-release/providers.mjs';
 import { verifyProformaDateDeveeGithub, withProtectedProformaSandboxOwner } from './lib/rapid-release/proforma-date-devee-owner.mjs';
-import { prepareProformaDateSource, liveSha } from './lib/rapid-release/proforma-date-devee-source.mjs';
+import { liveSha } from './lib/rapid-release/proforma-date-devee-source.mjs';
+import { lifecycleDeveeDecision, verifyLifecycleDeveeRecovery } from './lib/rapid-release/proforma-lifecycle-recovery.mjs';
 import { readLifecyclePdfProduction } from './lib/rapid-release/proforma-lifecycle-prerequisite.mjs';
 import { assertProformaLifecycleNativeInventory, lifecycleNativeBeforeDigest, lifecycleNativeAfterDigest } from './lib/rapid-release/proforma-lifecycle-inventory.mjs';
 import { lifecycleCandidateSha, lifecycleBaselineSha, lifecycleConvertedPackageSha256, lifecyclePlanFingerprint,
@@ -88,24 +89,32 @@ async function run(env, mode, cwd) {
   const pdf = await readLifecyclePdfProduction(github, {
     runId: Number(env.FCOS_PROFORMA_PDF_PRODUCTION_RUN), receiptId: Number(env.FCOS_PROFORMA_PDF_PRODUCTION_RECEIPT),
   });
+  const resumeRun = Number(env.FCOS_PROFORMA_LIFECYCLE_DEVEE_RESUME_RUN || 0);
+  check(resumeRun === 0 || inputId(env.FCOS_PROFORMA_LIFECYCLE_DEVEE_RESUME_RUN), 'PROFORMA_LIFECYCLE_DEVEE_RESUME_RUN_INVALID');
   const review = { kind: 'salesforce-buyer-proforma-lifecycle-devee/v1', revision: env.GITHUB_SHA,
     candidate: lifecycleCandidateSha, baseline: lifecycleBaselineSha, pdf, sourceFingerprint: lifecyclePlanFingerprint,
     packageSha256: lifecycleConvertedPackageSha256, beforeDigest: lifecycleNativeBeforeDigest, afterDigest: lifecycleNativeAfterDigest };
   const fingerprint = digest(review);
   check(fingerprint === env.FCOS_PROFORMA_LIFECYCLE_DEVEE_SCOPE, 'PROFORMA_LIFECYCLE_DEVEE_SCOPE_CHANGED');
   const journal = journalFor(github, fingerprint);
-  await readReleaseJournal(journal, fingerprint);
+  const decision = lifecycleDeveeDecision(fingerprint, resumeRun);
+  const inspectRecovery = async chain => {
+    if (!resumeRun) {
+      check(!chain.length, 'PROFORMA_LIFECYCLE_DEVEE_ORIGINAL_RUN_REQUIRED');
+      return null;
+    }
+    return verifyLifecycleDeveeRecovery({ github, chain, review, fingerprint, resumeRun, currentRun: Number(env.GITHUB_RUN_ID) });
+  };
+  await inspectRecovery(await readReleaseJournal(journal, fingerprint));
   if (mode === 'preflight') return { fingerprint, ...review };
 
   return withProtectedProformaSandboxOwner({ env, cwd, scope: { workflow, job: 'devee',
-    title: 'FCOS buyer proforma lifecycle DEVEE ' + fingerprint,
-    approval: 'Approve FCOS buyer proforma lifecycle DEVEE scope ' + fingerprint,
+    ...decision,
     sandboxMirrorAndQat: false, fingerprint,
   }, execute: async ({ runId, revision, handoverId, ownerDigest, assertOwner }) => {
-    const chain = await readReleaseJournal(journal, fingerprint);
+    const recoveryFrom = await inspectRecovery(await readReleaseJournal(journal, fingerprint));
     const directory = mkdtempSync(join(env.RUNNER_TEMP, 'fcos-proforma-lifecycle-devee-'));
     try {
-      prepareProformaDateSource({ cwd, directory: join(directory, 'baseline') });
       const source = prepareProformaLifecycleSource({ cwd, directory: join(directory, 'redesign') });
       const auth = authenticateHostedSalesforce({ cwd: source.cwd, directory, env: { ...env, HOME: directory },
         onlyDeveeForPreparation: true, requireMirrorCredential: false });
@@ -114,11 +123,7 @@ async function run(env, mode, cwd) {
       provider.verifyIdentity(environment);
       const readInventory = phase => readNativeInventory({ directory, source, environment, auth, phase });
       const binding = { runId, revision, handoverId, ownerDigest, fingerprint, review };
-      const prepared = chain.filter(row => row.payload.event === 'release.prepared');
-      check(prepared.length <= 1 && (prepared.length === 0
-        ? chain.length === 0 : canonical(prepared[0].payload.data) === canonical(binding)),
-      'PROFORMA_LIFECYCLE_DEVEE_INTENT_OWNER_CHANGED');
-      if (!prepared.length) {
+      if (!recoveryFrom) {
         check(readInventory('before') === review.beforeDigest, 'PROFORMA_LIFECYCLE_DEVEE_PREIMAGE_CHANGED');
         check(await assertOwner() === ownerDigest, 'PROFORMA_LIFECYCLE_DEVEE_OWNER_CHANGED');
         await journal.append('release.prepared', binding, { expectedPreviousHash: null });
@@ -133,7 +138,7 @@ async function run(env, mode, cwd) {
         } });
       check(await assertOwner() === ownerDigest, 'PROFORMA_LIFECYCLE_DEVEE_OWNER_CHANGED');
       check(!pendingOperations(await readReleaseJournal(journal, fingerprint)).length, 'PROFORMA_LIFECYCLE_DEVEE_PENDING_OPERATION');
-      const receipt = await journal.append('release.waiting', { ...binding, ...result, state: 'awaiting_native_lifecycle_acceptance' });
+      const receipt = await journal.append('release.waiting', { ...binding, ...result, ...(recoveryFrom && { recoveryFrom }), state: 'awaiting_native_lifecycle_acceptance' });
       return { receiptId: receipt.id, ...result };
     } finally {
       rmSync(directory, { recursive: true, force: true });

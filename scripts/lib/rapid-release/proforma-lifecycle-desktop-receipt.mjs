@@ -1,6 +1,7 @@
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { canonical, digest, isDigest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
+import { lifecycleDeveeDecision, verifyLifecycleDeveeRecovery } from './proforma-lifecycle-recovery.mjs';
 import { nativeWorkflowPath } from './providers.mjs';
 import { liveSha } from './proforma-date-devee-source.mjs';
 import { lifecycleCandidateSha, lifecycleConvertedPackageSha256 } from './proforma-lifecycle-source.mjs';
@@ -83,22 +84,29 @@ export async function readLifecycleDesktopReceipt({ github, runId, receiptId, de
   const deveeReceipt = records.find(row => row.id === deveeReceiptId);
   const proof = assertLifecycleDesktopReceipt({ record, receiptId, deveeReceipt });
   const { data, manifestHash } = deveeReceipt.payload;
-  const { fingerprint, review, validationJob, deploymentJob } = data;
+  const { fingerprint, review, validationJob, deploymentJob, recoveryFrom } = data;
+  const decision = lifecycleDeveeDecision(fingerprint, recoveryFrom?.runId);
   const approval = reviews.filter(item => item.environments?.some(gate => gate.id === 23178773471
     && gate.name === 'fcos-production-release'));
   check(data.runId === runId && data.revision === verifiedRevision && review.revision === verifiedRevision
     && manifestHash === fingerprint && digest(review) === fingerprint
-    && run.display_title === 'FCOS buyer proforma lifecycle DEVEE ' + fingerprint
+    && run.display_title === decision.title
     && approval.length === 1 && approval[0].state === 'approved' && isOwner(approval[0].user)
-    && approval[0].comment === 'Approve FCOS buyer proforma lifecycle DEVEE scope ' + fingerprint,
+    && approval[0].comment === decision.approval,
   'PROFORMA_LIFECYCLE_DESKTOP_NATIVE_APPROVAL_REQUIRED');
   const chain = validateChain(records, fingerprint, deveeRelease);
   check(chain.length === 8 && chain.length === records.length
     && chain.every(row => row.creator?.id === workflowBot && row.sha === liveSha
       && row.environment === 'fcos-release-journal-v1')
     && chain[0].payload.event === 'release.prepared' && chain.at(-1).id === deveeReceiptId
-    && Object.entries(chain[0].payload.data).every(([key, value]) => canonical(value) === canonical(data[key]))
+    && Object.entries(chain[0].payload.data).every(([key, value]) => recoveryFrom && ['runId','ownerDigest'].includes(key)
+      || canonical(value) === canonical(data[key]))
     && !pendingOperations(chain).length, 'PROFORMA_LIFECYCLE_DESKTOP_NATIVE_JOURNAL_CHANGED');
+  if (recoveryFrom) {
+    const original = await verifyLifecycleDeveeRecovery({ github, chain: chain.slice(0, -1), review,
+      fingerprint, resumeRun: recoveryFrom.runId, currentRun: runId });
+    check(canonical(original) === canonical(recoveryFrom), 'PROFORMA_LIFECYCLE_DESKTOP_RECOVERY_CHANGED');
+  }
   const checkpoints = chain.slice(1, -1);
   check(validationJob !== deploymentJob && isDigest(data.validationReportDigest) && isDigest(data.deploymentReportDigest)
     && checkpoints.every(({ payload }, index) => {

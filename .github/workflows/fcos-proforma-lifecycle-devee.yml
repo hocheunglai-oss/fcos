@@ -1,5 +1,5 @@
 name: FCOS buyer proforma lifecycle DEVEE
-run-name: FCOS buyer proforma lifecycle DEVEE ${{ inputs.scope_digest }}
+run-name: FCOS buyer proforma lifecycle DEVEE ${{ inputs.scope_digest }}${{ inputs.resume_run && format(' resume {0}', inputs.resume_run) || '' }}
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +10,10 @@ on:
       pdf_production_receipt:
         description: Exact immutable PDF Production receipt
         required: true
+        type: string
+      resume_run:
+        description: Original terminal run to resume under a fresh protected approval
+        required: false
         type: string
       scope_digest:
         description: Digest of the exact Salesforce DEVEE preparation decision
@@ -52,6 +56,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           FCOS_PROFORMA_PDF_PRODUCTION_RUN: ${{ inputs.pdf_production_run }}
           FCOS_PROFORMA_PDF_PRODUCTION_RECEIPT: ${{ inputs.pdf_production_receipt }}
+          FCOS_PROFORMA_LIFECYCLE_DEVEE_RESUME_RUN: ${{ inputs.resume_run }}
           FCOS_PROFORMA_LIFECYCLE_DEVEE_SCOPE: ${{ inputs.scope_digest }}
 
   devee:
@@ -92,6 +97,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           FCOS_PROFORMA_PDF_PRODUCTION_RUN: ${{ inputs.pdf_production_run }}
           FCOS_PROFORMA_PDF_PRODUCTION_RECEIPT: ${{ inputs.pdf_production_receipt }}
+          FCOS_PROFORMA_LIFECYCLE_DEVEE_RESUME_RUN: ${{ inputs.resume_run }}
           FCOS_PROFORMA_LIFECYCLE_DEVEE_SCOPE: ${{ inputs.scope_digest }}
           FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
           FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
