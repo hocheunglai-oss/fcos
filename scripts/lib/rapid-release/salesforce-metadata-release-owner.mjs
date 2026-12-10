@@ -1,0 +1,90 @@
+import { fcosConnectionIdentifier } from '../../../config/fcosConnections.js';
+import { verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './compatibility.mjs';
+import { digest, git, isDigest, isSha, requireCondition as check, targets } from './contract.mjs';
+import { assertFrozenWorkflow, assertPermanentHandover, githubClient, nativeWorkflowPath } from './providers.mjs';
+import { verifyProformaDateDeveeGithub } from './proforma-date-devee-owner.mjs';
+
+const repositoryId = 1278654816;
+const ownerId = 265701760;
+const gateId = 23178773471;
+const gateName = 'fcos-production-release';
+const repo = '/repos/' + targets().repository;
+const owner = user => user?.id === ownerId && user.login === targets().account;
+
+export const salesforceMetadataWorkflow = '.github/workflows/fcos-salesforce-metadata-release.yml';
+const phaseNames = { sandbox: 'sandbox', production: 'production' };
+export function salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId }) {
+  check(Object.hasOwn(phaseNames, phase) && isDigest(manifestHash)
+    && (phase === 'sandbox' ? sandboxReceiptId === null : Number.isSafeInteger(sandboxReceiptId) && sandboxReceiptId > 0),
+  'SALESFORCE_METADATA_RELEASE_DECISION_INVALID');
+  return {
+    title: 'FCOS Salesforce metadata ' + phase + ' ' + manifestHash,
+    comment: 'Approve FCOS Salesforce metadata ' + phase + ' ' + manifestHash
+      + (sandboxReceiptId === null ? '' : ' after sandbox receipt ' + sandboxReceiptId),
+    job: phaseNames[phase],
+  };
+}
+
+export function verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate, reviews, runId, dispatcherSha, decision }) {
+  check(run?.id === runId && run.repository?.id === repositoryId && run.repository.full_name === targets().repository
+    && run.head_sha === dispatcherSha && run.head_branch === 'main' && run.run_attempt === 1
+    && run.event === 'workflow_dispatch' && run.status === 'in_progress' && run.display_title === decision.title
+    && nativeWorkflowPath(run) === salesforceMetadataWorkflow && owner(run.actor) && owner(run.triggering_actor)
+    && branch.protected === true && isSha(branch.commit?.sha), 'SALESFORCE_METADATA_RELEASE_NATIVE_OWNER_CHANGED');
+  check(jobs?.jobs?.filter(job => job.status === 'in_progress').length === 1
+    && jobs.jobs.some(job => job.run_id === runId && job.run_attempt === 1 && job.name === decision.job
+      && job.status === 'in_progress'),
+  'SALESFORCE_METADATA_RELEASE_NATIVE_JOB_CHANGED');
+  check(gate.id === gateId && gate.name === gateName && gate.can_admins_bypass === false
+    && gate.deployment_branch_policy?.protected_branches === true
+    && gate.protection_rules?.some(rule => rule.type === 'required_reviewers'
+      && rule.reviewers?.some(reviewer => owner(reviewer.reviewer))),
+  'SALESFORCE_METADATA_RELEASE_PROTECTION_CHANGED');
+  const accepted = reviews.filter(entry => entry.environments?.some(environment =>
+    environment.id === gateId && environment.name === gateName));
+  check(accepted.length === 1 && accepted[0].state === 'approved' && owner(accepted[0].user)
+    && accepted[0].comment === decision.comment, 'SALESFORCE_METADATA_RELEASE_EXACT_REVIEW_REQUIRED');
+  return digest(accepted[0]);
+}
+
+export async function withSalesforceMetadataReleaseOwner({ env, cwd, phase, manifestHash, candidateSha, sandboxReceiptId, execute }) {
+  const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
+  const dispatcherSha = env.GITHUB_SHA;
+  const controllerSha = git(cwd, ['rev-parse', 'HEAD']);
+  const runId = Number(env.GITHUB_RUN_ID), handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
+  check(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' && env.GITHUB_RUN_ATTEMPT === '1'
+    && env.GITHUB_REPOSITORY === targets().repository && env.GITHUB_REPOSITORY_ID === String(repositoryId)
+    && env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_REF_PROTECTED === 'true'
+    && env.GITHUB_WORKFLOW_REF === targets().repository + '/' + salesforceMetadataWorkflow + '@refs/heads/main'
+    && isSha(dispatcherSha) && env.GITHUB_WORKFLOW_SHA === dispatcherSha && isSha(controllerSha)
+    && Number.isSafeInteger(runId) && runId > 0 && Number.isSafeInteger(handoverId) && handoverId > 0
+    && env.FCOS_RAPID_RELEASE_ENABLED === 'true' && !git(cwd, ['status', '--porcelain', '--untracked-files=no'])
+    && URL.parse(env.FCOS_RAPID_DATABASE_URL || '')?.username === fcosConnectionIdentifier('supabase', 'Database release read-only user')
+    && env.FCOS_RAPID_DATABASE_CA && !env.FCOS_RAPID_SUPABASE_ACCESS_TOKEN
+    && (phase === 'production' || !Object.keys(env).some(name => name.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_'))),
+  'SALESFORCE_METADATA_RELEASE_PROTECTED_RUN_REQUIRED');
+
+  const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha, actions: true });
+  await verifyProformaDateDeveeGithub(github, { actions: true });
+  const handover = await github.read(repo + '/deployments/' + handoverId);
+  const active = assertPermanentHandover(handover, { controllerSha }, ownerId);
+  const workflow = await assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path: salesforceMetadataWorkflow });
+  return withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {
+    const route = repo + '/actions/runs/' + runId;
+    const assertOwner = async () => {
+      const [run, jobs, branch, gate, reviews, native] = await Promise.all([
+        github.read(route), github.read(route + '/attempts/1/jobs?per_page=100'), github.read(repo + '/branches/main'),
+        github.read(repo + '/environments/' + gateName), github.read(route + '/approvals'), verifyNativeHandoverDatabase(db, active),
+      ]);
+      const reviewDigest = verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate, reviews, runId, dispatcherSha, decision });
+      if (branch.commit.sha !== dispatcherSha) {
+        // Ordinary code can move main while the active controller retains the same workflow blob.
+        await assertFrozenWorkflow({ github, controllerSha, dispatcherSha: branch.commit.sha, path: salesforceMetadataWorkflow });
+      }
+      return digest({ runId, phase, manifestHash, sandboxReceiptId, handoverId, controllerSha, dispatcherSha,
+        databaseReceiptId: native.databaseReceiptId, workflowBlob: workflow.blobSha, reviewDigest });
+    };
+    const ownerDigest = await assertOwner();
+    return execute({ github, controllerSha, handoverId, ownerDigest, assertOwner, runId, dispatcherSha });
+  });
+}

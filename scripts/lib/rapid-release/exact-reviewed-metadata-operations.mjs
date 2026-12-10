@@ -1,4 +1,4 @@
-import { requireCondition as check } from './contract.mjs';
+import { digest, requireCondition as check } from './contract.mjs';
 import { assertReviewedJobReport } from '../salesforce-reviewed-release.mjs';
 
 const jobId = value => /^0Af[A-Za-z0-9]{15}$/u.test(value || '');
@@ -28,7 +28,7 @@ function exactBundleReport(report, environment, record, testPlan, expected, quic
 // Call only from an exact, target-bound release owner.
 export async function applyExactReviewedMetadata({
   journal, provider, environment, plan, fingerprint, assertOwner, readInventory,
-  beforeDigest, afterDigest, packageSha256, expected, now,
+  beforeDigest, afterDigest, packageSha256, expected, now, reportTerminalValidation = false,
 }) {
   const { testPlan } = plan.binding;
   const checkpoints = () => journal.readSalesforceCheckpoints(fingerprint);
@@ -79,7 +79,28 @@ export async function applyExactReviewedMetadata({
   }
 
   const validation = await submit('validation', null, () => provider.prepareValidation(environment, plan));
-  const checked = await provider.report(environment, validation.id);
+  const checked = await provider.report(environment, validation.id,
+    reportTerminalValidation ? { allowTerminalValidation: true } : undefined);
+  if (reportTerminalValidation && ['Failed', 'Canceled', 'Expired'].includes(checked?.status)) {
+    check(checked.id === validation.id && checked.done === true && checked.success === false
+      && checked.checkOnly === true && checked.rollbackOnError === true
+      && Date.parse(checked.createdDate) >= Date.parse(validation.submittedAt) - 30_000
+      && Date.parse(checked.completedDate) >= Date.parse(checked.createdDate)
+      && Date.parse(checked.completedDate) <= now().getTime() + 30_000,
+    'SALESFORCE_METADATA_RELEASE_TERMINAL_VALIDATION_UNVERIFIED');
+    const reportDigest = digest(checked);
+    if (validation.outcome === 'resolved') {
+      const savedValidation = (await checkpoints()).find(row => row.operation === 'validation');
+      check(savedValidation?.validationTerminal?.status === checked.status
+        && savedValidation.validationTerminal.reportDigest === reportDigest,
+      'SALESFORCE_METADATA_RELEASE_TERMINAL_VALIDATION_CHANGED');
+    } else {
+      await assertOwner();
+      await save('validation', { status: checked.status, terminalValidation: true, jobId: validation.id,
+        validationJobId: null, submittedAt: validation.submittedAt, packageSha256: validation.packageSha256, reportDigest });
+    }
+    check(false, 'SALESFORCE_METADATA_RELEASE_VALIDATION_FAILED');
+  }
   const validationProof = exactBundleReport(checked, environment, validation, testPlan, expected);
   await resolve('validation', validation, validationProof);
 

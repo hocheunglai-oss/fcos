@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { digest } from '../scripts/lib/rapid-release/contract.mjs';
+import { DeploymentJournal, pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
+import { applyExactReviewedMetadata } from '../scripts/lib/rapid-release/exact-reviewed-metadata-operations.mjs';
+
+const hash = value => value.repeat(64);
+const sha = value => value.repeat(40);
+const fingerprint = hash('a');
+const packageSha256 = hash('b');
+const before = hash('c');
+const jobId = '0AfBh000006qmYAKAY';
+const time = new Date('2026-12-10T09:38:20.000Z');
+function durableJournal() {
+  const records = [];
+  const gh = {
+    candidateSha: sha('a'),
+    async write(_, { payload }) { records.push({ id: records.length + 1, creator: { id: 41898282 }, payload }); },
+    async pages() { return records.slice().reverse(); },
+  };
+  return new DeploymentJournal({ github: gh, releaseId: 'routine-metadata-release-check', manifestHash: fingerprint,
+    actorIds: [41898282] });
+}
+function harness(report) {
+  const journal = durableJournal();
+  const calls = { validation: 0, deployment: 0 };
+  const provider = {
+    verifyIdentity() {},
+    prepareValidation() {
+      return { packageSha256, submit() { calls.validation++; return { id: jobId }; }, cleanup() {} };
+    },
+    report(_, id, options) {
+      assert.equal(id, jobId);
+      assert.equal(options.allowTerminalValidation, true);
+      return report;
+    },
+    deploy() { calls.deployment++; },
+  };
+  const manifest = ['ApexClass:SimpleTest'];
+  const parameters = { journal, provider, environment: { key: 'qat' }, expected: manifest,
+    plan: { manifest, binding: { testPlan: { level: 'RunSpecifiedTests', tests: ['SimpleTest'], minimumTests: 1 } } },
+    packageSha256, beforeDigest: before, afterDigest: hash('d'), fingerprint, assertOwner: () => hash('e'),
+    readInventory: () => before, now: () => time, reportTerminalValidation: true };
+  return { journal, calls, run: () => applyExactReviewedMetadata(parameters) };
+}
+const terminal = {
+  id: jobId, status: 'Failed', done: true, success: false, checkOnly: true, rollbackOnError: true,
+  createdDate: '2026-12-10T09:38:20.000Z', completedDate: '2026-12-10T09:38:21.000Z',
+};
+
+test('records a verified failed check-only job as terminal and reuses its original ID on resume', async () => {
+  const { journal, calls, run } = harness(terminal);
+  await assert.rejects(run, /RELEASE_VALIDATION_FAILED/);
+  const chain = await journal.read();
+  assert.equal(chain.length, 3);
+  assert.equal(pendingOperations(chain).length, 0);
+  assert.deepEqual(chain.at(-1).payload.data.validationTerminal, { status: 'Failed', reportDigest: digest(terminal) });
+  assert.equal(chain.at(-1).payload.data.job.packageSha256, packageSha256);
+  await assert.rejects(run, /RELEASE_VALIDATION_FAILED/);
+  assert.equal((await journal.read()).length, 3);
+  assert.deepEqual(calls, { validation: 1, deployment: 0 });
+});
+
+test('an unrelated or effectful result leaves the original operation pending and forbids a duplicate', async () => {
+  const { journal, calls, run } = harness({ ...terminal, checkOnly: false });
+  await assert.rejects(run, /TERMINAL_VALIDATION_UNVERIFIED/);
+  assert.equal(pendingOperations(await journal.read()).length, 1);
+  await assert.rejects(run, /TERMINAL_VALIDATION_UNVERIFIED/);
+  assert.deepEqual(calls, { validation: 1, deployment: 0 });
+});
+
+test('durably records the exact existing draft locator before a mirror publication', async () => {
+  const journal = durableJournal();
+  const locator = { pullRequest: 9, branch: 'codex/salesforce-metadata-sync-dev', parent: sha('b'),
+    changedPathsDigest: hash('f') };
+  const checkpoint = await journal.checkpoint({ fingerprint, stage: 'shared_mirror', operation: 'publication',
+    record: { status: 'submitting', mirrorIntent: locator } });
+  assert.deepEqual(checkpoint.payload.data.mirrorIntent, locator);
+  assert.equal(pendingOperations(await journal.read()).length, 1);
+  await assert.rejects(journal.checkpoint({ fingerprint, stage: 'shared_mirror', operation: 'publication',
+    record: { status: 'submitting', mirrorIntent: { ...locator, branch: 'codex/../wrong' } } }), /LOCATOR_INVALID/);
+  assert.equal((await journal.read()).length, 1);
+});
