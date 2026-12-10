@@ -8,6 +8,7 @@ import { inventoryPinDigest, inventoryPins } from './proforma-pdf-inventory.mjs'
 import { fixtureComponents, fixtureSourceDigest } from './proforma-pdf-qat-fixture-source.mjs';
 
 const fixtureFiles = fixtureComponents.flatMap(component => component.files);
+export const correctedProductionPreimage = '81134639489e4c9ee6facc4c39a93d9f7e4ca415301c26344f7c2c9db142d342';
 const rootPath = 'force-app/main/default/';
 export const fixtureInventoryTargetDigest = (stage, phase) =>
   digest({ stage, phase, fixtureSourceDigest, inventoryPinDigest });
@@ -22,9 +23,17 @@ function normalized(file, bytes) {
 }
 
 export function assertProformaPdfFixtureInventory({ stage, phase, files, messages, beforeFiles, afterFiles }) {
-  check(['devee', 'qat'].includes(stage) && ['before', 'after'].includes(phase), 'PROFORMA_PDF_FIXTURE_SCOPE_CHANGED');
+  check(['devee', 'qat', 'production'].includes(stage) && ['before', 'after'].includes(phase), 'PROFORMA_PDF_FIXTURE_SCOPE_CHANGED');
   // The retrieve returns Metadata API paths, including .permissionset rather
   // than the source-format .permissionset-meta.xml.
+  if (stage === 'production' && phase === 'before') {
+    const expectedMessages = [{ fileName: 'unpackaged/package.xml',
+      problem: "Entity of type 'ApexPage' named '" + inventoryPins.qatMissingApexPage + "' cannot be found" }];
+    check(digest(messages) === digest(expectedMessages)
+      && digest(Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, digest(bytes)]))) === correctedProductionPreimage,
+    'PROFORMA_PDF_FIXTURE_INVENTORY_CHANGED');
+    return correctedProductionPreimage;
+  }
   const pins = phase === 'before' ? inventoryPins.qatPreimage : inventoryPins.deveePostimage;
   const expectedPaths = stage === 'devee' ? fixtureFiles : [...new Set([...Object.keys(pins), ...fixtureFiles])];
   const expectedMessages = stage === 'qat' && phase === 'before' ? [{ fileName: 'unpackaged/package.xml',
@@ -57,10 +66,10 @@ function filesBelow(root, dir = root) {
 
 export function readProformaPdfFixtureInventory({ directory, source, environment, auth, stage, phase, cwd }) {
   const pinned = fcosSalesforceEnvironment(stage);
-  check(['devee', 'qat'].includes(stage) && environment.key === pinned.key && environment.isSandbox === true
+  check(['devee', 'qat', 'production'].includes(stage) && environment.key === pinned.key && environment.isSandbox === pinned.isSandbox
     && environment.orgId === pinned.orgId && environment.username === pinned.username && environment.alias === pinned.alias,
   'PROFORMA_PDF_FIXTURE_SCOPE_CHANGED');
-  const plan = source.plans[stage];
+  const plan = source.plans[stage === 'production' ? 'qat' : stage];
   const beforeFiles = Object.fromEntries(fixtureFiles.map(file => [file, execFileSync('git',
     ['show', candidateSha + ':' + rootPath + file], { cwd, maxBuffer: 8 << 20 })]));
   const afterFiles = Object.fromEntries(fixtureFiles.map(file => [file, readFileSync(join(source.mirrorRoot, file))]));
