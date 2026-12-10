@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment, FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { cliSalesforceProvider } from './deploy-salesforce-reviewed-manifest.mjs';
@@ -13,6 +13,8 @@ import { withProtectedProformaSandboxOwner, verifyProformaDateDeveeGithub } from
 import { readProformaPdfDatePrerequisite } from './lib/rapid-release/proforma-pdf-adoption.mjs';
 import { assertProformaPdfDeveeLineage, inventoryPinDigest, inventoryPins, readProformaPdfNativeInventory } from './lib/rapid-release/proforma-pdf-inventory.mjs';
 import { candidateSha, mirrorHead, prepareProformaPdfPromotionSource, sourceFingerprint } from './lib/rapid-release/proforma-pdf-promotion-source.mjs';
+import { readDeveeDrift } from './lib/rapid-release/proforma-pdf-devee-drift.mjs';
+import { readMirrorInputs } from './lib/rapid-release/proforma-pdf-mirror-source.mjs';
 import { prepareProformaPdfQat } from './lib/rapid-release/proforma-pdf-qat-operations.mjs';
 
 const releaseId = 'salesforce-buyer-proforma-pdf-qat';
@@ -69,39 +71,6 @@ async function readJournal(journal) {
   return chain;
 }
 
-function readMirrorInputs(directory, cwd, env) {
-  const mirrorEnv = { PATH: env.PATH, HOME: env.HOME, GH_HOST: 'github.com', GH_TOKEN: env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN,
-    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
-  const repo = publication.repository;
-  const tree = command('gh', ['api', 'repos/' + repo + '/git/trees/' + mirrorHead + '?recursive=1'], cwd, mirrorEnv);
-  const mirrorTreeFile = join(directory, 'mirror-tree.json');
-  writeFileSync(mirrorTreeFile, tree, { flag: 'wx' });
-  const mirrorCwd = join(directory, 'mirror');
-  mkdirSync(mirrorCwd);
-  command('git', ['init', '--quiet'], mirrorCwd, mirrorEnv);
-  command('git', ['-c', 'credential.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential',
-    'fetch', '--quiet', '--depth=1', 'https://github.com/' + repo + '.git', mirrorHead], mirrorCwd, mirrorEnv);
-  check(command('git', ['rev-parse', 'FETCH_HEAD'], mirrorCwd, mirrorEnv).trim() === mirrorHead,
-    'PROFORMA_PDF_IMMUTABLE_MIRROR_FETCH_CHANGED');
-  return { mirrorTreeFile, mirrorCwd };
-}
-
-function readDeveeDrift(source, directory, devee, auth) {
-  const root = join(directory, 'devee-drift');
-  const result = parseSf(['project', 'retrieve', 'start', '--target-org', devee.alias,
-    '--metadata', 'ApexClass:StemTriggerHandler', '--metadata', 'ApexTrigger:StemTrigger',
-    '--output-dir', root, '--wait', '5'], source.plan.cwd, auth, 330_000);
-  check(result.success === true && result.done === true && !result.messages?.length, 'PROFORMA_PDF_DEVEE_DRIFT_READ_FAILED');
-  for (const [file, expected] of Object.entries(source.nativeDrift)) {
-    const bytes = readFileSync(join(root, file));
-    // Compare the LF source representation used by the protected mirror.
-    check(Buffer.from(bytes.toString('utf8')).equals(bytes), 'PROFORMA_PDF_DEVEE_DRIFT_ENCODING_CHANGED');
-    const output = Buffer.from(bytes.toString('utf8').replace(/\r\n/gu, '\n'));
-    check(digest(output) === expected, 'PROFORMA_PDF_DEVEE_DRIFT_CHANGED');
-    writeFileSync(join(source.postRoot, file), output);
-  }
-}
-
 async function execute(env, cwd) {
   return withProtectedProformaSandboxOwner({ env, cwd, scope, execute: async owner => {
     const { github, runId, revision, handoverId, assertOwner } = owner;
@@ -129,7 +98,7 @@ async function execute(env, cwd) {
         .map(id => [id, provider.report(devee, id)]));
       const deveeLineageDigest = assertProformaPdfDeveeLineage(records, reports);
       const installed = readProformaPdfNativeInventory({ directory, source, environment: devee, auth, phase: 'after' });
-      readDeveeDrift(source, directory, devee, auth);
+      readDeveeDrift({ source, directory, environment: devee, auth, retrieve: parseSf });
       const finalHash = sourceInventory(source.postRoot).sourceTreeHash;
       const verifySource = () => check(sourceInventory(source.preRoot).sourceTreeHash === baselineSourceHash
         && sourceInventory(source.postRoot).sourceTreeHash === finalHash, 'PROFORMA_PDF_MIRROR_SOURCE_CHANGED');

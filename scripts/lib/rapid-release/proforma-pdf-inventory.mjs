@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
+import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, requireCondition as check } from './contract.mjs';
 import { components } from './proforma-pdf-promotion-source.mjs';
 
@@ -31,6 +32,19 @@ export function assertProformaPdfNativeFiles(files, messages, phase) {
 export function readProformaPdfNativeInventory({ directory, source, environment, auth, phase }) {
   check(environment.isSandbox === true && (environment.key === 'qat'
     || environment.key === 'devee' && phase === 'after'), 'PROFORMA_PDF_NATIVE_INVENTORY_SCOPE_CHANGED');
+  return retrieveProformaPdfInventory({ directory, source, environment, auth, phase });
+}
+
+export function readProformaPdfProductionInventory({ directory, source, environment, auth, phase }) {
+  const production = fcosSalesforceEnvironment('production');
+  check(environment.key === production.key && environment.isSandbox === false
+    && environment.orgId === production.orgId && environment.username === production.username
+    && environment.alias === production.alias, 'PROFORMA_PDF_PRODUCTION_INVENTORY_SCOPE_CHANGED');
+  return retrieveProformaPdfInventory({ directory, source, environment, auth, phase });
+}
+
+function retrieveProformaPdfInventory({ directory, source, environment, auth, phase }) {
+  check(['before', 'after'].includes(phase), 'PROFORMA_PDF_NATIVE_PHASE_CHANGED');
   const target = mkdtempSync(join(directory, 'metadata-'));
   try {
     cpSync(join(source.plan.cwd, 'sfdx-project.json'), join(target, 'sfdx-project.json'));
