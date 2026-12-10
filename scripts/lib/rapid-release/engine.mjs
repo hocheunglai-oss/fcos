@@ -1,8 +1,9 @@
+import { assertDashboardGrossProfitChartReceipt } from './dashboard-gross-profit-smoke.mjs';
 import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-payment-cutover-policy.mjs';
 import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBuild, stemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, isMonthlyOfficeReporterContinuation } from './trade-fx-runtime-profile.mjs';
+import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -88,7 +89,8 @@ export function assertSmokeProof(proof, manifest, staged) {
   requireCondition(groupedPetroleumSmokeVerified(proof, manifest), 'SMOKE_GROUPED_PETROLEUM_BOUNDARY_REQUIRED');
   requireCondition(tradingFxSmokeVerified(proof, manifest), 'SMOKE_TRADING_FX_BOUNDARY_REQUIRED');
   requireCondition(existingDraftSmokeVerified(proof, manifest), 'SMOKE_EXISTING_DRAFT_BOUNDARY_REQUIRED');
-  if (isMonthlyOfficeReporterContinuation(manifest)) {
+  if (isDashboardReporterContinuation(manifest)) assertDashboardGrossProfitChartReceipt(proof?.dashboardGrossProfit);
+  if (requiresMonthlyOfficeWorkbookSmoke(manifest)) {
     const report = proof?.monthlyOffice;
     requireCondition(report?.downloadVerified === true && report.tabsVerified === true && report.monthlyRowsVerified === true
       && report.hongKongCutoffVerified === true && report.outlinesVerified === true, 'SMOKE_MONTHLY_OFFICE_PROOF_REQUIRED');
@@ -382,6 +384,10 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
     requireCondition(proof?.manifestHash === digest(manifest) && proof.deploymentId === staged.id && proof.buildId === staged.buildId
       && proof.hourlyJobVerified === true && proof.flagVerified === true && proof.reporterGetVerified === true
       && proof.reporterUnauthenticatedGetDenied === true && proof.businessWrites === 0, 'STAFF_PAYMENT_PREALIAS_READINESS_UNVERIFIED');
+  }
+  if (isNomBWeeklyReporterContinuation(manifest)) {
+    await requireTradeFxRuntimeAdmission({ manifest, manifestHash: digest(manifest), phase: 'promote', staged,
+      verify: verifyTradeFxRuntimeAdmission });
   }
   const promoted = await executeOperation({ phase: 'promote', manifest, journal, provider,
     request: { deploymentId: staged.id, previousDeploymentId: manifest.previous.deploymentId, buildId: manifest.build.buildId },
