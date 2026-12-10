@@ -27,10 +27,10 @@ test('the Production decision is bound to the QAT receipt and excludes the mirro
 
 test('the read-only admission rejects an unowned QAT receipt before any mirror or Salesforce access', async () => {
   await assert.rejects(readApprovedPdfSource({ candidateSha: '1'.repeat(40), read: () => assert.fail() }, {
-    runId: 1, receiptId: 2,
+    runId: 1, receiptId: 2, expectedRevision: '0'.repeat(40),
   }), /PROFORMA_PDF_QAT_PROOF_REQUIRED/);
   await assert.rejects(readApprovedPdfSource({ candidateSha: liveSha, read: async () => ({}) }, {
-    runId: 1, receiptId: 2,
+    runId: 1, receiptId: 2, expectedRevision: '0'.repeat(40),
   }), /PROFORMA_PDF_QAT_CONTROLLER_INSTALLATION_CHANGED/);
 });
 
