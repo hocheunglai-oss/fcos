@@ -164,6 +164,7 @@ export const PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-pro
 export const PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-pdf-qat-controller-qualification';
 export const PROFORMA_PDF_PRODUCTION_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-pdf-production-controller-qualification';
 export const PROFORMA_PDF_FIXTURE_RECOVERY_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-pdf-fixture-recovery-qualification';
+export const SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cda-reusable-salesforce-metadata-qualification';
 export const PROFORMA_DATE_CONTROLLER_LIVE = Object.freeze({
   sha: NOM_B_WEEKLY_REPORTER_RELEASE.candidate.sha,
   deploymentId: 'dpl_DZXsQ17knYL3pmKrrcvSBKmmELgM',
@@ -172,6 +173,7 @@ export const PROFORMA_DATE_CONTROLLER_LIVE = Object.freeze({
 });
 
 const reporterHandoverAnchors = new Map([
+  [SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'SALESFORCE_METADATA']],
   [DOLPHIN_CONTROLLER_QUALIFICATION_ID, [MONTHLY_OFFICE_REPORTER_RELEASE.candidate, DOLPHIN_REPORTER_RELEASE.previous, 'DOLPHIN']],
   [DASHBOARD_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD']],
   [DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD_RECOVERY']],
