@@ -9,7 +9,7 @@ import {
   DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
   NOM_B_CONTROLLER_QUALIFICATION_ID, NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
   PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID, PROFORMA_DATE_CONTROLLER_LIVE,
-  assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
+  SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_ID, assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
   isDashboardReporterContinuation, requiresMonthlyOfficeWorkbookSmoke,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
@@ -164,4 +164,21 @@ test('Nom B admits only the reviewed migration and a durable same-manifest schem
   ]) {
     assert.throws(() => createManifest(invalid), { code: 'NOM_B_WEEKLY_REPORTER_CONTINUITY_SCOPE_INVALID' });
   }
+});
+
+test('routine Salesforce controller qualification pins the unchanged live application and no prerequisites', () => {
+  const input = {
+    controllerSha: reportingConfig.controllerSha,
+    publicEnvironment: reportingConfig.publicEnvironment,
+    releaseId: SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_ID,
+    candidate: NOM_B_WEEKLY_REPORTER_RELEASE.candidate,
+    previous: { ...PROFORMA_DATE_CONTROLLER_LIVE, observedAt: new Date().toISOString() },
+    paths: [],
+  };
+  const manifest = createManifest(input);
+  assert.equal(manifest.selection.salesforce, false);
+  assert.equal(manifest.selection.database, false);
+  assert.equal(manifest.prerequisites, null);
+  assert.throws(() => createManifest({ ...input, paths: ['force-app/main/default/classes/Other.cls'] }),
+    { code: 'SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_SCOPE_INVALID' });
 });

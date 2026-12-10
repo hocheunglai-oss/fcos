@@ -96,6 +96,35 @@ export async function readHandoverArtifactArchive({ path, token, fetchImpl = fet
   } catch { throw Error('HANDOVER_ARTIFACT_DOWNLOAD_REFUSED'); }
 }
 
+// Retry only a timed-out or interrupted read. A transport failure on a write
+// preserves its uncertain outcome for the operation's original readback.
+export function createHandoverGitHubRequest({ token, fetchImpl = fetch }) {
+  const base = `/repos/${handoverPins().repository}`;
+  return async function request(path, method = 'GET', body) {
+    requireCondition(path === '/user' || path === '/users/github-actions%5Bbot%5D' || path.startsWith(`${base}/`) || path === base, 'HANDOVER_GITHUB_TARGET_MISMATCH');
+    const attempts = method === 'GET' ? 2 : 1;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      let response;
+      try {
+        response = await fetchImpl(`https://api.github.com${path}`, { method, redirect: 'error',
+          headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20000) });
+      } catch (error) {
+        if (attempt < attempts && ['TimeoutError', 'TypeError'].includes(error.name)) continue;
+        throw Error(method === 'GET' ? 'HANDOVER_GITHUB_READ_TRANSPORT_FAILED' : 'HANDOVER_GITHUB_WRITE_OUTCOME_UNKNOWN');
+      }
+      if (method === 'GET' && response.status === 404 && /\/actions\/(variables|workflows)\//.test(path)) return null;
+      requireCondition(response.ok, 'HANDOVER_GITHUB_REQUEST_REFUSED');
+      if (response.status === 204) return null;
+      try { return await response.json(); }
+      catch (error) {
+        if (attempt < attempts && ['TimeoutError', 'TypeError'].includes(error.name)) continue;
+        throw Error(method === 'GET' ? 'HANDOVER_GITHUB_READ_RESPONSE_FAILED' : 'HANDOVER_GITHUB_WRITE_OUTCOME_UNKNOWN');
+      }
+    }
+  };
+}
+
 /** bootstrapContext={bootstrapPlan,authenticationRunId} is input, never authority.
  * Every admission re-reads native providers/artifact and the real read-only pg transaction.
  * A persisted handover plan's bootstrap reference overrides only the input context.
@@ -107,15 +136,7 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
   const appReport = validateAdministratorApplicationInventory(plan?.applicationInventoryReport || applicationInventoryReport
     || (env.FCOS_HANDOVER_APP_INVENTORY_REPORT ? JSON.parse(readFileSync(resolve(env.FCOS_HANDOVER_APP_INVENTORY_REPORT), 'utf8')) : null));
   requireCondition(token && env.GITHUB_REPOSITORY === pins.repository, 'HANDOVER_GITHUB_CREDENTIAL_REQUIRED');
-  async function request(path, method = 'GET', body) {
-    requireCondition(path === '/user' || path === '/users/github-actions%5Bbot%5D' || path.startsWith(`${base}/`) || path === base, 'HANDOVER_GITHUB_TARGET_MISMATCH');
-    const response = await fetchImpl(`https://api.github.com${path}`, { method, redirect: 'error',
-      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20000) });
-    if (method === 'GET' && response.status === 404 && /\/actions\/(variables|workflows)\//.test(path)) return null;
-    requireCondition(response.ok, 'HANDOVER_GITHUB_REQUEST_REFUSED');
-    return response.status === 204 ? null : response.json();
-  }
+  const request = createHandoverGitHubRequest({ token, fetchImpl });
   const pages = async path => {
     const all = [];
     for (let page = 1; page <= 100; page++) {
@@ -184,8 +205,17 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
   };
   const provider = providerFactory({ manifest, github: client, env, outputDirectory: resolve(env.FCOS_HANDOVER_ARTIFACT_DIRECTORY || 'artifact', 'candidate') });
   // Read-only native methods exposed to the handover audit. No setup callback can promote a domain.
+  const readVercel = async (read, code) => {
+    try { return await read(); }
+    catch (error) {
+      if (/^[A-Z][A-Z_]+$/.test(error.code || error.message)) throw error;
+      throw Error(code);
+    }
+  };
   const nativeVercel = {
-    project: () => provider.project(), currentProduction: async () => ({ id: (await provider.currentProduction()).id,
+    project: () => readVercel(() => provider.project(), 'HANDOVER_VERCEL_PROJECT_READ_FAILED'),
+    currentProduction: async () => ({
+      id: (await readVercel(() => provider.currentProduction(), 'HANDOVER_VERCEL_PRODUCTION_READ_FAILED')).id,
       alias: new URL(targets().origin).hostname, projectId: pins.projectId, teamId: pins.teamId }),
     deployment: id => provider.rawDeployment(id),
     configuration: async branch => {
