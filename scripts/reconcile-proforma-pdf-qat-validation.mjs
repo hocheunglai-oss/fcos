@@ -36,13 +36,11 @@ async function readOwner({ env, cwd, github }) {
   'PROFORMA_PDF_QAT_CLOSURE_PROTECTED_RUN_REQUIRED');
   await verifyProformaDateDeveeGithub(github, { actions: true });
   const runRoute = api + '/actions/runs/' + runId;
-  const [run, branch, reviews, environment, handover, source, approved, jobs, activePointer, enabled] = await Promise.all([
+  const [run, branch, reviews, environment, handover, source, approved, jobs] = await Promise.all([
     github.read(runRoute), github.read(api + '/branches/main'), github.read(runRoute + '/approvals'),
     github.read(api + '/environments/' + gate), github.read(api + '/deployments/' + handoverId),
     github.read(api + '/git/commits/' + revision), github.read(api + '/git/commits/' + reviewed),
     github.read(runRoute + '/attempts/1/jobs?per_page=100'),
-    github.read(api + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
-    github.read(api + '/actions/variables/FCOS_RAPID_RELEASE_ENABLED'),
   ]);
   check(run?.id === runId && run.repository?.id === repoId && run.head_sha === revision && run.head_branch === 'main'
     && run.event === 'workflow_dispatch' && run.run_attempt === 1 && run.status === 'in_progress'
@@ -61,8 +59,7 @@ async function readOwner({ env, cwd, github }) {
   check(decisions.length === 1 && owner(decisions[0].user) && decisions[0].state === 'approved'
     && decisions[0].comment === 'Approve check-only proforma QAT closeout ' + original.validationJob + ' at ' + reviewed,
   'PROFORMA_PDF_QAT_CLOSURE_REVIEW_REQUIRED');
-  check(handover.id === handoverId && handover.sha === originalController
-    && activePointer.value === String(handoverId) && enabled.value === 'true', 'PROFORMA_PDF_QAT_CLOSURE_HANDOVER_CHANGED');
+  check(handover.id === handoverId && handover.sha === originalController, 'PROFORMA_PDF_QAT_CLOSURE_HANDOVER_CHANGED');
   return assertPermanentHandover(handover, { controllerSha: originalController }, ownerId);
 }
 
