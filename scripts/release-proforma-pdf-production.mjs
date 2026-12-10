@@ -1,3 +1,6 @@
+import { applyExactReviewedMetadata } from './lib/rapid-release/exact-reviewed-metadata-operations.mjs';
+import { prepareProformaPdfFixtureSource } from './lib/rapid-release/proforma-pdf-qat-fixture-source.mjs';
+import { readProformaPdfFixtureInventory } from './lib/rapid-release/proforma-pdf-qat-fixture-inventory.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -77,19 +80,24 @@ async function run(env, mode, cwd) {
       prepareProformaDateSource({ cwd, directory: join(directory, 'date-source') });
       const source = prepareProformaPdfPromotionSource({ cwd, directory: join(directory, 'pdf-source'), ...inputs });
       applyVerifiedMirrorOnlySource({ directory, mirrorEnv, approvedMirror: adoption.mirror.commit, metadataRoot: source.postRoot });
-      source.plan.binding.testPlan = proformaPdfTestPlan;
-      const checkMirror = () => executeSharedMirror({ mode: 'check', metadataRoot: source.postRoot, expectedHead: adoption.mirror,
+      const corrected = adoption.corrected ? prepareProformaPdfFixtureSource({ cwd, directory: join(directory, 'corrected'), originalSource: source }) : null;
+      const plan = corrected ? corrected.plans.qat : source.plan;
+      const metadataRoot = corrected ? corrected.mirrorRoot : source.postRoot;
+      plan.binding.testPlan = proformaPdfTestPlan;
+      const checkMirror = () => executeSharedMirror({ mode: 'check', metadataRoot, expectedHead: adoption.mirror,
         proofResolver: inventory => {
           check(inventory.sourceTreeHash === adoption.finalHash, 'PROFORMA_PDF_PRODUCTION_MIRROR_SOURCE_CHANGED');
           return { sourceTreeHash: adoption.finalHash, releaseMode: 'reviewed-composite-devee-inventory-v1',
-            deploymentJobId: adoption.date.deploymentJob };
+            deploymentJobId: adoption.deveeDeploymentJob ?? adoption.date.deploymentJob };
         } });
       checkMirror();
-      const auth = authenticateHostedSalesforce({ cwd: source.plan.cwd, directory, env: { ...env, HOME: directory },
+      const auth = authenticateHostedSalesforce({ cwd: plan.cwd, directory, env: { ...env, HOME: directory },
         onlyProductionForSigningRead: true, requireMirrorCredential: false });
       const environment = fcosSalesforceEnvironment('production');
-      const provider = cliSalesforceProvider({ cwd: source.plan.cwd, commandEnvironment: auth });
-      const readInventory = phase => readProformaPdfProductionInventory({ directory, source, environment, auth, phase }).inventoryDigest;
+      const provider = cliSalesforceProvider({ cwd: plan.cwd, commandEnvironment: auth });
+      const readInventory = phase => corrected
+        ? readProformaPdfFixtureInventory({ directory, source: corrected, environment, auth, phase, cwd, stage: 'production' }).inventoryDigest
+        : readProformaPdfProductionInventory({ directory, source, environment, auth, phase }).inventoryDigest;
       provider.verifyIdentity(environment);
 
       const binding = { runId, revision, handoverId, ownerDigest, fingerprint, review };
@@ -102,16 +110,18 @@ async function run(env, mode, cwd) {
         check(await assertOwner() === ownerDigest, 'PROFORMA_PDF_PRODUCTION_OWNER_CHANGED');
         await journal.append('release.prepared', binding, { expectedPreviousHash: null });
       }
-      const result = await prepareProformaPdfProduction({ journal, provider, environment, plan: source.plan, fingerprint,
-        beforeDigest: review.beforeDigest, readInventory, qatReceipt: adoption,
-        assertOwner: async () => {
-          const current = await assertOwner();
-          check(current === ownerDigest, 'PROFORMA_PDF_PRODUCTION_OWNER_CHANGED');
-          preflightSharedMirrorPublication(adoption.mirror);
-          assertQuietProduction(environment, source.plan.cwd, auth);
-          return current;
-        },
-      });
+      const assertCurrentOwner = async () => {
+        const current = await assertOwner();
+        check(current === ownerDigest, 'PROFORMA_PDF_PRODUCTION_OWNER_CHANGED');
+        preflightSharedMirrorPublication(adoption.mirror);
+        assertQuietProduction(environment, plan.cwd, auth);
+        return current;
+      };
+      const operation = { journal, provider, environment, plan, fingerprint, beforeDigest: review.beforeDigest,
+        readInventory, assertOwner: assertCurrentOwner };
+      const result = corrected ? await applyExactReviewedMetadata({ ...operation, afterDigest: review.afterDigest,
+        expected: review.components, packageSha256: review.packageSha256, now: () => new Date(), reportTerminalValidation: true })
+        : await prepareProformaPdfProduction({ ...operation, qatReceipt: adoption });
       check(await assertOwner() === ownerDigest, 'PROFORMA_PDF_PRODUCTION_OWNER_CHANGED');
       checkMirror();
       check(!pendingOperations(await readReleaseJournal(journal, fingerprint)).length, 'PROFORMA_PDF_PRODUCTION_PENDING_OPERATION');
