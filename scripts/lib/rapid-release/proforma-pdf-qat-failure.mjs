@@ -1,5 +1,5 @@
 import { digest, requireCondition as check, targets } from './contract.mjs';
-import { pendingOperations, validateChain } from './journal.mjs';
+import { DeploymentJournal, pendingOperations, validateChain } from './journal.mjs';
 import { nativeWorkflowPath } from './providers.mjs';
 import { liveSha } from './proforma-date-devee-source.mjs';
 import { candidateSha, components } from './proforma-pdf-promotion-source.mjs';
@@ -80,4 +80,41 @@ export function assertOriginalPdfQatFailure({ run, reviews, records, report }) {
     submittedAt: job.submittedAt, packageSha256: original.packageSha256, reportDigest: digest(report),
     originalIntentId: intent.id, originalSubmissionId: submitted.id, expectedPreviousHash: submitted.payload.recordHash,
   };
+}
+
+const repo = '/repos/' + targets().repository;
+
+export async function readOriginalPdfQatJournal(github) {
+  const journal = new DeploymentJournal({ github, releaseId: original.releaseId, manifestHash: original.fingerprint, actorIds: [botId] });
+  const [records, run, reviews] = await Promise.all([
+    journal.read(), github.read(repo + '/actions/runs/' + original.runId),
+    github.read(repo + '/actions/runs/' + original.runId + '/approvals'),
+  ]);
+  const terminal = records[5];
+  check(records.length === 5 || records.length === 6 && terminal.payload.event === 'salesforce.checkpoint'
+    && terminal.payload.data.stage === 'qat' && terminal.payload.data.operation === 'validation'
+    && terminal.payload.data.outcome === 'resolved' && terminal.payload.data.job?.id === original.validationJob,
+  'PROFORMA_PDF_FIXTURE_ORIGINAL_JOURNAL_CHANGED');
+  check(run.status === 'completed' && run.conclusion === 'failure' && run.run_attempt === 1
+    && run.head_sha === original.revision, 'PROFORMA_PDF_FIXTURE_ORIGINAL_RUN_CHANGED');
+  return { records, run, reviews, terminal, journal };
+}
+
+export async function closeOriginalPdfQatFailure(github, report, assertOwner, { allowAppend = false } = {}) {
+  const chain = await readOriginalPdfQatJournal(github);
+  const { expectedPreviousHash, fingerprint: originalFingerprint, ...record } = assertOriginalPdfQatFailure({
+    ...chain, records: chain.records.slice(0, 5), report,
+  });
+  const checkTerminal = entry => {
+    check(entry?.payload.previousHash === expectedPreviousHash && entry.payload.data.evidenceDigest === digest(record)
+      && entry.payload.data.outcome === 'resolved' && entry.payload.data.job?.id === original.validationJob,
+    'PROFORMA_PDF_FIXTURE_ORIGINAL_CLOSEOUT_CHANGED');
+    return { id: entry.id, hash: entry.payload.recordHash };
+  };
+  if (chain.terminal) return checkTerminal(chain.terminal);
+  check(allowAppend, 'PROFORMA_PDF_FIXTURE_ORIGINAL_CLOSEOUT_REQUIRED');
+  await assertOwner();
+  check((await chain.journal.read()).at(-1)?.payload.recordHash === expectedPreviousHash,
+    'PROFORMA_PDF_FIXTURE_ORIGINAL_JOURNAL_ADVANCED');
+  return checkTerminal(await chain.journal.checkpoint({ fingerprint: originalFingerprint, stage: 'qat', operation: 'validation', record }));
 }
