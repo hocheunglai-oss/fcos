@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { digest, requireCondition as check } from './contract.mjs';
 import { readReviewedInventory } from '../salesforce-reviewed-release.mjs';
+import { prepareProformaDateSource } from './proforma-date-devee-source.mjs';
 
 export const lifecycleBaselineSha = 'a099f53aa5468fc9733af8d3ce106c7f7c64d542';
 export const lifecycleCandidateSha = '1cf322bdc6888bba7a5bea756e15f818bdcbf470';
@@ -26,6 +27,8 @@ export function prepareProformaLifecycleSource({cwd, directory}) {
   const env = {PATH:process.env.PATH, HOME:process.env.HOME, GIT_INDEX_FILE:join(temp,'index'), GIT_NO_REPLACE_OBJECTS:'1'};
   const git = (args, data) => execFileSync('git',args,{cwd,input:data,encoding:'utf8',stdio:['pipe','pipe','pipe'],maxBuffer:32*1024*1024,env}).trim();
   try {
+    const baseline = prepareProformaDateSource({ cwd, directory: join(temp, 'verified-pdf-baseline') });
+    check(baseline.candidateSha === lifecycleBaselineSha, 'PROFORMA_LIFECYCLE_PDF_BASELINE_CHANGED');
     check(git(['rev-parse','--verify',`${lifecycleBaselineSha}^{commit}`]) === lifecycleBaselineSha && git(['hash-object','-t','commit','--stdin'],input['candidate.commit']) === lifecycleCandidateSha, 'PROFORMA_LIFECYCLE_COMMIT_CHANGED');
     git(['read-tree',lifecycleBaselineSha]);
     git(['apply','--cached','--unidiff-zero','--whitespace=error','-'],input['candidate.patch']);
