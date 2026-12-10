@@ -85,6 +85,22 @@ export class DeploymentJournal {
         : 'pending';
     const data = { fingerprint, stage, operation, outcome, evidenceDigest: digest(record),
       ...(correctionTerminal ? { terminalOutcome: record.terminalOutcome, reportDigest: record.reportDigest } : {}) };
+    if (record.terminalValidation === true) {
+      requireCondition(operation === 'validation' && ['Failed', 'Canceled', 'Expired'].includes(status)
+        && /^[a-f0-9]{64}$/u.test(record.reportDigest || '') && record.validationJobId === null,
+      'SALESFORCE_TERMINAL_VALIDATION_INVALID');
+      data.validationTerminal = { status, reportDigest: record.reportDigest };
+    }
+    if (record.mirrorIntent !== undefined) {
+      const locator = record.mirrorIntent;
+      requireCondition(stage === 'shared_mirror' && operation === 'publication' && status === 'submitting'
+        && locator && Object.keys(locator).length === 4 && Number.isSafeInteger(locator.pullRequest) && locator.pullRequest > 0
+        && /^[A-Za-z0-9][A-Za-z0-9._/-]{1,159}$/u.test(locator.branch || '')
+        && locator.branch.split('/').every(part => part && part !== '.' && part !== '..')
+        && /^[a-f0-9]{40}$/u.test(locator.parent || '') && /^[a-f0-9]{64}$/u.test(locator.changedPathsDigest || ''),
+      'SALESFORCE_MIRROR_INTENT_LOCATOR_INVALID');
+      data.mirrorIntent = locator;
+    }
     if (operation === 'native-desktop-smoke') {
       const { runId, runAttempt, requestId, requestDigest, proofId, proofDigest, sourceTreeHash, inventoryHash,
         installedInventoryHash, finalInventoryReceiptDigest, caseSetDigest } = record;

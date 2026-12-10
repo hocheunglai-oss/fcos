@@ -146,11 +146,18 @@ export function reviewedSalesforceOptions(argv) {
   return { ...options, replaceValidation: replacements };
 }
 
-function localCommand(program, args, cwd, { json = true, env = process.env, binary = false, input } = {}) {
+function localCommand(program, args, cwd, { json = true, env = process.env, binary = false, input, allowTerminalValidation = false } = {}) {
   const result = spawnSync(program, args, { cwd, env, encoding: binary ? undefined : 'utf8', input, maxBuffer: 64 * 1024 * 1024, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
   let parsed;
   if (json) try { parsed = JSON.parse(result.stdout); } catch { throw new Error(`${program} returned invalid JSON; reconcile any saved submission before retry.`); }
-  if (result.status !== 0 || (program === 'sf' && parsed?.status !== 0)) throw new Error(`${program} failed; saved work must be read back before retry.`);
+  const allowedTerminal = allowTerminalValidation && program === 'sf' && Array.isArray(args)
+    && args[0] === 'project' && args[1] === 'deploy' && args[2] === 'report'
+    && [0, 1].includes(result.status) && [0, 1].includes(parsed?.status)
+    && parsed.result?.done === true && parsed.result?.checkOnly === true
+    && ['Failed', 'Canceled', 'Expired'].includes(parsed.result?.status);
+  if (!allowedTerminal && (result.status !== 0 || (program === 'sf' && parsed?.status !== 0))) {
+    throw new Error(`${program} failed; saved work must be read back before retry.`);
+  }
   return json ? (program === 'sf' ? parsed.result : parsed) : result.stdout;
 }
 
@@ -627,7 +634,7 @@ function inspectNativeSupplementalFiles(root, reviewed, { allowObjectShells = fa
 }
 
 export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = localCommand, adapter = {}, adapterPath, commandEnvironment } = {}) {
-  const sf = (args, directory = cwd) => run('sf', args, directory, { env: commandEnvironment });
+  const sf = (args, directory = cwd, options) => run('sf', args, directory, { env: commandEnvironment, ...options });
   function preparePackage(plan, { operation, manifestPath, manifestSha256, components, command, invoiceApplication, paymentLayoutPostimage }) {
     const manifest = readFileSync(safeProjectFile(cwd, manifestPath));
     if (salesforcePromotionHash(manifest) !== manifestSha256) throw new Error(`Salesforce ${operation} manifest changed.`);
@@ -714,7 +721,9 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         rmSync(project, { recursive: true, force: true });
       }
     },
-    report(environment, jobId) { return sf(['project', 'deploy', 'report', '--target-org', environment.alias, '--job-id', jobId, '--wait', '60', '--json']); },
+    report(environment, jobId, options) {
+      return sf(['project', 'deploy', 'report', '--target-org', environment.alias, '--job-id', jobId, '--wait', '60', '--json'], cwd, options);
+    },
     prepareValidation(environment, plan) {
       const command = ['project', 'deploy', 'validate', '--target-org', environment.alias, '--test-level', plan.binding.testPlan.level];
       if (plan.binding.testPlan.level === 'RunSpecifiedTests') for (const name of plan.binding.testPlan.tests) command.push('--tests', name);

@@ -403,3 +403,25 @@ test('handover audits concurrent provider reads and rejects an old workflow stil
     assert.equal(inFlight, 0);
   } finally { await f.db.close(); }
 });
+
+test('a transport failure in either native preflight stops before opening the database', async () => {
+  const f = await fixture();
+  let opens = 0;
+  const withCoordinator = createHandoverCoordinator({ plan: f.plan,
+    openDatabase: async () => { opens++; throw Error('must not issue'); },
+    createAdapter: async () => ({}) });
+  const execute = async providers => {
+    await preflightHandoverProviders(providers);
+    return withCoordinator('prepare', () => { throw Error('must not execute'); });
+  };
+  try {
+    await assert.rejects(execute({ ...f, github: { ...f.github, identity: async () => {
+      throw Error('HANDOVER_GITHUB_READ_TRANSPORT_FAILED');
+    } } }), { message: 'HANDOVER_GITHUB_READ_TRANSPORT_FAILED' });
+    await assert.rejects(execute({ ...f, vercel: { ...f.vercel, project: async () => {
+      throw Error('HANDOVER_VERCEL_PROJECT_READ_FAILED');
+    } } }), { message: 'HANDOVER_VERCEL_PROJECT_READ_FAILED' });
+    assert.equal(opens, 0);
+    assert.equal(f.creates, 0);
+  } finally { await f.db.close(); }
+});
