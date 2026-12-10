@@ -161,6 +161,7 @@ function exactNomBWeeklyPrerequisites(prerequisites) {
     && migration.path === nomBWeeklyAdapterPin.migrationPath && migration.digest === nomBWeeklyAdapterPin.migrationDigest;
 }
 export const PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-date-controller-qualification';
+export const PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-pdf-qat-controller-qualification';
 export const PROFORMA_DATE_CONTROLLER_LIVE = Object.freeze({
   sha: NOM_B_WEEKLY_REPORTER_RELEASE.candidate.sha,
   deploymentId: 'dpl_DZXsQ17knYL3pmKrrcvSBKmmELgM',
@@ -173,6 +174,7 @@ const reporterHandoverAnchors = new Map([
   [DASHBOARD_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD']],
   [DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD_RECOVERY']],
   [NOM_B_CONTROLLER_QUALIFICATION_ID, [DASHBOARD_REPORTER_RELEASE.candidate, NOM_B_WEEKLY_REPORTER_RELEASE.previous, 'NOM_B']],
+  [PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_PDF_QAT']],
   [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
 ]);
 

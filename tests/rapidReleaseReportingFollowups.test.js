@@ -8,7 +8,7 @@ import {
   dashboardObservationRecoveryReleaseId, DASHBOARD_CONTROLLER_QUALIFICATION_ID, DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID,
   DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
   NOM_B_CONTROLLER_QUALIFICATION_ID, NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
-  PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, PROFORMA_DATE_CONTROLLER_LIVE,
+  PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID, PROFORMA_DATE_CONTROLLER_LIVE,
   assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
   isDashboardReporterContinuation, requiresMonthlyOfficeWorkbookSmoke,
@@ -93,7 +93,12 @@ test('proforma date controller qualifies only the already-live Nom B deployment'
     { previous: { ...input.previous, deploymentId: 'dpl_other' } },
     { previous: { ...input.previous, schemaDigest: 'a'.repeat(64) } },
     { paths: ['force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js'] },
-  ]) assert.throws(() => createManifest({ ...input, ...change }), /PROFORMA_DATE_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+  ]) {
+    assert.throws(() => createManifest({ ...input, ...change }), /PROFORMA_DATE_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+    assert.throws(() => createManifest({ ...input, releaseId: PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID, ...change }),
+      /PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+  }
+  assert.ok(validateManifest(createManifest({ ...input, releaseId: PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID })));
 });
 
 test('Dashboard binds signed-in chart and audit proof to the complete verified workbook', () => {
