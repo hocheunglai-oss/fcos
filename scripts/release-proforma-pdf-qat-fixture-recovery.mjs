@@ -80,8 +80,10 @@ async function execute(env, cwd) {
       const prepared = prepareProformaPdfFixtureSource({ cwd, directory: join(directory, 'recovery'), originalSource: base });
       const inventory = (stage, phase) => readProformaPdfFixtureInventory({ directory, source: prepared,
         environment: stage === 'devee' ? devee : qat, auth, stage, phase, cwd }).inventoryDigest;
+      // The historical closeout hashed the report from the protected checkout.
+      // Salesforce CLI adds local file paths based on the working directory.
       const oldReport = sf(['project', 'deploy', 'report', '--target-org', qat.alias, '--job-id', original.validationJob],
-        base.plan.cwd, auth, 90000, true);
+        cwd, auth, 90000, true);
       const closeout = await closeOriginalPdfQatFailure(github, oldReport, assertOwner);
       await journal.assertNoUnresolvedOtherRelease();
 

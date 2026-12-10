@@ -41,3 +41,11 @@ test('reconstructs only the reviewed fixture changes and excludes mirror-only na
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test('replays the original failed QAT report from the protected checkout before verifying its digest', () => {
+  const entrypoint = readFileSync(new URL('../scripts/release-proforma-pdf-qat-fixture-recovery.mjs', import.meta.url), 'utf8');
+  const readback = /const oldReport = sf\(\['project', 'deploy', 'report', '--target-org', qat\.alias, '--job-id', original\.validationJob\],\s*([^,]+), auth, 90000, true\)/u.exec(entrypoint);
+  assert.ok(readback);
+  assert.equal(readback[1], 'cwd');
+  assert.ok(entrypoint.indexOf(readback[0]) < entrypoint.indexOf('await closeOriginalPdfQatFailure(github, oldReport, assertOwner)'));
+});
