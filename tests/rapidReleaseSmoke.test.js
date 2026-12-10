@@ -468,6 +468,23 @@ test('five-minute live observation checks native-bound receipt, static identity 
   assert.ok(calls.every(call => call.url.startsWith(liveOrigin) && call.options.method === 'GET' && call.options.credentials === 'omit' && !call.options.headers.authorization && !call.options.headers['x-vercel-protection-bypass']));
 });
 
+test('a tenth-round identity body failure identifies the fixed probe without retaining provider text', async () => {
+  let time = 0, identityReads = 0;
+  const read = publicFetch();
+  const fetchImpl = async (url, options) => {
+    if (url.endsWith('/api/release-identity') && ++identityReads === 10) {
+      time += 20000;
+      return {status:200, url, json:async () => { throw Error('untrusted provider details'); }};
+    }
+    return read(url,options);
+  };
+  await assert.rejects(observeLive({ manifest: manifest(), staged, fetchImpl, now: () => time,
+    sleep: async ms => { time += ms; } }), {
+    code: 'SMOKE_BOUND_READ_FAILED',
+    liveObservationFailure: { probe:'runtime_identity', sample:10, completedSamples:9, elapsedMs:290000, kind:'body', httpStatus:200 },
+  });
+});
+
 test('live observation rejects shortened windows, identity drift, auth bypass and nonadvancing clocks', async () => {
   await assert.rejects(observeLive({ manifest: manifest(), staged, durationMs: 299999 }), { code: 'LIVE_OBSERVATION_DURATION_INVALID' });
   await assert.rejects(observeLive({ manifest: manifest(), staged, fetchImpl: publicFetch({ mismatch: true }) }), { code: 'SMOKE_RUNTIME_IDENTITY_MISMATCH' });

@@ -70,6 +70,22 @@ async function rapidReleaseCommand(argv, env, runtime) {
       tradeFxRuntimeDigest: receipt.tradeFxRuntimeDigest, tradeFxReporterDigest: receipt.tradeFxReporterDigest });
     return { state: 'baseline_collected', deploymentId: current.id, sha: current.sha, observedAt: receipt.observedAt };
   }
+  if (command === 'reporter-shadow') {
+    requireCondition(opts.manifest && opts.output, 'REPORTER_SHADOW_ARGUMENTS_REQUIRED');
+    const github = githubClient({ token: env.GITHUB_TOKEN });
+    const { user } = await github.identity();
+    requireCondition(user.login === targets().account, 'RELEASE_OPERATOR_MISMATCH');
+    const provider = vercelProvider({ env });
+    const current = await provider.currentProduction();
+    const observed = await nativeCompatibilityReader({ provider, env })({ manifest: {}, previous: { deploymentId: current.id } });
+    const proposal = read(opts.manifest);
+    const { readVerifiedReporterPredecessor } = await import('./lib/rapid-release/monthly-office-reporter-lineage.mjs');
+    const predecessor = await readVerifiedReporterPredecessor({ github, manifest: proposal, current: observed });
+    const receipt = { mode: 'shadow', releaseId: predecessor.releaseId, candidateSha: predecessor.candidate.sha,
+      manifestHash: digest(predecessor), deploymentId: current.id, observedAt: observed.observedAt };
+    write(opts.output, receipt);
+    return receipt;
+  }
   if (command === 'prepare') {
     requireCondition(opts.candidate && opts.baseline && opts['public-environment'] && opts.output, 'PREPARE_ARGUMENTS_REQUIRED');
     requireCondition([undefined, TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, TRADE_FX_DEDICATED_REPORTER_PROFILE].includes(opts['runtime-profile']),

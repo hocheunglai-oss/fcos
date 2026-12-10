@@ -157,8 +157,13 @@ async function fixture(t, { unstaged = false } = {}) {
       if (requestPath.includes('/workflows/49/runs')) return [{ status: f.oldWriter || 'completed' }];
       if (requestPath.includes('/git/matching-refs/')) return [{ ref: bootstrapSuccessorRef(successor), object: { sha: f.successorHead || successorHead } }];
       const id = Number(requestPath.split('/').at(-2));
-      return [{ id: id === originalRunId ? originalJobId : id + 100, run_id: id, head_sha: id === runId ? dispatcherSha : originalDispatcherSha,
-        name: id === runId ? 'handover-abort' : 'handover-apply', status: id === runId ? 'in_progress' : 'completed', conclusion: 'failure' }];
+      const job = { id: id === originalRunId ? originalJobId : id + 100, run_id: id, head_sha: id === runId ? dispatcherSha : originalDispatcherSha,
+        name: id === runId ? 'handover-abort' : 'handover-apply', status: id === runId ? 'in_progress' : 'completed', conclusion: 'failure',
+        steps: [{ name: 'Verify frozen plan and artifact before credentials', status: 'completed',
+          conclusion: f.artifactFailed ? 'failure' : 'success' }] };
+      if (id === runId || !f.preflight) return [job];
+      return [{ id: job.id + 1, run_id: id, head_sha: job.head_sha, name: 'handover-preflight',
+        status: 'completed', conclusion: 'success', ...f.preflight }, job];
     },
   };
   const vercel = {
@@ -291,4 +296,39 @@ test('unstaged successor recovery binds the active parent and rejects uncertain 
   const rows = (await f.pg.query('select phase,evidence from fcos_release_coordination.rapid_handover_receipts order by receipt_id')).rows;
   assert.deepEqual(rows.map(row => row.phase), ['prepared', 'finalized', 'prepared', 'aborted']);
   assert.equal(rows[3].evidence.closure.stage.noSubmission, true);
+});
+
+test('a prepared successor with no stage journal can close using the exact original artifact gate and provider absence', async t => {
+  const f = await fixture(t, { unstaged: true });
+  const unrelated = { ...f.records[0], payload: { ...f.records[0].payload, releaseId: 'unrelated-release' } };
+  delete unrelated.payload.recordHash;
+  unrelated.payload.recordHash = digest(unrelated.payload);
+  f.records = [unrelated];
+  await assert.rejects(f.close(), /OTHER_JOURNAL_CHANGED/u);
+  f.records = [];
+  f.stageOutcome = 'unknown';
+  await assert.rejects(f.close(), /STAGE_ABSENCE_REQUIRED/u);
+  assert.equal(f.opens, 0);
+
+  f.stageOutcome = 'absent';
+  f.artifactFailed = true;
+  await assert.rejects(f.close(), /ORIGINAL_ARTIFACT_GATE_REQUIRED/u);
+  const read = async () => (await f.pg.query('select phase,evidence from fcos_release_coordination.rapid_handover_receipts order by receipt_id')).rows;
+  assert.deepEqual((await read()).map(row => row.phase), ['prepared', 'finalized', 'prepared']);
+
+  f.artifactFailed = false;
+  const priorOpens = f.opens;
+  f.preflight = { conclusion: 'failure' };
+  await assert.rejects(f.close(), /ORIGINAL_TERMINAL_RUN_REQUIRED/u);
+  f.preflight = { run_id: 98765 };
+  await assert.rejects(f.close(), /ORIGINAL_TERMINAL_RUN_REQUIRED/u);
+  assert.equal(f.opens, priorOpens);
+  f.preflight = {};
+  const result = await f.close();
+  assert.equal(result.receiptId, 4);
+  assert.deepEqual(await f.close(), { ...result, reused: true });
+  const [,,, closed] = await read();
+  assert.equal(closed.phase, 'aborted');
+  assert.equal(closed.evidence.closure.stage.stageJournalAbsent, true);
+  assert.equal(closed.evidence.closure.stage.noSubmission, true);
 });

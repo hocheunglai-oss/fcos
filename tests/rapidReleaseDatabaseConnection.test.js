@@ -29,7 +29,7 @@ function response(url, data, status = 200) {
 
 function fixture(options = {}) {
   let clock = NOW;
-  const calls = { fetch: [], queries: [], clients: [], begin: [], received: [], complete: [], uncertain: [], rejected: [] };
+  const calls = { fetch: [], queries: [], clients: [], begin: [], received: [], complete: [], uncertain: [], rejected: [], waits: [] };
   const intentId = `fixture_intent_${++sequence}`;
   const store = {
     async begin(request) {
@@ -67,13 +67,16 @@ function fixture(options = {}) {
     calls.fetch.push({ url, init });
     if (init.method === 'GET') {
       if (options.getError) throw options.getError;
-      return response(options.getUrl || url, options.project || { id: PROJECT, name: 'FCOS', organization_id: 'yxyxcenpgqutvoctrdkj', status: 'ACTIVE_HEALTHY' });
+      const result = response(options.getUrl || url, options.project || { id: PROJECT, name: 'FCOS', organization_id: 'yxyxcenpgqutvoctrdkj', status: 'ACTIVE_HEALTHY' }, options.getStatuses?.[calls.fetch.length - 1] ?? 200);
+      if (options.retryAfter) result.headers.set('retry-after', options.retryAfter);
+      return result;
     }
     if (options.postError) throw options.postError;
     return response(options.postUrl || url, options.issuance || { role: 'cli_login_postgres', password: PASSWORD, ttl_seconds: 300 }, options.postStatus || 201);
   };
   const args = { credential: { kind: 'supabase_management', token: TOKEN }, caFile: '/dummy/public-project-ca.crt',
-    intentStore: store, deps: { now: () => clock, fetchImpl, Client, readFile: () => Buffer.from(CA) } };
+    intentStore: store, deps: { now: () => clock, fetchImpl, Client, readFile: () => Buffer.from(CA),
+      wait: async ms => { calls.waits.push(ms); } } };
   return { args, calls, store, intentId, advance: ms => { clock += ms; } };
 }
 
@@ -108,6 +111,38 @@ test('exact provider delegation uses durable intent, pinned TLS and native role 
     assert.equal(row.current_user, 'postgres');
   } finally { await db.end(); }
   assert.equal(isNativeDelegatedConnection(connection), false);
+});
+
+test('a transient Supabase identity read retries once before exactly one credential submission', async () => {
+  for (const status of [429, 503]) {
+    const f = fixture({ getStatuses: [status, 200], retryAfter: '1' });
+    const { db } = await openPinnedDatabase(f.args);
+    assert.deepEqual(f.calls.fetch.map(call => call.init.method), ['GET', 'GET', 'POST']);
+    assert.deepEqual(f.calls.waits, [1000]);
+    assert.equal(f.calls.begin.length, 1);
+    await db.end();
+  }
+});
+
+test('identity failure records only safe diagnostics and leaves issuance untouched', async () => {
+  for (const [opts, status, attempts] of [
+    [{ getStatuses: [401] }, 401, 1],
+    [{ getStatuses: [403] }, 403, 1],
+    [{ getStatuses: [429], retryAfter: '10' }, 429, 1],
+    [{ getStatuses: [503, 503] }, 503, 2],
+    [{ getError: new Error(TOKEN) }, null, 2],
+  ]) {
+    const f = fixture(opts);
+    await assert.rejects(openPinnedDatabase(f.args), error => {
+      assert.equal(error.code, 'SUPABASE_PROJECT_IDENTITY_UNAVAILABLE');
+      assert.equal(error.httpStatus, status);
+      assert.equal(error.attempts, attempts);
+      assert(!String(error.stack).includes(TOKEN));
+      return true;
+    });
+    assert.deepEqual(f.calls.fetch.map(call => call.init.method), Array(attempts).fill('GET'));
+    assert.equal(f.calls.begin.length, 0);
+  }
 });
 
 test('missing durable callbacks, unknown credential or bad CA refuses before provider/SQL', async () => {
