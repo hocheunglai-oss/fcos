@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment, FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { cliSalesforceProvider } from './deploy-salesforce-reviewed-manifest.mjs';
@@ -13,6 +13,7 @@ import { withProtectedProformaSandboxOwner, verifyProformaDateDeveeGithub } from
 import { readProformaPdfDatePrerequisite } from './lib/rapid-release/proforma-pdf-adoption.mjs';
 import { assertProformaPdfDeveeLineage, inventoryPinDigest, inventoryPins, readProformaPdfNativeInventory } from './lib/rapid-release/proforma-pdf-inventory.mjs';
 import { candidateSha, mirrorHead, prepareProformaPdfPromotionSource, sourceFingerprint } from './lib/rapid-release/proforma-pdf-promotion-source.mjs';
+import { readMirrorInputs } from './lib/rapid-release/proforma-pdf-mirror-source.mjs';
 import { prepareProformaPdfQat } from './lib/rapid-release/proforma-pdf-qat-operations.mjs';
 
 const releaseId = 'salesforce-buyer-proforma-pdf-qat';
@@ -67,23 +68,6 @@ async function readJournal(journal) {
   'PROFORMA_PDF_QAT_JOURNAL_SCOPE_CHANGED');
   check(!chain.some(row => row.payload.event === 'release.waiting'), 'PROFORMA_PDF_QAT_ALREADY_COMPLETE');
   return chain;
-}
-
-function readMirrorInputs(directory, cwd, env) {
-  const mirrorEnv = { PATH: env.PATH, HOME: env.HOME, GH_HOST: 'github.com', GH_TOKEN: env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN,
-    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
-  const repo = publication.repository;
-  const tree = command('gh', ['api', 'repos/' + repo + '/git/trees/' + mirrorHead + '?recursive=1'], cwd, mirrorEnv);
-  const mirrorTreeFile = join(directory, 'mirror-tree.json');
-  writeFileSync(mirrorTreeFile, tree, { flag: 'wx' });
-  const mirrorCwd = join(directory, 'mirror');
-  mkdirSync(mirrorCwd);
-  command('git', ['init', '--quiet'], mirrorCwd, mirrorEnv);
-  command('git', ['-c', 'credential.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential',
-    'fetch', '--quiet', '--depth=1', 'https://github.com/' + repo + '.git', mirrorHead], mirrorCwd, mirrorEnv);
-  check(command('git', ['rev-parse', 'FETCH_HEAD'], mirrorCwd, mirrorEnv).trim() === mirrorHead,
-    'PROFORMA_PDF_IMMUTABLE_MIRROR_FETCH_CHANGED');
-  return { mirrorTreeFile, mirrorCwd };
 }
 
 function readDeveeDrift(source, directory, devee, auth) {

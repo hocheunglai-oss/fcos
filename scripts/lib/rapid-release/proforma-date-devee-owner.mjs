@@ -55,7 +55,9 @@ export function verifyProformaDateDeveeDecision({ run, jobs, branch, gate, revie
   'PROFORMA_DATE_NATIVE_GATE_CHANGED');
   const approvals = reviews.filter(review => review.environments?.some(item => item.id === gateId && item.name === gateName));
   check(approvals.length === 1 && approvals[0].state === 'approved'
-    && ownerActor(approvals[0].user) && approvals[0].comment === scope.approval,
+    && ownerActor(approvals[0].user) && approvals[0].comment === scope.approval
+    && (!scope.maxRunAgeMs || Date.parse(run.created_at) <= Date.now()
+      && Date.now() - Date.parse(run.created_at) < scope.maxRunAgeMs),
   'PROFORMA_DATE_EXACT_DEVEE_REVIEW_REQUIRED');
   return digest(approvals[0]);
 }
@@ -76,7 +78,18 @@ export function withProformaDateDeveeOwner({ env, cwd, execute }) {
   return withProtectedProformaSandboxOwner({ env, cwd, execute, scope: deveeOwnerScope });
 }
 
-export async function withProtectedProformaSandboxOwner({ env, cwd, execute, scope }) {
+export function withProtectedProformaSandboxOwner({ env, cwd, execute, scope }) {
+  return withProtectedProformaOwner({ env, cwd, execute, scope, production: false });
+}
+
+export function withProtectedProformaProductionOwner({ env, cwd, execute, scope }) {
+  check(scope.workflow === '.github/workflows/fcos-proforma-pdf-production.yml'
+    && scope.job === 'production' && scope.sandboxMirrorAndQat === false,
+  'PROFORMA_PDF_PRODUCTION_OWNER_SCOPE_REQUIRED');
+  return withProtectedProformaOwner({ env, cwd, execute, scope, production: true });
+}
+
+async function withProtectedProformaOwner({ env, cwd, execute, scope, production }) {
   const { GITHUB_SHA: revision } = env;
   const runId = Number(env.GITHUB_RUN_ID);
   const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
@@ -92,9 +105,11 @@ export async function withProtectedProformaSandboxOwner({ env, cwd, execute, sco
   const readonly = URL.parse(env.FCOS_RAPID_DATABASE_URL || '');
   check(readonly?.username === fcosConnectionIdentifier('supabase', 'Database release read-only user')
     && env.FCOS_RAPID_DATABASE_CA && !env.FCOS_RAPID_SUPABASE_ACCESS_TOKEN
-    && Boolean(env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN) === scope.sandboxMirrorAndQat
-    && !Object.keys(env).some(key => key.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_')
-      || !scope.sandboxMirrorAndQat && key.startsWith('FCOS_RAPID_SALESFORCE_QAT_')),
+    && Boolean(env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN) === (production || scope.sandboxMirrorAndQat)
+    && (production ? Boolean(env.FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID && env.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY)
+      && !Object.keys(env).some(key => /^FCOS_RAPID_SALESFORCE_(?:DEVEE|QAT)_/u.test(key))
+      : !Object.keys(env).some(key => key.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_')
+        || !scope.sandboxMirrorAndQat && key.startsWith('FCOS_RAPID_SALESFORCE_QAT_'))),
   'PROFORMA_DATE_CREDENTIAL_SCOPE_CHANGED');
   check(git(cwd, ['rev-parse', 'HEAD']) === revision && !git(cwd, ['status', '--porcelain', '--untracked-files=no']),
     'PROFORMA_DATE_CHECKOUT_CHANGED');
