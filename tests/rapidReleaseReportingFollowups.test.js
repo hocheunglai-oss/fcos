@@ -5,7 +5,8 @@ import { fxBuildAdoptionRunId } from '../scripts/lib/rapid-release/fx-verified-b
 import { assertDashboardGrossProfitChartReceipt } from '../scripts/lib/rapid-release/dashboard-gross-profit-smoke.mjs';
 import { nomBWeeklyMigration } from '../scripts/lib/rapid-release/nom-b-weekly-migration-adapter.mjs';
 import {
-  dashboardObservationRecoveryReleaseId, DASHBOARD_CONTROLLER_QUALIFICATION_ID, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
+  dashboardObservationRecoveryReleaseId, DASHBOARD_CONTROLLER_QUALIFICATION_ID, DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID,
+  DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
   NOM_B_CONTROLLER_QUALIFICATION_ID, NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
   assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
@@ -39,6 +40,15 @@ test('Dashboard controller qualifies the exact unchanged DOLPHIN baseline only',
   };
   const qualification = createManifest(input);
   assert.ok(validateManifest(qualification));
+  const recoveryInput = { ...input, releaseId: DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID };
+  const recovery = createManifest(recoveryInput);
+  assert.notEqual(validateManifest(recovery), validateManifest(qualification));
+  assert.equal(recovery.build.buildId, qualification.build.buildId);
+  for (const change of [
+    { candidate: DASHBOARD_REPORTER_RELEASE.candidate },
+    { paths: DASHBOARD_REPORTER_RELEASE.paths },
+    { previous: { ...input.previous, deploymentId: 'dpl_other' } },
+  ]) assert.throws(() => createManifest({ ...recoveryInput, ...change }), /DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
   const liveBinding = tradeFxRuntimeProfileBinding(createManifest({ ...DOLPHIN_REPORTER_RELEASE, ...reportingConfig }));
   assert.throws(() => assertTradeFxRuntimeContinuity(qualification, liveBinding), /TRADE_FX_ACTIVE_/u);
   for (const change of [

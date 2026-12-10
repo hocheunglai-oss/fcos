@@ -77,6 +77,7 @@ export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
 });
 export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
 export const DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-31f03e526b02-dashboard-controller-qualification';
+export const DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID = 'rapid-31f03e526b02-dashboard-recovery-controller-qualification';
 export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
   releaseId: 'rapid-23185d61bbd4-dashboard-reporting',
   candidate: Object.freeze({
@@ -162,6 +163,7 @@ function exactNomBWeeklyPrerequisites(prerequisites) {
 const reporterHandoverAnchors = new Map([
   [DOLPHIN_CONTROLLER_QUALIFICATION_ID, [MONTHLY_OFFICE_REPORTER_RELEASE.candidate, DOLPHIN_REPORTER_RELEASE.previous, 'DOLPHIN']],
   [DASHBOARD_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD']],
+  [DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD_RECOVERY']],
   [NOM_B_CONTROLLER_QUALIFICATION_ID, [DASHBOARD_REPORTER_RELEASE.candidate, NOM_B_WEEKLY_REPORTER_RELEASE.previous, 'NOM_B']],
 ]);
 
