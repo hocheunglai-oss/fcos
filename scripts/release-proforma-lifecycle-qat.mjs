@@ -1,56 +1,24 @@
-import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { FCOS_CONNECTION_POLICY, fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { cliSalesforceProvider } from './deploy-salesforce-reviewed-manifest.mjs';
 import { executeSharedMirror, sourceInventory } from './sync-salesforce-shared-repository.mjs';
-import { canonical, digest, isDigest, requireCondition as check } from './lib/rapid-release/contract.mjs';
+import { canonical, digest, isDigest, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { applyExactReviewedMetadata } from './lib/rapid-release/exact-reviewed-metadata-operations.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { githubClient } from './lib/rapid-release/providers.mjs';
 import { verifyProformaDateDeveeGithub, withProtectedProformaSandboxOwner } from './lib/rapid-release/proforma-date-devee-owner.mjs';
 import { liveSha } from './lib/rapid-release/proforma-date-devee-source.mjs';
-import { assertProformaLifecycleNativeInventory } from './lib/rapid-release/proforma-lifecycle-inventory.mjs';
+import { assertQuietLifecycleOrg, lifecycleCommand, readLifecycleNativeInventory } from './lib/rapid-release/proforma-lifecycle-native.mjs';
+import { assertLifecycleQatNativeRun, lifecycleQatDecision, lifecycleQatReleaseId as releaseId,
+  lifecycleQatWorkflow as workflow } from './lib/rapid-release/proforma-lifecycle-qat-receipt.mjs';
 import { prepareLifecyclePromotionSource, readLifecyclePromotionPrerequisite } from './lib/rapid-release/proforma-lifecycle-promotion-source.mjs';
 import { fetchReviewedMirrorCommit, reviewedMirrorEnvironment } from './lib/rapid-release/proforma-pdf-mirror-source.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { publishSalesforceMetadataMirror } from './lib/rapid-release/salesforce-metadata-release-mirror.mjs';
 
-const workflow = '.github/workflows/fcos-proforma-lifecycle-qat.yml';
-const releaseId = 'salesforce-buyer-proforma-lifecycle-qat';
 const { publication } = FCOS_CONNECTION_POLICY.providers.find(provider => provider.id === 'salesforce');
 const id = value => /^[1-9]\d*$/u.test(value || '') && Number.isSafeInteger(Number(value));
-
-function command(program, args, cwd, env, timeout = 45_000) {
-  return JSON.parse(execFileSync(program, args, { cwd, env, timeout, encoding: 'utf8',
-    maxBuffer: 32 << 20, stdio: ['ignore', 'pipe', 'pipe'] }) || 'null');
-}
-
-function sf(args, cwd, auth, timeout) {
-  const response = command('sf', [...args, '--json'], cwd, auth, timeout);
-  check(response?.status === 0, 'PROFORMA_LIFECYCLE_QAT_NATIVE_READ_FAILED');
-  return response.result;
-}
-
-function retrieveInventory({ directory, source, environment, auth, phase }) {
-  const project = mkdtempSync(join(directory, 'native-inventory-'));
-  try {
-    for (const file of ['sfdx-project.json', 'package.xml']) cpSync(join(source.cwd, file), join(project, file));
-    mkdirSync(join(project, 'force-app'));
-    const result = sf(['project', 'retrieve', 'start', '--target-org', environment.alias, '--manifest', 'package.xml',
-      '--target-metadata-dir', 'native', '--unzip', '--wait', '5'], project, auth, 330_000);
-    check(result.done === true && result.success === true && result.status === 'Succeeded'
-      && /^09S[A-Za-z0-9]{15}$/u.test(result.id), 'PROFORMA_LIFECYCLE_QAT_NATIVE_RETRIEVAL_FAILED');
-    const root = join(project, 'native');
-    const manifests = readdirSync(root, { recursive: true }).filter(path => path.endsWith('package.xml'));
-    check(manifests.length === 1 && /^(?:unpackaged\/){1,2}package\.xml$/u.test(manifests[0]),
-      'PROFORMA_LIFECYCLE_QAT_NATIVE_MANIFEST_CHANGED');
-    return assertProformaLifecycleNativeInventory({ directory: join(root, manifests[0].slice(0, -'package.xml'.length)),
-      phase, messages: result.messages || [] }).inventoryDigest;
-  } finally {
-    rmSync(project, { recursive: true, force: true });
-  }
-}
 
 function assertDeveeJobs(provider, environment, devee, plan) {
   for (const [id, checkOnly] of [[devee.validation, true], [devee.quickDeploy, false]]) {
@@ -99,13 +67,12 @@ async function run(args, env, cwd) {
     return { fingerprint, review };
   }
   const scope = { workflow, job: 'qat', fingerprint, sandboxMirrorAndQat: true,
-    title: 'FCOS buyer proforma lifecycle mirror and QAT ' + fingerprint,
-    approval: 'Approve FCOS buyer proforma lifecycle mirror and QAT scope ' + fingerprint };
+    ...lifecycleQatDecision(fingerprint) };
   return withProtectedProformaSandboxOwner({ env, cwd, scope, execute: async ({ runId, handoverId, assertOwner, ownerDigest }) => {
     const directory = mkdtempSync(join(env.RUNNER_TEMP, 'fcos-proforma-lifecycle-qat-'));
     try {
       const mirrorEnv = reviewedMirrorEnvironment(env);
-      const gh = path => command('gh', ['api', path], cwd, mirrorEnv);
+      const gh = path => lifecycleCommand('gh', ['api', path], cwd, mirrorEnv);
       const account = gh('/user');
       const repo = gh('/repos/' + publication.repository);
       check(account.id === publication.requiredAccountId && account.login === publication.requiredAccount
@@ -123,6 +90,14 @@ async function run(args, env, cwd) {
       if (chain.length) {
         check(Object.entries(bound).every(([key, value]) => canonical(chain[0].payload.data[key]) === canonical(value)),
           'PROFORMA_LIFECYCLE_QAT_ORIGINAL_SCOPE_CHANGED');
+        const originalRun = chain[0].payload.data.runId;
+        check(Number.isSafeInteger(originalRun) && originalRun > 0 && originalRun < runId,
+          'PROFORMA_LIFECYCLE_QAT_ORIGINAL_SCOPE_CHANGED');
+        const route = '/repos/' + targets().repository + '/actions/runs/' + originalRun;
+        const [run, jobs, reviews] = await Promise.all([github.read(route), github.read(route + '/attempts/1/jobs?per_page=100'),
+          github.read(route + '/approvals')]);
+        assertLifecycleQatNativeRun({ run, jobs, reviews, runId: originalRun, revision: review.revision,
+          fingerprint, terminal: ['failure', 'cancelled', 'timed_out'] });
       }
       const mirrorCheckout = fetchReviewedMirrorCommit(directory, review.mirror.commit, mirrorEnv);
       const prepared = prepareLifecyclePromotionSource({ cwd, mirrorCheckout, directory: join(directory, 'reviewed') });
@@ -132,7 +107,7 @@ async function run(args, env, cwd) {
       const provider = cliSalesforceProvider({ cwd: source.cwd, commandEnvironment: auth });
       provider.verifyIdentity(devee);
       provider.verifyIdentity(qat);
-      const inventory = (environment, phase) => retrieveInventory({ directory, source, environment, auth, phase });
+      const inventory = (environment, phase) => readLifecycleNativeInventory({ directory, source, environment, auth, phase });
       assertDeveeJobs(provider, devee, review.devee, source.plan);
       check(inventory(devee, 'after') === review.afterDigest, 'PROFORMA_LIFECYCLE_QAT_DEVEE_INSTALL_CHANGED');
       if (!chain.length) {
@@ -170,9 +145,7 @@ async function run(args, env, cwd) {
           const head = readTarget();
           check(head.pullRequest === mirror.pullRequest && head.branch === mirror.branch && head.head === mirror.commit
             && head.state === 'OPEN' && head.isDraft, 'PROFORMA_LIFECYCLE_QAT_MIRROR_HEAD_CHANGED');
-          const quiet = sf(['data', 'query', '--target-org', qat.alias, '--use-tooling-api', '--query',
-            "SELECT Id FROM DeployRequest WHERE Status NOT IN ('Succeeded','Failed','Canceled','SucceededPartial') LIMIT 2"], source.cwd, auth);
-          check(quiet.done && quiet.totalSize === 0 && quiet.records.length === 0, 'PROFORMA_LIFECYCLE_QAT_OTHER_DEPLOYMENT_ACTIVE');
+          assertQuietLifecycleOrg({ environment: qat, cwd: source.cwd, auth });
           return current;
         },
       });
