@@ -11,8 +11,7 @@ const command = (program, args, cwd, env) => execFileSync(program, args, {
 });
 
 export function readMirrorInputs(directory, cwd, env) {
-  const mirrorEnv = { PATH: env.PATH, HOME: env.HOME, GH_HOST: 'github.com', GH_TOKEN: env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN,
-    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
+  const mirrorEnv = reviewedMirrorEnvironment(env);
   const repo = publication.repository;
   const tree = command('gh', ['api', 'repos/' + repo + '/git/trees/' + mirrorHead + '?recursive=1'], cwd, mirrorEnv);
   const mirrorTreeFile = join(directory, 'mirror-tree.json');
@@ -21,7 +20,12 @@ export function readMirrorInputs(directory, cwd, env) {
   return { mirrorTreeFile, mirrorCwd, mirrorEnv };
 }
 
-function fetchReviewedMirrorCommit(directory, commit, mirrorEnv) {
+export function reviewedMirrorEnvironment(env) {
+  return { PATH: env.PATH, HOME: env.HOME, GH_HOST: 'github.com', GH_TOKEN: env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN,
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
+}
+
+export function fetchReviewedMirrorCommit(directory, commit, mirrorEnv) {
   check(isSha(commit), 'PROFORMA_PDF_MIRROR_COMMIT_REQUIRED');
   const repo = publication.repository;
   const mirrorCwd = join(directory, 'mirror-' + commit);
