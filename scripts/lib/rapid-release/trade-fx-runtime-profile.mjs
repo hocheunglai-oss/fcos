@@ -107,14 +107,19 @@ export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
     'tests/releaseAuditMigrationReplay.test.js',
   ]),
 });
+export const NOM_B_CONTROLLER_QUALIFICATION_ID = 'rapid-23185d61bbd4-nom-b-controller-qualification';
 export const NOM_B_WEEKLY_REPORTER_RELEASE = Object.freeze({
-  releaseId: 'rapid-92ad50ce30b6-nom-b-weekly',
+  releaseId: 'rapid-aa715cdab5fe-nom-b-weekly',
   candidate: Object.freeze({
-    sha: '92ad50ce30b62777d6c435df07dbd3817e959d6b',
-    sourceDigest: '92282b33ed0eb7ba8c600ac33e0dc1e693c89f7fa7cb7dd0a4301af097196d86',
+    sha: 'aa715cdab5fedd6d9db501d2b0f00b8ca9dca393',
+    sourceDigest: 'ed2e70e5025ce130e277578bcdd7d30215df2a087f1d3b0660dae1bcf86f9628',
     lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
   }),
-  previous: DOLPHIN_REPORTER_RELEASE.previous,
+  previous: Object.freeze({
+    ...DASHBOARD_REPORTER_RELEASE.previous,
+    sha: DASHBOARD_REPORTER_RELEASE.candidate.sha,
+    deploymentId: 'dpl_GJBb9voETuhJCVYiFKMPwR1s4eu7',
+  }),
   paths: Object.freeze([
     'api/_graphEmail.js',
     'api/_handlerPolicyRegistry.js',
@@ -154,6 +159,12 @@ function exactNomBWeeklyPrerequisites(prerequisites) {
     && migration && Object.keys(migration).length === 2
     && migration.path === nomBWeeklyAdapterPin.migrationPath && migration.digest === nomBWeeklyAdapterPin.migrationDigest;
 }
+const reporterHandoverAnchors = new Map([
+  [DOLPHIN_CONTROLLER_QUALIFICATION_ID, [MONTHLY_OFFICE_REPORTER_RELEASE.candidate, DOLPHIN_REPORTER_RELEASE.previous, 'DOLPHIN']],
+  [DASHBOARD_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD']],
+  [NOM_B_CONTROLLER_QUALIFICATION_ID, [DASHBOARD_REPORTER_RELEASE.candidate, NOM_B_WEEKLY_REPORTER_RELEASE.previous, 'NOM_B']],
+]);
+
 const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
@@ -336,15 +347,14 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
   // The independently protected handover qualifies an unchanged application.
   // Ordinary release admission still requires the live Trading FX binding.
-  if ([DOLPHIN_CONTROLLER_QUALIFICATION_ID, DASHBOARD_CONTROLLER_QUALIFICATION_ID].includes(releaseId)) {
-    const dashboard = releaseId === DASHBOARD_CONTROLLER_QUALIFICATION_ID;
-    const liveSource = dashboard ? DOLPHIN_REPORTER_RELEASE.candidate : MONTHLY_OFFICE_REPORTER_RELEASE.candidate;
-    const liveDeployment = dashboard ? DASHBOARD_REPORTER_RELEASE.previous : DOLPHIN_REPORTER_RELEASE.previous;
+  const qualification = reporterHandoverAnchors.get(releaseId);
+  if (qualification) {
+    const [liveSource, liveDeployment, name] = qualification;
     enforce(profile === undefined && prerequisites === null && Array.isArray(paths) && paths.length === 0
       && Object.entries(liveSource).every(([key, value]) => candidate?.[key] === value)
       && Object.entries(liveDeployment).every(([key, value]) => previous?.[key] === value)
       && selection?.salesforce === false && selection.database === false && selection.broad === false,
-    dashboard ? 'DASHBOARD_CONTROLLER_QUALIFICATION_SCOPE_INVALID' : 'DOLPHIN_CONTROLLER_QUALIFICATION_SCOPE_INVALID');
+    `${name}_CONTROLLER_QUALIFICATION_SCOPE_INVALID`);
     return;
   }
   const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));

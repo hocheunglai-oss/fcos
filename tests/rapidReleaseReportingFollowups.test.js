@@ -5,7 +5,7 @@ import { assertDashboardGrossProfitChartReceipt } from '../scripts/lib/rapid-rel
 import { nomBWeeklyMigration } from '../scripts/lib/rapid-release/nom-b-weekly-migration-adapter.mjs';
 import {
   DASHBOARD_CONTROLLER_QUALIFICATION_ID, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
-  NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
+  NOM_B_CONTROLLER_QUALIFICATION_ID, NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
   assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
   isDashboardReporterContinuation, requiresMonthlyOfficeWorkbookSmoke,
@@ -46,6 +46,23 @@ test('Dashboard controller qualifies the exact unchanged DOLPHIN baseline only',
     { previous: { ...input.previous, schemaDigest: 'a'.repeat(64) } },
     { paths: DASHBOARD_REPORTER_RELEASE.paths },
   ]) assert.throws(() => createManifest({ ...input, ...change }), /DASHBOARD_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+});
+
+test('Nom B controller qualifies only the unchanged exact Dashboard predecessor', () => {
+  const input = {
+    candidate: DASHBOARD_REPORTER_RELEASE.candidate,
+    previous: NOM_B_WEEKLY_REPORTER_RELEASE.previous,
+    paths: [],
+    releaseId: NOM_B_CONTROLLER_QUALIFICATION_ID,
+    controllerSha: reportingConfig.controllerSha,
+    publicEnvironment: reportingConfig.publicEnvironment,
+  };
+  assert.ok(validateManifest(createManifest(input)));
+  for (const change of [
+    { candidate: NOM_B_WEEKLY_REPORTER_RELEASE.candidate },
+    { previous: { ...input.previous, deploymentId: 'dpl_other' } },
+    { paths: NOM_B_WEEKLY_REPORTER_RELEASE.paths },
+  ]) assert.throws(() => createManifest({ ...input, ...change }), /NOM_B_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
 });
 
 test('Dashboard binds signed-in chart and audit proof to the complete verified workbook', () => {
