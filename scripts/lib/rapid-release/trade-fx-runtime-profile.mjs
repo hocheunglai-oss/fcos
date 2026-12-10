@@ -160,11 +160,20 @@ function exactNomBWeeklyPrerequisites(prerequisites) {
     && migration && Object.keys(migration).length === 2
     && migration.path === nomBWeeklyAdapterPin.migrationPath && migration.digest === nomBWeeklyAdapterPin.migrationDigest;
 }
+export const PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-date-controller-qualification';
+export const PROFORMA_DATE_CONTROLLER_LIVE = Object.freeze({
+  sha: NOM_B_WEEKLY_REPORTER_RELEASE.candidate.sha,
+  deploymentId: 'dpl_DZXsQ17knYL3pmKrrcvSBKmmELgM',
+  configurationDigest: NOM_B_WEEKLY_REPORTER_RELEASE.previous.configurationDigest,
+  schemaDigest: 'db4bbe707b45ca8ffa1c7c206d326b93eb54f67e6e0251a043ba95a000499e42',
+});
+
 const reporterHandoverAnchors = new Map([
   [DOLPHIN_CONTROLLER_QUALIFICATION_ID, [MONTHLY_OFFICE_REPORTER_RELEASE.candidate, DOLPHIN_REPORTER_RELEASE.previous, 'DOLPHIN']],
   [DASHBOARD_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD']],
   [DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD_RECOVERY']],
   [NOM_B_CONTROLLER_QUALIFICATION_ID, [DASHBOARD_REPORTER_RELEASE.candidate, NOM_B_WEEKLY_REPORTER_RELEASE.previous, 'NOM_B']],
+  [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
 ]);
 
 const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE];
