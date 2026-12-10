@@ -27,7 +27,11 @@ export async function collectReviewedEventSubscribers({ pages, applicationInvent
 
 // Audit every durable rapid chain without completing an older staged release.
 // Only this exact setup's qualification chain may advance during the handover.
-export async function collectRapidJournalState({ pages, manifest, actorIds }) {
+export async function collectRapidJournalState({ pages, manifest, actorIds, qualification }) {
+  const ignoredQualification = manifest ? { releaseId: manifest.releaseId, manifestHash: digest(manifest) } : qualification;
+  requireCondition(Boolean(manifest) !== Boolean(qualification) && typeof ignoredQualification?.releaseId === 'string'
+    && ignoredQualification.releaseId.length > 0 && /^[a-f0-9]{64}$/u.test(ignoredQualification.manifestHash),
+  'HANDOVER_RAPID_JOURNAL_QUALIFICATION_REQUIRED');
   const records = await pages(`/repos/${handoverPins().repository}/deployments?environment=fcos-release-journal-v1`);
   const groups = new Map(), evidence = [];
   for (const record of records) {
@@ -38,13 +42,12 @@ export async function collectRapidJournalState({ pages, manifest, actorIds }) {
   let unresolvedProduction = 0;
   for (const [id, group] of groups) {
     const chain = validateChain(group, group[0].payload.manifestHash, id);
-    if (id === manifest.releaseId && group[0].payload.manifestHash === digest(manifest)) continue;
+    if (id === ignoredQualification.releaseId && group[0].payload.manifestHash === ignoredQualification.manifestHash) continue;
     unresolvedProduction += pendingOperations(chain).length;
     evidence.push(...chain.map(row => row.payload));
   }
   evidence.sort((a,b) => a.releaseId.localeCompare(b.releaseId) || a.sequence - b.sequence);
-  return { digest: handoverDigest(evidence), unresolvedProduction,
-    ignoredQualification: { releaseId: manifest.releaseId, manifestHash: digest(manifest) } };
+  return { digest: handoverDigest(evidence), unresolvedProduction, ignoredQualification };
 }
 
 export async function readActiveHandover({ get, pendingPlan }) {

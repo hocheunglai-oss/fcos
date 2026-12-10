@@ -68,14 +68,20 @@ async function publicJson(url, { fetchImpl, bypass, expectedStatus = 200 }) {
   try {
     response = await fetchImpl(url, { method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit',
       headers: { accept: 'application/json', ...(bypass ? { 'x-vercel-protection-bypass': bypass } : {}) }, signal: AbortSignal.timeout(20000) });
-    requireFact(response.status === expectedStatus && !response.redirected && (!response.url || response.url === url), 'SMOKE_READ_RESPONSE_INVALID');
-    return await response.json();
-  } catch { throw fail('SMOKE_BOUND_READ_FAILED'); }
+  } catch { throw Object.assign(fail('SMOKE_BOUND_READ_FAILED'), { readKind: 'transport' }); }
+  const status = Number.isInteger(response?.status) && response.status >= 100 && response.status <= 599 ? response.status : undefined;
+  if (status !== expectedStatus || response.redirected || (response.url && response.url !== url)) {
+    throw Object.assign(fail('SMOKE_BOUND_READ_FAILED'), { readKind: 'response', httpStatus: status });
+  }
+  try { return await response.json(); }
+  catch { throw Object.assign(fail('SMOKE_BOUND_READ_FAILED'), { readKind: 'body', httpStatus: status }); }
 }
-async function verifyIdentity(origin, manifest, fetchImpl, bypass) {
+async function verifyIdentity(origin, manifest, fetchImpl, bypass, setProbe = () => {}) {
+  setProbe('runtime_identity');
   const receipt = await publicJson(`${origin}/api/release-identity`, { fetchImpl, bypass });
   requireFact(receipt?.schemaVersion === 1 && receipt.buildId === manifest.build.buildId && receipt.commit === manifest.candidate.sha
     && receipt.sourceDigest === manifest.candidate.sourceDigest, 'SMOKE_RUNTIME_IDENTITY_MISMATCH');
+  setProbe('static_identity');
   const version = await publicJson(`${origin}/app-version.json`, { fetchImpl, bypass });
   requireFact(version?.buildId === receipt.buildId && version.commit === receipt.commit
     && (version.sourceDigest || version.provenance?.sourceDigest) === receipt.sourceDigest, 'SMOKE_STATIC_RUNTIME_IDENTITY_MISMATCH');
@@ -940,13 +946,28 @@ export async function observeLive({ manifest, staged, durationMs = 300000, fetch
   const probes = [];
   while (true) {
     requireFact(samples <= Math.ceil(durationMs / 30000) + 1, 'LIVE_OBSERVATION_CLOCK_NOT_ADVANCING');
-    await verifyIdentity(canonicalOrigin, manifest, fetchImpl);
-    for (const module of modules) {
-      const path = moduleReaders[module].path;
-      // Anonymous GETs exercise only the read route's authentication boundary;
-      // no session, new private data, Xero admission or credential refresh occurs.
-      await publicJson(`${canonicalOrigin}${path}`, { fetchImpl, expectedStatus: 401 });
-      if (!samples) probes.push({ module, path, status: 401, authenticationRequired: true });
+    let probe = 'runtime_identity', moduleId;
+    try {
+      await verifyIdentity(canonicalOrigin, manifest, fetchImpl, undefined, step => { probe = step; });
+      for (const module of modules) {
+        probe = 'module_auth_boundary';
+        moduleId = module;
+        const path = moduleReaders[module].path;
+        // Anonymous GETs exercise only the read route's authentication boundary;
+        // no session, new private data, Xero admission or credential refresh occurs.
+        await publicJson(`${canonicalOrigin}${path}`, { fetchImpl, expectedStatus: 401 });
+        if (!samples) probes.push({ module, path, status: 401, authenticationRequired: true });
+      }
+    } catch (error) {
+      const elapsed = now() - started;
+      const elapsedMs = Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed) : 0;
+      const kind = ['transport', 'response', 'body'].includes(error?.readKind) ? error.readKind : 'identity';
+      const code = ['SMOKE_RUNTIME_IDENTITY_MISMATCH', 'SMOKE_STATIC_RUNTIME_IDENTITY_MISMATCH'].includes(error?.code)
+        ? error.code : 'SMOKE_BOUND_READ_FAILED';
+      throw Object.assign(fail(code), { liveObservationFailure: {
+        probe, sample: samples + 1, completedSamples: samples, elapsedMs, kind,
+        ...(moduleId ? { module: moduleId } : {}), ...(error?.httpStatus ? { httpStatus: error.httpStatus } : {}),
+      } });
     }
     samples++;
     const observed = now();

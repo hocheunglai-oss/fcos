@@ -5,7 +5,7 @@ import { DeploymentJournal, pendingOperations } from './journal.mjs';
 import { sameStemChargeSuccessor, stemChargeOriginal, stemChargeSuccessorReleaseId, verifyStemChargeBuildAdoption } from './stem-charge-bootstrap-recovery.mjs';
 import { isStemProductionSuccessor, readStemProductionHistory, readStemProductionRecovery, sameStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { readStemFixedQatClosure, stemFixedQatOriginal } from './stem-fixed-qat-closure.mjs';
-import { isMonthlyOfficeReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, MONTHLY_OFFICE_REPORTER_RELEASE, stemFixedPaymentLayoutReleaseId, stemFixedUnitSuccessorId, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
+import { isDashboardReporterContinuation, dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, isMonthlyOfficeReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, MONTHLY_OFFICE_REPORTER_RELEASE, stemFixedPaymentLayoutReleaseId, stemFixedUnitSuccessorId, usesTradeFxRuntimeContinuation } from './trade-fx-runtime-profile.mjs';
 import { invoiceProfileOriginal, readInvoiceProfileClosure } from '../../rapid-release-invoice-profile-preflight-closure.mjs';
 import { invoiceBootstrapOriginal, invoiceBootstrapReference, readInvoiceBootstrapClosure } from '../../rapid-release-invoice-post-bootstrap-closure.mjs';
 import { invoiceFinalDeveeOriginal, invoiceFinalDeveeSuccessorReleaseId, readInvoiceFinalDeveeClosure } from '../../rapid-release-invoice-final-devee-closure.mjs';
@@ -66,7 +66,24 @@ const monthlyOfficeWorkbookArchive = Object.freeze({
   receiptDigest: '87b0839ac99d9ea1af9e87414f15b08bbb90f340f1185e0bffdf01de22a851d1',
   journalTail: '4046d2fb00a311228b22c25175084d5aa901e689b591a0ed2280d0fa14d33830',
 });
+const dashboardObservationArchive = Object.freeze({
+  runId: 48412098896,
+  failedRunId: 48449351581,
+  dispatcher: '7f2ec92f877fd56d82f6dd9d94df34b866f45366',
+  controller: 'c46096d6887771660fc69c91818c26858e152956',
+  workflowBlob: 'b0e9f9f2688c27c3d95fe5de3df9a4d23c2698e0',
+  archiveId: 16339781153,
+  archiveDigest: 'sha256:037b9f32f6bb529ef01602ef135760d7790b05fa656fea1305213939b6f7787d',
+  expiresAt: '2026-12-16T21:48:34Z',
+  manifestHash: '928223532803ef6c2faab011865b66a74e5dbe846cc6a577b5b3c9af642b9a95',
+  receiptDigest: 'c89634360aff38056cbf231b0db6c3eef782f6b7ab3f6d5538cd459af703bcc8',
+  rollbackId: 8428553535,
+  journalTail: '5704536dce7e84329d018e56919c4bc60539b284ce6d93f2dd2b87b814906cb9',
+  stagedDeployment: 'dpl_GJBb9voETuhJCVYiFKMPwR1s4eu7',
+});
+
 export function fxBuildAdoptionRunId(manifest) {
+  if (manifest.releaseId === dashboardObservationRecoveryReleaseId) return dashboardObservationArchive.runId;
   if (manifest.releaseId === monthlyOfficeWorkbookRecoveryReleaseId) return monthlyOfficeWorkbookArchive.runId;
   if ([stemFixedUnitSuccessorId, stemFixedPaymentLayoutReleaseId].includes(manifest.releaseId)) return stemFixedUnitArchive.runId;
   if (isStaffPaymentStageRecovery(manifest)) return staffPaymentStageRecovery.qualityRun;
@@ -80,6 +97,9 @@ export function fxBuildAdoptionRunId(manifest) {
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
 
 export function sameRecoveredFxBuild(receipt, manifest) {
+  if (manifest.releaseId === dashboardObservationRecoveryReleaseId) {
+    return isDashboardReporterContinuation(manifest) && digest(receipt) === dashboardObservationArchive.receiptDigest;
+  }
   if (manifest.releaseId === monthlyOfficeWorkbookRecoveryReleaseId) {
     return isMonthlyOfficeReporterContinuation(manifest) && digest(receipt) === monthlyOfficeWorkbookArchive.receiptDigest;
   }
@@ -131,6 +151,44 @@ function matchesStemFixedArchive(archive, pin) {
 }
 
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
+  if (manifest.releaseId === dashboardObservationRecoveryReleaseId) {
+    const pin = dashboardObservationArchive;
+    const releaseId = DASHBOARD_REPORTER_RELEASE.releaseId;
+    const original = { ...manifest, releaseId, controllerSha: pin.controller, createdAt: sourceManifest.createdAt,
+      previous: { ...manifest.previous, observedAt: sourceManifest.previous.observedAt } };
+    check(validateManifest(sourceManifest) === pin.manifestHash && digest(original) === pin.manifestHash
+      && validateManifest(manifest) && sameRecoveredFxBuild(build, manifest)
+      && git(controller, ['rev-parse', 'HEAD']) === manifest.controllerSha && manifest.controllerSha !== pin.controller
+      && workflowProof.blobSha === pin.workflowBlob && run.id === pin.runId && run.head_sha === pin.dispatcher
+      && run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'success',
+    'DASHBOARD_OBSERVATION_RECOVERY_SOURCE_CHANGED');
+    const base = '/repos/' + targets().repository;
+    const journal = new DeploymentJournal({ github: { ...github, candidateSha: manifest.candidate.sha },
+      releaseId, manifestHash: pin.manifestHash, actorIds: [41898282] });
+    const [archive, chain, failed] = await Promise.all([
+      github.read(`${base}/actions/artifacts/${pin.archiveId}`), journal.read(),
+      github.read(`${base}/actions/runs/${pin.failedRunId}`),
+    ]);
+    check(archive.id === pin.archiveId && archive.name === `rapid-build-${pin.runId}`
+      && archive.digest === pin.archiveDigest && archive.workflow_run?.id === pin.runId
+      && archive.workflow_run.head_sha === pin.dispatcher && archive.expired === false
+      && archive.expires_at === pin.expiresAt && Date.parse(archive.expires_at) > Date.now(),
+    'DASHBOARD_OBSERVATION_RECOVERY_ARCHIVE_CHANGED');
+    const tail = chain.at(-1);
+    const rollback = tail?.payload.data;
+    const priorStage = chain.filter(row => row.payload.event === 'stage.result');
+    const priorPromotion = chain.filter(row => row.payload.event === 'promote.result');
+    check(failed.id === pin.failedRunId && failed.head_sha === pin.dispatcher && failed.run_attempt === 1
+      && failed.status === 'completed' && failed.conclusion === 'failure'
+      && tail?.id === pin.rollbackId && tail.payload.recordHash === pin.journalTail && tail.payload.event === 'rollback.result'
+      && rollback?.outcome === 'applied' && rollback.result?.id === manifest.previous.deploymentId
+      && priorStage.length === 1 && priorStage[0].payload.data.result?.id === pin.stagedDeployment
+      && priorPromotion.length === 1 && priorPromotion[0].payload.data.result?.id === pin.stagedDeployment
+      && pendingOperations(chain).length === 0 && !chain.some(row => row.payload.event === 'release.complete'),
+    'DASHBOARD_OBSERVATION_RECOVERY_ROLLBACK_UNVERIFIED');
+    return;
+  }
+
   if (manifest.releaseId === monthlyOfficeWorkbookRecoveryReleaseId) {
     const pin = monthlyOfficeWorkbookArchive;
     const originalReleaseId = MONTHLY_OFFICE_REPORTER_RELEASE.releaseId;

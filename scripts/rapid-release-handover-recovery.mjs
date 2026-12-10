@@ -85,10 +85,16 @@ async function verifyOriginalRun({ input, github, repo, runId, originalBlob }) {
   const [run, jobs] = await Promise.all([
     github.read(`${base()}/actions/runs/${runId}`), github.pages(`${base()}/actions/runs/${runId}/jobs`, 'jobs'),
   ]);
-  const [job] = jobs;
+  const job = jobs.find(item => item.name === 'handover-apply');
+  const preflight = jobs.find(item => item.name === 'handover-preflight');
+  const boundCompletedJob = item => positive(item?.id) && item.run_id === runId
+    && item.head_sha === run.head_sha && item.status === 'completed';
+  // Historical runs only had apply. New runs must also prove that their
+  // credential-free admission completed for the same dispatcher and run.
+  const exactJobs = jobs.length === 1 || (jobs.length === 2 && boundCompletedJob(preflight)
+    && preflight.id !== job?.id && preflight.conclusion === 'success');
   check(run.id === runId && nativeRun(run, repo, handoverPath, title) && run.status === 'completed' && terminal.includes(run.conclusion)
-    && jobs.length === 1 && positive(job.id) && job.run_id === runId && job.head_sha === run.head_sha
-    && job.name === 'handover-apply' && job.status === 'completed' && terminal.includes(job.conclusion)
+    && exactJobs && boundCompletedJob(job) && terminal.includes(job.conclusion)
     && await sourceBlob(github, handoverPath, run.head_sha) === originalBlob, 'HANDOVER_RECOVERY_ORIGINAL_TERMINAL_RUN_REQUIRED');
   return { run, job };
 }
@@ -121,6 +127,14 @@ async function assertNoFinalizedDeployment({ plan, planHash, github }) {
     && (row.payload.handoverId === plan.handoverId || row.payload.planHash === planHash)), 'HANDOVER_RECOVERY_FINALIZED_DEPLOYMENT_EXISTS');
 }
 
+async function verifyProviderStageAbsent({ plan, planHash, vercel, operationId, manifestHash, request }) {
+  const project = await vercel.project();
+  check(project.id === plan.pins.projectId && project.accountId === plan.pins.teamId
+    && project.autoAssignCustomDomains === false, 'HANDOVER_RECOVERY_STAGE_PROJECT_MISMATCH');
+  const observation = await vercel.discover({ phase: 'stage', operationId, manifestHash, request, requireAbsentHandoverPlanHash: planHash });
+  check(observation.outcome === 'absent', 'HANDOVER_RECOVERY_STAGE_ABSENCE_REQUIRED');
+}
+
 async function verifyObservedStage({ input, github, vercel, actorIds }) {
   const { plan, planHash, stageRecordId, stagedDeploymentId } = input;
   const { releaseId, manifestHash } = plan.rapidJournal.ignoredQualification;
@@ -131,6 +145,16 @@ async function verifyObservedStage({ input, github, vercel, actorIds }) {
     'HANDOVER_RECOVERY_STAGE_JOURNAL_TARGET_MISMATCH');
   const chain = validateChain(own, manifestHash, releaseId), payloads = chain.map(row => row.payload);
   const unstaged = Boolean(plan.supersedes);
+  const request = { buildId: plan.buildId, artifactDigest: plan.artifactDigest, candidateSha: plan.candidateSha,
+    previousDeploymentId: plan.previousProductionId, target: 'production', skipDomain: true };
+  const operationId = `${releaseId}-stage`;
+  if (unstaged && own.length === 0) {
+    const qualification = { releaseId, manifestHash };
+    const rapidJournal = await collectRapidJournalState({ pages: async () => records, qualification, actorIds });
+    check(same(rapidJournal, plan.rapidJournal), 'HANDOVER_RECOVERY_OTHER_JOURNAL_CHANGED');
+    await verifyProviderStageAbsent({ plan, planHash, vercel, operationId, manifestHash, request });
+    return { manifestHash, operationId, noSubmission: true, stageJournalAbsent: true };
+  }
   const expected = unstaged ? ['release.prepared', 'build.passed'] : ['release.prepared', 'build.passed', 'stage.intent', 'stage.result'];
   check(same(payloads.map(row => row.event), expected)
     && own.length === chain.length && (unstaged || chain[3].id === stageRecordId) && !pendingOperations(chain).length,
@@ -141,17 +165,10 @@ async function verifyObservedStage({ input, github, vercel, actorIds }) {
     && manifest.previous.deploymentId === plan.previousProductionId && build?.artifactDigest === plan.artifactDigest,
   'HANDOVER_RECOVERY_STAGE_MANIFEST_MISMATCH');
   assertBuildReceipt(build, manifest);
-  const request = { buildId: plan.buildId, artifactDigest: plan.artifactDigest, candidateSha: plan.candidateSha,
-    previousDeploymentId: plan.previousProductionId, target: 'production', skipDomain: true };
-  const operationId = `${releaseId}-stage`;
   const rapidJournal = await collectRapidJournalState({ pages: async () => records, manifest, actorIds });
   check(same(rapidJournal, plan.rapidJournal), 'HANDOVER_RECOVERY_OTHER_JOURNAL_CHANGED');
   if (unstaged) {
-    const project = await vercel.project();
-    check(project.id === plan.pins.projectId && project.accountId === plan.pins.teamId
-      && project.autoAssignCustomDomains === false, 'HANDOVER_RECOVERY_STAGE_PROJECT_MISMATCH');
-    const observation = await vercel.discover({ phase: 'stage', operationId, manifestHash, request, requireAbsentHandoverPlanHash: planHash });
-    check(observation.outcome === 'absent', 'HANDOVER_RECOVERY_STAGE_ABSENCE_REQUIRED');
+    await verifyProviderStageAbsent({ plan, planHash, vercel, operationId, manifestHash, request });
     return { manifestHash, operationId, buildRecordHash: chain[1].payload.recordHash, noSubmission: true };
   }
   const [, , { data: intent }, { data }] = payloads;
@@ -238,6 +255,11 @@ export async function closePreparedHandover({ input, github, vercel, openDatabas
         && approvals.filter(row => row.state === 'approved' && row.user?.id === owner.id
           && row.environments?.some(item => item.id === original.review.environmentId && item.name === environmentName)
           && handoverDigest(row) === original.review.reviewDigest).length === 1, 'HANDOVER_RECOVERY_ORIGINAL_RECEIPT_MISMATCH');
+      if (stage.stageJournalAbsent) {
+        const verified = preparation.job.steps?.filter(step => step.name === 'Verify frozen plan and artifact before credentials');
+        check(verified?.length === 1 && verified[0].status === 'completed' && verified[0].conclusion === 'success',
+          'HANDOVER_RECOVERY_ORIGINAL_ARTIFACT_GATE_REQUIRED');
+      }
       await assertAppendOnlyReceiptTable(db);
       if (plan.bootstrap) await verifyLockedBootstrapSuccessor({ db, github, bootstrapPlan: plan.bootstrap.plan,
         controllerSha: plan.controllerSha, reference: plan.bootstrap.reference });

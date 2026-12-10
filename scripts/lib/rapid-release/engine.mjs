@@ -438,7 +438,18 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
         ...safeObservation, ...(runtimeReadiness ? { tradeFxSignedRuntimeReadiness:runtimeReadiness } : {}),
       }); await journal.append('release.complete', { deploymentId: staged.id });
     }
-  } catch {
+  } catch (error) {
+    const failure = error?.liveObservationFailure;
+    const observationFailure = ['runtime_identity', 'static_identity', 'module_auth_boundary'].includes(failure?.probe)
+      && ['transport', 'response', 'body', 'identity'].includes(failure.kind)
+      && Number.isSafeInteger(failure.sample) && failure.sample > 0 && failure.sample === failure.completedSamples + 1
+      && Number.isSafeInteger(failure.elapsedMs) && failure.elapsedMs >= 0
+      ? { probe: failure.probe, kind: failure.kind, sample: failure.sample, completedSamples: failure.completedSamples,
+        elapsedMs: failure.elapsedMs,
+        ...(manifest.selection.modules.includes(failure.module) ? { module: failure.module } : {}),
+        ...(Number.isSafeInteger(failure.httpStatus) && failure.httpStatus >= 100 && failure.httpStatus <= 599
+          ? { httpStatus: failure.httpStatus } : {}) }
+      : undefined;
     const stillCurrent = await provider.currentProduction();
     if (stillCurrent.id !== staged.id) return { state: 'intervention_required', code: 'NEWER_PRODUCTION_PRESERVED' };
     if (runtimeContinuation) return { state: 'intervention_required', code: 'TRADE_FX_RUNTIME_CONTINUATION_LIVE_UNVERIFIED', deploymentId: staged.id };
@@ -452,7 +463,8 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
       submit: context => provider.rollback({ manifest, previous: manifest.previous, ...context }) });
     if (rolledBack.waiting) return rolledBack;
     await provider.verifyRollback({ manifest, previous: manifest.previous });
-    return { state: 'rolled_back', deploymentId: manifest.previous.deploymentId };
+    return { state: 'rolled_back', deploymentId: manifest.previous.deploymentId,
+      ...(observationFailure ? { observationFailure } : {}) };
   }
   if (tradeFxCanActivateEntry) return activateTradeFxEntry();
   if (publishReleaseLabel) {

@@ -1,6 +1,8 @@
-import { digest, requireCondition, targets, validateManifest } from './contract.mjs';
+import { digest, isDigest, isSha, requireCondition, targets, validateManifest } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
-import { DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter, isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
+import { dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter, isDashboardReporterContinuation,
+  isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
+  TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
 const stemRelease = Object.freeze({
   releaseId: 'rapid-958a485315cc-stem-fixed-payment-layout-preservation',
@@ -28,19 +30,74 @@ export async function readMonthlyOfficeReporterPredecessor({ github, manifest })
 export async function readStemFixedReporterPredecessor({ github, manifest }) {
   const error = isMonthlyOfficeReporterContinuation(manifest) ? monthlyError : 'STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED';
   requireCondition(inheritsStemFixedReporter(manifest), error);
-  const workbookSuccessor = isDashboardReporterContinuation(manifest)
-    ? await readCompletedReporter({ github, manifest, pin: dolphinRelease, error }) : manifest;
+  const dolphinSuccessor = isNomBWeeklyReporterContinuation(manifest) && manifest.previous.sha === DASHBOARD_REPORTER_RELEASE.candidate.sha
+    ? await readDashboardReporterPredecessor({ github, manifest }) : manifest;
+  const workbookSuccessor = isDashboardReporterContinuation(dolphinSuccessor)
+    ? await readCompletedReporter({ github, manifest: dolphinSuccessor, pin: dolphinRelease, error }) : dolphinSuccessor;
   const stemSuccessor = isMonthlyOfficeReporterContinuation(workbookSuccessor)
     ? workbookSuccessor : await readCompletedReporter({ github, manifest: workbookSuccessor, pin: workbookRelease, error });
   requireCondition(isMonthlyOfficeReporterContinuation(stemSuccessor), error);
   return readCompletedReporter({ github, manifest: stemSuccessor, pin: stemRelease, error });
 }
 
+export async function readDashboardReporterPredecessor({ github, manifest }) {
+  const error = 'DASHBOARD_REPORTER_PREDECESSOR_UNVERIFIED';
+  const { repository } = targets();
+  const { sha, deploymentId, schemaDigest, configurationDigest } = manifest.previous;
+  requireCondition(sha === DASHBOARD_REPORTER_RELEASE.candidate.sha && /^dpl_[A-Za-z0-9]+$/u.test(deploymentId), error);
+  const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
+  const pin = findCompletedReporterPin({ records, deploymentId, error });
+  requireCondition([DASHBOARD_REPORTER_RELEASE.releaseId, dashboardObservationRecoveryReleaseId].includes(pin.releaseId), error);
+  const dashboard = verifyCompletedReporter({ records, manifest, pin, error, bindOriginal: true });
+  requireCondition(isDashboardReporterContinuation(dashboard)
+    && dashboard.previous.schemaDigest === schemaDigest && dashboard.previous.configurationDigest === configurationDigest, error);
+  return dashboard;
+}
+
 async function readCompletedReporter({ github, manifest, pin, error }) {
+  const { repository } = targets();
+  const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${manifest.previous.sha}&per_page=100`);
+  return verifyCompletedReporter({ records, manifest, pin, error });
+}
+
+// Read-only evidence for qualifying ordinary application releases. The caller
+// supplies the trusted provider observation; this never authorizes a release
+// or treats candidate-declared runtime and reporter settings as capabilities.
+export async function readVerifiedReporterPredecessor({ github, manifest, current }) {
+  const error = 'LIVE_REPORTER_PREDECESSOR_UNVERIFIED';
+  const { repository } = targets();
+  const { sha, deploymentId, schemaDigest, configurationDigest } = manifest.previous;
+  const age = Date.now() - Date.parse(current?.observedAt);
+  requireCondition(manifest.runtimeProfile === TRADE_FX_DEDICATED_REPORTER_PROFILE && current?.sha === sha
+    && isSha(sha) && /^dpl_[A-Za-z0-9]+$/u.test(deploymentId)
+    && isDigest(schemaDigest) && isDigest(configurationDigest) && age >= 0 && age <= 120_000
+    && current.currentDeploymentId === deploymentId && current.schemaDigest === schemaDigest
+    && current.configurationDigest === configurationDigest
+    && isDigest(current.tradeFxRuntimeDigest) && isDigest(current.tradeFxReporterDigest), error);
+  const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
+  const pin = findCompletedReporterPin({ records, deploymentId, error });
+  return verifyCompletedReporter({ records, manifest, pin, error, current });
+}
+
+function findCompletedReporterPin({ records, deploymentId, error }) {
+  const completions = records.filter(row => row.payload?.event === 'release.complete' && row.payload.data?.deploymentId === deploymentId);
+  requireCondition(completions.length === 1, error);
+  const { releaseId, manifestHash } = completions[0].payload;
+  const pin = { releaseId, manifestHash, completed: completions[0].id };
+  for (const [key, type] of [['prepared', 'release.prepared'], ['promotion', 'promote.result'], ['live', 'live.passed']]) {
+    const matches = records.filter(row => row.payload?.releaseId === releaseId && row.payload.event === type);
+    requireCondition(matches.length === 1, error);
+    pin[key] = matches[0].id;
+  }
+  const ordered = [pin.prepared, pin.promotion, pin.live, pin.completed].map(id => records.find(row => row.id === id).payload.sequence);
+  requireCondition(ordered.every((sequence, i) => Number.isSafeInteger(sequence) && (i === 0 || sequence > ordered[i - 1])), error);
+  return pin;
+}
+
+function verifyCompletedReporter({ records, manifest, pin, error, current, bindOriginal = Boolean(current) }) {
   const { releaseId, manifestHash } = pin;
   const { repository } = targets();
   const { sha, deploymentId } = manifest.previous;
-  const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
   const owned = records.filter((row) => row.payload?.releaseId === releaseId);
   requireCondition(owned.every((row) => row.sha === sha && row.ref === sha && row.environment === environment
     && row.task === 'fcos-release-journal' && row.creator?.login === 'github-actions[bot]' && row.creator.id === 41898282
@@ -57,7 +114,13 @@ async function readCompletedReporter({ github, manifest, pin, error }) {
   const promotion = event(pin.promotion, 'promote.result');
   const live = event(pin.live, 'live.passed');
   const completion = event(pin.completed, 'release.complete');
-  const binding = tradeFxRuntimeProfileBinding(manifest);
+  const binding = tradeFxRuntimeProfileBinding(bindOriginal ? original : manifest);
+  if (current) requireCondition(original.runtimeProfile === manifest.runtimeProfile
+    && original.selection.database === false && original.selection.salesforce === false
+    && original.previous.schemaDigest === current.schemaDigest
+    && original.previous.configurationDigest === current.configurationDigest
+    && current.tradeFxRuntimeDigest === binding.tradeFxRuntimeDigest
+    && current.tradeFxReporterDigest === binding.tradeFxReporterDigest, error);
   const report = live.tradeFxDedicatedReporter;
   requireCondition(digest(original) === manifestHash && original.candidate.sha === sha
     && original.reportingActorHash === manifest.reportingActorHash && original.reporterConfigDigest === manifest.reporterConfigDigest

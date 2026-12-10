@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
+import { fxBuildAdoptionRunId } from '../scripts/lib/rapid-release/fx-verified-build-adoption.mjs';
 import { assertDashboardGrossProfitChartReceipt } from '../scripts/lib/rapid-release/dashboard-gross-profit-smoke.mjs';
 import { nomBWeeklyMigration } from '../scripts/lib/rapid-release/nom-b-weekly-migration-adapter.mjs';
 import {
-  DASHBOARD_CONTROLLER_QUALIFICATION_ID, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
-  NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
+  dashboardObservationRecoveryReleaseId, DASHBOARD_CONTROLLER_QUALIFICATION_ID, DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID,
+  DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
+  NOM_B_CONTROLLER_QUALIFICATION_ID, NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
   assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
   isDashboardReporterContinuation, requiresMonthlyOfficeWorkbookSmoke,
@@ -38,6 +40,15 @@ test('Dashboard controller qualifies the exact unchanged DOLPHIN baseline only',
   };
   const qualification = createManifest(input);
   assert.ok(validateManifest(qualification));
+  const recoveryInput = { ...input, releaseId: DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID };
+  const recovery = createManifest(recoveryInput);
+  assert.notEqual(validateManifest(recovery), validateManifest(qualification));
+  assert.equal(recovery.build.buildId, qualification.build.buildId);
+  for (const change of [
+    { candidate: DASHBOARD_REPORTER_RELEASE.candidate },
+    { paths: DASHBOARD_REPORTER_RELEASE.paths },
+    { previous: { ...input.previous, deploymentId: 'dpl_other' } },
+  ]) assert.throws(() => createManifest({ ...recoveryInput, ...change }), /DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
   const liveBinding = tradeFxRuntimeProfileBinding(createManifest({ ...DOLPHIN_REPORTER_RELEASE, ...reportingConfig }));
   assert.throws(() => assertTradeFxRuntimeContinuity(qualification, liveBinding), /TRADE_FX_ACTIVE_/u);
   for (const change of [
@@ -46,6 +57,23 @@ test('Dashboard controller qualifies the exact unchanged DOLPHIN baseline only',
     { previous: { ...input.previous, schemaDigest: 'a'.repeat(64) } },
     { paths: DASHBOARD_REPORTER_RELEASE.paths },
   ]) assert.throws(() => createManifest({ ...input, ...change }), /DASHBOARD_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+});
+
+test('Nom B controller qualifies only the unchanged exact Dashboard predecessor', () => {
+  const input = {
+    candidate: DASHBOARD_REPORTER_RELEASE.candidate,
+    previous: NOM_B_WEEKLY_REPORTER_RELEASE.previous,
+    paths: [],
+    releaseId: NOM_B_CONTROLLER_QUALIFICATION_ID,
+    controllerSha: reportingConfig.controllerSha,
+    publicEnvironment: reportingConfig.publicEnvironment,
+  };
+  assert.ok(validateManifest(createManifest(input)));
+  for (const change of [
+    { candidate: NOM_B_WEEKLY_REPORTER_RELEASE.candidate },
+    { previous: { ...input.previous, deploymentId: 'dpl_other' } },
+    { paths: NOM_B_WEEKLY_REPORTER_RELEASE.paths },
+  ]) assert.throws(() => createManifest({ ...input, ...change }), /NOM_B_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
 });
 
 test('Dashboard binds signed-in chart and audit proof to the complete verified workbook', () => {
@@ -62,6 +90,19 @@ test('Dashboard binds signed-in chart and audit proof to the complete verified w
     { ...proof, calendarYear: '2025' }, { ...proof, workbookDigest: '0'.repeat(64) }]) {
     assert.throws(() => assertDashboardGrossProfitChartReceipt(invalid), { code: 'SMOKE_DASHBOARD_GROSS_PROFIT_RECEIPT_REQUIRED' });
   }
+});
+
+test('Dashboard observation recovery preserves the build and needs its own approved manifest', () => {
+  const original = createManifest({ ...DASHBOARD_REPORTER_RELEASE, ...reportingConfig });
+  const recovery = createManifest({ ...DASHBOARD_REPORTER_RELEASE, ...reportingConfig,
+    releaseId: dashboardObservationRecoveryReleaseId, controllerSha: 'd'.repeat(40) });
+  assert.equal(recovery.build.buildId, original.build.buildId);
+  assert.notEqual(validateManifest(recovery), validateManifest(original));
+  assert.equal(fxBuildAdoptionRunId(recovery), 48412098896);
+  assert.equal(fxBuildAdoptionRunId(original), null);
+  assert(requiresMonthlyOfficeWorkbookSmoke(recovery));
+  assert.throws(() => createManifest({ ...DASHBOARD_REPORTER_RELEASE, ...reportingConfig, releaseId: dashboardObservationRecoveryReleaseId,
+    previous: { ...DASHBOARD_REPORTER_RELEASE.previous, deploymentId: 'dpl_other' } }), /DASHBOARD_REPORTER_CONTINUITY_SCOPE_INVALID/u);
 });
 
 test('Nom B admits only the reviewed migration and a durable same-manifest schema result', () => {
