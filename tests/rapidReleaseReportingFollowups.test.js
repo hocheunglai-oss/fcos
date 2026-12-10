@@ -71,6 +71,7 @@ test('Nom B controller qualifies only the unchanged exact Dashboard predecessor'
   assert.ok(validateManifest(createManifest(input)));
   for (const change of [
     { candidate: NOM_B_WEEKLY_REPORTER_RELEASE.candidate },
+    { previous: { ...input.previous, deploymentId: 'dpl_GJBb9voETuhJCVYiFKMPwR1s4eu7' } },
     { previous: { ...input.previous, deploymentId: 'dpl_other' } },
     { paths: NOM_B_WEEKLY_REPORTER_RELEASE.paths },
   ]) assert.throws(() => createManifest({ ...input, ...change }), /NOM_B_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
