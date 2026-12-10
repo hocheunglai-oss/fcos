@@ -119,7 +119,7 @@ export const NOM_B_WEEKLY_REPORTER_RELEASE = Object.freeze({
   previous: Object.freeze({
     ...DASHBOARD_REPORTER_RELEASE.previous,
     sha: DASHBOARD_REPORTER_RELEASE.candidate.sha,
-    deploymentId: 'dpl_GJBb9voETuhJCVYiFKMPwR1s4eu7',
+    deploymentId: 'dpl_Cy8NrzXescJBwpdBZBVXnUaubbSY',
   }),
   paths: Object.freeze([
     'api/_graphEmail.js',
