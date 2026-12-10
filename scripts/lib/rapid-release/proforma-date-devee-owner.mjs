@@ -18,6 +18,15 @@ export const runName = 'FCOS buyer proforma native date DEVEE ' + candidateSha;
 export const exactApprovalComment = 'Approve FCOS buyer proforma native-date DEVEE preparation for '
   + candidateSha + ' from ' + liveSha;
 
+const deveeOwnerScope = Object.freeze({
+  workflow: workflowPath,
+  title: runName,
+  job: 'devee',
+  approval: exactApprovalComment,
+  fingerprint: planFingerprint,
+  sandboxMirrorAndQat: false,
+});
+
 export async function verifyProformaDateDeveeGithub(github, { actions = false } = {}) {
   const { user, repo } = await github.identity();
   check(repo.id === repositoryId && repo.full_name === targets().repository
@@ -27,17 +36,17 @@ export async function verifyProformaDateDeveeGithub(github, { actions = false } 
   return { user, repo };
 }
 
-export function verifyProformaDateDeveeDecision({ run, jobs, branch, gate, reviews, runId, revision }) {
+export function verifyProformaDateDeveeDecision({ run, jobs, branch, gate, reviews, runId, revision, scope = deveeOwnerScope }) {
   check(run.id === runId && run.run_attempt === 1 && run.event === 'workflow_dispatch' && run.status === 'in_progress'
     && run.repository?.id === repositoryId && run.head_branch === 'main' && run.head_sha === revision
-    && nativeWorkflowPath(run) === workflowPath && run.display_title === runName
+    && nativeWorkflowPath(run) === scope.workflow && run.display_title === scope.title
     && ownerActor(run.actor) && ownerActor(run.triggering_actor)
     && branch.protected === true && branch.commit?.sha === revision,
   'PROFORMA_DATE_NATIVE_OWNER_CHANGED');
   check(jobs.total_count === 2 && jobs.jobs?.length === 2
     && jobs.jobs.every(job => job.run_id === runId && job.run_attempt === 1)
     && jobs.jobs.some(job => job.name === 'preflight' && job.status === 'completed' && job.conclusion === 'success')
-    && jobs.jobs.some(job => job.name === 'devee' && job.status === 'in_progress'),
+    && jobs.jobs.some(job => job.name === scope.job && job.status === 'in_progress'),
   'PROFORMA_DATE_NATIVE_JOB_CHANGED');
   check(gate.id === gateId && gate.name === gateName && gate.can_admins_bypass === false
     && gate.deployment_branch_policy?.protected_branches === true
@@ -46,31 +55,35 @@ export function verifyProformaDateDeveeDecision({ run, jobs, branch, gate, revie
   'PROFORMA_DATE_NATIVE_GATE_CHANGED');
   const approvals = reviews.filter(review => review.environments?.some(item => item.id === gateId && item.name === gateName));
   check(approvals.length === 1 && approvals[0].state === 'approved'
-    && ownerActor(approvals[0].user) && approvals[0].comment === exactApprovalComment,
+    && ownerActor(approvals[0].user) && approvals[0].comment === scope.approval,
   'PROFORMA_DATE_EXACT_DEVEE_REVIEW_REQUIRED');
   return digest(approvals[0]);
 }
 
 export function verifyProformaDateDeveeControllerSource({
   revision, controllerSha, dispatcherCommit, controllerCommit, dispatcherTree, controllerTree,
-  dispatcherWorkflow, controllerWorkflow, frozenBlob,
+  dispatcherWorkflow, controllerWorkflow, frozenBlob, scope = deveeOwnerScope,
 }) {
   check(dispatcherCommit.sha === revision && controllerCommit.sha === controllerSha
     && isSha(dispatcherTree) && dispatcherCommit.tree?.sha === dispatcherTree && controllerCommit.tree?.sha === controllerTree
     && dispatcherTree === controllerTree && (revision === controllerSha || dispatcherCommit.parents?.length === 2),
   'PROFORMA_DATE_CONTROLLER_TREE_CHANGED');
   check(isSha(frozenBlob) && [dispatcherWorkflow, controllerWorkflow].every(file => file.type === 'file'
-    && file.path === workflowPath && file.sha === frozenBlob), 'PROFORMA_DATE_FROZEN_WORKFLOW_CHANGED');
+    && file.path === scope.workflow && file.sha === frozenBlob), 'PROFORMA_DATE_FROZEN_WORKFLOW_CHANGED');
 }
 
-export async function withProformaDateDeveeOwner({ env, cwd, execute }) {
+export function withProformaDateDeveeOwner({ env, cwd, execute }) {
+  return withProtectedProformaSandboxOwner({ env, cwd, execute, scope: deveeOwnerScope });
+}
+
+export async function withProtectedProformaSandboxOwner({ env, cwd, execute, scope }) {
   const { GITHUB_SHA: revision } = env;
   const runId = Number(env.GITHUB_RUN_ID);
   const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
   check(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
     && env.GITHUB_REPOSITORY === targets().repository && env.GITHUB_REPOSITORY_ID === String(repositoryId)
     && env.GITHUB_REF === mainRef && env.GITHUB_REF_PROTECTED === 'true'
-    && env.GITHUB_WORKFLOW_REF === targets().repository + '/' + workflowPath + '@' + mainRef
+    && env.GITHUB_WORKFLOW_REF === targets().repository + '/' + scope.workflow + '@' + mainRef
     && isSha(revision) && env.GITHUB_WORKFLOW_SHA === revision && env.GITHUB_RUN_ATTEMPT === '1'
     && Number.isSafeInteger(runId) && runId > 0 && env.GITHUB_RUN_ID === String(runId)
     && Number.isSafeInteger(handoverId) && handoverId > 0 && env.FCOS_RAPID_RELEASE_HANDOVER_ID === String(handoverId)
@@ -79,9 +92,9 @@ export async function withProformaDateDeveeOwner({ env, cwd, execute }) {
   const readonly = URL.parse(env.FCOS_RAPID_DATABASE_URL || '');
   check(readonly?.username === fcosConnectionIdentifier('supabase', 'Database release read-only user')
     && env.FCOS_RAPID_DATABASE_CA && !env.FCOS_RAPID_SUPABASE_ACCESS_TOKEN
-    && !env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN
-    && !Object.keys(env).some(key => key.startsWith('FCOS_RAPID_SALESFORCE_QAT_')
-      || key.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_')),
+    && Boolean(env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN) === scope.sandboxMirrorAndQat
+    && !Object.keys(env).some(key => key.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_')
+      || !scope.sandboxMirrorAndQat && key.startsWith('FCOS_RAPID_SALESFORCE_QAT_')),
   'PROFORMA_DATE_CREDENTIAL_SCOPE_CHANGED');
   check(git(cwd, ['rev-parse', 'HEAD']) === revision && !git(cwd, ['status', '--porcelain', '--untracked-files=no']),
     'PROFORMA_DATE_CHECKOUT_CHANGED');
@@ -96,17 +109,17 @@ export async function withProformaDateDeveeOwner({ env, cwd, execute }) {
   const active = assertPermanentHandover(handover, { controllerSha }, ownerId);
   const readSource = sha => Promise.all([
     github.read(api + '/git/commits/' + sha),
-    github.read(api + '/contents/' + workflowPath + '?ref=' + sha),
+    github.read(api + '/contents/' + scope.workflow + '?ref=' + sha),
   ]);
   const currentSource = readSource(revision);
   const [[dispatcherCommit, dispatcherWorkflow], [controllerCommit, controllerWorkflow]] = await Promise.all([
     currentSource, revision === controllerSha ? currentSource : readSource(controllerSha),
   ]);
-  const frozenBlob = git(cwd, ['rev-parse', revision + ':' + workflowPath]);
+  const frozenBlob = git(cwd, ['rev-parse', revision + ':' + scope.workflow]);
   verifyProformaDateDeveeControllerSource({ revision, controllerSha, dispatcherCommit, controllerCommit,
     dispatcherTree: git(cwd, ['rev-parse', revision + '^{tree}']),
     controllerTree: git(cwd, ['rev-parse', controllerSha + '^{tree}']),
-    dispatcherWorkflow, controllerWorkflow, frozenBlob });
+    dispatcherWorkflow, controllerWorkflow, frozenBlob, scope });
 
   return withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {
     const route = api + '/actions/runs/' + runId;
@@ -122,10 +135,10 @@ export async function withProformaDateDeveeOwner({ env, cwd, execute }) {
           cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12000),
         }),
       ]);
-      const reviewDigest = verifyProformaDateDeveeDecision({ run, jobs, branch, gate, reviews, runId, revision });
+      const reviewDigest = verifyProformaDateDeveeDecision({ run, jobs, branch, gate, reviews, runId, revision, scope });
       check(live.ok && (await live.json()).commit === liveSha, 'PROFORMA_DATE_LIVE_BASELINE_CHANGED');
       return digest({ runId, revision, controllerSha, handoverId, databaseReceiptId: native.databaseReceiptId,
-        handoverPlanHash: active.planHash, frozenBlob, reviewDigest, planFingerprint });
+        handoverPlanHash: active.planHash, frozenBlob, reviewDigest, planFingerprint: scope.fingerprint });
     };
     const ownerDigest = await assertOwner();
     return execute({ github, runId, revision, controllerSha, handoverId, ownerDigest, assertOwner });
