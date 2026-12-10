@@ -8,7 +8,7 @@ const repositoryId = 1278654816;
 const ownerId = 265701760;
 const botId = 41898282;
 const workflow = '.github/workflows/fcos-proforma-pdf-production.yml';
-const productionController = '3cd4f496c0894ae404027676deaef71e5792edc2';
+const productionController = '5ce71fb57d83726beb5d59626888ee1e277c9d0d';
 const api = '/repos/' + targets().repository;
 const validId = id => Number.isSafeInteger(id) && id > 0;
 const ownerActor = user => user?.id === ownerId && user.login === targets().account;

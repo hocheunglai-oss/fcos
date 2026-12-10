@@ -43,7 +43,7 @@ function evidence() {
     installedWorkflow: { type: 'file', path: workflow, sha: '4'.repeat(40) },
     qualifiedWorkflow: { type: 'file', path: workflow, sha: '4'.repeat(40) },
     installedCommit: { sha: review.revision, tree: { sha: '5'.repeat(40) } },
-    qualifiedCommit: { sha: '3cd4f496c0894ae404027676deaef71e5792edc2', tree: { sha: '5'.repeat(40) } },
+    qualifiedCommit: { sha: '5ce71fb57d83726beb5d59626888ee1e277c9d0d', tree: { sha: '5'.repeat(40) } },
     reviews: [{ state: 'approved', user: owner,
       comment: 'Approve FCOS buyer proforma PDF Production scope ' + fingerprint,
       environments: [{ id: 23178773471, name: 'fcos-production-release' }] }] };
