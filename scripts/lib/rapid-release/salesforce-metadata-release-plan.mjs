@@ -1,5 +1,9 @@
-import { digest, isDigest, isSha, requireCondition as check } from './contract.mjs';
+import { readFileSync } from 'node:fs';
+import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforcePlan } from '../../deploy-salesforce-reviewed-manifest.mjs';
+import { safeProjectFile } from '../salesforce-reviewed-release.mjs';
+import { digest, git, isDigest, isSha, requireCondition as check } from './contract.mjs';
 
+export const salesforceMetadataManifestKind = 'fcos-salesforce-metadata-release/v1';
 const manifestKeys = ['kind', 'releaseId', 'candidateSha', 'controllerSha', 'liveAppSha', 'priorMirror',
   'manifestPath', 'reviewPath', 'reviewedFingerprint', 'ownedSourceSha256', 'convertedPackageSha256'];
 const mirrorKeys = ['pullRequest', 'commit', 'ownedSourceSha256'];
@@ -14,7 +18,7 @@ const supportedComponents = /^(?:ApexClass|ApexPage|FlexiPage|Layout|LightningCo
 // Every varying value is data. The activated controller is supplied separately
 // by the protected handover reader, never selected by the candidate checkout.
 export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, activeController, candidateSha }) {
-  check(exactKeys(manifest, manifestKeys) && manifest.kind === 'fcos-salesforce-metadata-release/v1'
+  check(exactKeys(manifest, manifestKeys) && manifest.kind === salesforceMetadataManifestKind
     && releaseId(manifest.releaseId) && isSha(activeController) && manifest.controllerSha === activeController
     && isSha(candidateSha) && manifest.candidateSha === candidateSha && isSha(manifest.liveAppSha)
     && isDigest(manifestHash) && digest(manifest) === manifestHash
@@ -46,5 +50,34 @@ export function verifyRoutineSalesforceMetadataScope(binding, plan) {
     && plan.binding.testPlan?.level === 'RunSpecifiedTests'
     && plan.binding.testPlan.tests?.length > 0 && plan.binding.testPlan.minimumTests > 0,
   'SALESFORCE_METADATA_RELEASE_SPECIALIZED_SCOPE');
+  return plan;
+}
+
+
+export function loadRoutineSalesforceMetadataCandidate({ cwd, binding }) {
+  check(git(cwd, ['rev-parse', 'HEAD']) === binding.candidateSha
+    && !git(cwd, ['status', '--porcelain', '--untracked-files=all'])
+    && !git(cwd, ['ls-files', '--others', '--ignored', '--exclude-standard', '--', 'force-app/main/default']),
+  'SALESFORCE_METADATA_RELEASE_CANDIDATE_CHANGED');
+  const project = JSON.parse(readFileSync(safeProjectFile(cwd, 'sfdx-project.json'), 'utf8'));
+  check(project.namespace === '' && project.packageDirectories?.length === 1
+    && project.packageDirectories[0].path === 'force-app' && project.packageDirectories[0].default === true,
+  'SALESFORCE_METADATA_RELEASE_CANDIDATE_PROJECT_CHANGED');
+  const tracked = paths => git(cwd, ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', ...paths]);
+  tracked(['sfdx-project.json', binding.manifestPath, binding.reviewPath]);
+  const review = JSON.parse(readFileSync(safeProjectFile(cwd, binding.reviewPath), 'utf8'));
+  const referencePaths = [review.baselineWorkflowPath, review.bootstrap?.manifestPath].filter(Boolean);
+  for (const descriptor of Object.values(review.inventoryManifests || {})) {
+    for (const file of [descriptor, descriptor.apex, descriptor.metadata].filter(Boolean)) {
+      check(digest(readFileSync(safeProjectFile(cwd, file.path))) === file.sha256, 'SALESFORCE_METADATA_RELEASE_RETRIEVAL_INPUT_CHANGED');
+      referencePaths.push(file.path);
+    }
+  }
+  if (referencePaths.length) tracked(referencePaths);
+  const plan = verifyRoutineSalesforceMetadataScope(binding, loadReviewedSalesforcePlan({
+    cwd, manifestPath: binding.manifestPath, reviewPath: binding.reviewPath,
+  }));
+  check(!plan.review.nativeDeveeDesktop, 'SALESFORCE_METADATA_RELEASE_NATIVE_DESKTOP_SCOPE_REQUIRED');
+  assertSalesforceProductionSettingCompatibility(cwd, plan);
   return plan;
 }

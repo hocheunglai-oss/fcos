@@ -48,9 +48,27 @@ test('workflow isolates source and controller and exposes Production credentials
   assert.match(preflight, /path: controller/u);
   assert.match(preflight, /path: candidate/u);
   assert.doesNotMatch(text, /working-directory: candidate/u);
-  assert.match(apply, /environment: fcos-production-release/u);
+  assert.match(apply, /environment:.*'fcos-production-release'.*'fcos-salesforce-sandbox-release'/u);
   const [sandbox, production] = apply.split("if: inputs.phase == 'production'");
   assert.doesNotMatch(sandbox, /SALESFORCE_PRODUCTION_|SUPABASE_ACCESS_TOKEN/u);
   assert.match(production, /SALESFORCE_PRODUCTION_PRIVATE_KEY/u);
   assert.doesNotMatch(production, /SUPABASE_ACCESS_TOKEN|VERCEL_TOKEN/u);
+});
+
+test('sandbox owner dispatch uses the isolated protected environment without a Production decision', () => {
+  const decision = salesforceMetadataDecision({ phase: 'sandbox', manifestHash: hash('a'), sandboxReceiptId: null });
+  const runId = 77;
+  const run = { id: runId, repository: { id: 1278654816, full_name: repository }, head_sha: dispatcher, head_branch: 'main',
+    run_attempt: 1, event: 'workflow_dispatch', status: 'in_progress', display_title: decision.title,
+    path: salesforceMetadataWorkflow + '@refs/heads/main', actor: operator, triggering_actor: operator };
+  const jobs = { jobs: [{ name: 'sandbox', run_id: runId, run_attempt: 1, status: 'in_progress' }] };
+  const gate = { id: 45, name: 'fcos-salesforce-sandbox-release', can_admins_bypass: false,
+    deployment_branch_policy: { protected_branches: true }, protection_rules: [] };
+  const input = { run, jobs, branch: { protected: true, commit: { sha: dispatcher } }, gate, reviews: [],
+    runId, dispatcherSha: dispatcher, decision };
+  assert.match(verifySalesforceMetadataNativeDecision(input), /^[a-f0-9]{64}$/u);
+  assert.throws(() => verifySalesforceMetadataNativeDecision({ ...input, gate: { ...gate, id: gateId, name: gateName } }),
+    /PROTECTION_CHANGED/);
+  assert.throws(() => verifySalesforceMetadataNativeDecision({ ...input, run: { ...run, actor: { id: 1, login: 'another-user' } } }),
+    /NATIVE_OWNER_CHANGED/);
 });

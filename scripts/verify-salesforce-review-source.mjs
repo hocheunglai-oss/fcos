@@ -8,6 +8,8 @@ import { paymentSalesSupportRepairParent, verifyPaymentSalesSupportRepairSource 
 import { verifySalesSupportRepairSource } from './lib/rapid-release/trading-fx-sales-support-source.mjs';
 import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforcePlan } from './deploy-salesforce-reviewed-manifest.mjs';
 import { safeProjectFile } from './lib/salesforce-reviewed-release.mjs';
+import { loadRoutineSalesforceMetadataCandidate, salesforceMetadataManifestKind, verifySalesforceMetadataReleasePlan } from
+  './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { reporterSourceReviewKind, verifyDedicatedReporterSourceReview } from './lib/rapid-release/trade-fx-reporter-source-review.mjs';
 
 function assertNoIgnoredMetadata(directory) {
@@ -107,6 +109,21 @@ function verifySource({ cwd, candidateSha, manifest, verifierDirectory }, comple
 }
 
 export function verifySalesforceReviewSource(input) {
+  const { cwd, candidateSha, manifest, verifierDirectory } = input;
+  if (manifest.kind === salesforceMetadataManifestKind) {
+    const verifier = git(verifierDirectory, ['rev-parse', 'HEAD']);
+    const controllerSha = manifest.controllerSha;
+    requireCondition(isSha(controllerSha) && !git(verifierDirectory, ['status', '--porcelain', '--untracked-files=no'])
+      && git(verifierDirectory, ['merge-base', controllerSha, verifier]) === controllerSha,
+    'SALESFORCE_REVIEW_SOURCE_CONTROLLER_MISMATCH');
+    const binding = verifySalesforceMetadataReleasePlan({ manifest, activeController: controllerSha,
+      manifestHash: digest(manifest), candidateSha });
+    requireCondition(!git(cwd, ['diff', '--name-only', verifier, candidateSha, '--', '.github', '.githooks', 'vercel.json'])
+      && JSON.parse(git(cwd, ['show', candidateSha + ':vercel.json'])).git?.deploymentEnabled === false,
+    'SALESFORCE_REVIEW_SOURCE_DEPLOYMENT_DISABLED_REQUIRED');
+    const plan = loadRoutineSalesforceMetadataCandidate({ cwd, binding });
+    return { candidateSha, controllerSha, manifestHash: binding.manifestHash, salesforceFingerprint: plan.fingerprint };
+  }
   return verifySource(input, false);
 }
 

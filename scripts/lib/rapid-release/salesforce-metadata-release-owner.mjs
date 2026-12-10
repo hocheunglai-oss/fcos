@@ -7,7 +7,8 @@ import { verifyProformaDateDeveeGithub } from './proforma-date-devee-owner.mjs';
 const repositoryId = 1278654816;
 const ownerId = 265701760;
 const gateId = 23178773471;
-const gateName = 'fcos-production-release';
+const productionGate = 'fcos-production-release';
+const sandboxGate = 'fcos-salesforce-sandbox-release';
 const repo = '/repos/' + targets().repository;
 const owner = user => user?.id === ownerId && user.login === targets().account;
 
@@ -22,6 +23,7 @@ export function salesforceMetadataDecision({ phase, manifestHash, sandboxReceipt
     comment: 'Approve FCOS Salesforce metadata ' + phase + ' ' + manifestHash
       + (sandboxReceiptId === null ? '' : ' after sandbox receipt ' + sandboxReceiptId),
     job: phaseNames[phase],
+    environment: phase === 'sandbox' ? sandboxGate : productionGate,
   };
 }
 
@@ -35,13 +37,20 @@ export function verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate
     && jobs.jobs.some(job => job.run_id === runId && job.run_attempt === 1 && job.name === decision.job
       && job.status === 'in_progress'),
   'SALESFORCE_METADATA_RELEASE_NATIVE_JOB_CHANGED');
-  check(gate.id === gateId && gate.name === gateName && gate.can_admins_bypass === false
-    && gate.deployment_branch_policy?.protected_branches === true
-    && gate.protection_rules?.some(rule => rule.type === 'required_reviewers'
-      && rule.reviewers?.some(reviewer => owner(reviewer.reviewer))),
+  check(gate.name === decision.environment && gate.can_admins_bypass === false
+    && gate.deployment_branch_policy?.protected_branches === true,
   'SALESFORCE_METADATA_RELEASE_PROTECTION_CHANGED');
+  if (decision.environment === sandboxGate) {
+    check(Number.isSafeInteger(gate.id) && gate.id > 0 && gate.id !== gateId
+      && !gate.protection_rules?.some(rule => rule.type === 'required_reviewers') && reviews.length === 0,
+    'SALESFORCE_METADATA_RELEASE_SANDBOX_PROTECTION_CHANGED');
+    return digest({ nativeOwnerDispatch: run.actor.id, environmentId: gate.id, runId, dispatcherSha });
+  }
+  check(gate.id === gateId
+    && gate.protection_rules?.some(rule => rule.type === 'required_reviewers'
+      && rule.reviewers?.some(reviewer => owner(reviewer.reviewer))), 'SALESFORCE_METADATA_RELEASE_PROTECTION_CHANGED');
   const accepted = reviews.filter(entry => entry.environments?.some(environment =>
-    environment.id === gateId && environment.name === gateName));
+    environment.id === gateId && environment.name === productionGate));
   check(accepted.length === 1 && accepted[0].state === 'approved' && owner(accepted[0].user)
     && accepted[0].comment === decision.comment, 'SALESFORCE_METADATA_RELEASE_EXACT_REVIEW_REQUIRED');
   return digest(accepted[0]);
@@ -74,7 +83,7 @@ export async function withSalesforceMetadataReleaseOwner({ env, cwd, phase, mani
     const assertOwner = async () => {
       const [run, jobs, branch, gate, reviews, native] = await Promise.all([
         github.read(route), github.read(route + '/attempts/1/jobs?per_page=100'), github.read(repo + '/branches/main'),
-        github.read(repo + '/environments/' + gateName), github.read(route + '/approvals'), verifyNativeHandoverDatabase(db, active),
+        github.read(repo + '/environments/' + decision.environment), github.read(route + '/approvals'), verifyNativeHandoverDatabase(db, active),
       ]);
       const reviewDigest = verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate, reviews, runId, dispatcherSha, decision });
       if (branch.commit.sha !== dispatcherSha) {

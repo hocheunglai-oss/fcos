@@ -109,7 +109,7 @@ jobs:
       github.triggering_actor == github.repository_owner && github.run_attempt == '1' &&
       vars.FCOS_RAPID_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    environment: fcos-production-release
+    environment: ${{ inputs.phase == 'production' && 'fcos-production-release' || 'fcos-salesforce-sandbox-release' }}
     timeout-minutes: 60
     permissions:
       contents: read

@@ -57,3 +57,56 @@ test('matches the reviewed native plan and confines the routine lane to reviewed
   }), /SPECIALIZED_SCOPE/);
   assert.throws(() => verifyRoutineSalesforceMetadataScope(binding, { ...plan, review: { bootstrap: {} } }), /SPECIALIZED_SCOPE/);
 });
+
+test('the existing protected review ref verifier admits a tracked routine manifest without executing candidate files', async t => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { dirname, join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { baselineGitInventory, loadReviewedSalesforcePlan } = await import('../scripts/deploy-salesforce-reviewed-manifest.mjs');
+  const { readReviewedInventory } = await import('../scripts/lib/salesforce-reviewed-release.mjs');
+  const { verifySalesforceReviewSource } = await import('../scripts/verify-salesforce-review-source.mjs');
+  const cwd = mkdtempSync(join(tmpdir(), 'fcos-routine-review-source-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const write = (file, data) => {
+    const path = join(cwd, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, data);
+  };
+  const commit = message => {
+    git('add', '--all');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  };
+  git('init', '--quiet');
+  const root = 'force-app/main/default', files = ['classes/Example.cls', 'classes/Example.cls-meta.xml'];
+  write('vercel.json', '{"git":{"deploymentEnabled":false}}\n');
+  write('sfdx-project.json', '{"namespace":"","packageDirectories":[{"path":"force-app","default":true}]}\n');
+  write(root + '/' + files[0], 'class Example {}\n');
+  write(root + '/' + files[1], '<ApexClass/>\n');
+  const baselineCommit = commit('baseline');
+  const baseline = baselineGitInventory(cwd, baselineCommit);
+  write(root + '/' + files[0], 'class Example { String value; }\n');
+  const manifestPath = 'manifest/release.xml', reviewPath = 'manifest/review.json';
+  const xml = '<Package><types><members>Example</members><name>ApexClass</name></types><version>67.0</version></Package>\n';
+  write(manifestPath, xml);
+  const final = readReviewedInventory(join(cwd, root));
+  write(reviewPath, JSON.stringify({
+    schemaVersion: 1, releaseMode: 'reviewed-manifest-incremental-v1', baselineMode: 'read-only-owned-tree-inventory',
+    baselineCommit, baselineSourceTreeHash: baseline.sourceTreeHash, baselineInventoryHash: baseline.inventoryHash,
+    sourceTreeHash: final.sourceTreeHash, manifestSha256: digest(xml),
+    components: [{ id: 'ApexClass:Example', files, dependsOn: [] }],
+    dependencyReview: { complete: true, reviewer: 'fixture', evidence: 'exact package' },
+    testPlan: { level: 'RunSpecifiedTests', tests: ['ExampleTest'], minimumTests: 1 },
+  }));
+  const candidateSha = commit('reviewed data and metadata only');
+  const reviewed = loadReviewedSalesforcePlan({ cwd, manifestPath, reviewPath });
+  const manifest = sample({ candidateSha, controllerSha: baselineCommit, manifestPath, reviewPath,
+    ownedSourceSha256: reviewed.binding.sourceTreeHash, reviewedFingerprint: reviewed.fingerprint,
+    priorMirror: { pullRequest: 9, commit: sha('b'), ownedSourceSha256: baseline.sourceTreeHash } });
+  const args = { cwd, candidateSha, manifest, verifierDirectory: cwd };
+  assert.equal(verifySalesforceReviewSource(args).salesforceFingerprint, reviewed.fingerprint);
+  assert.throws(() => verifySalesforceReviewSource({ ...args, manifest: { ...manifest, reviewedFingerprint: hash('d') } }),
+    /SALESFORCE_METADATA_RELEASE_SOURCE_CHANGED/);
+});
