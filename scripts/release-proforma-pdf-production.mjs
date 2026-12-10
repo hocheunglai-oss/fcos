@@ -54,7 +54,7 @@ async function run(env, mode, cwd) {
   'PROFORMA_PDF_PRODUCTION_PREFLIGHT_CREDENTIAL_SCOPE');
   const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: liveSha, actions: true });
   await verifyProformaDateDeveeGithub(github, { actions: true });
-  const original = { runId: Number(env.FCOS_PROFORMA_QAT_RUN), receiptId: Number(env.FCOS_PROFORMA_QAT_RECEIPT) };
+  const original = { runId: Number(env.FCOS_PROFORMA_QAT_RUN), receiptId: Number(env.FCOS_PROFORMA_QAT_RECEIPT), expectedRevision: env.GITHUB_SHA };
   const adoption = await readApprovedPdfSource(github, original);
   const review = proformaPdfProductionReview(adoption, env.GITHUB_SHA);
   const fingerprint = digest(review);

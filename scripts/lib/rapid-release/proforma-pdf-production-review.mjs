@@ -7,48 +7,51 @@ import { candidateSha, components } from './proforma-pdf-promotion-source.mjs';
 import { liveSha } from './proforma-date-devee-source.mjs';
 
 const api = '/repos/' + targets().repository;
-const qatController = '527e028b983e564de326a7b969c7e56ce1b71bed';
-const qatRevision = '10a49dfb08c95730600c85491c8fe56e5dd18929';
-const qatQualification = 48500221408;
 const qatWorkflow = '.github/workflows/fcos-proforma-pdf-qat.yml';
+const repositoryId = 1278654816;
 const ownerId = 265701760;
 const botId = 41898282;
 const isId = id => Number.isSafeInteger(id) && id > 0;
 export const productionPreimage = digest(inventoryPins.qatPreimage);
 
-export async function readApprovedPdfSource(github, { runId, receiptId }) {
-  check(github.candidateSha === liveSha && isId(runId) && isId(receiptId), 'PROFORMA_PDF_QAT_PROOF_REQUIRED');
-  const [record, branchInstall, qualifiedSource] = await Promise.all([
+export async function readApprovedPdfSource(github, { runId, receiptId, expectedRevision }) {
+  check(github.candidateSha === liveSha && isId(runId) && isId(receiptId) && isSha(expectedRevision),
+    'PROFORMA_PDF_QAT_PROOF_REQUIRED');
+  const [record, branchInstall] = await Promise.all([
     github.read(api + '/deployments/' + receiptId),
-    github.read(api + '/git/commits/' + qatRevision),
-    github.read(api + '/git/commits/' + qatController),
+    github.read(api + '/git/commits/' + expectedRevision),
   ]);
   const handoverId = record?.payload?.data?.handoverId;
   check(record.id === receiptId && record.creator?.id === botId && record.payload?.data?.runId === runId
-    && record.sha === liveSha && isId(handoverId)
-    && branchInstall.sha === qatRevision && qualifiedSource.sha === qatController
-    && branchInstall.tree?.sha === qualifiedSource.tree?.sha && isSha(branchInstall.tree?.sha)
-    && branchInstall.parents?.length === 2 && branchInstall.parents[1].sha === qatController,
+    && record.payload.data.revision === expectedRevision && record.sha === liveSha && isId(handoverId)
+    && branchInstall.sha === expectedRevision && isSha(branchInstall.tree?.sha),
   'PROFORMA_PDF_QAT_CONTROLLER_INSTALLATION_CHANGED');
-  const [handover, dispatchWorkflow, qualifiedWorkflow, activateRun] = await Promise.all([
-    github.read(api + '/deployments/' + handoverId),
-    github.read(api + '/contents/' + qatWorkflow + '?ref=' + qatRevision),
-    github.read(api + '/contents/' + qatWorkflow + '?ref=' + qatController),
-    github.read(api + '/actions/runs/' + qatQualification),
+
+  const handover = await github.read(api + '/deployments/' + handoverId);
+  const controller = handover.payload?.controllerSha;
+  check(isSha(controller) && (controller === expectedRevision
+    || branchInstall.parents?.length === 2 && branchInstall.parents[1].sha === controller),
+  'PROFORMA_PDF_QAT_CONTROLLER_INSTALLATION_CHANGED');
+  const active = assertPermanentHandover(handover, { controllerSha: controller }, ownerId);
+  const [qualifiedSource, dispatchWorkflow, qualifiedWorkflow, activateRun] = await Promise.all([
+    github.read(api + '/git/commits/' + controller),
+    github.read(api + '/contents/' + qatWorkflow + '?ref=' + expectedRevision),
+    github.read(api + '/contents/' + qatWorkflow + '?ref=' + controller),
+    github.read(api + '/actions/runs/' + active.nativeReview.runId),
   ]);
-  const active = assertPermanentHandover(handover, { controllerSha: qatController }, ownerId);
   check(handover.id === handoverId && handover.creator?.id === ownerId && handover.environment === 'fcos-rapid-handover'
-    && handover.sha === qatController && active.nativeReview.runId === qatQualification
-    && active.nativeReview.dispatcherSha === qatRevision && active.nativeReview.environmentId === 23178773471
-    && active.plan?.financialAuthority === false
-    && activateRun.id === qatQualification && activateRun.head_sha === qatRevision && activateRun.repository?.id === 1278654816
-    && activateRun.run_attempt === 1 && activateRun.status === 'completed' && activateRun.conclusion === 'success'
+    && handover.sha === controller && active.nativeReview.dispatcherSha === expectedRevision
+    && active.nativeReview.environmentId === 23178773471 && active.plan?.financialAuthority === false
+    && qualifiedSource.sha === controller && qualifiedSource.tree?.sha === branchInstall.tree.sha
+    && activateRun.id === active.nativeReview.runId && activateRun.head_sha === expectedRevision
+    && activateRun.repository?.id === repositoryId && activateRun.run_attempt === 1
+    && activateRun.status === 'completed' && activateRun.conclusion === 'success'
     && nativeWorkflowPath(activateRun) === '.github/workflows/fcos-rapid-handover.yml'
     && [dispatchWorkflow, qualifiedWorkflow].every(file => file.type === 'file' && file.path === qatWorkflow)
     && isSha(dispatchWorkflow.sha) && dispatchWorkflow.sha === qualifiedWorkflow.sha,
   'PROFORMA_PDF_QAT_HANDOVER_EVIDENCE_CHANGED');
   return readProformaPdfQatReceipt({ github, runId, receiptId, verifiedOwner: {
-    revision: qatRevision, handoverId, controllerSha: qatController, databaseReceiptId: active.databaseReceiptId,
+    revision: expectedRevision, handoverId, controllerSha: controller, databaseReceiptId: active.databaseReceiptId,
     handoverPlanHash: active.planHash, workflowBlob: dispatchWorkflow.sha,
   } });
 }
