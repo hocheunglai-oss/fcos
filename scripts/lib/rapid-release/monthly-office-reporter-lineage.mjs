@@ -1,6 +1,6 @@
 import { digest, isDigest, isSha, requireCondition, targets, validateManifest } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
-import { DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter, isDashboardReporterContinuation,
+import { dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter, isDashboardReporterContinuation,
   isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
@@ -47,7 +47,7 @@ export async function readDashboardReporterPredecessor({ github, manifest }) {
   requireCondition(sha === DASHBOARD_REPORTER_RELEASE.candidate.sha && /^dpl_[A-Za-z0-9]+$/u.test(deploymentId), error);
   const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
   const pin = findCompletedReporterPin({ records, deploymentId, error });
-  requireCondition(pin.releaseId === DASHBOARD_REPORTER_RELEASE.releaseId, error);
+  requireCondition([DASHBOARD_REPORTER_RELEASE.releaseId, dashboardObservationRecoveryReleaseId].includes(pin.releaseId), error);
   const dashboard = verifyCompletedReporter({ records, manifest, pin, error, bindOriginal: true });
   requireCondition(isDashboardReporterContinuation(dashboard)
     && dashboard.previous.schemaDigest === schemaDigest && dashboard.previous.configurationDigest === configurationDigest, error);

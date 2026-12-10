@@ -259,9 +259,12 @@ export function retainsStaffPaymentReporter(manifest) {
 }
 
 export const monthlyOfficeWorkbookRecoveryReleaseId = MONTHLY_OFFICE_REPORTER_RELEASE.releaseId + '-workbook-recovery';
+export const dashboardObservationRecoveryReleaseId = DASHBOARD_REPORTER_RELEASE.releaseId + '-observation-recovery';
 
 function matchesReporterReleaseId(pin, releaseId) {
-  return pin.releaseId === releaseId || (pin === MONTHLY_OFFICE_REPORTER_RELEASE && releaseId === monthlyOfficeWorkbookRecoveryReleaseId);
+  return pin.releaseId === releaseId
+    || pin === MONTHLY_OFFICE_REPORTER_RELEASE && releaseId === monthlyOfficeWorkbookRecoveryReleaseId
+    || pin === DASHBOARD_REPORTER_RELEASE && releaseId === dashboardObservationRecoveryReleaseId;
 }
 
 function matchesReporterContinuation(manifest, pin) {
