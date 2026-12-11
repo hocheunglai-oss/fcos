@@ -28,6 +28,7 @@
     "migrate:special-term-clauses": "node scripts/migrate-special-term-clause-bank.mjs",
     "migrate:variable-charges": "node scripts/backfill-variable-charges.mjs",
     "migrate:variable-charge-sides": "node --env-file=.env.local scripts/backfill-variable-charge-paired-sides.mjs",
+    "salesforce:release": "node scripts/prepare-salesforce-release.mjs",
     "salesforce:deploy:all": "node scripts/deploy-salesforce-reviewed-manifest.mjs",
     "salesforce:complete:deploy": "node scripts/deploy-salesforce-environments.mjs",
     "salesforce:validate:all": "node scripts/deploy-salesforce-environments.mjs --check-only",

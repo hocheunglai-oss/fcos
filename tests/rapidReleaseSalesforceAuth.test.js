@@ -98,3 +98,59 @@ test('sandbox-only authentication never opens a Production session', () => {
     assert.deepEqual(calls,['devee','qat']);
   } finally { rmSync(directory,{recursive:true,force:true}); }
 });
+
+const successfulLogin = environment => ({ status: 0, stdout: JSON.stringify({ status: 0, result: {
+  orgId: environment.orgId, username: environment.username, instanceUrl: environment.instanceUrl,
+} }) });
+
+test('a timed-out JWT login is retried once for only that sandbox identity', () => {
+  for (const timedOut of ['devee', 'qat']) {
+    const directory = mkdtempSync(join(tmpdir(), 'fcos-sf-auth-test-'));
+    const calls = [];
+    try {
+      authenticateHostedSalesforce({ directory, cwd: directory, env, sandboxOnly: true, spawn(_program, args, options) {
+        const environment = environments.find(item => item.username === args[args.indexOf('--username') + 1]);
+        calls.push(environment.key);
+        assert.equal(options.timeout, 30_000);
+        if (environment.key === timedOut && calls.filter(key => key === timedOut).length === 1) {
+          return { error: { code: 'ETIMEDOUT' }, status: null, stdout: 'secret output' };
+        }
+        return successfulLogin(environment);
+      } });
+      assert.deepEqual(calls, timedOut === 'devee' ? ['devee', 'devee', 'qat'] : ['devee', 'qat', 'qat']);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  }
+});
+
+test('login timeout exhaustion and other failures have sanitized stage codes without extra attempts', () => {
+  const cases = [
+    { result: { error: { code: 'ETIMEDOUT' }, status: null, stdout: 'secret' }, calls: 2, code: 'SALESFORCE_HOSTED_LOGIN_TIMEOUT_DEVEE' },
+    { result: { status: 1, stdout: 'secret' }, calls: 1, code: 'SALESFORCE_HOSTED_LOGIN_FAILED_DEVEE' },
+    { result: { error: { code: 'ENOENT' }, status: null, stdout: 'secret' }, calls: 1, code: 'SALESFORCE_HOSTED_LOGIN_FAILED_DEVEE' },
+    { result: { status: 0, stdout: 'secret' }, calls: 1, code: 'SALESFORCE_HOSTED_LOGIN_INVALID_RESPONSE_DEVEE' },
+    { result: { status: 0, stdout: JSON.stringify({ status: 1, message: 'secret' }) }, calls: 1, code: 'SALESFORCE_HOSTED_LOGIN_FAILED_DEVEE' },
+    { result: { status: 0, stdout: JSON.stringify({ status: 0, result: { orgId: 'wrong' } }) }, calls: 1, code: 'SALESFORCE_HOSTED_LOGIN_IDENTITY_MISMATCH_DEVEE' },
+  ];
+  for (const scenario of cases) {
+    const directory = mkdtempSync(join(tmpdir(), 'fcos-sf-auth-test-'));
+    let calls = 0;
+    try {
+      assert.throws(() => authenticateHostedSalesforce({ directory, cwd: directory, env, sandboxOnly: true,
+        spawn() { calls++; return scenario.result; } }), error => {
+        assert.equal(error.code, scenario.code);
+        assert.equal(error.message, scenario.code);
+        return true;
+      });
+      assert.equal(calls, scenario.calls);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  }
+});
+
+test('scope conflict fails before credentials or login subprocesses are used', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'fcos-sf-auth-test-'));
+  try {
+    assert.throws(() => authenticateHostedSalesforce({ directory, cwd: directory, env,
+      sandboxOnly: true, onlyProductionForSigningRead: true, spawn() { assert.fail('unexpected login'); } }),
+    error => error.code === 'SALESFORCE_HOSTED_SCOPE_CONFLICT');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
