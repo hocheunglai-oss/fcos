@@ -16,6 +16,8 @@ import { salesforceMetadataDecision, salesforceMetadataWorkflow, withSalesforceM
 import { loadRoutineSalesforceMetadataCandidate, verifySalesforceMetadataReleasePlan } from
   './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
+import { matchesHistoricalRoutineSalesforceReport, normalizeRoutineSalesforceReport } from
+  './lib/rapid-release/salesforce-native-report-proof.mjs';
 
 const botId = 41898282;
 const repo = '/repos/' + targets().repository;
@@ -35,6 +37,8 @@ function readInputs(env, cwd) {
   const manifest = JSON.parse(raw);
   const activeController = git(cwd, ['rev-parse', 'HEAD']);
   const binding = verifySalesforceMetadataReleasePlan({ manifest, manifestHash, activeController, candidateSha });
+  check(!binding.adoptedSandbox || (phase === 'production' && sandboxReceiptId === binding.adoptedSandbox.sandboxReceiptId),
+    'SALESFORCE_METADATA_RELEASE_RECOVERY_PHASE_CHANGED');
   const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
   return { ...binding, phase, sandboxReceiptId, decision };
 }
@@ -113,6 +117,36 @@ async function readSandbox(github, scope, chain, source) {
   return data;
 }
 
+async function readProductionSandbox(github, scope, chain, source) {
+  const recovery = scope.adoptedSandbox;
+  if (!recovery) return readSandbox(github, scope, chain, source);
+  const legacyScope = { ...scope, releaseId: recovery.releaseId, manifestHash: recovery.manifestHash,
+    controllerSha: recovery.controllerSha };
+  const originalJournal = journalFor(github, legacyScope);
+  const [original, failedRun, reviews] = await Promise.all([
+    originalJournal.read(), github.read(repo + '/actions/runs/' + recovery.failedProductionRunId),
+    github.read(repo + '/actions/runs/' + recovery.failedProductionRunId + '/approvals'),
+  ]);
+  const previous = salesforceMetadataDecision({ phase: 'production', manifestHash: recovery.manifestHash,
+    sandboxReceiptId: recovery.sandboxReceiptId });
+  const sandboxRecord = original.at(-1);
+  const accepted = reviews.filter(review => review.environments?.some(environment =>
+    environment.id === 23178773471 && environment.name === previous.environment));
+  check(sandboxRecord?.id === recovery.sandboxReceiptId && sandboxRecord.payload.event === 'release.waiting'
+    && sandboxRecord.payload.data.runId === recovery.sandboxRunId && !pendingOperations(original).length
+    && original.every(row => row.payload.data.stage !== 'production')
+    && failedRun.id === recovery.failedProductionRunId && failedRun.repository?.id === 1278654816
+    && failedRun.head_branch === 'main' && failedRun.event === 'workflow_dispatch' && failedRun.run_attempt === 1
+    && failedRun.status === 'completed' && failedRun.conclusion === 'failure' && failedRun.display_title === previous.title
+    && nativeWorkflowPath(failedRun) === salesforceMetadataWorkflow && owner(failedRun.actor) && owner(failedRun.triggering_actor)
+    && accepted.length === 1 && accepted[0].state === 'approved' && owner(accepted[0].user)
+    && accepted[0].comment === previous.comment,
+  'SALESFORCE_METADATA_RELEASE_RECOVERY_ORIGINAL_CHANGED');
+  await assertFrozenWorkflow({ github, controllerSha: recovery.controllerSha, dispatcherSha: failedRun.head_sha,
+    path: salesforceMetadataWorkflow });
+  return readSandbox(github, legacyScope, original, source);
+}
+
 function reviewStageChain(journal, chain, scope) {
   const first = chain[0];
   if (first) check(first.payload.event === 'release.prepared' && first.payload.data.fingerprint === scope.reviewedFingerprint
@@ -153,7 +187,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   await assertLive(scope);
   const chain = await journal.read();
   await reviewStageChain(journal, chain, scope);
-  const sandbox = scope.phase === 'production' ? await readSandbox(github, scope, chain, source) : null;
+  const sandbox = scope.phase === 'production' ? await readProductionSandbox(github, scope, chain, source) : null;
   const directory = mkdtempSync(join(env.RUNNER_TEMP, 'fcos-salesforce-metadata-'));
   try {
     const auth = authenticateHostedSalesforce({ directory, cwd, env: { ...env, HOME: directory },
@@ -190,7 +224,9 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
       return applyExactReviewedMetadata({ journal: {
         checkpoint: input => journal.checkpoint(input),
         readSalesforceCheckpoints: async fingerprint => (await journal.readSalesforceCheckpoints(fingerprint)).filter(row => row.stage === stage),
-      }, provider, environment, plan, fingerprint: scope.reviewedFingerprint, assertOwner: ownQuiet,
+      }, provider: { ...provider, async report(...args) {
+        return normalizeRoutineSalesforceReport(await provider.report(...args));
+      } }, environment, plan, fingerprint: scope.reviewedFingerprint, assertOwner: ownQuiet,
       readInventory: async phase => (await inventory(stage, phase === 'after')).inventoryHash,
       beforeDigest: reviewedCheckpointInventory(plan, {}, stage).inventoryHash,
       afterDigest: reviewedCheckpointInventory(plan, { deployment: { status: 'Succeeded' } }, stage).inventoryHash,
@@ -223,12 +259,23 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
         check(sameReviewedComponents(reportScope(validation), plan.manifest)
           && sameReviewedComponents(reportScope(deployment), plan.manifest), 'SALESFORCE_METADATA_RELEASE_SANDBOX_SCOPE_CHANGED');
         const scoped = { environment, testPlan: plan.binding.testPlan, expectedComponents: plan.manifest };
-        const valid = assertReviewedJobReport(validation, { ...scoped, jobId: validationId, validation: true });
-        const applied = assertReviewedJobReport(deployment, { ...scoped, jobId: deploymentId, quickValidation: { id: validationId, report: validation } });
-        check(valid.reportSha256 === receipt.validationReportDigest && applied.reportSha256 === receipt.deploymentReportDigest,
-          'SALESFORCE_METADATA_RELEASE_SANDBOX_PROVIDER_RESULT_CHANGED');
+        const valid = assertReviewedJobReport(normalizeRoutineSalesforceReport(validation),
+          { ...scoped, jobId: validationId, validation: true });
+        const applied = assertReviewedJobReport(normalizeRoutineSalesforceReport(deployment),
+          { ...scoped, jobId: deploymentId, quickValidation: { id: validationId, report: normalizeRoutineSalesforceReport(validation) } });
+        const sameReports = scope.adoptedSandbox
+          ? matchesHistoricalRoutineSalesforceReport(validation, receipt.validationReportDigest, { checkOnly: true, components: plan.manifest })
+            && matchesHistoricalRoutineSalesforceReport(deployment, receipt.deploymentReportDigest, { checkOnly: false, components: plan.manifest })
+          : valid.reportSha256 === receipt.validationReportDigest && applied.reportSha256 === receipt.deploymentReportDigest;
+        check(sameReports, 'SALESFORCE_METADATA_RELEASE_SANDBOX_PROVIDER_RESULT_CHANGED');
       }
       checkMirror(sandbox.mirror.commit, sandbox.devee.deploymentJob);
+      if (scope.adoptedSandbox && chain.length === 0) {
+        await journal.append('release.prepared', { ...state, ownerDigest: await own(),
+          adoptedSandboxReceiptId: scope.adoptedSandbox.sandboxReceiptId,
+          reconciledProductionRunId: scope.adoptedSandbox.failedProductionRunId },
+        { expectedPreviousHash: null });
+      }
       const production = await executeStage('production');
       checkMirror(sandbox.mirror.commit, sandbox.devee.deploymentJob);
       await assertLive(scope);
@@ -291,7 +338,7 @@ async function main(args, env, cwd) {
     const journal = journalFor(github, scope);
     const chain = await journal.read();
     await reviewStageChain(journal, chain, scope);
-    if (scope.phase === 'production') await readSandbox(github, scope, chain, source);
+    if (scope.phase === 'production') await readProductionSandbox(github, scope, chain, source);
     return { phase: scope.phase, manifestHash: scope.manifestHash, candidateSha: scope.candidateSha, decision: scope.decision };
   }
   check(args.length === 0, 'SALESFORCE_METADATA_RELEASE_COMMAND_REFUSED');
