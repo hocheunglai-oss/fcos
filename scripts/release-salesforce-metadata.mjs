@@ -7,6 +7,7 @@ import { assertReviewedJobReport, assertReviewedMirror, reviewedCheckpointInvent
 import { executeSharedMirror, preflightSharedMirrorPublication } from './sync-salesforce-shared-repository.mjs';
 import { applyExactReviewedMetadata, sameReviewedComponents } from './lib/rapid-release/exact-reviewed-metadata-operations.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
+import { isMayshenOriginal, assertMayshenOriginalRun } from './lib/rapid-release/mayshen-original-journal.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { assertFrozenWorkflow, githubClient, nativeWorkflowPath } from './lib/rapid-release/providers.mjs';
 import { verifyProformaDateDeveeGithub } from './lib/rapid-release/proforma-date-devee-owner.mjs';
@@ -36,11 +37,17 @@ function readInputs(env, cwd) {
     && (receipt === '' || receipt === undefined || String(sandboxReceiptId) === receipt), 'SALESFORCE_METADATA_RELEASE_INPUTS_REQUIRED');
   const manifest = JSON.parse(raw);
   const activeController = git(cwd, ['rev-parse', 'HEAD']);
-  const binding = verifySalesforceMetadataReleasePlan({ manifest, manifestHash, activeController, candidateSha });
+  const anchored = isMayshenOriginal({ ...manifest, manifestHash, candidateSha });
+  if (anchored && activeController !== manifest.controllerSha) {
+    // Only a descendant of the frozen original may recover its journal.
+    execFileSync('git', ['merge-base', '--is-ancestor', manifest.controllerSha, activeController], { cwd, stdio: 'ignore' });
+  }
+  const binding = verifySalesforceMetadataReleasePlan({ manifest, manifestHash,
+    activeController: anchored ? manifest.controllerSha : activeController, candidateSha });
   check(!binding.adoptedSandbox || (phase === 'production' && sandboxReceiptId === binding.adoptedSandbox.sandboxReceiptId),
     'SALESFORCE_METADATA_RELEASE_RECOVERY_PHASE_CHANGED');
   const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
-  return { ...binding, phase, sandboxReceiptId, decision };
+  return { ...binding, phase, sandboxReceiptId, decision, ...(anchored && activeController !== binding.controllerSha ? { executorControllerSha: activeController } : {}) };
 }
 
 function setupCandidate({ cwd, scope }) {
@@ -88,7 +95,8 @@ async function readSandbox(github, scope, chain, source) {
       && job.status === 'completed' && job.conclusion === 'success'),
   'SALESFORCE_METADATA_RELEASE_SANDBOX_RUN_CHANGED');
   check(reviews.length === 0 && data.environment === decision.environment, 'SALESFORCE_METADATA_RELEASE_SANDBOX_REVIEW_CHANGED');
-  await assertFrozenWorkflow({ github, controllerSha: scope.controllerSha, dispatcherSha: data.dispatcherSha, path: salesforceMetadataWorkflow });
+  if (scope.executorControllerSha) check(data.executorControllerSha === scope.executorControllerSha, 'SALESFORCE_METADATA_RELEASE_MAYSHEN_EXECUTOR_CHANGED');
+  await assertFrozenWorkflow({ github, controllerSha: scope.executorControllerSha || scope.controllerSha, dispatcherSha: data.dispatcherSha, path: salesforceMetadataWorkflow });
   const operations = chain.slice(1, chain.indexOf(record)).map(row => row.payload);
   const stageOrder = {};
   for (const [stage, result] of [['devee', data.devee], ['qat', data.qat]]) {
@@ -246,6 +254,7 @@ async function verifySandboxForProduction({ env, scope, cwd, source }) {
   const journal = journalFor(github, scope);
   const chain = await journal.read();
   await reviewStageChain(journal, chain, scope);
+  if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
   const sandbox = await readProductionSandbox(github, scope, chain, source);
   const directory = mkdtempSync(join(env.RUNNER_TEMP, 'fcos-salesforce-evidence-'));
   try {
@@ -272,6 +281,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   await assertLive(scope);
   const chain = await journal.read();
   await reviewStageChain(journal, chain, scope);
+  if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
   const sandbox = scope.phase === 'production' ? await readProductionSandbox(github, scope, chain, source) : null;
   if (sandbox) check(env.FCOS_METADATA_SANDBOX_EVIDENCE === salesforceSandboxEvidenceProof({ scope, sandbox, ownership }),
     'SALESFORCE_METADATA_RELEASE_SANDBOX_EVIDENCE_CHANGED');
@@ -311,7 +321,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
       packageSha256: scope.convertedPackageSha256, expected: plan.manifest, now: () => new Date(), reportTerminalValidation: true });
     };
     const state = { candidateSha: scope.candidateSha, controllerSha: scope.controllerSha, fingerprint: scope.reviewedFingerprint,
-      runId, dispatcherSha, environment: scope.decision.environment };
+      runId, dispatcherSha, environment: scope.decision.environment, ...(scope.executorControllerSha && { executorControllerSha: scope.executorControllerSha }) };
     if (sandbox) {
       // Job reports from the successful pre-approval job are immutable.
       // Sandbox inventory and the draft mirror head can change while waiting.
@@ -391,6 +401,7 @@ async function main(args, env, cwd) {
     const journal = journalFor(github, scope);
     const chain = await journal.read();
     await reviewStageChain(journal, chain, scope);
+    if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
     if (scope.phase === 'production') await readProductionSandbox(github, scope, chain, source);
     return { phase: scope.phase, manifestHash: scope.manifestHash, candidateSha: scope.candidateSha, decision: scope.decision };
   }
