@@ -1,0 +1,98 @@
+name: FCOS buyer proforma recovery DEVEE mirror and QAT
+run-name: FCOS buyer proforma recovery DEVEE mirror and QAT ${{ inputs.scope_digest }}
+on:
+  workflow_dispatch:
+    inputs:
+      desktop_receipt:
+        description: Exact native DEVEE desktop acceptance receipt
+        required: true
+        type: string
+      scope_digest:
+        description: Digest of the exact mirror and QAT continuation
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: fcos-production-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  preflight:
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' &&
+      github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read-only journal preflight
+        run: node scripts/release-proforma-lifecycle-qat-recovery.mjs qat --preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_PROFORMA_LIFECYCLE_DESKTOP_RECEIPT: ${{ inputs.desktop_receipt }}
+          FCOS_PROFORMA_LIFECYCLE_RECOVERY_SCOPE: ${{ inputs.scope_digest }}
+
+  qat:
+    needs: preflight
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' &&
+      github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    environment: fcos-production-release
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm install --global @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
+      - name: Write the pinned coordinator CA
+        run: >-
+          node -e 'require("node:fs").writeFileSync(process.env.RUNNER_TEMP +
+          "/proforma-lifecycle-qat-ca.pem", process.env.FCOS_CA, {flag:"wx",mode:0o600})'
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+      - name: Verify DEVEE evidence, publish the reviewed mirror source and install the exact QAT package
+        run: node scripts/release-proforma-lifecycle-qat-recovery.mjs qat
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_PROFORMA_LIFECYCLE_DESKTOP_RECEIPT: ${{ inputs.desktop_receipt }}
+          FCOS_PROFORMA_LIFECYCLE_RECOVERY_SCOPE: ${{ inputs.scope_digest }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/proforma-lifecycle-qat-ca.pem
+          FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
