@@ -9,6 +9,7 @@ const ownerId = 265701760;
 const gateId = 23178773471;
 const productionGate = 'fcos-production-release';
 const sandboxGate = 'fcos-salesforce-sandbox-release';
+const sandboxEvidenceJob = 'sandbox-evidence';
 const repo = '/repos/' + targets().repository;
 const owner = user => user?.id === ownerId && user.login === targets().account;
 
@@ -37,6 +38,12 @@ export function verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate
     && jobs.jobs.some(job => job.run_id === runId && job.run_attempt === 1 && job.name === decision.job
       && job.status === 'in_progress'),
   'SALESFORCE_METADATA_RELEASE_NATIVE_JOB_CHANGED');
+  const completed = name => jobs.jobs.filter(job => job.name === name && job.run_id === runId && job.run_attempt === 1
+    && job.status === 'completed' && job.conclusion === 'success').length === 1;
+  if (decision.job === sandboxEvidenceJob || decision.environment === productionGate) {
+    check(completed('preflight') && (decision.job === sandboxEvidenceJob || completed(sandboxEvidenceJob)),
+      'SALESFORCE_METADATA_RELEASE_NATIVE_EVIDENCE_REQUIRED');
+  }
   check(gate.name === decision.environment && gate.can_admins_bypass === false
     && gate.deployment_branch_policy?.protected_branches === true,
   'SALESFORCE_METADATA_RELEASE_PROTECTION_CHANGED');
@@ -56,8 +63,7 @@ export function verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate
   return digest(accepted[0]);
 }
 
-export async function withSalesforceMetadataReleaseOwner({ env, cwd, phase, manifestHash, candidateSha, sandboxReceiptId, execute }) {
-  const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
+async function readNativeSalesforceContext({ env, cwd, candidateSha }) {
   const dispatcherSha = env.GITHUB_SHA;
   const controllerSha = git(cwd, ['rev-parse', 'HEAD']);
   const runId = Number(env.GITHUB_RUN_ID), handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
@@ -68,9 +74,7 @@ export async function withSalesforceMetadataReleaseOwner({ env, cwd, phase, mani
     && isSha(dispatcherSha) && env.GITHUB_WORKFLOW_SHA === dispatcherSha && isSha(controllerSha)
     && Number.isSafeInteger(runId) && runId > 0 && Number.isSafeInteger(handoverId) && handoverId > 0
     && env.FCOS_RAPID_RELEASE_ENABLED === 'true' && !git(cwd, ['status', '--porcelain', '--untracked-files=no'])
-    && URL.parse(env.FCOS_RAPID_DATABASE_URL || '')?.username === fcosConnectionIdentifier('supabase', 'Database release read-only user')
-    && env.FCOS_RAPID_DATABASE_CA && !env.FCOS_RAPID_SUPABASE_ACCESS_TOKEN
-    && (phase === 'production' || !Object.keys(env).some(name => name.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_'))),
+    && !env.FCOS_RAPID_SUPABASE_ACCESS_TOKEN,
   'SALESFORCE_METADATA_RELEASE_PROTECTED_RUN_REQUIRED');
 
   const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha, actions: true });
@@ -78,6 +82,36 @@ export async function withSalesforceMetadataReleaseOwner({ env, cwd, phase, mani
   const handover = await github.read(repo + '/deployments/' + handoverId);
   const active = assertPermanentHandover(handover, { controllerSha }, ownerId);
   const workflow = await assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path: salesforceMetadataWorkflow });
+  return { github, active, workflow, runId, handoverId, controllerSha, dispatcherSha };
+}
+
+const productionCredentialPresent = env => Object.keys(env).some(name => name.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_'));
+
+export async function readSalesforceMetadataEvidenceOwner({ env, cwd, manifestHash, candidateSha, sandboxReceiptId }) {
+  check(!productionCredentialPresent(env), 'SALESFORCE_METADATA_RELEASE_EVIDENCE_CREDENTIAL_SCOPE_CHANGED');
+  const context = await readNativeSalesforceContext({ env, cwd, candidateSha });
+  const { github, runId, dispatcherSha, controllerSha } = context;
+  const route = repo + '/actions/runs/' + runId;
+  const [run, jobs, branch, gate, reviews] = await Promise.all([
+    github.read(route), github.read(route + '/attempts/1/jobs?per_page=100'), github.read(repo + '/branches/main'),
+    github.read(repo + '/environments/' + sandboxGate), github.read(route + '/approvals'),
+  ]);
+  const decision = { ...salesforceMetadataDecision({ phase: 'production', manifestHash, sandboxReceiptId }),
+    job: sandboxEvidenceJob, environment: sandboxGate };
+  verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate, reviews, runId, dispatcherSha, decision });
+  if (branch.commit.sha !== dispatcherSha) {
+    await assertFrozenWorkflow({ github, controllerSha, dispatcherSha: branch.commit.sha, path: salesforceMetadataWorkflow });
+  }
+  return context;
+}
+
+export async function withSalesforceMetadataReleaseOwner({ env, cwd, phase, manifestHash, candidateSha, sandboxReceiptId, execute }) {
+  const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
+  check(URL.parse(env.FCOS_RAPID_DATABASE_URL || '')?.username === fcosConnectionIdentifier('supabase', 'Database release read-only user')
+    && env.FCOS_RAPID_DATABASE_CA && (phase === 'production' || !productionCredentialPresent(env)),
+  'SALESFORCE_METADATA_RELEASE_PROTECTED_RUN_REQUIRED');
+  const context = await readNativeSalesforceContext({ env, cwd, candidateSha });
+  const { github, active, workflow, runId, handoverId, controllerSha, dispatcherSha } = context;
   return withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {
     const route = repo + '/actions/runs/' + runId;
     const assertOwner = async () => {
