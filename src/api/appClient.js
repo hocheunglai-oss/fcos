@@ -18,6 +18,9 @@ function changedSessionResponse() {
 
 const DEDICATED_FUNCTION_ENDPOINTS = Object.freeze({
   emailRouterBackgroundSync: '/api/email-router-background-sync',
+  releaseList: '/api/release-list',
+  releaseListSave: '/api/release-list',
+  releaseListAcceptance: '/api/release-list',
   workNotificationsList: '/api/work-notifications',
   workNotificationsRead: '/api/work-notifications',
   workNotificationsState: '/api/work-notifications',

@@ -105,3 +105,15 @@ test('FCOS journal requires verified staging, exact approval and live readback o
   append('rollback.intent', { operationId: 'rollback-1' });
   assert.equal(read()?.released, false);
 });
+
+test('standalone Release List routes require an authenticated caller', async () => {
+  const { default: endpoint } = await import('../api/release-list.js');
+  for (const [name, isMutation] of [['releaseList', false], ['releaseListSave', true], ['releaseListAcceptance', true]]) {
+    const headers = new Map();
+    const response = { setHeader: (key, value) => headers.set(key, value), end() {} };
+    await endpoint({ method: 'POST', headers: { 'x-fcos-function-name': name } }, response);
+    assert.equal(response.statusCode, 401);
+    assert.equal(headers.get('X-FCOS-Handler-Mutation'), isMutation ? '1' : '0');
+    assert.equal(headers.get('cache-control'), 'no-store');
+  }
+});
