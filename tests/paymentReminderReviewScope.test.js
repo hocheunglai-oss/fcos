@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { paymentReminderPreparationFingerprint } from '../api/_paymentReminderOperations.js';
+import { insertAfterAttentionSentence, insertInvoiceTable } from '../api/_paymentReminderPresentation.js';
 import { paymentReminderCurrencyTotal, paymentReminderMoney } from '../api/_paymentReminderCurrency.js';
 
 const source = await readFile(new URL('../api/functions/[name].js', import.meta.url), 'utf8');
@@ -20,7 +21,7 @@ test('the email builder uses native currency in the template, HTML and plain tex
     paymentReminderRoutingForRows: () => ({ groups: [] }),
     paymentReminderRecipients: () => [], uniqueTextList: () => [], uniqueEmailList: () => [],
     overdueEmailStyles: () => ({}), escapeHtml: String, prettyDate: String, overdueDisplayValue: () => '',
-    paymentReminderContentHtml: (value) => value, insertInvoiceTable: (body, table) => body + table,
+    paymentReminderContentHtml: (value) => value, insertInvoiceTable,
     hasHtmlMarkup: () => false,
   });
   for (const name of ['paymentReminderDisplayCurrency', 'paymentReminderTemplateContext', 'renderPaymentReminderTemplate', 'buildBuyerInvoicePaymentReminderEmail']) {
@@ -218,4 +219,14 @@ test('the review exposes the proforma reference and refuses a changed document b
   selected.nativeCurrencyEvidence.proforma.Invoice_Due_Date__c = '2026-09-02';
   await assert.rejects(h.send(preview), { code: 'PAYMENT_REMINDER_REVIEW_STALE' });
   assert.equal(h.state.reservations.length, 0);
+});
+
+
+test('reminder tables replace the configured token or follow the attention paragraph', () => {
+  assert.equal(insertInvoiceTable('<p>Introduction</p><p>{{ invoiceTable }}</p><p>Regards</p>', '<table/>'),
+    '<p>Introduction</p><table/><p>Regards</p>');
+  assert.equal(insertInvoiceTable('For your attention. Thank you.', 'TABLE'),
+    'For your attention.\n\nTABLE Thank you.');
+  assert.equal(insertAfterAttentionSentence('<p>For your attention.</p><p>Thank you.</p>', '<table/>'),
+    '<p>For your attention.</p><table/><p>Thank you.</p>');
 });

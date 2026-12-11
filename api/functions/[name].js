@@ -58,6 +58,7 @@ import {
 import { loadDashboardAccountExposureBatch, loadDashboardCounterpartySearch, resolveUnifiedCounterpartyMemberIds } from '../_dashboardUnifiedCounterpartyService.js';
 import { generateSpecialTermsDocument } from '../_specialTermsExport.js';
 import { groupPaymentReminderRows } from '../_paymentReminderRouting.js';
+import { insertAfterAttentionSentence, insertInvoiceTable } from '../_paymentReminderPresentation.js';
 import { loadPaymentReminderCurrencies, paymentReminderCurrencyTotal, paymentReminderMoney } from '../_paymentReminderCurrency.js';
 import { applyBuyerReminderRules, buyerReminderAccountType, buyerReminderCandidateByAccount, buyerReminderRuleMap, canonicalSalesforceAccountId, evaluateBuyerReminderSelection } from '../_buyerInvoiceReminderRules.js';
 import { completePaymentReminderBatch, completePaymentReminderOperation, mapPaymentReminderBatches, paymentReminderBatchHash, paymentReminderDeliveryUncertain, paymentReminderPreparationFingerprint, paymentReminderPreviewSecret, paymentReminderRequestHash, repairPaymentReminderTimelines, reservePaymentReminderBatch, reservePaymentReminderOperation, savePaymentReminderTimeline, signPaymentReminderPreview, verifyPaymentReminderPreview } from '../_paymentReminderOperations.js';
@@ -5969,7 +5970,6 @@ function traderEmailLookupKey(value) {
 }
 
 const CASHFLOW_FORECAST_START_DATE = PAYMENT_DATA_RELIABLE_FROM;
-const INVOICE_TABLE_TOKEN_PATTERN = /\{\{\s*invoiceTable\s*\}\}/i;
 const DEFAULT_BUYER_INVOICE_EMAIL_SETTINGS = {
   enabled: true,
   to: [],
@@ -14081,28 +14081,6 @@ function paymentReminderContentHtml(content) {
       return `<p style="margin:${margin};padding:0;color:#1f2937;line-height:1.35;text-align:left">${inner}</p>`;
     })
     .join('');
-}
-
-function insertAfterAttentionSentence(content, insertContent) {
-  const source = String(content || '');
-  const marker = /for your attention\./i.exec(source);
-  if (!marker) return `${source}${insertContent}`;
-  const afterMarker = marker.index + marker[0].length;
-  const rest = source.slice(afterMarker);
-  const paragraphClose = /<\/p>/i.exec(rest);
-  if (paragraphClose && paragraphClose.index < 300) {
-    const insertAt = afterMarker + paragraphClose.index + paragraphClose[0].length;
-    return `${source.slice(0, insertAt)}${insertContent}${source.slice(insertAt)}`;
-  }
-  return `${source.slice(0, afterMarker)}\n\n${insertContent}${source.slice(afterMarker)}`;
-}
-
-function insertInvoiceTable(content, insertContent) {
-  const source = String(content || '');
-  if (INVOICE_TABLE_TOKEN_PATTERN.test(source)) {
-    return source.replace(new RegExp(`<p\\b[^>]*>\\s*${INVOICE_TABLE_TOKEN_PATTERN.source}\\s*<\\/p>`, 'i'), insertContent).replace(INVOICE_TABLE_TOKEN_PATTERN, insertContent);
-  }
-  return insertAfterAttentionSentence(source, insertContent);
 }
 
 function buildBuyerInvoicePaymentReminderEmail(report, settings, selected, rows, overrides = {}, routing = null) {
