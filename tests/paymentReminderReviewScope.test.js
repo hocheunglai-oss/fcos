@@ -38,6 +38,13 @@ test('the email builder uses native currency in the template, HTML and plain tex
   assert.match(email.text, /Balance HKD 3,900\.00/);
   assert.match(email.text, /Receivable Balance HKD 3,900\.00/);
   assert.match(email.text, /Receivable Balance \$50\.00/);
+  const proforma = { ...usd, currency: 'USD', reminderDocument: { kind: 'proforma', reference: 'INV-P1' } };
+  const ciaEmail = context.buildBuyerInvoicePaymentReminderEmail({ daysAhead: 7 }, {
+    paymentReminderSubject: 'Reminder', paymentReminderBody: 'Payment reminder',
+  }, proforma, [proforma]);
+  assert.match(ciaEmail.html, /Invoice \/ proforma/);
+  assert.match(ciaEmail.html, /Proforma INV-P1/);
+  assert.match(ciaEmail.text, /Proforma INV-P1 amount due \$50\.00/);
 });
 
 test('legacy USD preparation preserves the previously issued fingerprint format', () => {
@@ -194,6 +201,21 @@ test('a changed native balance alone invalidates the review before delivery rese
     nativeCurrencyEvidence: { invoices: [{ rateRevision: 'unchanged' }] } });
   const preview = await h.prepare();
   h.state.rows[0].receivableBalance -= 0.01;
+  await assert.rejects(h.send(preview), { code: 'PAYMENT_REMINDER_REVIEW_STALE' });
+  assert.equal(h.state.reservations.length, 0);
+});
+
+test('the review exposes the proforma reference and refuses a changed document before delivery reservation', async () => {
+  const h = harness();
+  const selected = h.state.rows[0];
+  Object.assign(selected, { currency: 'USD', invoiceAmount: 1000, receivableBalance: 1000,
+    reminderDocument: { kind: 'proforma', reference: 'INV-P1' },
+    nativeCurrencyEvidence: { proforma: { File__c: 'private-issued-pdf', Invoice_Due_Date__c: '2026-09-01' },
+      payments: [], cashEvents: [], cashAllocations: [] } });
+  const preview = await h.prepare();
+  assert.equal(preview.selected.reminderDocument.reference, 'INV-P1');
+  assert.ok(!Object.hasOwn(preview.selected, 'nativeCurrencyEvidence'));
+  selected.nativeCurrencyEvidence.proforma.Invoice_Due_Date__c = '2026-09-02';
   await assert.rejects(h.send(preview), { code: 'PAYMENT_REMINDER_REVIEW_STALE' });
   assert.equal(h.state.reservations.length, 0);
 });

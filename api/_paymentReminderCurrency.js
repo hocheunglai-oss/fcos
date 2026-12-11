@@ -1,6 +1,7 @@
 import { hkCompanyFxMidnight, roundedDecimalAmount, usdFromHkd } from './_companyFxRates.js';
 import { sfQuery, sfRequest } from './_salesforce.js';
 import { loadTradeCashLedger, validateTradeCashLedger } from './_tradeCashLedger.js';
+import { projectTradeInvoiceValuation, TRADE_INVOICE_VALUATION_BASIS } from './_tradeInvoiceValuation.js';
 
 const SALESFORCE_ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 const OPERATION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -38,6 +39,9 @@ const V2_FIELDS = {
   Trade_Cash_Event__c: ['FX_Valuation_Basis__c', 'FX_Native_Currency__c', 'Cash_Native_Amount__c'],
 };
 const V2_BLOCK = 'V2 invoice or cash evidence requires authoritative paid reconciliation before sending a reminder.';
+const PROFORMA_FIELDS = [...INVOICE_FIELDS, ...V2_FIELDS.Invoice__c, 'Deposit_Due_Date__c',
+  'Deposit_Requested_USD__c', 'Deposit_Requested_HKD__c', 'STEM__r.Payment_Term__c', 'STEM__r.Partial_CIA__c', 'STEM__r.Delivery_Date__c'];
+const CIA_RECEIPT_TYPES = [...PAYMENT_TYPES, 'Receivable_Remittance'].map(type => `'${type}'`).join(',');
 
 function unavailable(message) {
   return Object.assign(new Error(message), { status: 503, statusCode: 503 });
@@ -125,31 +129,125 @@ async function v2Capabilities(request) {
 async function v2StemScope(ids, query, request) {
   const capabilities = await v2Capabilities(request);
   const blocked = new Set();
+  const usdProformas = new Set();
+  const withCash = new Set();
+  const cashVisible = capabilities.some(source => source.name === 'Trade_Cash_Event__c' && source.enabled);
   for (let offset = 0; offset < ids.length; offset += STEM_BATCH_SIZE) {
     const batch = ids.slice(offset, offset + STEM_BATCH_SIZE);
     const stems = new Set(batch.map(stemKey));
     const scope = batch.map(id => `'${id}'`).join(',');
     for (const { name, fields, enabled } of capabilities) {
       if (!enabled) continue;
-      const selected = ['Id', 'STEM__c', ...fields];
+      const invoice = name === 'Invoice__c';
+      const selected = ['Id', 'STEM__c', ...fields, ...(invoice ? ['Proforma__c', 'Deprecated__c'] : [])];
       const result = await query(`SELECT ${selected.join(',')} FROM ${name} WHERE STEM__c IN (${scope})`, { clean: true, limit: 100000 });
       const records = validateScopedRecords(result, selected, stems, new Set(), () => true);
       for (const record of records) {
-        if (fields.some(field => record[field] != null)) blocked.add(stemKey(record.STEM__c));
+        const stem = stemKey(record.STEM__c);
+        if (fields.some(field => record[field] != null)) blocked.add(stem);
+        if (!invoice) withCash.add(stem);
+        if (cashVisible && invoice && record.Proforma__c === true && record.Deprecated__c === false
+          && record.FX_Valuation_Basis__c === TRADE_INVOICE_VALUATION_BASIS && record.FX_Native_Currency__c === 'USD') {
+          usdProformas.add(stem);
+        }
       }
     }
   }
-  return blocked;
+  return { blocked, unpaidProformaCandidates: new Set([...usdProformas].filter(stem => !withCash.has(stem))) };
+}
+
+// This is an unpaid proforma principal, kept separate from invoice application and paid reconciliation.
+function unpaidCiaProforma(row, invoice) {
+  const stem = invoice.STEM__r;
+  if (row.currency !== 'USD' || !validId(row.buyerAccountId) || !validId(stem?.Account__c)
+    || stemKey(stem.Account__c) !== stemKey(row.buyerAccountId) || stem.Payment_Term__c !== 'CIA'
+    || stem.Partial_CIA__c !== false || stem.Delivery_Date__c !== null || invoice.Proforma__c !== true
+    || invoice.Deprecated__c !== false || invoice.Document_Currency__c !== 'USD' || !textPresent(invoice.File__c)
+    || !textPresent(invoice.Name) || !REQUEST_FINGERPRINT.test(invoice.Document_FX_Fingerprint__c ?? '')
+    || !Number.isFinite(Date.parse(invoice.LastModifiedDate))
+    || [invoice.Original_Invoice__c, invoice.Reissue_Of_Invoice__c, invoice.Final_Of_Proforma__c, invoice.Deposit_Due_Date__c,
+      invoice.Deposit_Requested_USD__c, invoice.Deposit_Requested_HKD__c].some(value => value !== null)) return null;
+  const dueDate = invoice.Invoice_Due_Date__c;
+  const parsed = new Date(dueDate + 'T00:00:00Z');
+  if (typeof dueDate !== 'string' || dueDate !== row.buyerInvoiceDueDate || !Number.isFinite(+parsed)
+    || parsed.toISOString().slice(0, 10) !== dueDate) return null;
+  try {
+    const projection = projectTradeInvoiceValuation(invoice, { side: 'buyer' });
+    if (projection.basis !== TRADE_INVOICE_VALUATION_BASIS || projection.nativeCurrency !== 'USD') return null;
+    const principal = minorUnits(projection.nativeAmount);
+    if (principal <= 0n || minorUnits(row.invoiceAmount) !== principal || minorUnits(row.receivableBalance) !== principal) return null;
+    return {
+      ...row, invoiceAmount: displayAmount(principal), receivableBalance: displayAmount(principal),
+      reminderDocument: { kind: 'proforma', reference: invoice.Name },
+      nativeCurrencyEvidence: canonicalEvidence({ proforma: invoice, payments: [], cashEvents: [], cashAllocations: [] }),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function loadUnpaidCiaProformas(rows, candidateStems, query) {
+  const scoped = new Map(rows.filter(row => row.paymentReminderEligible === true && candidateStems.has(stemKey(row.stemId)))
+    .map(row => [stemKey(row.stemId), row]));
+  const ids = [...scoped.values()].map(row => row.stemId);
+  const reviewed = new Map();
+  for (let offset = 0; offset < ids.length; offset += STEM_BATCH_SIZE) {
+    const batch = ids.slice(offset, offset + STEM_BATCH_SIZE);
+    const scopes = new Set(batch.map(stemKey));
+    const list = batch.map(id => `'${id}'`).join(',');
+    const active = await query(`SELECT ${PROFORMA_FIELDS.join(',')} FROM Invoice__c
+      WHERE STEM__c IN (${list}) AND Deprecated__c=false`, { clean: true, limit: 100000 });
+    const documents = groupRecords(validateScopedRecords(active, PROFORMA_FIELDS, scopes, new Set(),
+      invoice => invoice.Deprecated__c === false && typeof invoice.Proforma__c === 'boolean'), invoice => stemKey(invoice.STEM__c));
+    const eligible = [];
+    for (const [stem, invoices] of documents) {
+      const candidate = invoices.length === 1 && unpaidCiaProforma(scoped.get(stem), invoices[0]);
+      if (candidate) eligible.push({ candidate, invoiceId: invoices[0].Id });
+    }
+    if (!eligible.length) continue;
+    const eligibleIds = eligible.map(({ candidate }) => candidate.stemId);
+    const eligibleStems = new Set(eligibleIds.map(stemKey));
+    const stemList = eligibleIds.map(id => `'${id}'`).join(',');
+    const invoiceList = eligible.map(({ invoiceId }) => `'${invoiceId}'`).join(',');
+    const [payments, ledger] = await Promise.all([
+      query(`SELECT Id,STEM__c,Buyer_Invoice__c FROM Payment__c
+        WHERE (STEM__c IN (${stemList}) AND RecordType.DeveloperName IN (${CIA_RECEIPT_TYPES}))
+          OR Buyer_Invoice__c IN (${invoiceList})`, { clean: true, limit: 100000 }),
+      loadTradeCashLedger(eligibleIds, query),
+    ]);
+    // Exclude any STEM with recorded money and fail closed if a receipt cannot be scoped.
+    if (!complete(payments)) throw unavailable(EVIDENCE_ERROR);
+    const stemByInvoice = new Map(eligible.map(({ candidate, invoiceId }) => [stemKey(invoiceId), stemKey(candidate.stemId)]));
+    const paid = new Set(ledger.events.map(event => stemKey(event.STEM__c)));
+    const paymentIds = new Set();
+    for (const payment of payments.records) {
+      const byStem = stemKey(payment.STEM__c);
+      const byInvoice = stemByInvoice.get(stemKey(payment.Buyer_Invoice__c));
+      if (!validId(payment.Id) || paymentIds.has(stemKey(payment.Id))
+        || !Object.hasOwn(payment, 'STEM__c') || !Object.hasOwn(payment, 'Buyer_Invoice__c')
+        || (!eligibleStems.has(byStem) && !byInvoice)) throw unavailable(EVIDENCE_ERROR);
+      paymentIds.add(stemKey(payment.Id));
+      if (byStem) paid.add(byStem);
+      if (byInvoice) paid.add(byInvoice);
+    }
+    for (const { candidate } of eligible) {
+      const stem = stemKey(candidate.stemId);
+      if (!paid.has(stem)) reviewed.set(stem, candidate);
+    }
+  }
+  return reviewed;
 }
 
 export async function loadPaymentReminderCurrencies(rows, { query = sfQuery, request = sfRequest } = {}) {
   if (!rows.length) return rows;
   if (rows.some(row => !validId(row.stemId))) throw new Error('A valid STEM identity is required for native reminder review.');
   let ids = [...new Map(rows.map(row => [stemKey(row.stemId), row.stemId])).values()];
-  let blocked;
-  try { blocked = await v2StemScope(ids, query, request); } catch { throw unavailable(SCHEMA_ERROR); }
+  let blocked, unpaidProformaCandidates;
+  try { ({ blocked, unpaidProformaCandidates } = await v2StemScope(ids, query, request)); } catch { throw unavailable(SCHEMA_ERROR); }
+  let proformas;
+  try { proformas = await loadUnpaidCiaProformas(rows, unpaidProformaCandidates, query); } catch { throw unavailable(EVIDENCE_ERROR); }
   const guardedRows = rows.map(row => blocked.has(stemKey(row.stemId))
-    ? { ...row, paymentReminderEligible: false, paymentReminderBlockingReason: V2_BLOCK } : row);
+    ? proformas.get(stemKey(row.stemId)) ?? { ...row, paymentReminderEligible: false, paymentReminderBlockingReason: V2_BLOCK } : row);
   ids = ids.filter(id => !blocked.has(stemKey(id)));
   if (!ids.length) return guardedRows;
   if (!await hasNativeReminderSchema(request)) return blocked.size ? guardedRows : rows;

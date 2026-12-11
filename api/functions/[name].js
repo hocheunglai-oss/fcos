@@ -14108,6 +14108,8 @@ function insertInvoiceTable(content, insertContent) {
 function buildBuyerInvoicePaymentReminderEmail(report, settings, selected, rows, overrides = {}, routing = null) {
   const selectedRows = rows || [];
   const context = paymentReminderTemplateContext(report, selectedRows, selected, routing);
+  const containsProforma = selectedRows.some(row => row.reminderDocument?.kind === 'proforma');
+  const proformaReference = row => row.reminderDocument?.kind === 'proforma' ? 'Proforma ' + row.reminderDocument.reference : '';
   const subject = renderPaymentReminderTemplate(overrides.subject || settings.paymentReminderSubject, context);
   const body = renderPaymentReminderTemplate(overrides.body || settings.paymentReminderBody, context);
   const tableRows = selectedRows
@@ -14116,9 +14118,10 @@ function buildBuyerInvoicePaymentReminderEmail(report, settings, selected, rows,
       const cellStyle = `border-bottom:1px solid ${severity.border};padding:7px 8px;vertical-align:top`;
       const nowrapCellStyle = `${cellStyle};white-space:nowrap`;
       const currency = paymentReminderDisplayCurrency(row);
+      const proforma = proformaReference(row);
       return `
     <tr style="${severity.row}">
-      <td style="${cellStyle};font-weight:600;min-width:150px">${escapeHtml(row.stemName)}</td>
+      <td style="${cellStyle};font-weight:600;min-width:150px">${escapeHtml(row.stemName)}${proforma ? `<br><span style="font-weight:400">${escapeHtml(proforma)}</span>` : ''}</td>
       <td style="${cellStyle};min-width:110px">${escapeHtml(row.buyerName || '-')}</td>
       <td style="${nowrapCellStyle};text-align:right">${paymentReminderMoney(row.invoiceAmount, currency)}</td>
       <td style="${nowrapCellStyle};text-align:right;font-weight:600">${paymentReminderMoney(row.receivableBalance, currency)}</td>
@@ -14138,8 +14141,8 @@ function buildBuyerInvoicePaymentReminderEmail(report, settings, selected, rows,
           <tr style="background:#f8fafc;color:#667085;text-transform:uppercase;font-size:11px;letter-spacing:.04em">
 	            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Stem</th>
 	            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Buyer</th>
-            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:right;white-space:nowrap">Invoice</th>
-            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:right;white-space:nowrap">Receivable</th>
+            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:right;white-space:nowrap">${containsProforma ? 'Invoice / proforma' : 'Invoice'}</th>
+            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:right;white-space:nowrap">${containsProforma ? 'Amount due' : 'Receivable'}</th>
             <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Due Date</th>
             <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Trader</th>
             <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Status</th>
@@ -14151,7 +14154,11 @@ function buildBuyerInvoicePaymentReminderEmail(report, settings, selected, rows,
     </div>`;
   const bodyHtml = paymentReminderContentHtml(body);
   const htmlWithTable = insertInvoiceTable(bodyHtml, tableHtml);
-  const invoiceText = selectedRows.map((row) => `${row.stemName} | ${row.buyerName || '-'} | Receivable Balance ${paymentReminderMoney(row.receivableBalance, paymentReminderDisplayCurrency(row))} | Due ${prettyDate(row.buyerInvoiceDueDate)} | ${row.status} | Overdue ${overdueDisplayValue(row.daysUntilDue)} | Buyer Trader ${row.buyerTraderInCharge || '-'}`).join('\n');
+  const invoiceText = selectedRows.map((row) => {
+    const proforma = proformaReference(row);
+    const amountLabel = proforma ? `${proforma} amount due` : 'Receivable Balance';
+    return `${row.stemName} | ${row.buyerName || '-'} | ${amountLabel} ${paymentReminderMoney(row.receivableBalance, paymentReminderDisplayCurrency(row))} | Due ${prettyDate(row.buyerInvoiceDueDate)} | ${row.status} | Overdue ${overdueDisplayValue(row.daysUntilDue)} | Buyer Trader ${row.buyerTraderInCharge || '-'}`;
+  }).join('\n');
   const bodyText = hasHtmlMarkup(body) ? htmlToPlainText(body) : body;
   const html = `
     <div style="font-family:Inter,Arial,sans-serif;color:#1f2937;line-height:1.45">
