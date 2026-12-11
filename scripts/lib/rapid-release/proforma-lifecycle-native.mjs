@@ -15,7 +15,7 @@ function sf(args, cwd, auth, timeout) {
   return response.result;
 }
 
-export function readLifecycleNativeInventory({ directory, source, environment, auth, phase }) {
+export function readLifecycleNativeInventory({ directory, source, environment, auth, phase, verify = assertProformaLifecycleNativeInventory }) {
   const project = mkdtempSync(join(directory, 'native-inventory-'));
   try {
     for (const file of ['sfdx-project.json', 'package.xml']) cpSync(join(source.cwd, file), join(project, file));
@@ -28,7 +28,7 @@ export function readLifecycleNativeInventory({ directory, source, environment, a
     const manifests = readdirSync(root, { recursive: true }).filter(path => path.endsWith('package.xml'));
     check(manifests.length === 1 && /^(?:unpackaged\/){1,2}package\.xml$/u.test(manifests[0]),
       'PROFORMA_LIFECYCLE_NATIVE_MANIFEST_CHANGED');
-    return assertProformaLifecycleNativeInventory({ directory: join(root, manifests[0].slice(0, -'package.xml'.length)),
+    return verify({ directory: join(root, manifests[0].slice(0, -'package.xml'.length)),
       phase, messages: result.messages || [] }).inventoryDigest;
   } finally {
     rmSync(project, { recursive: true, force: true });
