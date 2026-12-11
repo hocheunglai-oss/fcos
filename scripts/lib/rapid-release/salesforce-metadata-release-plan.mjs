@@ -7,6 +7,17 @@ export const salesforceMetadataManifestKind = 'fcos-salesforce-metadata-release/
 const manifestKeys = ['kind', 'releaseId', 'candidateSha', 'controllerSha', 'liveAppSha', 'priorMirror',
   'manifestPath', 'reviewPath', 'reviewedFingerprint', 'ownedSourceSha256', 'convertedPackageSha256'];
 const mirrorKeys = ['pullRequest', 'commit', 'ownedSourceSha256'];
+export const proformaEmailSandboxRecovery = Object.freeze({
+  failedProductionRunId: 48744361375,
+  sandboxRunId: 48742850618,
+  sandboxReceiptId: 8466051142,
+  candidateSha: '8edd51947789dc5ce08893ec978d0d0702d0f0b0',
+  controllerSha: 'a415c8b9f7cd6f3582b3ad0f1d4da04cb3e1b076',
+  releaseId: 'proforma-email-snapshot-fixture-dec11',
+  recoveryReleaseId: 'proforma-email-snapshot-production-recovery-dec11',
+  manifestHash: '70e5ecac707650398fad485ffa6e4b046d6577f37440d4afa63201597b2d34de',
+});
+
 const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const releaseId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{7,119}$/u.test(value);
@@ -18,7 +29,9 @@ const supportedComponents = /^(?:ApexClass|ApexPage|FlexiPage|Layout|LightningCo
 // Every varying value is data. The activated controller is supplied separately
 // by the protected handover reader, never selected by the candidate checkout.
 export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, activeController, candidateSha }) {
-  check(exactKeys(manifest, manifestKeys) && manifest.kind === salesforceMetadataManifestKind
+  const adopting = Object.hasOwn(manifest || {}, 'adoptedSandbox');
+  const keys = adopting ? [...manifestKeys, 'adoptedSandbox'] : manifestKeys;
+  check(exactKeys(manifest, keys) && manifest.kind === salesforceMetadataManifestKind
     && releaseId(manifest.releaseId) && isSha(activeController) && manifest.controllerSha === activeController
     && isSha(candidateSha) && manifest.candidateSha === candidateSha && isSha(manifest.liveAppSha)
     && isDigest(manifestHash) && digest(manifest) === manifestHash
@@ -28,11 +41,24 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
   const mirror = manifest.priorMirror;
   check(exactKeys(mirror, mirrorKeys) && Number.isSafeInteger(mirror.pullRequest) && mirror.pullRequest > 0
     && isSha(mirror.commit) && isDigest(mirror.ownedSourceSha256), 'SALESFORCE_METADATA_RELEASE_MIRROR_REQUIRED');
+  let adoptedSandbox;
+  if (adopting) {
+    const anchor = proformaEmailSandboxRecovery;
+    const { adoptedSandbox: reviewed, ...original } = manifest;
+    check(exactKeys(reviewed, ['failedProductionRunId', 'sandboxReceiptId', 'manifestHash'])
+      && reviewed.failedProductionRunId === anchor.failedProductionRunId
+      && reviewed.sandboxReceiptId === anchor.sandboxReceiptId && reviewed.manifestHash === anchor.manifestHash
+      && manifest.releaseId === anchor.recoveryReleaseId && activeController !== anchor.controllerSha
+      && candidateSha === anchor.candidateSha
+      && digest({ ...original, releaseId: anchor.releaseId, controllerSha: anchor.controllerSha }) === anchor.manifestHash,
+    'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
+    adoptedSandbox = anchor;
+  }
   return { releaseId: manifest.releaseId, manifestHash, candidateSha, controllerSha: activeController,
     liveAppSha: manifest.liveAppSha, manifestPath: manifest.manifestPath, reviewPath: manifest.reviewPath,
     reviewedFingerprint: manifest.reviewedFingerprint, ownedSourceSha256: manifest.ownedSourceSha256,
     convertedPackageSha256: manifest.convertedPackageSha256,
-    priorMirror: { ...mirror } };
+    priorMirror: { ...mirror }, ...(adoptedSandbox && { adoptedSandbox }) };
 }
 
 // This is the ordinary schema-free lane. Other reviewed metadata operations
