@@ -14,3 +14,9 @@ Set `FCOS_RELEASE_LIST_GITHUB_READ_TOKEN` in the server environment to a reposit
 ## Qualification
 
 Apply the migration first in an isolated test database. Verify access as an administrator, a designated tester and an ordinary user. Exercise the verified Salesforce and FCOS test receipts, accept a QAT deployment, then change the revision and confirm that prior acceptance no longer advances the entry. Verify held, exactly approved and live-verified statuses. The seeded Invoices tab item starts with Production held and no claimed sandbox deployment.
+
+### Isolated Preview database replay
+
+A newly linked Preview with no copied data can stop at the historical release-audit notes migration (`20261129172301`). The backfill checks for two specific published release rows. Those rows do not exist in an empty Preview.
+
+Use the existing disposable replay fixture only after control-plane readback confirms the exact non-default branch, its FCOS parent, its Git branch, and `with_data=false`. Confirm the last applied migration is `20261128180654`, the labels table is empty, and its `notes` column is absent. Load the fixture through `releaseAuditReplayFixture` so the migration digest is checked. Seed only those two fixture rows in one transaction with a lock on the labels table and verify the exact result before asking Supabase to resync the same Git-linked branch. Confirm the Supabase Preview check passes and the Release List schema exists. The fixture is for reproducible testing and must stay out of Production and Release List evidence.
