@@ -43,22 +43,36 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
     && isSha(mirror.commit) && isDigest(mirror.ownedSourceSha256), 'SALESFORCE_METADATA_RELEASE_MIRROR_REQUIRED');
   let adoptedSandbox;
   if (adopting) {
-    const anchor = proformaEmailSandboxRecovery;
     const { adoptedSandbox: reviewed, ...original } = manifest;
-    check(exactKeys(reviewed, ['failedProductionRunId', 'sandboxReceiptId', 'manifestHash'])
-      && reviewed.failedProductionRunId === anchor.failedProductionRunId
-      && reviewed.sandboxReceiptId === anchor.sandboxReceiptId && reviewed.manifestHash === anchor.manifestHash
-      && manifest.releaseId === anchor.recoveryReleaseId && activeController !== anchor.controllerSha
-      && candidateSha === anchor.candidateSha
-      && digest({ ...original, releaseId: anchor.releaseId, controllerSha: anchor.controllerSha }) === anchor.manifestHash,
-    'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
-    adoptedSandbox = anchor;
+    if (exactKeys(reviewed, ['releaseId', 'controllerSha', 'manifestHash', 'sandboxReceiptId'])) {
+      check(releaseId(reviewed.releaseId) && reviewed.releaseId !== manifest.releaseId && isSha(reviewed.controllerSha)
+        && Number.isSafeInteger(reviewed.sandboxReceiptId) && reviewed.sandboxReceiptId > 0
+        && digest({ ...original, releaseId: reviewed.releaseId, controllerSha: reviewed.controllerSha }) === reviewed.manifestHash,
+      'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
+      adoptedSandbox = { ...reviewed };
+    } else {
+      const anchor = proformaEmailSandboxRecovery;
+      check(exactKeys(reviewed, ['failedProductionRunId', 'sandboxReceiptId', 'manifestHash'])
+        && reviewed.failedProductionRunId === anchor.failedProductionRunId
+        && reviewed.sandboxReceiptId === anchor.sandboxReceiptId && reviewed.manifestHash === anchor.manifestHash
+        && manifest.releaseId === anchor.recoveryReleaseId && activeController !== anchor.controllerSha
+        && candidateSha === anchor.candidateSha
+        && digest({ ...original, releaseId: anchor.releaseId, controllerSha: anchor.controllerSha }) === anchor.manifestHash,
+      'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
+      adoptedSandbox = anchor;
+    }
   }
   return { releaseId: manifest.releaseId, manifestHash, candidateSha, controllerSha: activeController,
     liveAppSha: manifest.liveAppSha, manifestPath: manifest.manifestPath, reviewPath: manifest.reviewPath,
     reviewedFingerprint: manifest.reviewedFingerprint, ownedSourceSha256: manifest.ownedSourceSha256,
     convertedPackageSha256: manifest.convertedPackageSha256,
     priorMirror: { ...mirror }, ...(adoptedSandbox && { adoptedSandbox }) };
+}
+
+export function salesforceSandboxEvidenceProof({ scope, sandbox, ownership }) {
+  return digest({ kind: 'fcos-salesforce-sandbox-evidence/v1', manifestHash: scope.manifestHash,
+    candidateSha: scope.candidateSha, controllerSha: scope.controllerSha, sandboxReceiptId: scope.sandboxReceiptId,
+    runId: ownership.runId, dispatcherSha: ownership.dispatcherSha, handoverId: ownership.handoverId, sandbox });
 }
 
 // This is the ordinary schema-free lane. Other reviewed metadata operations

@@ -100,10 +100,77 @@ jobs:
           FCOS_METADATA_MANIFEST: ${{ inputs.manifest_json }}
           FCOS_METADATA_SANDBOX_RECEIPT: ${{ inputs.sandbox_receipt }}
 
-  apply:
-    name: ${{ inputs.phase }}
+  sandbox-evidence:
     needs: preflight
     if: >-
+      inputs.phase == 'production' && needs.preflight.result == 'success' &&
+      github.repository == 'hocheunglai-oss/fcos' && github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner && github.run_attempt == '1' &&
+      vars.FCOS_RAPID_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: fcos-salesforce-sandbox-release
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    outputs:
+      proof: ${{ steps.evidence.outputs.proof }}
+    env:
+      FCOS_METADATA_PHASE: ${{ inputs.phase }}
+      FCOS_METADATA_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      FCOS_METADATA_MANIFEST_HASH: ${{ inputs.manifest_hash }}
+      FCOS_METADATA_MANIFEST: ${{ inputs.manifest_json }}
+      FCOS_METADATA_SANDBOX_RECEIPT: ${{ inputs.sandbox_receipt }}
+      FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+      FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.preflight.outputs.controller }}
+          path: controller
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: controller
+      - run: npm install --global @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
+      - id: evidence
+        name: Verify live sandbox and mirror evidence
+        shell: bash
+        working-directory: controller
+        run: |
+          set -euo pipefail
+          evidence_file="$RUNNER_TEMP/salesforce-sandbox-evidence.json"
+          node scripts/release-salesforce-metadata.mjs --verify-sandbox-evidence > "$evidence_file"
+          proof=$(jq -er -s 'if length == 1 and (.[0] | type == "object") and (.[0].proof | type == "string" and test("^[a-f0-9]{64}$")) then .[0].proof else error("invalid evidence proof") end' "$evidence_file")
+          cat "$evidence_file"
+          [[ "$proof" =~ ^[a-f0-9]{64}$ ]]
+          printf 'proof=%s\n' "$proof" >> "$GITHUB_OUTPUT"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
+
+  apply:
+    name: ${{ inputs.phase }}
+    needs: [preflight, sandbox-evidence]
+    if: >-
+      always() && needs.preflight.result == 'success' &&
+      ((inputs.phase == 'sandbox' && needs.sandbox-evidence.result == 'skipped') ||
+       (inputs.phase == 'production' && needs.sandbox-evidence.result == 'success')) &&
       github.repository == 'hocheunglai-oss/fcos' && github.repository_id == '1278654816' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner && github.run_attempt == '1' &&
@@ -179,6 +246,7 @@ jobs:
         working-directory: controller
         run: node scripts/release-salesforce-metadata.mjs
         env:
+          FCOS_METADATA_SANDBOX_EVIDENCE: ${{ needs.sandbox-evidence.outputs.proof }}
           GITHUB_TOKEN: ${{ github.token }}
           FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
           FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/salesforce-metadata-release-ca.pem

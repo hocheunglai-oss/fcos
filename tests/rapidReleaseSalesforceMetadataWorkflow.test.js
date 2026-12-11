@@ -29,7 +29,9 @@ test('Production decision binds the exact successful sandbox receipt', () => {
   const run = { id: runId, repository: { id: 1278654816, full_name: repository }, head_sha: dispatcher, head_branch: 'main',
     run_attempt: 1, event: 'workflow_dispatch', status: 'in_progress', display_title: decision.title,
     path: salesforceMetadataWorkflow + '@refs/heads/main', actor: operator, triggering_actor: operator };
-  const jobs = { jobs: [{ name: 'production', run_id: runId, run_attempt: 1, status: 'in_progress' }] };
+  const completed = name => ({ name, run_id: runId, run_attempt: 1, status: 'completed', conclusion: 'success' });
+  const jobs = { jobs: [completed('preflight'), completed('sandbox-evidence'),
+    { name: 'production', run_id: runId, run_attempt: 1, status: 'in_progress' }] };
   const branch = { protected: true, commit: { sha: movedMain } };
   const gate = { id: gateId, name: gateName, can_admins_bypass: false, deployment_branch_policy: { protected_branches: true },
     protection_rules: [{ type: 'required_reviewers', reviewers: [{ reviewer: operator }] }] };
@@ -38,16 +40,41 @@ test('Production decision binds the exact successful sandbox receipt', () => {
   assert.match(verifySalesforceMetadataNativeDecision(input), /^[a-f0-9]{64}$/u);
   assert.throws(() => verifySalesforceMetadataNativeDecision({ ...input, decision:
     salesforceMetadataDecision({ phase: 'production', manifestHash: hash('a'), sandboxReceiptId: 43 }) }), /EXACT_REVIEW_REQUIRED/);
+  for (const replacement of [null, { run_id: runId + 1 }, { run_attempt: 2 }, { conclusion: 'failure' }, { conclusion: 'skipped' }]) {
+    const modified = replacement ? [{ ...jobs.jobs[1], ...replacement }] : [];
+    assert.throws(() => verifySalesforceMetadataNativeDecision({ ...input,
+      jobs: { jobs: [jobs.jobs[0], ...modified, jobs.jobs[2]] } }), /NATIVE_EVIDENCE_REQUIRED/);
+  }
+  const evidenceDecision = { ...decision, environment: 'fcos-salesforce-sandbox-release', job: 'sandbox-evidence' };
+  const sandboxGate = { ...gate, id: 45, name: evidenceDecision.environment, protection_rules: [] };
+  assert.match(verifySalesforceMetadataNativeDecision({ ...input, decision: evidenceDecision, reviews: [], gate: sandboxGate,
+    jobs: { jobs: [jobs.jobs[0], { ...jobs.jobs[1], status: 'in_progress', conclusion: null }] } }), /^[a-f0-9]{64}$/u);
 });
 
 test('workflow isolates source and controller and exposes Production credentials only in the final phase', () => {
   const text = readFileSync(new URL('../' + salesforceMetadataWorkflow, import.meta.url), 'utf8');
-  const [preflight, apply] = text.split('\n  apply:');
+  const [beforeApply, apply] = text.split('\n  apply:');
+  const [preflight, evidence] = beforeApply.split('\n  sandbox-evidence:');
   assert.match(text, /group: fcos-production-release\n  cancel-in-progress: false/u);
   assert.doesNotMatch(preflight, /secrets\./u);
   assert.match(preflight, /path: controller/u);
   assert.match(preflight, /path: candidate/u);
   assert.doesNotMatch(text, /working-directory: candidate/u);
+  assert.match(evidence, /inputs.phase == 'production' && needs.preflight.result == 'success'/u);
+  assert.match(evidence, /environment: fcos-salesforce-sandbox-release/u);
+  assert.match(evidence, /actions: read/u);
+  assert.doesNotMatch(evidence, /deployments: write|SALESFORCE_PRODUCTION_|DATABASE_|SUPABASE_ACCESS_TOKEN|VERCEL_TOKEN/u);
+  assert.match(evidence, /--verify-sandbox-evidence/u);
+  assert.match(evidence, /jq -er -s/u);
+  assert.match(evidence, /\[a-f0-9\]\{64\}/u);
+  assert.match(evidence, /FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY/u);
+  assert.match(evidence, /FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY/u);
+  assert.match(evidence, /FCOS_RAPID_SALESFORCE_MIRROR_TOKEN/u);
+  assert.match(apply, /needs: \[preflight, sandbox-evidence\]/u);
+  assert.match(apply, /always\(\).*needs.preflight.result == 'success'/u);
+  assert.match(apply, /inputs.phase == 'sandbox' && needs.sandbox-evidence.result == 'skipped'/u);
+  assert.match(apply, /inputs.phase == 'production' && needs.sandbox-evidence.result == 'success'/u);
+  assert.match(apply, /FCOS_METADATA_SANDBOX_EVIDENCE: \$\{\{ needs.sandbox-evidence.outputs.proof \}\}/u);
   assert.match(apply, /environment:.*'fcos-production-release'.*'fcos-salesforce-sandbox-release'/u);
   const [sandbox, production] = apply.split("if: inputs.phase == 'production'");
   assert.doesNotMatch(sandbox, /SALESFORCE_PRODUCTION_|SUPABASE_ACCESS_TOKEN/u);
