@@ -1,3 +1,6 @@
+insert into public.permission_access_catalog (id, kind)
+values ('release_list_qat_test', 'capability');
+
 -- Release-list data is accessible only to the server's service role.
 create table public.fcos_release_list_entries (
     id uuid primary key default gen_random_uuid(),
