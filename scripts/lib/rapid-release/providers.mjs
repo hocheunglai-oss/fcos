@@ -281,10 +281,16 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       }
       const matches = []; let until;
       for (let page = 0; page < 20; page += 1) {
-        const list = get(`/v6/deployments?projectId=${pins.projectId}&limit=100${until ? `&until=${until}` : ''}`);
+        const includeIncomplete = requireAbsentHandoverPlanHash ? '&includeIncomplete=true' : '';
+        const list = get(`/v6/deployments?projectId=${pins.projectId}&limit=100${includeIncomplete}${until ? `&until=${until}` : ''}`);
         requireCondition(Array.isArray(list.deployments), 'DEPLOYMENT_LIST_INVALID');
         matches.push(...list.deployments.filter(d => d.meta?.fcosRapidOperationId === operationId && d.meta?.fcosRapidManifestHash === manifestHash
           || requireAbsentHandoverPlanHash && d.meta?.fcosHandoverPlanHash === requireAbsentHandoverPlanHash));
+        if (requireAbsentHandoverPlanHash) {
+          const next = list.pagination?.next;
+          requireCondition(next === null || Number.isSafeInteger(next) && next > 0 && (!until || next < until),
+            'HANDOVER_RECOVERY_STAGE_PAGINATION_INCOMPLETE');
+        }
         if (!list.pagination?.next) break; until = list.pagination.next;
         requireCondition(page < 19, 'DEPLOYMENT_DISCOVERY_INCOMPLETE');
       }

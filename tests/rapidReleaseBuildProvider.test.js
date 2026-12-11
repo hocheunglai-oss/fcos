@@ -8,6 +8,31 @@ import { createManifest, digest, targets } from '../scripts/lib/rapid-release/co
 import { githubClient, verifyExecution, nativeApproval, vercelProvider, assertNativeQualityProducer, assertFrozenWorkflow, RAPID_VERCEL_CLI_VERSION } from '../scripts/lib/rapid-release/providers.mjs';
 import { editorDesktopCaseSetDigest } from '../scripts/lib/rapid-release/salesforce-devee-desktop-checkpoint.mjs';
 const h = 'b'.repeat(64), sha = 'a'.repeat(40);
+test('handover absence requires complete pagination including incomplete deployments', async () => {
+  const observe = (pages) => {
+    const requests = [];
+    const provider = vercelProvider({ manifest: manifest(), env: { VERCEL_TOKEN: 'fixture-only' },
+      execute(_command, args) {
+        const url = new URL(args[1], 'https://api.vercel.com');
+        assert.equal(url.searchParams.get('includeIncomplete'), 'true');
+        requests.push(url.searchParams.get('until'));
+        return JSON.stringify(pages.shift());
+      } });
+    const result = provider.discover({ phase: 'stage', operationId: 'qualification-stage',
+      manifestHash: h, requireAbsentHandoverPlanHash: h });
+    return { result, requests };
+  };
+  const first = { deployments: [{ meta: { fcosRapidOperationId: 'qualification-stage', fcosRapidManifestHash: 'older' } }], pagination: { next: 1234 } };
+  const terminalPage = { deployments: [], pagination: { next: null } };
+  const accepted = observe([first, terminalPage]);
+  assert.deepEqual(await accepted.result, { outcome: 'absent' });
+  assert.deepEqual(accepted.requests, [null, '1234']);
+  await assert.rejects(observe([{ deployments: [] }]).result, /STAGE_PAGINATION_INCOMPLETE/u);
+  await assert.rejects(observe([first, first]).result, /STAGE_PAGINATION_INCOMPLETE/u);
+  const incomplete = { ...terminalPage, deployments: [{ state: 'INITIALIZING', meta: { fcosHandoverPlanHash: h } }] };
+  await assert.rejects(observe([first, incomplete]).result, /STAGE_SUBMISSION_EXISTS/u);
+});
+
 function manifest(desktop = false) { return createManifest({candidate:{sha,sourceDigest:h,lockDigest:h},controllerSha:'c'.repeat(40),
  previous:{deploymentId:'dpl_old',sha:'d'.repeat(40),schemaDigest:h,configurationDigest:h},
  paths:desktop?['force-app/main/default/classes/FcosTradeCurrencyService.cls']:['src/components/dashboard/Table.jsx'],
