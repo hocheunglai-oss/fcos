@@ -25,6 +25,10 @@
         <enabled>true</enabled>
     </classAccesses>
     <classAccesses>
+        <apexClass>FcosUpstreamChargeCurrencyController</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <classAccesses>
         <apexClass>FcosTradeReissueService</apexClass>
         <enabled>true</enabled>
     </classAccesses>
