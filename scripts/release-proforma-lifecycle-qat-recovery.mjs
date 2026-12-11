@@ -13,7 +13,7 @@ import { liveSha } from './lib/rapid-release/proforma-date-devee-source.mjs';
 import { assertQuietLifecycleOrg, lifecycleCommand } from './lib/rapid-release/proforma-lifecycle-native.mjs';
 import { readLifecycleQatFailure } from './lib/rapid-release/proforma-lifecycle-qat-failure-proof.mjs';
 import { createRecoveryReview, readRecoveryQatProof, recoveryDecision, recoveryReleaseId } from './lib/rapid-release/proforma-lifecycle-recovery-gates.mjs';
-import { correctedInventoryDigest, readRecoveryInventory } from './lib/rapid-release/proforma-lifecycle-recovery-inventory.mjs';
+import { readRecoveryInventory } from './lib/rapid-release/proforma-lifecycle-recovery-inventory.mjs';
 import { correctionMirrorAfter, correctionMirrorBefore, correctionPackageSha256, correctionValidationJob,
   prepareProformaLifecycleRecoverySource } from './lib/rapid-release/proforma-lifecycle-recovery-source.mjs';
 import { fetchReviewedMirrorCommit, reviewedMirrorEnvironment } from './lib/rapid-release/proforma-pdf-mirror-source.mjs';
