@@ -138,7 +138,6 @@
         <members>OverrideNewOpportunityControllerTest</members>
         <members>OverrideNewVesselController</members>
         <members>OverrideNewVesselControllerTest</members>
-        <members>PaidAmountServiceTest</members>
         <members>PaymentTriggerHandler</members>
         <members>Pricebook2TriggerTest</members>
         <members>QuoteProgressBarController</members>

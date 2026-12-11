@@ -3,6 +3,7 @@
     <types>
         <members>FcosBuyerInvoiceValuationV2Test</members>
         <members>PaidAmountService</members>
+        <members>PaidAmountServiceTest</members>
         <name>ApexClass</name>
     </types>
     <version>67.0</version>
