@@ -1,0 +1,15 @@
+# FCOS Release List
+
+Open Settings, then Release List. Administrators maintain entries. Grant the **Release List QAT tester** capability through People & Access to designate testers. The list records outcomes against a verified deployment and revision. Entries with both Salesforce and FCOS targets track each separately. Use the existing Production release process for the exact approval and deployment.
+
+## Evidence setup
+
+Set `FCOS_RELEASE_LIST_GITHUB_READ_TOKEN` in the server environment to a repository-scoped GitHub credential with deployment read access only. Set `FCOS_RELEASE_LIST_JOURNAL_ACTOR_IDS` to the reviewed numeric IDs of the trusted release publishers. Keep these values out of browser settings. Missing or mismatched evidence leaves a target awaiting verification.
+
+- FCOS target. Enter the full application commit SHA and the rapid release ID. FCOS reads the immutable release journal, verifies the chain, and ties staging smoke, Production approval and live observation to the same deployment. The Production hold stays visible through QAT acceptance.
+- Salesforce target. Enter the owned metadata tree hash, the reviewed Salesforce release fingerprint as the release reference, and the commit used to store its evidence. The reviewed Salesforce runner can publish after native DEVEE and QAT verification and the byte-equivalent shared mirror check. The Production receipt requires the same source and a successful authorized Production deployment with current inventory readback. A Salesforce-only entry needs no FCOS build or deployment.
+- For the reviewed Salesforce runner, use the release owner's existing publisher adapter or configure `FCOS_SALESFORCE_RELEASE_LIST_JOURNAL_SHA` and `FCOS_SALESFORCE_RELEASE_LIST_PUBLISH_TOKEN` in the protected runner. The publisher writes evidence to the dedicated GitHub deployment journal without creating an application deployment or changing release authority. Verify the publisher ID matches the reviewed reader allowlist.
+
+## Qualification
+
+Apply the migration first in an isolated test database. Verify access as an administrator, a designated tester and an ordinary user. Exercise the verified Salesforce and FCOS test receipts, accept a QAT deployment, then change the revision and confirm that prior acceptance no longer advances the entry. Verify held, exactly approved and live-verified statuses. The seeded Invoices tab item starts with Production held and no claimed sandbox deployment.

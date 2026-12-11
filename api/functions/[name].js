@@ -1,3 +1,4 @@
+import { createReleaseListHandlers, RELEASE_LIST_TESTER } from '../_releaseList.js';
 import { koreaDeskDescribeCacheVersion, koreaDeskCondition, requireKoreaDeskField } from '../_koreaDeskScope.js';
 import { createTradeFxFunctionHandlers, sendTradeFxPreflight, TRADE_FX_FUNCTION_MODULES, tradeCashValuationAvailable } from '../_tradeFxFunctionRoutes.js';
 import { setManagedUserActivation } from '../_fcunoManagedActivation.js';
@@ -438,6 +439,7 @@ function canOverridePaymentPostingReminder(profile) {
   return isAdministratorUserType(profile?.user_type) || profile?.user_type === 'finance';
 }
 const ADMIN_CAPABILITIES = [
+  { id: RELEASE_LIST_TESTER, label: 'Release List QAT tester', description: 'View the release list and record QAT outcomes for verified deployments.' },
   {
     id: 'disputes_approve',
     label: 'Approve Dispute Instructions',
@@ -1165,6 +1167,9 @@ const HANDLER_MODULE_ACCESS = {
   missingNomBWeeklySnapshot: ['dashboard'],
   missingNomBWeeklyCron: [],
   authContext: [],
+  releaseList: [],
+  releaseListSave: [],
+  releaseListAcceptance: [],
   portalApplicationsList: [],
   portalApplicationLaunch: [],
   portalSignOut: [],
@@ -1558,6 +1563,12 @@ async function requireCapability(client, profile, capabilityId, message) {
     throw appError(message || 'You do not have permission for this action.', 403);
   }
 }
+
+const releaseListHandlers = createReleaseListHandlers({
+  canManage: profile => !isReadOnlyCiProfile(profile) && isAdministratorUserType(profile.user_type),
+  canTest: context => userHasCapability(context.client, context.profile, RELEASE_LIST_TESTER),
+  error: appError,
+});
 
 async function reportArchiveAccessForUser(client, profile) {
   const access = await loadEffectiveGroupAccess(client, profile);
@@ -19105,6 +19116,9 @@ const handlers = {
   missingNomBReminderCron,
   ...createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdminClient }),
   authContext,
+  releaseList: (body, req, access) => releaseListHandlers.list(access),
+  releaseListSave: (body, req, access) => releaseListHandlers.save(body, access),
+  releaseListAcceptance: (body, req, access) => releaseListHandlers.accept(body, access),
   portalApplicationsList,
   portalApplicationLaunch,
   portalSignOut,
