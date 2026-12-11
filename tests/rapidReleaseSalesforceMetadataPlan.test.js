@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
-import { assertSalesforceSandboxAvailable, salesforceSandboxEvidenceProof, verifyRoutineSalesforceMetadataScope, verifySalesforceMetadataReleasePlan } from
+import { verifyRoutineSalesforceMetadataScope, verifySalesforceMetadataReleasePlan } from
   '../scripts/lib/rapid-release/salesforce-metadata-release-plan.mjs';
 
 const sha = value => value.repeat(40);
@@ -36,46 +36,6 @@ test('refuses a candidate-selected controller, a changed manifest, executable in
   assert.throws(() => verifySalesforceMetadataReleasePlan(input(sample({ reviewPath: '../outside.json' }))), /PLAN_CHANGED/);
   assert.throws(() => verifySalesforceMetadataReleasePlan(input(sample({ priorMirror: { ...sample().priorMirror, pullRequest: 0 } }))),
     /MIRROR_REQUIRED/);
-});
-
-test('reuses an original sandbox only for the identical reviewed package and source', () => {
-  const original = sample({ controllerSha: sha('7') });
-  const adoptedSandbox = { releaseId: original.releaseId, controllerSha: original.controllerSha,
-    manifestHash: digest(original), sandboxReceiptId: 42 };
-  const manifest = sample({ releaseId: 'schema-free-stem-layout-successor', adoptedSandbox });
-  assert.deepEqual(verifySalesforceMetadataReleasePlan(input(manifest)).adoptedSandbox, adoptedSandbox);
-  for (const change of [
-    { candidateSha: sha('8') }, { reviewedFingerprint: hash('8') }, { convertedPackageSha256: hash('8') },
-    { liveAppSha: sha('8') }, { priorMirror: { ...original.priorMirror, commit: sha('8') } },
-    { releaseId: original.releaseId }, { adoptedSandbox: { ...adoptedSandbox, sandboxReceiptId: 0 } },
-    { adoptedSandbox: { ...adoptedSandbox, manifestHash: hash('8') } },
-  ]) assert.throws(() => verifySalesforceMetadataReleasePlan(input({ ...manifest, ...change })), /RECOVERY_SOURCE_CHANGED/);
-});
-
-test('requires sandbox evidence for the same native run, controller, package, receipt and mirror', () => {
-  const scope = { ...verifySalesforceMetadataReleasePlan(input(sample())), sandboxReceiptId: 42 };
-  const sandbox = { devee: { deploymentJob: 'devee' }, qat: { deploymentJob: 'qat' }, mirror: { commit: sha('8') } };
-  const ownership = { runId: 56, dispatcherSha: sha('9'), handoverId: 101 };
-  const proof = salesforceSandboxEvidenceProof({ scope, sandbox, ownership });
-  for (const change of [
-    { ownership: { ...ownership, runId: 57 } }, { ownership: { ...ownership, handoverId: 102 } },
-    { ownership: { ...ownership, dispatcherSha: sha('a') } }, { scope: { ...scope, controllerSha: sha('a') } },
-    { scope: { ...scope, sandboxReceiptId: 43 } }, { scope: { ...scope, manifestHash: hash('a') } },
-    { sandbox: { ...sandbox, mirror: { commit: sha('a') } } },
-    { sandbox: { ...sandbox, qat: { deploymentJob: 'another' } } },
-  ]) assert.notEqual(salesforceSandboxEvidenceProof({ scope, sandbox, ownership, ...change }), proof);
-});
-
-test('an existing sandbox claim can resume only in that successor journal', () => {
-  const scope = { ...verifySalesforceMetadataReleasePlan(input(sample())), sandboxReceiptId: 42 };
-  const claim = { kind: 'fcos_rapid_release_event', event: 'release.prepared', releaseId: scope.releaseId,
-    manifestHash: scope.manifestHash, data: { adoptedSandboxReceiptId: 42 } };
-  assert.doesNotThrow(() => assertSalesforceSandboxAvailable([{ payload: claim }], scope));
-  assert.doesNotThrow(() => assertSalesforceSandboxAvailable([{ payload: claim }], { ...scope, sandboxReceiptId: 43 }));
-  assert.throws(() => assertSalesforceSandboxAvailable([{ payload: claim }],
-    { ...scope, releaseId: 'another-production-successor' }), /SANDBOX_ALREADY_CLAIMED/);
-  assert.throws(() => assertSalesforceSandboxAvailable([{ payload: claim }],
-    { ...scope, manifestHash: hash('x') }), /SANDBOX_ALREADY_CLAIMED/);
 });
 
 test('matches the reviewed native plan and confines the routine lane to reviewed schema-free metadata', () => {

@@ -22,7 +22,7 @@ const controllerSha = 'b'.repeat(40), recoverySha = 'c'.repeat(40), dispatcherSh
 const handoverBlob = 'f'.repeat(40), recoveryBlob = 'a'.repeat(40), stagedDeploymentId = 'dpl_staged';
 const guardSql = readFileSync(new URL('../scripts/rapid-release/handover-guard.sql', import.meta.url), 'utf8');
 
-async function fixture(t, { unstaged = false, reusedQualificationId = false } = {}) {
+async function fixture(t, { unstaged = false } = {}) {
   const pg = new PGlite();
   t.after(() => pg.close());
   await pg.exec(`create role anon; create role authenticated; create role service_role;
@@ -81,9 +81,6 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
     previous: { sha: '7'.repeat(40), deploymentId: previousProductionId, configurationDigest: '7'.repeat(64), schemaDigest: '8'.repeat(64) },
     publicEnvironment: { VITE_SUPABASE_URL: `https://${pins.supabaseProject}.supabase.co`, VITE_SUPABASE_PUBLISHABLE_KEY: `sb_publishable_${'x'.repeat(25)}` } });
   const manifestHash = digest(manifest), buildId = manifest.build.buildId, artifactDigest = '3'.repeat(64);
-  const historicalPayload = { schemaVersion: 1, kind: 'fcos_rapid_release_event',
-    releaseId: manifest.releaseId, manifestHash: 'f'.repeat(64), previousHash: null, sequence: 0, event: 'release.prepared', data: {} };
-  const historical = { ...historicalPayload, recordHash: digest(historicalPayload) };
   const build = { schemaVersion: 1, buildId, artifactDigest, candidateSha: candidate.sha, sourceDigest: candidate.sourceDigest,
     lockDigest: candidate.lockDigest, controllerSha, qualityPassed: true, performancePassed: true, node: manifest.build.node };
   const baseline = await readHandoverSnapshot(db);
@@ -102,7 +99,6 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
     await pg.query("insert into fcos_release_coordination.rapid_handover_receipts(handover_id,phase,plan_hash,evidence) values('active-parent','prepared',$1,$2::jsonb),('active-parent','finalized',$1,$2::jsonb)",
       [parentPlanHash, JSON.stringify(parentEvidence)]);
   }
-  if (reusedQualificationId) plan.rapidJournal.digest = handoverDigest([historical]);
   const planHash = handoverDigest(plan), preparedReceiptId = unstaged ? 3 : 1, terminalRunId = 40, stageRecordId = unstaged ? 0 : 43, runId = 44;
   const stagedInput = unstaged ? 'none' : stagedDeploymentId;
   const originalRunId = 39, originalJobId = 47;
@@ -127,7 +123,6 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
       payload: { ...payload, recordHash: previousHash } };
   });
   if (unstaged) records.splice(2);
-  if (reusedQualificationId) records.splice(0, records.length, { ...records[0], id: 90, payload: historical });
   const original = { repository: repo, head_repository: repo, head_branch: 'main', actor: owner, triggering_actor: owner, event: 'workflow_dispatch',
     run_attempt: 1, head_sha: originalDispatcherSha, path: originalPath, status: 'completed', conclusion: 'failure',
     display_title: `FCOS rapid handover ${planHash} ${candidate.sha}`, updated_at: '2026-11-07T00:01:00Z' };
@@ -140,14 +135,6 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
       if (requestPath === '/user') return owner;
       if (requestPath === '/users/github-actions%5Bbot%5D') return bot;
       if (requestPath === `/repos/${pins.repository}`) return repo;
-      if (requestPath.includes('/runs/47900090452/')) return f.fencedRunReviews || [];
-      if (requestPath.endsWith('/branches/main')) return { protected: true, commit: { sha: dispatcherSha } };
-      if (requestPath.includes('/compare/cb50c7e1e0faea9239b511fcc37307228afa438c...')) {
-        return { status: 'ahead', merge_base_commit: { sha: 'cb50c7e1e0faea9239b511fcc37307228afa438c' } };
-      }
-      if (requestPath.endsWith(originalPath + '?ref=d58824f6b0a817fc93e94ed8e0b586e391eae487')) {
-        return { type: 'file', sha: 'eca1b01b028525f34bec6687e790f4efa6161a2b' };
-      }
       if (requestPath.endsWith('/approvals')) return f.noReview ? [] : [review];
       if (requestPath.includes('/environments/')) return { ...environment, protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: owner }] }] };
       if (unstaged && requestPath.endsWith('/FCOS_RAPID_RELEASE_ENABLED')) return { value: 'true' };
@@ -167,8 +154,7 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
     async pages(requestPath) {
       if (requestPath.endsWith('/deployments?environment=fcos-rapid-handover')) return f.finalized || [];
       if (requestPath.includes('/deployments?')) return f.records;
-      if (requestPath.includes('/workflows/49/runs')) return [f.fencedRun || { status: f.oldWriter || 'completed' }];
-      if (requestPath.endsWith('/runs/47900090452/jobs')) return [];
+      if (requestPath.includes('/workflows/49/runs')) return [{ status: f.oldWriter || 'completed' }];
       if (requestPath.includes('/git/matching-refs/')) return [{ ref: bootstrapSuccessorRef(successor), object: { sha: f.successorHead || successorHead } }];
       const id = Number(requestPath.split('/').at(-2));
       const job = { id: id === originalRunId ? originalJobId : id + 100, run_id: id, head_sha: id === runId ? dispatcherSha : originalDispatcherSha,
@@ -310,29 +296,6 @@ test('unstaged successor recovery binds the active parent and rejects uncertain 
   const rows = (await f.pg.query('select phase,evidence from fcos_release_coordination.rapid_handover_receipts order by receipt_id')).rows;
   assert.deepEqual(rows.map(row => row.phase), ['prepared', 'finalized', 'prepared', 'aborted']);
   assert.equal(rows[3].evidence.closure.stage.noSubmission, true);
-});
-
-test('unstaged recovery preserves the approved older journal under a reused qualification ID', async t => {
-  const f = await fixture(t, { unstaged: true, reusedQualificationId: true });
-  const [older] = f.records;
-  const evidence = JSON.stringify(older);
-  const currentPayload = { ...older.payload, manifestHash: f.plan.rapidJournal.ignoredQualification.manifestHash };
-  delete currentPayload.recordHash;
-  f.records.push({ ...older, id: 91, payload: { ...currentPayload, recordHash: digest(currentPayload) } });
-  await assert.rejects(f.close(), /JOURNAL_RECORD_INVALID/u);
-  f.records.pop();
-  f.fencedRun = { ...f.original, id: 47900090452, status: 'queued',
-    head_sha: 'd58824f6b0a817fc93e94ed8e0b586e391eae487' };
-  f.fencedRunReviews = [review];
-  await assert.rejects(f.close(), /OLD_WRITER_RUNNING/u);
-  f.fencedRunReviews = [];
-  f.stageOutcome = 'unknown';
-  await assert.rejects(f.close(), /STAGE_ABSENCE_REQUIRED/u);
-  assert.equal(f.opens, 0);
-  f.stageOutcome = 'absent';
-  const result = await f.close();
-  assert.equal(result.receiptId, 4);
-  assert.equal(JSON.stringify(f.records[0]), evidence);
 });
 
 test('a prepared successor with no stage journal can close using the exact original artifact gate and provider absence', async t => {

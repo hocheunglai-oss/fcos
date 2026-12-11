@@ -1,0 +1,60 @@
+<apex:page controller="FcosNativeInvoiceController" renderAs="pdf" showHeader="false" sidebar="false" standardStylesheets="false" applyHtmlTag="false" applyBodyTag="false">
+<html><head><style>
+    @page { size: A4; margin: 10mm 14mm 42mm 14mm; @bottom-right { content: element(companyStamp); vertical-align: middle; } }
+    body { font-family: Courier, monospace; font-size: 8pt; font-weight: bold; color: #000; }
+    .header { color: #002855; text-align: center; }
+    .logo { width: 280pt; height: 100pt; }
+    .entity { font-size: 10pt; }
+    .contact { font-size: 7pt; border-top: 1px solid #002855; border-bottom: 1px solid #002855; padding: 3pt 0; }
+    table { width: 100%; border-collapse: collapse; }
+    td, th { vertical-align: top; padding: 2pt; }
+    .details { margin-top: 8pt; } .details .left { width: 57%; } .details .label { width: 17%; }
+    .text { white-space: pre-wrap; }
+    .title { text-align: center; font-size: 12pt; margin: 10pt 0; }
+    .supply { margin: 12pt 0 7pt; }
+    .products { table-layout: fixed; -fs-table-paginate: paginate; } .products thead { display: table-header-group; }
+    .products th { border-top: 1px solid #000; border-bottom: 1px solid #000; text-align: left; }
+    .products td { border-bottom: 0.5px solid #000; } .products tr { page-break-inside: avoid; }
+    .products .number, .number { text-align: right; }
+    .disclosure { margin-top: 5pt; } .payment { margin-top: 12pt; }
+    .payment tr { page-break-inside: avoid; } .payment .label { width: 28%; }
+    .notice { margin-top: 12pt; white-space: pre-wrap; }
+    .stamp-footer { position: running(companyStamp); text-align: right; } .stamp { width: 100pt; height: 90pt; }
+</style></head><body>
+<apex:outputPanel rendered="{!isProforma}" layout="none">
+<div class="stamp-footer"><apex:outputPanel rendered="{!proformaShowStamp}" layout="none"><apex:image rendered="{!proformaSignedStamp}" value="{!URLFOR($Resource.InvoiceRoundChopWithSignature)}" styleClass="stamp"/><apex:image rendered="{!NOT(proformaSignedStamp)}" value="{!URLFOR($Resource.InvoiceRoundChop)}" styleClass="stamp"/></apex:outputPanel></div>
+<div class="header">
+    <apex:image value="{!URLFOR($Resource.InvoiceHeaderLogo)}" styleClass="logo"/>
+    <div class="entity"><apex:outputText value="{!presentation['legalEntity']}"/></div>
+    <div class="contact"><apex:outputText value="{!presentation['companyContact']}"/></div>
+</div>
+<table class="details">
+<tr><td class="left"><apex:outputText value="{!proformaVesselHeading}"/></td><td class="label">INVOICE NO.</td><td>: <apex:outputText value="{!proformaInvoiceReference}"/></td></tr>
+<tr><td><apex:outputText value="{!presentation['buyerName']}"/></td><td>DATE</td><td>: <apex:outputText value="{!proformaInvoiceDate}"/></td></tr>
+<tr style="{!IF(proformaHasPo, '', 'display:none')}"><td></td><td>P/O VOYAGE #</td><td>: <apex:outputText value="{!proformaPo}"/></td></tr>
+<tr><td class="text"><apex:outputText value="{!presentation['buyerAddress']}"/></td><td></td><td></td></tr>
+</table>
+<div class="title">PROFORMA INVOICE</div>
+<div>ATTN: <apex:outputText value="{!presentation['attention']}"/></div>
+<div class="supply"><apex:outputText value="{!proformaSupplyText}"/></div>
+<table class="products">
+<colgroup><col style="width:40%"/><col style="width:20%"/><col style="width:20%"/><col style="width:20%"/></colgroup>
+<thead><tr><th>DESCRIPTION</th><th class="number">QUANTITY</th><th class="number">UNIT PRICE<br/><apex:outputText value="{!currencyCode}"/></th><th class="number">AMOUNT<br/><apex:outputText value="{!currencyCode}"/></th></tr></thead>
+<tbody><apex:repeat value="{!lines}" var="line"><tr><td><apex:outputText value="{!line.description}"/></td><td class="number"><apex:outputText value="{!line.proformaQuantity}"/></td><td class="number"><apex:outputText value="{!line.proformaUnitPrice}"/></td><td class="number"><apex:outputText value="{!line.proformaAmount}"/></td></tr></apex:repeat>
+<tr><td>TOTAL</td><td></td><td></td><td class="number"><apex:outputText value="{!proformaTotal}"/></td></tr></tbody>
+</table>
+<apex:outputPanel rendered="{!showDeposit}" layout="block" styleClass="disclosure">DEPOSIT REQUESTED: {!currencyCode} <apex:outputText value="{!proformaDepositRequested}"/><apex:outputPanel rendered="{!isForeign}" layout="none"> (USD accounting equivalent <apex:outputText value="{!proformaDepositUsdEquivalent}"/>)</apex:outputPanel>, DUE <apex:outputText value="{!proformaDepositDate}"/>.<br/><apex:outputText value="{!depositDisclosure}"/></apex:outputPanel>
+<apex:outputPanel rendered="{!isForeign}" layout="block" styleClass="disclosure">USD ACCOUNTING EQUIVALENT: USD <apex:outputText value="{!proformaAccountingTotal}"/><br/>CONFIRMED COMPANY RATE: <apex:outputText value="{!proformaCompanyRate}"/> <apex:outputText value="{!rateLabel}"/><br/>SETTLEMENT CURRENCY: <apex:outputText value="{!currencyCode}"/></apex:outputPanel>
+<div class="payment">PLEASE MAKE PAYMENT BY TELEGRAPHIC TRANSFER, FREE OF ANY BANK CHARGES</div>
+<table class="payment"><tr><td class="label">PAYMENT TERM</td><td>: <apex:outputText value="{!proformaPaymentTerm}"/></td></tr>
+<tr><td>DUE DATE</td><td>: <apex:outputText value="{!proformaDueDate}"/></td></tr>
+<tr><td>BENEFICIARY BANK</td><td class="text">: <apex:outputText value="{!presentation['beneficiaryBank']}"/></td></tr>
+<tr style="{!IF(proformaHasIntermediaryBank, '', 'display:none')}"><td>INTERMEDIARY BANK</td><td class="text">: <apex:outputText value="{!presentation['intermediaryBank']}"/></td></tr>
+<tr><td>BENEFICIARY</td><td>: <apex:outputText value="{!presentation['beneficiary']}"/></td></tr><tr><td>ACCOUNT NO</td><td>: <apex:outputText value="{!presentation['accountNumber']}"/></td></tr></table>
+<div class="notice">**IMPORTANT STATEMENT AND PAYMENT FRAUD PREVENTION ADVICE**
+WE SHALL MAINTAIN THE PRESENT BANK ACCOUNT IN THE FORESEEABLE FUTURE. PLEASE DO NOT ACCEPT ANY CHANGE ON THE PRESENT PAYMENT INSTRUCTION UNDER ANY CIRCUMSTANCES. IF YOU RECEIVE ANY NOTICE FOR CHANGE ON PAYMENT INSTRUCTION, DO NOT TRY TO VERIFY BY EMAIL BUT PLEASE CALL YOUR USUAL CONTACT IN OUR COMPANY BY PHONE.
+
+PLEASE MENTION OUR INVOICE REFERENCE NUMBER WHEN SENDING PAYMENT.</div>
+</apex:outputPanel>
+</body></html>
+</apex:page>

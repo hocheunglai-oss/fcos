@@ -1,0 +1,12 @@
+<template>
+    <lightning-combobox
+        label={label}
+        value={currency}
+        options={options}
+        disabled={disabled}
+        onchange={handleChange}>
+    </lightning-combobox>
+    <template lwc:if={detailText}>
+        <p class="slds-text-body_small slds-text-color_weak">{detailText}</p>
+    </template>
+</template>

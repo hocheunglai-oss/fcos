@@ -83,6 +83,38 @@ private class BuyerInvoiceApprovalServiceTest {
         };
     }
 
+    @IsTest
+    static void atomicInvoiceCapturesApprovalAndLinksProductAndCharge() {
+        Map<String, Id> ids = prepareRequiredBuyerApproval(true);
+        Id stemId = ids.get('stem');
+        STEM_Extra_Cost__c charge = TestDataFactory.createTestStemExtraCost(
+            stemId, null, null, null, null, 950, 650, null, 'STEM Charge', false
+        );
+        charge.Fixed__c = true;
+        // A separate supplier keeps the verified supplier's approved inputs unchanged.
+        insert charge;
+        List<String> selected = new List<String>{String.valueOf(ids.get('line')), String.valueOf(charge.Id)};
+        Date invoiceDate = Date.today();
+        Test.startTest();
+        Invoice__c invoice = InvoiceController.saveFinalBuyerInvoicePdf(
+            stemId, selected, invoiceDate, invoiceDate.addDays(-1), invoiceDate.addDays(30),
+            EncodingUtil.base64Encode(Blob.valueOf('%PDF-1.4 test'))
+        );
+        System.assert(Limits.getQueries() < 90, 'Leave query headroom for the approved invoice path. Queries used: ' + Limits.getQueries());
+        Test.stopTest();
+
+        Invoice__c saved = [SELECT File__c, Amount__c, Buyer_Charge_Snapshot__c FROM Invoice__c WHERE Id = :invoice.Id];
+        System.assertNotEquals(null, saved.File__c);
+        System.assertNotEquals(null, saved.Buyer_Charge_Snapshot__c);
+        STEM_Line_Item__c product = [SELECT Buyer_Invoice__c, Issued__c, Total_Price__c FROM STEM_Line_Item__c WHERE Id = :ids.get('line')];
+        STEM_Extra_Cost__c extra = [SELECT Buyer_Invoice__c, Issued__c, Line_Total__c FROM STEM_Extra_Cost__c WHERE Id = :charge.Id];
+        System.assertEquals(true, product.Issued__c);
+        System.assertEquals(true, extra.Issued__c);
+        System.assertEquals(invoice.Id, product.Buyer_Invoice__c);
+        System.assertEquals(invoice.Id, extra.Buyer_Invoice__c);
+        System.assertEquals(product.Total_Price__c + extra.Line_Total__c, saved.Amount__c);
+    }
+
     private static IssuedInvoice issueApprovedInvoice() {
         Map<String, Id> ids = prepareRequiredBuyerApproval(true);
         STEM_Line_Item__c line = [
@@ -117,6 +149,63 @@ private class BuyerInvoiceApprovalServiceTest {
         System.assertNotEquals(null, issued.Buyer_Charge_Snapshot__c,
             'An approved final invoice must capture its automatic issuance snapshot when its PDF is attached.');
         return new IssuedInvoice(invoice.Id, ids.get('stem'), ids.get('supplier'), ids.get('stage'), line.Id, documentId);
+    }
+
+    @IsTest
+    static void accountsOperatorCanSendTrackedUsdWithoutPrivateFxAccess() {
+        Profile profile = [SELECT Id FROM Profile WHERE Name = 'Sales Support' LIMIT 1];
+        PermissionSet chargePermission = [SELECT Id FROM PermissionSet WHERE Name = 'FCOS_Variable_Charges_User'];
+        User accounts = new User(Alias='acctmail', LastName='Invoice Email Accounts Test',
+            Email='accounts-test@example.invalid',
+            Username='tracked-invoice-' + UserInfo.getOrganizationId() + '-' + System.now().getTime() + '@example.invalid',
+            EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US', LocaleSidKey='en_US',
+            TimeZoneSidKey='Asia/Hong_Kong', ProfileId=profile.Id);
+        System.runAs(new User(Id=UserInfo.getUserId())) {
+            insert accounts;
+            PermissionSet businessAccess = new PermissionSet(Name='TrackedInvoiceEmailTestBusinessAccess',
+                Label='Tracked Invoice Email Test Business Access');
+            insert businessAccess;
+            List<FieldPermissions> businessFields = new List<FieldPermissions>();
+            for (String field : new List<String>{'STEM__c.Master_Contract_Source__c', 'STEM__c.Master_Contract_Key__c',
+                'STEM_Line_Item__c.Master_Contract_Source__c', 'STEM_Line_Item__c.DON_Price_Status__c',
+                'STEM_Line_Item__c.Cancelled__c', 'STEM__c.Payment_Term__c',
+                'Invoice__c.Proforma__c', 'Invoice__c.Deprecated__c', 'Invoice__c.Amount__c', 'Invoice__c.File__c',
+                'Invoice__c.Invoice_Date__c', 'Invoice__c.Delivery_Date__c', 'Invoice__c.Invoice_Due_Date__c',
+                'Invoice__c.Buyer_Charge_Snapshot__c'}) {
+                businessFields.add(new FieldPermissions(ParentId=businessAccess.Id, SObjectType=field.substringBefore('.'),
+                    Field=field, PermissionsRead=true, PermissionsEdit=false));
+            }
+            insert businessFields;
+            insert new List<PermissionSetAssignment>{
+                new PermissionSetAssignment(AssigneeId=accounts.Id, PermissionSetId=chargePermission.Id),
+                new PermissionSetAssignment(AssigneeId=accounts.Id, PermissionSetId=businessAccess.Id)
+            };
+        }
+
+        IssuedInvoice issued = issueApprovedInvoice();
+        insert new ContentDocumentLink(ContentDocumentId=issued.documentId, LinkedEntityId=accounts.Id,
+            ShareType='V', Visibility='AllUsers');
+        System.runAs(accounts) {
+            Id invoiceId = issued.invoiceId;
+            Boolean privateFxDenied = false;
+            try {
+                Database.query('SELECT Document_FX_Side__c FROM Invoice__c WHERE Id = :invoiceId', AccessLevel.USER_MODE);
+            } catch (QueryException expected) {
+                privateFxDenied = true;
+            }
+            System.assert(privateFxDenied, 'The invoice operator must lack query access to the private FX lookup.');
+            EmailInvoiceController.EmailData email = new EmailInvoiceController.EmailData();
+            email.stemId = String.valueOf(issued.stemId);
+            email.toAddress = 'accounts-test@example.invalid';
+            email.subject = 'Tracked USD invoice test';
+            email.textBody = 'Sandbox fixture';
+            Integer emailInvocations = Limits.getEmailInvocations();
+            EmailInvoiceController.sendEmail(email, new List<Invoice__c>{new Invoice__c(Id=issued.invoiceId)},
+                new List<String>{String.valueOf(issued.documentId)});
+            System.assertEquals(emailInvocations + 1, Limits.getEmailInvocations());
+            System.assertEquals(true, [SELECT Sent__c FROM Invoice__c WHERE Id=:issued.invoiceId].Sent__c);
+        }
+        Test.stopTest();
     }
 
     private static void assertBlocked(Id invoiceId) {

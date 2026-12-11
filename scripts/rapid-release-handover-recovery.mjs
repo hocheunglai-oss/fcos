@@ -17,12 +17,6 @@ const handoverPath = '.github/workflows/fcos-rapid-handover.yml';
 const environmentName = 'fcos-production-release';
 const journalEnvironment = 'fcos-release-journal-v1';
 const terminal = ['failure', 'cancelled', 'timed_out'];
-const fencedHandover = Object.freeze({
-  id: 47900090452,
-  dispatcher: 'd58824f6b0a817fc93e94ed8e0b586e391eae487',
-  protectedFence: 'cb50c7e1e0faea9239b511fcc37307228afa438c',
-  workflowBlob: 'eca1b01b028525f34bec6687e790f4efa6161a2b',
-});
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const same = (a, b) => canonical(a) === canonical(b);
 const base = () => `/repos/${targets().repository}`;
@@ -105,35 +99,14 @@ async function verifyOriginalRun({ input, github, repo, runId, originalBlob }) {
   return { run, job };
 }
 
-async function assertFencedHandoverIdle({ github, repo, dispatcherSha, run }) {
-  check(run.id === fencedHandover.id && run.head_sha === fencedHandover.dispatcher && run.status === 'queued'
-    && nativeRun(run, repo, handoverPath, run.display_title), 'HANDOVER_RECOVERY_OLD_WRITER_RUNNING');
-  const route = `${base()}/actions/runs/${run.id}`;
-  const [branch, ancestry, blob, jobs, reviews, pending] = await Promise.all([
-    github.read(`${base()}/branches/${repo.default_branch}`),
-    github.read(`${base()}/compare/${fencedHandover.protectedFence}...${dispatcherSha}`),
-    sourceBlob(github, handoverPath, fencedHandover.dispatcher),
-    github.pages(route + '/jobs', 'jobs'), github.read(route + '/approvals'), github.read(route + '/pending_deployments'),
-  ]);
-  // The original pinned workflow checks that its dispatcher is still the
-  // protected branch head before checking out credentialed code.
-  check(branch?.protected === true && branch.commit?.sha === dispatcherSha && ancestry?.status === 'ahead'
-    && ancestry.merge_base_commit?.sha === fencedHandover.protectedFence && blob === fencedHandover.workflowBlob
-    && jobs.length === 0 && Array.isArray(reviews) && reviews.length === 0 && Array.isArray(pending) && pending.length === 0,
-  'HANDOVER_RECOVERY_OLD_WRITER_RUNNING');
-}
-
-async function assertLegacyIdle({ github, repo, dispatcherSha }) {
+async function assertLegacyIdle(github) {
   const workflows = [...OLD_RELEASE_WORKFLOWS, 'fcos-rapid-handover.yml'];
   await Promise.all(workflows.map(async name => {
     const workflow = await github.read(`${base()}/actions/workflows/${name}`);
     if (!workflow) return;
     check(positive(workflow.id) && workflow.path === `.github/workflows/${name}`, 'HANDOVER_RECOVERY_WORKFLOW_TARGET_MISMATCH');
     const runs = await github.pages(`${base()}/actions/workflows/${workflow.id}/runs`, 'workflow_runs');
-    const active = runs.filter(run => run.status !== 'completed');
-    if (!active.length) return;
-    check(workflow.path === handoverPath && active.length === 1, 'HANDOVER_RECOVERY_OLD_WRITER_RUNNING');
-    await assertFencedHandoverIdle({ github, repo, dispatcherSha, run: active[0] });
+    check(runs.every(run => run.status === 'completed'), 'HANDOVER_RECOVERY_OLD_WRITER_RUNNING');
   }));
 }
 
@@ -166,16 +139,12 @@ async function verifyObservedStage({ input, github, vercel, actorIds }) {
   const { plan, planHash, stageRecordId, stagedDeploymentId } = input;
   const { releaseId, manifestHash } = plan.rapidJournal.ignoredQualification;
   const records = await github.pages(`${base()}/deployments?environment=${journalEnvironment}`);
-  const sameReleaseId = records.filter(row => row.payload?.releaseId === releaseId);
-  check(sameReleaseId.every(row => row.environment === journalEnvironment && row.sha === plan.candidateSha
+  const own = records.filter(row => row.payload?.releaseId === releaseId);
+  check(own.every(row => row.environment === journalEnvironment && row.sha === plan.candidateSha
     && row.creator?.id === actorIds[0] && row.creator.login === targets().account),
     'HANDOVER_RECOVERY_STAGE_JOURNAL_TARGET_MISMATCH');
-  const unstaged = Boolean(plan.supersedes);
-  // A wholly historical chain with this ID remains part of the approved
-  // global audit. Only the unstaged path can prove the current manifest absent.
-  const historicalOnly = unstaged && sameReleaseId.every(row => row.payload.manifestHash !== manifestHash);
-  const own = historicalOnly ? [] : sameReleaseId;
   const chain = validateChain(own, manifestHash, releaseId), payloads = chain.map(row => row.payload);
+  const unstaged = Boolean(plan.supersedes);
   const request = { buildId: plan.buildId, artifactDigest: plan.artifactDigest, candidateSha: plan.candidateSha,
     previousDeploymentId: plan.previousProductionId, target: 'production', skipDomain: true };
   const operationId = `${releaseId}-stage`;
@@ -246,7 +215,7 @@ export async function closePreparedHandover({ input, github, vercel, openDatabas
   const [terminalProof, stage] = await Promise.all([
     verifyOriginalRun({ input, github, repo, runId: binding.terminalRunId, originalBlob }),
     verifyObservedStage({ input, github, vercel, actorIds: [owner.id, bot.id] }),
-    assertLegacyIdle({ github, repo, dispatcherSha }), assertProductionUnchanged({ plan, github, vercel }), assertNoFinalizedDeployment({ plan, planHash, github }),
+    assertLegacyIdle(github), assertProductionUnchanged({ plan, github, vercel }), assertNoFinalizedDeployment({ plan, planHash, github }),
   ]);
   const { db, connection } = await openDatabase();
   try {

@@ -9,6 +9,7 @@
                     <h3 slot="title">Invoicing Info (To Buyer)</h3>
                     <div class="slds-p-horizontal_small">
                         <lightning-record-edit-form record-id={recordId} class="main-form" object-api-name="STEM__c" onsuccess={handleSuccess} onsubmit={handleSubmit} onchange={handleChange} onerror={handleError}>
+                            <lightning-messages></lightning-messages>
                             <div class="slds-grid slds-wrap">
                                 <div class="slds-col slds-size_1-of-4"> 
                                     <lightning-input-field name="main-form-field" field-name="Vessel__c" variant="label-stacked">
@@ -34,6 +35,20 @@
                                     </lightning-input-field>
                                     <lightning-input-field style="margin-top: 21px;" name="main-form-field" field-name="Factoring_Invoice__c" variant="label-stacked">
                                     </lightning-input-field>
+                                    <template lwc:if={isKoreaDeskFixed}>
+                                        <lightning-input type="text" label="Korea Desk" value="Yes" read-only>
+                                        </lightning-input>
+                                    </template>
+                                    <template lwc:elseif={isKoreaDeskChoiceVisible}>
+                                        <template lwc:if={canEditKoreaDesk}>
+                                            <lightning-input-field name="main-form-field" field-name="Korea_Desk__c" variant="label-stacked">
+                                            </lightning-input-field>
+                                        </template>
+                                        <template lwc:else>
+                                            <lightning-output-field field-name="Korea_Desk__c" variant="label-stacked">
+                                            </lightning-output-field>
+                                        </template>
+                                    </template>
                                 </div>
                                 <div class="slds-col slds-size_1-of-4">
                                     <div class="slds-grid">
@@ -140,7 +155,7 @@
                                 <div class="slds-grid slds-gutters slds-grid_align-center">
                                     <div class="slds-col">
                                         <lightning-button class="slds-m-top_small general-stem-info-buttons" variant="brand" type="submit" name="update"
-                                            label="Save">
+                                            label="Save" disabled={isSavingStem}>
                                         </lightning-button>
                                     </div>
                                     <div class="slds-col">
@@ -148,6 +163,7 @@
                                             class="slds-m-top_small"
                                             label="Cancel"
                                             onclick={handleReset}
+                                            disabled={isSavingStem}
                                         ></lightning-button>
                                     </div> 
                                 </div>
@@ -332,7 +348,7 @@
             </div>
             <!-- COMISSION INVOICES -->
         </lightning-tab>
-        <lightning-tab label="Invoices" class={invoiceBackground}> 
+        <lightning-tab label="Invoices" class={invoiceBackground} onactive={handleInvoiceTabActive}>
             <!--PRODUCT INFO-->
             <div class="slds-m-bottom_small">
                 <lightning-card>
@@ -372,10 +388,20 @@
                             </div>
                         </template>
                     </div>
+                    <template if:true={showReadiness}>
+                        <div class="slds-notify slds-notify_alert slds-alert_warning slds-m-top_small" role="alert">
+                            <span>{readinessMessage}</span>
+                            <template if:true={readinessUrl}><a class="slds-m-left_small" href={readinessUrl} target="_blank" rel="noopener">Open FCOS task</a></template>
+                        </div>
+                        <template if:true={showReminder}><lightning-button label="Send Trader Reminder" onclick={handleTraderReminder} disabled={reminderInFlight}></lightning-button></template>
+                    </template>
+                    <template if:true={reminderResult}><p role="status">{reminderResult}</p></template>
+                    <lightning-button label="Save Invoice Details" onclick={handleSaveInvoiceDetails} disabled={savingInvoiceDetails}></lightning-button>
+                    <lightning-button label="Refresh Readiness" onclick={handleInvoiceTabActive}></lightning-button>
                     <div class="slds-m-top_x-small slds-m-bottom_x-small slds-grid slds-grid_align-space">
                         <div class="slds-col">
                             <lightning-button class="general-stem-info-buttons" data-name="createInvoiceButton" variant="brand"
-                                label={invoiceButtonLabel} title={invoiceButtonLabel} disabled={createInvoiceDisabled}
+                                label={invoiceButtonLabel} title={invoiceButtonLabel} disabled={invoiceActionDisabled}
                                 onclick={generateInvoice}>
                             </lightning-button>
                             <template if:true={createInvoiceDisabled}>
@@ -384,12 +410,12 @@
                         </div>
                         <div class="slds-col">
                             <lightning-button class="general-stem-info-buttons" data-name="lastInvoiceForm" variant="brand"
-                                label="Last Saved Invoice Form" title="Last Saved Invoice Form" disabled={disabledLastInvoiceForm}
+                                label="Last Saved Invoice Form" title="Last Saved Invoice Form" disabled={lastInvoiceActionDisabled}
                                 onclick={generateInvoice}>
                             </lightning-button>
                         </div>
                     </div>
-                    <c-fcb-invoice-form></c-fcb-invoice-form>
+                    <c-fcb-invoice-form onreadinesschanged={handleReadinessChanged}></c-fcb-invoice-form>
                     <lightning-datatable class="product-info" columns={productColumns} data={productInfo} key-field="Id" onrowselection={handleProductChange}> </lightning-datatable>    
                 </lightning-card>
             </div>
@@ -405,7 +431,7 @@
                     <template if:true={openEmail}>
                         <c-fcb-email-invoice-modal current-stem={stem} record-id={recordId} selected-items={selectedItems} onrefreshinvoicetable={handleInvoiceTableRefresh}></c-fcb-email-invoice-modal>
                     </template>
-                    <lightning-datatable class="invoice-info" columns={invoiceColumns} data={invoices} key-field="Id" onsave={handleSave} onrowselection={handleInvoiceChange} onrowaction={handleRowAction}></lightning-datatable>    
+                    <lightning-datatable class="invoice-info" columns={invoiceColumns} data={invoices} key-field="Id" onrowselection={handleInvoiceChange} onrowaction={handleRowAction}></lightning-datatable>
                 </lightning-card>
             </div>
             <template if:true={showMessage}>

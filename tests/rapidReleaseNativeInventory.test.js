@@ -109,10 +109,7 @@ test('handover audits pending rapid chains, preserves staged decisions, and igno
   records = [...records,...chain('other-release', 'b'.repeat(64), [['promote.intent',{operationId:'uncertain'}]])];
   const pending = await collectRapidJournalState(input); assert.equal(pending.unresolvedProduction, 1); assert.notEqual(pending.digest, first.digest);
   records = chain(manifest.releaseId, 'c'.repeat(64), [['stage.intent',{operationId:'different-manifest'}]]);
-  await assert.rejects(collectRapidJournalState(input), { code: 'HANDOVER_QUALIFICATION_RELEASE_ID_ALREADY_BOUND' });
-  const historical = await collectRapidJournalState({ actorIds: input.actorIds, pages: input.pages,
-    qualification: { releaseId: manifest.releaseId, manifestHash: digest(manifest) } });
-  assert.equal(historical.unresolvedProduction, 1);
+  assert.equal((await collectRapidJournalState(input)).unresolvedProduction, 1);
   records[0].creator.id = 2;
   await assert.rejects(collectRapidJournalState(input), /ACTOR_OR_RECORD_INVALID/);
 });
