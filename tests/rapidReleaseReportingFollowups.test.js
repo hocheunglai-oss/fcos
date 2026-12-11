@@ -9,7 +9,8 @@ import {
   DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE,
   NOM_B_CONTROLLER_QUALIFICATION_ID, NOM_B_WEEKLY_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR,
   PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID, PROFORMA_DATE_CONTROLLER_LIVE,
-  SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_ID, MAYSHEN_PERMISSION_READBACK_QUALIFICATION_ID, assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
+  SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_ID, SALESFORCE_ROUTINE_DEFAULT_QUALIFICATION_ID,
+  MAYSHEN_PERMISSION_READBACK_QUALIFICATION_ID, assertTradeFxRuntimeContinuity, tradeFxRuntimeProfileBinding,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
   isDashboardReporterContinuation, requiresMonthlyOfficeWorkbookSmoke,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
@@ -181,6 +182,12 @@ test('routine Salesforce controller qualification pins the unchanged live applic
   assert.equal(manifest.prerequisites, null);
   assert.throws(() => createManifest({ ...input, paths: ['force-app/main/default/classes/Other.cls'] }),
     { code: 'SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_SCOPE_INVALID' });
+  const successor = createManifest({ ...input, releaseId: SALESFORCE_ROUTINE_DEFAULT_QUALIFICATION_ID });
+  assert.deepEqual(successor.selection, manifest.selection);
+  assert.equal(successor.prerequisites, null);
+  assert.throws(() => createManifest({ ...input, releaseId: SALESFORCE_ROUTINE_DEFAULT_QUALIFICATION_ID,
+    previous: { ...input.previous, deploymentId: 'dpl_unrelated' } }),
+  { code: 'SALESFORCE_ROUTINE_DEFAULT_CONTROLLER_QUALIFICATION_SCOPE_INVALID' });
 });
 
 test('Mayshen readback controller qualification admits only the unchanged live application', () => {
