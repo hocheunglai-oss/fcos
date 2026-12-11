@@ -88,6 +88,12 @@ const INVOICE_COLS = [
     fieldName: 'Invoice_Due_Date',
     type: 'text'
   },
+  {
+    label: 'Deprecated',
+    fieldName: 'Deprecated__c',
+    type: 'boolean',
+    editable: false
+  },
   { label: 'Document status', fieldName: 'documentStatus', type: 'text' },
   {
     label: 'Sent',
@@ -242,7 +248,7 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
         actions.push({ label: row.Deprecated__c ? 'Mark active' : 'Mark deprecated', name: 'toggleDeprecated' });
         actions.push({ label: 'Remove', name: 'delete' });
       }
-      return { ...row, documentStatus: row.Deprecated__c ? 'Deprecated' : !known ? 'Checking status' : reviewed ? 'Reviewed proforma' : (row.Proforma__c ? 'Proforma' : 'Invoice'), invoiceActions: actions };
+      return { ...row, documentStatus: !known ? 'Checking status' : row.Deprecated__c ? 'Deprecated' : reviewed ? 'Reviewed proforma' : (row.Proforma__c ? 'Proforma' : 'Invoice'), invoiceActions: actions };
     });
   }
 
