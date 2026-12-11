@@ -217,6 +217,46 @@ private class FcosBuyerInvoiceValuationV2Test {
         }
     }
 
+    @IsTest static void sentFlagPreservesRecordedUsdProformaWithoutAnFxSide() {
+        User actor = [SELECT Id FROM User WHERE LastName='Buyer invoice v2 review test' LIMIT 1];
+        STEM_Line_Item__c selected = [SELECT Id, STEM__c FROM STEM_Line_Item__c
+            WHERE Cancelled__c=false AND Master_Contract_Source__c=false ORDER BY Id LIMIT 1];
+        System.runAs(actor) {
+            FcosBuyerInvoiceValuationV2.Request details = request();
+            details.stemId = selected.STEM__c;
+            details.lineIds = new List<Id>{selected.Id};
+            details.deliveryDate = null;
+            details.proforma = true;
+            Test.startTest();
+            FcosBuyerInvoiceValuationV2.Review reviewed = FcosBuyerInvoiceValuationV2.review(details);
+            Id invoiceId = FcosBuyerInvoiceValuationV2.record(details, reviewed.fxFingerprint,
+                reviewed.intentFingerprint, '00000000-abcd-4123-8123-000000000230');
+            String pdf = FcosBuyerInvoicePdfV2.attach(invoiceId);
+            Invoice__c beforeUpdate = [SELECT Amount__c, Sent__c, Document_FX_Side__c FROM Invoice__c WHERE Id=:invoiceId];
+            System.assertEquals(null, beforeUpdate.Document_FX_Side__c);
+            System.assertEquals(false, beforeUpdate.Sent__c);
+            System.assert(beforeUpdate.Amount__c > 0, 'Exercise a positive saved proforma amount.');
+            Id stemId = selected.STEM__c;
+            Integer initialPayments = [SELECT COUNT() FROM Payment__c WHERE STEM__c=:stemId OR Buyer_Invoice__c=:invoiceId];
+
+            // Exercise the same trigger path as the email controller before it sends mail.
+            System.assertEquals(false, ContextManager.avoidInvoiceFiring);
+            Database.update(new Invoice__c(Id=invoiceId, Sent__c=true), AccessLevel.SYSTEM_MODE);
+
+            Invoice__c sent = [SELECT Amount__c, Sent__c, File__c FROM Invoice__c WHERE Id=:invoiceId];
+            System.assertEquals(true, sent.Sent__c);
+            System.assertEquals(beforeUpdate.Amount__c, sent.Amount__c);
+            System.assertEquals(pdf, sent.File__c);
+            STEM_Line_Item__c stillUnissued = [SELECT Buyer_Invoice__c, Issued__c FROM STEM_Line_Item__c WHERE Id=:selected.Id];
+            System.assertEquals(null, stillUnissued.Buyer_Invoice__c);
+            System.assertEquals(false, stillUnissued.Issued__c);
+            System.assertEquals(initialPayments,
+                [SELECT COUNT() FROM Payment__c WHERE STEM__c=:stemId OR Buyer_Invoice__c=:invoiceId]);
+            System.assertEquals(0, Limits.getEmailInvocations());
+            Test.stopTest();
+        }
+    }
+
     @IsTest static void sentAndExportedProformasRejectGovernedDeletion() {
         User actor = [SELECT Id FROM User WHERE LastName='Buyer invoice v2 review test' LIMIT 1];
         STEM_Line_Item__c selected = [SELECT Id, STEM__c FROM STEM_Line_Item__c
