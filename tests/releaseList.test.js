@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createReleaseListHandlers } from '../api/_releaseList.js';
 import { projectReleaseEvidence } from '../api/_releaseListEvidence.js';
-import { digest } from '../scripts/lib/rapid-release/contract.mjs';
+import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { SALESFORCE_RELEASE_LIST_ENVIRONMENT, SALESFORCE_RELEASE_LIST_TASK } from '../scripts/lib/salesforce-release-list-evidence.mjs';
 import { fcosConnectionIdentifier, fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 
@@ -66,4 +66,42 @@ test('testers cannot edit, and QAT acceptance neither survives new evidence nor 
   currentFingerprint = 'e'.repeat(64);
   assert.equal((await handlers.list(tester)).entries[0].targets[0].status, 'ready_for_testing');
   await assert.rejects(handlers.accept(request, tester), { status: 409 });
+});
+
+test('FCOS journal requires verified staging, exact approval and live readback on the same deployment', () => {
+  const sha = '1'.repeat(40), hash = '2'.repeat(64);
+  const manifest = createManifest({
+    candidate: { sha, sourceDigest: hash, lockDigest: hash }, controllerSha: '3'.repeat(40),
+    previous: { deploymentId: 'dpl_old', sha: '4'.repeat(40), configurationDigest: hash, schemaDigest: hash },
+    paths: ['src/pages/SettingsWorkspace.jsx'], releaseId: 'release-list-fixture',
+    publicEnvironment: { VITE_SUPABASE_URL: `https://${targets().supabaseProject}.supabase.co`,
+      VITE_SUPABASE_PUBLISHABLE_KEY: `sb_publishable_${'p'.repeat(25)}` },
+  });
+  const appTarget = { target: 'fcos', revision: sha, releaseId: manifest.releaseId };
+  const records = [];
+  function append(event, data) {
+    const content = { kind: 'fcos_rapid_release_event', schemaVersion: 1, releaseId: manifest.releaseId,
+      manifestHash: digest(manifest), sequence: records.length, previousHash: records.at(-1)?.payload.recordHash || null, event, data };
+    records.push({ sha, task: 'fcos-release-journal', environment: 'fcos-release-journal-v1',
+      creator: { id: 42 }, payload: { ...content, recordHash: digest(content) } });
+  }
+  const read = () => projectReleaseEvidence(records, appTarget, new Set([42]));
+  const { buildId } = manifest.build;
+  const staged = { id: 'dpl_new', sha, buildId };
+  append('release.prepared', { manifest });
+  append('stage.result', { outcome: 'applied', result: staged });
+  assert.equal(read(), null);
+  append('smoke.passed', { passed: true, deploymentId: staged.id, buildId, login: true,
+    restrictedAccess: true, businessWrites: 0, modules: manifest.selection.modules, normalRole: true });
+  assert.equal(read()?.approved, false);
+  append('approval.accepted', { manifestHash: digest(manifest), candidateSha: sha, buildId, deploymentId: staged.id,
+    previousDeploymentId: manifest.previous.deploymentId, environment: 'fcos-production-release', reviewer: targets().account,
+    nativeReviewVerified: true, runId: 123, approvedAt: new Date().toISOString() });
+  assert.equal(read()?.released, false);
+  append('promote.result', { outcome: 'applied', result: staged });
+  append('live.passed', { passed: true, deploymentId: staged.id, buildId, observationMs: 300000 });
+  append('release.complete', { deploymentId: staged.id });
+  assert.equal(read()?.released, true);
+  append('rollback.intent', { operationId: 'rollback-1' });
+  assert.equal(read()?.released, false);
 });
