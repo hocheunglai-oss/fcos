@@ -210,7 +210,7 @@ async function prepare({ mode, manifest, candidate }) {
 
 async function main([mode, manifestFile, candidate, ...extra]) {
   check(['status', 'prepare'].includes(mode) && manifestFile && candidate && !extra.length,
-    'Usage: npm run salesforce:release -- <status|prepare> <release-manifest.json> <clean-candidate-checkout>');
+    'Usage: node scripts/prepare-salesforce-release.mjs <status|prepare> <release-manifest.json> <clean-candidate-checkout>');
   const manifest = readJson(resolve(manifestFile));
   console.log(JSON.stringify(await prepare({ mode, manifest, candidate: resolve(candidate) })));
 }
