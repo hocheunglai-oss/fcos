@@ -1,0 +1,53 @@
+name: FCOS Contracts check-only staging
+run-name: FCOS Contracts check-only ${{ inputs.evidence_digest }}
+on:
+  workflow_dispatch:
+    inputs:
+      evidence_digest:
+        description: SHA-256 of the owner-prepared check-only evidence
+        required: true
+        type: string
+      evidence:
+        description: Sanitized owner-prepared evidence for the two existing checks
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+jobs:
+  record:
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' && github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner && github.run_attempt == '1' &&
+      vars.FCOS_RAPID_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Salesforce reads happen before dispatch. Serialize only receipt issuance with hosted writers.
+    concurrency:
+      group: fcos-production-release
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - name: Validate the evidence and held release
+        run: node scripts/stage-contracts-check-only.mjs record "$RUNNER_TEMP/contracts-check-only-stage.json"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          CONTRACTS_STAGE_EVIDENCE_DIGEST: ${{ inputs.evidence_digest }}
+          CONTRACTS_STAGE_EVIDENCE: ${{ inputs.evidence }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contracts-check-only-stage
+          path: ${{ runner.temp }}/contracts-check-only-stage.json
+          if-no-files-found: error
+          retention-days: 30
