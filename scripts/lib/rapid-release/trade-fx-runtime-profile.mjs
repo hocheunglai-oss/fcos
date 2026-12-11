@@ -180,7 +180,26 @@ export const PROFORMA_DATE_CONTROLLER_LIVE = Object.freeze({
   schemaDigest: 'db4bbe707b45ca8ffa1c7c206d326b93eb54f67e6e0251a043ba95a000499e42',
 });
 
+export const CIA_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-c0b8f513a35c-cia-proforma-reminder',
+  candidate: Object.freeze({
+    sha: 'c0b8f513a35c4079523cc8542ea5a332503c6078',
+    sourceDigest: '0bf94b4e4b4990fe24572529181c0c303278de6d0212c87c1ad759577486a7db',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: PROFORMA_DATE_CONTROLLER_LIVE,
+  paths: Object.freeze([
+    'api/_paymentReminderCurrency.js',
+    'api/_paymentReminderPresentation.js',
+    'api/functions/[name].js',
+    'tests/paymentReminderCurrency.test.js',
+    'tests/paymentReminderReviewScope.test.js',
+  ]),
+});
+export const CIA_REPORTER_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cda-cia-reporter-controller-qualification';
+
 const reporterHandoverAnchors = new Map([
+  [CIA_REPORTER_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'CIA_REPORTER']],
   [CORRECTED_PDF_PRODUCTION_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'CORRECTED_PDF_PRODUCTION']],
   [PROFORMA_LIFECYCLE_DEVEE_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_LIFECYCLE_DEVEE']],
   [PROFORMA_LIFECYCLE_PROMOTION_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_LIFECYCLE_PROMOTION']],
@@ -200,7 +219,7 @@ const reporterHandoverAnchors = new Map([
   [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
 ]);
 
-const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE];
+const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -320,9 +339,13 @@ export function isNomBWeeklyReporterContinuation(manifest) {
   return matchesReporterContinuation(manifest, NOM_B_WEEKLY_REPORTER_RELEASE);
 }
 
+export function isCiaReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, CIA_REPORTER_RELEASE);
+}
+
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
   return isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
-    || isNomBWeeklyReporterContinuation(manifest);
+    || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest);
 }
 
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
@@ -400,7 +423,9 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     const monthly = pin === MONTHLY_OFFICE_REPORTER_RELEASE;
     const dashboard = pin === DASHBOARD_REPORTER_RELEASE;
     const nomB = pin === NOM_B_WEEKLY_REPORTER_RELEASE;
-    const requiredModules = monthly || dashboard || nomB ? ['cashflow_forecast', 'dashboard', 'markets', 'settings']
+    const cia = pin === CIA_REPORTER_RELEASE;
+    const requiredModules = cia ? ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices']
+      : monthly || dashboard || nomB ? ['cashflow_forecast', 'dashboard', 'markets', 'settings']
       : ['cashflow_forecast', 'buyer_invoices', 'incoming_payments'];
     enforce(matchesReporterContinuation({ runtimeProfile: profile, releaseId, candidate, previous }, pin)
       && (nomB ? exactNomBWeeklyPrerequisites(prerequisites) : prerequisites === null)
@@ -410,7 +435,8 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && Array.isArray(selection.modules) && requiredModules.every(id => selection.modules.includes(id))
       && Array.isArray(paths) && paths.length === pin.paths.length && pin.paths.every(path => paths.includes(path)),
     monthly ? 'MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID'
-      : dashboard ? 'DASHBOARD_REPORTER_CONTINUITY_SCOPE_INVALID' : nomB ? 'NOM_B_WEEKLY_REPORTER_CONTINUITY_SCOPE_INVALID' : 'DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID');
+      : dashboard ? 'DASHBOARD_REPORTER_CONTINUITY_SCOPE_INVALID' : nomB ? 'NOM_B_WEEKLY_REPORTER_CONTINUITY_SCOPE_INVALID'
+      : cia ? 'CIA_REPORTER_CONTINUITY_SCOPE_INVALID' : 'DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID');
     return;
   }
   if (profile === undefined) return;

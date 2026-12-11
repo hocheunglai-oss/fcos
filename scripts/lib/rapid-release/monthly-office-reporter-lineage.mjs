@@ -1,6 +1,6 @@
 import { digest, isDigest, isSha, requireCondition, targets, validateManifest } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
-import { dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter, isDashboardReporterContinuation,
+import { dedicatedReporterSchemaDigest, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE, dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter, isDashboardReporterContinuation,
   isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
@@ -30,14 +30,36 @@ export async function readMonthlyOfficeReporterPredecessor({ github, manifest })
 export async function readStemFixedReporterPredecessor({ github, manifest }) {
   const error = isMonthlyOfficeReporterContinuation(manifest) ? monthlyError : 'STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED';
   requireCondition(inheritsStemFixedReporter(manifest), error);
-  const dolphinSuccessor = isNomBWeeklyReporterContinuation(manifest) && manifest.previous.sha === DASHBOARD_REPORTER_RELEASE.candidate.sha
-    ? await readDashboardReporterPredecessor({ github, manifest }) : manifest;
+  const current = isCiaReporterContinuation(manifest)
+    ? await readNomBReporterPredecessor({ github, manifest }) : manifest;
+  const dolphinSuccessor = isNomBWeeklyReporterContinuation(current)
+    ? await readDashboardReporterPredecessor({ github, manifest: current }) : current;
   const workbookSuccessor = isDashboardReporterContinuation(dolphinSuccessor)
     ? await readCompletedReporter({ github, manifest: dolphinSuccessor, pin: dolphinRelease, error }) : dolphinSuccessor;
   const stemSuccessor = isMonthlyOfficeReporterContinuation(workbookSuccessor)
     ? workbookSuccessor : await readCompletedReporter({ github, manifest: workbookSuccessor, pin: workbookRelease, error });
   requireCondition(isMonthlyOfficeReporterContinuation(stemSuccessor), error);
   return readCompletedReporter({ github, manifest: stemSuccessor, pin: stemRelease, error });
+}
+
+export async function readNomBReporterPredecessor({ github, manifest }) {
+  const error = 'NOM_B_REPORTER_PREDECESSOR_UNVERIFIED';
+  requireCondition(isCiaReporterContinuation(manifest), error);
+  const { repository } = targets();
+  const { sha, deploymentId, schemaDigest, configurationDigest } = manifest.previous;
+  const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
+  const pin = findCompletedReporterPin({ records, deploymentId, error });
+  requireCondition(pin.releaseId === NOM_B_WEEKLY_REPORTER_RELEASE.releaseId
+    && pin.manifestHash === '9e30ff818dce31898c7a43424d7496d518b0dd28e39a74060d9354b1779a3b67'
+    && pin.promotion === 8430770285 && pin.live === 8430864519 && pin.completed === 8430864803, error);
+  const original = verifyCompletedReporter({ records, manifest, pin, error, bindOriginal: true });
+  const migration = records.find(row => row.id === 8430682313)?.payload;
+  const promotion = records.find(row => row.id === pin.promotion)?.payload;
+  requireCondition(isNomBWeeklyReporterContinuation(original) && original.previous.configurationDigest === configurationDigest
+    && migration?.event === 'prerequisites.result' && migration.releaseId === pin.releaseId
+    && migration.manifestHash === pin.manifestHash && migration.sequence < promotion.sequence
+    && dedicatedReporterSchemaDigest(original, 'promote', pin.manifestHash, migration.data) === schemaDigest, error);
+  return original;
 }
 
 export async function readDashboardReporterPredecessor({ github, manifest }) {
