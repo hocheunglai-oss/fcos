@@ -58,6 +58,7 @@ import {
 import { loadDashboardAccountExposureBatch, loadDashboardCounterpartySearch, resolveUnifiedCounterpartyMemberIds } from '../_dashboardUnifiedCounterpartyService.js';
 import { generateSpecialTermsDocument } from '../_specialTermsExport.js';
 import { groupPaymentReminderRows } from '../_paymentReminderRouting.js';
+import { insertAfterAttentionSentence, insertInvoiceTable } from '../_paymentReminderPresentation.js';
 import { loadPaymentReminderCurrencies, paymentReminderCurrencyTotal, paymentReminderMoney } from '../_paymentReminderCurrency.js';
 import { applyBuyerReminderRules, buyerReminderAccountType, buyerReminderCandidateByAccount, buyerReminderRuleMap, canonicalSalesforceAccountId, evaluateBuyerReminderSelection } from '../_buyerInvoiceReminderRules.js';
 import { completePaymentReminderBatch, completePaymentReminderOperation, mapPaymentReminderBatches, paymentReminderBatchHash, paymentReminderDeliveryUncertain, paymentReminderPreparationFingerprint, paymentReminderPreviewSecret, paymentReminderRequestHash, repairPaymentReminderTimelines, reservePaymentReminderBatch, reservePaymentReminderOperation, savePaymentReminderTimeline, signPaymentReminderPreview, verifyPaymentReminderPreview } from '../_paymentReminderOperations.js';
@@ -5969,7 +5970,6 @@ function traderEmailLookupKey(value) {
 }
 
 const CASHFLOW_FORECAST_START_DATE = PAYMENT_DATA_RELIABLE_FROM;
-const INVOICE_TABLE_TOKEN_PATTERN = /\{\{\s*invoiceTable\s*\}\}/i;
 const DEFAULT_BUYER_INVOICE_EMAIL_SETTINGS = {
   enabled: true,
   to: [],
@@ -14083,31 +14083,11 @@ function paymentReminderContentHtml(content) {
     .join('');
 }
 
-function insertAfterAttentionSentence(content, insertContent) {
-  const source = String(content || '');
-  const marker = /for your attention\./i.exec(source);
-  if (!marker) return `${source}${insertContent}`;
-  const afterMarker = marker.index + marker[0].length;
-  const rest = source.slice(afterMarker);
-  const paragraphClose = /<\/p>/i.exec(rest);
-  if (paragraphClose && paragraphClose.index < 300) {
-    const insertAt = afterMarker + paragraphClose.index + paragraphClose[0].length;
-    return `${source.slice(0, insertAt)}${insertContent}${source.slice(insertAt)}`;
-  }
-  return `${source.slice(0, afterMarker)}\n\n${insertContent}${source.slice(afterMarker)}`;
-}
-
-function insertInvoiceTable(content, insertContent) {
-  const source = String(content || '');
-  if (INVOICE_TABLE_TOKEN_PATTERN.test(source)) {
-    return source.replace(new RegExp(`<p\\b[^>]*>\\s*${INVOICE_TABLE_TOKEN_PATTERN.source}\\s*<\\/p>`, 'i'), insertContent).replace(INVOICE_TABLE_TOKEN_PATTERN, insertContent);
-  }
-  return insertAfterAttentionSentence(source, insertContent);
-}
-
 function buildBuyerInvoicePaymentReminderEmail(report, settings, selected, rows, overrides = {}, routing = null) {
   const selectedRows = rows || [];
   const context = paymentReminderTemplateContext(report, selectedRows, selected, routing);
+  const containsProforma = selectedRows.some(row => row.reminderDocument?.kind === 'proforma');
+  const proformaReference = row => row.reminderDocument?.kind === 'proforma' ? 'Proforma ' + row.reminderDocument.reference : '';
   const subject = renderPaymentReminderTemplate(overrides.subject || settings.paymentReminderSubject, context);
   const body = renderPaymentReminderTemplate(overrides.body || settings.paymentReminderBody, context);
   const tableRows = selectedRows
@@ -14116,9 +14096,10 @@ function buildBuyerInvoicePaymentReminderEmail(report, settings, selected, rows,
       const cellStyle = `border-bottom:1px solid ${severity.border};padding:7px 8px;vertical-align:top`;
       const nowrapCellStyle = `${cellStyle};white-space:nowrap`;
       const currency = paymentReminderDisplayCurrency(row);
+      const proforma = proformaReference(row);
       return `
     <tr style="${severity.row}">
-      <td style="${cellStyle};font-weight:600;min-width:150px">${escapeHtml(row.stemName)}</td>
+      <td style="${cellStyle};font-weight:600;min-width:150px">${escapeHtml(row.stemName)}${proforma ? `<br><span style="font-weight:400">${escapeHtml(proforma)}</span>` : ''}</td>
       <td style="${cellStyle};min-width:110px">${escapeHtml(row.buyerName || '-')}</td>
       <td style="${nowrapCellStyle};text-align:right">${paymentReminderMoney(row.invoiceAmount, currency)}</td>
       <td style="${nowrapCellStyle};text-align:right;font-weight:600">${paymentReminderMoney(row.receivableBalance, currency)}</td>
@@ -14138,8 +14119,8 @@ function buildBuyerInvoicePaymentReminderEmail(report, settings, selected, rows,
           <tr style="background:#f8fafc;color:#667085;text-transform:uppercase;font-size:11px;letter-spacing:.04em">
 	            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Stem</th>
 	            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Buyer</th>
-            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:right;white-space:nowrap">Invoice</th>
-            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:right;white-space:nowrap">Receivable</th>
+            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:right;white-space:nowrap">${containsProforma ? 'Invoice / proforma' : 'Invoice'}</th>
+            <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:right;white-space:nowrap">${containsProforma ? 'Amount due' : 'Receivable'}</th>
             <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Due Date</th>
             <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Trader</th>
             <th style="border-bottom:1px solid #d9e2ef;padding:7px 8px;text-align:left;white-space:nowrap">Status</th>
@@ -14151,7 +14132,11 @@ function buildBuyerInvoicePaymentReminderEmail(report, settings, selected, rows,
     </div>`;
   const bodyHtml = paymentReminderContentHtml(body);
   const htmlWithTable = insertInvoiceTable(bodyHtml, tableHtml);
-  const invoiceText = selectedRows.map((row) => `${row.stemName} | ${row.buyerName || '-'} | Receivable Balance ${paymentReminderMoney(row.receivableBalance, paymentReminderDisplayCurrency(row))} | Due ${prettyDate(row.buyerInvoiceDueDate)} | ${row.status} | Overdue ${overdueDisplayValue(row.daysUntilDue)} | Buyer Trader ${row.buyerTraderInCharge || '-'}`).join('\n');
+  const invoiceText = selectedRows.map((row) => {
+    const proforma = proformaReference(row);
+    const amountLabel = proforma ? `${proforma} amount due` : 'Receivable Balance';
+    return `${row.stemName} | ${row.buyerName || '-'} | ${amountLabel} ${paymentReminderMoney(row.receivableBalance, paymentReminderDisplayCurrency(row))} | Due ${prettyDate(row.buyerInvoiceDueDate)} | ${row.status} | Overdue ${overdueDisplayValue(row.daysUntilDue)} | Buyer Trader ${row.buyerTraderInCharge || '-'}`;
+  }).join('\n');
   const bodyText = hasHtmlMarkup(body) ? htmlToPlainText(body) : body;
   const html = `
     <div style="font-family:Inter,Arial,sans-serif;color:#1f2937;line-height:1.45">

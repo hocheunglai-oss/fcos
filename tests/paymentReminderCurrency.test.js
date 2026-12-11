@@ -352,7 +352,8 @@ test('V2 invoice or cash blocks only its STEM before any legacy ledger read', as
       queries.push(sql);
       const match = Object.keys(v2).find(name => sql.includes(`FROM ${name}`) && sql.includes('FX_Valuation_Basis__c'));
       if (match) return complete(match === source ? [{ Id: sfId('a05', 1), STEM__c: stemId,
-        ...Object.fromEntries(v2[match].map(name => [name, name === 'FX_Valuation_Basis__c' ? 'v2' : null])) }] : []);
+        ...Object.fromEntries(v2[match].map(name => [name, name === 'FX_Valuation_Basis__c' ? 'v2' : null])),
+        ...(match === 'Invoice__c' ? { Proforma__c: false, Deprecated__c: false } : {}) }] : []);
       assert.ok(!sql.includes(stemId), 'blocked STEM must not reach legacy reads');
       return complete([]);
     }});
@@ -378,4 +379,114 @@ test('partial, hidden or incomplete V2 evidence fails closed', async () => {
     return result;
   };
   await assert.rejects(loadPaymentReminderCurrencies(f.rows, { request: hidden, query: stubQuery(f, []) }), /schema could not be verified/);
+});
+
+function unpaidCiaFixture() {
+  const f = fixture();
+  f.payments = [];
+  Object.assign(f.rows[0], { invoiceAmount: 1000, receivableBalance: 1000, buyerInvoiceDueDate: '2026-09-10' });
+  Object.assign(f.invoices[0], {
+    Proforma__c: true, Name: 'INV-P1', Document_Currency__c: 'USD', Document_HKD_Amount__c: null,
+    Document_FX_Rate__c: null, Document_FX_Revision__c: null,
+    FX_Valuation_Basis__c: 'invoice-date-v2', FX_Native_Currency__c: 'USD', FX_Valuation_Date__c: '2026-09-01',
+    Document_Native_Amount__c: 1000, Deposit_Due_Date__c: null, Deposit_Requested_USD__c: null, Deposit_Requested_HKD__c: null,
+    STEM__r: { Account__c: buyerId, Payment_Term__c: 'CIA', Partial_CIA__c: false, Delivery_Date__c: null },
+  });
+  const cashFields = ['Id', 'STEM__c', 'FX_Valuation_Basis__c', 'FX_Native_Currency__c', 'Cash_Native_Amount__c'];
+  const queries = [];
+  let activeDocumentsOverride = null;
+  let paymentsOverride = null;
+  let broadCashOverride = null;
+  let ledgerEventsOverride = null;
+  let allocationsOverride = null;
+  return {
+    f, queries,
+    setActiveDocuments(value) { activeDocumentsOverride = value; },
+    setPayments(value) { paymentsOverride = value; },
+    setBroadCash(value) { broadCashOverride = value; },
+    setLedgerEvents(value) { ledgerEventsOverride = value; },
+    setAllocations(value) { allocationsOverride = value; },
+    async review() {
+      const rows = await loadPaymentReminderCurrencies(f.rows, {
+        request: async (path, options) => {
+          assert.equal(options.readOnly, true);
+          const object = path.split('/')[2];
+          const names = object === 'Trade_Cash_Event__c' ? cashFields : describeFields(f.invoices[0]);
+          return { name: object, queryable: true, fields: names.map(name => ({ name })) };
+        },
+        query: async (sql, options) => {
+          assert.deepEqual(options, { clean: true, limit: 100000 });
+          queries.push(sql);
+          if (sql.includes('FROM Invoice__c')) return sql.includes('AND Deprecated__c=false')
+            ? activeDocumentsOverride ?? complete(f.invoices.filter(invoice => invoice.Deprecated__c === false)) : complete(f.invoices);
+          if (sql.includes('FROM Payment__c')) return paymentsOverride ?? complete([]);
+          if (sql.includes('FROM Trade_Cash_Allocation__c')) return allocationsOverride ?? complete([]);
+          assert.match(sql, /FROM Trade_Cash_Event__c/);
+          return (sql.includes('FX_Valuation_Basis__c') ? broadCashOverride : ledgerEventsOverride) ?? complete([]);
+        },
+      });
+      return rows[0];
+    },
+  };
+}
+
+test('review admits one issued and fully unpaid USD CIA proforma with exact current evidence', async () => {
+  const c = unpaidCiaFixture();
+  const first = await c.review();
+  assert.equal(first.paymentReminderEligible, true);
+  assert.deepEqual(first.reminderDocument, { kind: 'proforma', reference: 'INV-P1' });
+  assert.equal(first.receivableBalance, 1000);
+  assert.equal(first.nativeCurrencyEvidence.proforma.Invoice_Due_Date__c, '2026-09-10');
+  assert.ok(c.queries.some(sql => sql.includes("'Receivable_Remittance'") && sql.includes('Buyer_Invoice__c IN')));
+  assert.ok(c.queries.some(sql => sql.includes('FROM Trade_Cash_Allocation__c')));
+  c.f.invoices[0].File__c = 'different-issued-pdf';
+  assert.notDeepEqual((await c.review()).nativeCurrencyEvidence, first.nativeCurrencyEvidence);
+});
+
+test('CIA review preserves existing eligibility rules and blocks mismatched proforma evidence', async () => {
+  for (const update of [
+    ({ rows }) => { rows[0].paymentReminderEligible = false; },
+    ({ invoices }) => { invoices[0].File__c = null; },
+    ({ invoices }) => { invoices[0].Proforma__c = false; },
+    ({ invoices }) => { invoices[0].Deprecated__c = true; },
+    ({ invoices }) => { invoices[0].STEM__r.Account__c = sfId('001', 2); },
+    ({ invoices }) => { invoices[0].STEM__r.Payment_Term__c = '30'; },
+    ({ invoices }) => { invoices[0].STEM__r.Partial_CIA__c = true; },
+    ({ invoices }) => { invoices[0].STEM__r.Delivery_Date__c = '2026-09-09'; },
+    ({ invoices }) => { invoices[0].Deposit_Requested_USD__c = 10; },
+    ({ invoices }) => { invoices[0].Invoice_Due_Date__c = '2026-09-11'; },
+    ({ invoices }) => { invoices[0].FX_Valuation_Date__c = '2026-09-02'; },
+    ({ invoices }) => { invoices[0].Document_Native_Amount__c = 999; },
+    ({ invoices }) => { invoices[0].FX_Native_Currency__c = 'EUR'; },
+    ({ invoices }) => { invoices[0].Document_FX_Fingerprint__c = null; },
+    ({ rows }) => { rows[0].receivableBalance = 900; },
+    ({ invoices }) => { invoices.push({ ...invoices[0], Id: sfId('a02', 2), Proforma__c: false }); },
+    ({ invoices }) => { invoices.push({ ...invoices[0], Id: sfId('a02', 2) }); },
+  ]) {
+    const c = unpaidCiaFixture();
+    update(c.f);
+    assert.equal((await c.review()).paymentReminderEligible, false, update.toString());
+  }
+});
+
+test('cash, remittances and ambiguous negative evidence still block the payment reminder', async () => {
+  const c = unpaidCiaFixture();
+  c.setPayments(complete([{ Id: paymentId, STEM__c: null, Buyer_Invoice__c: invoiceId }]));
+  assert.equal((await c.review()).paymentReminderEligible, false);
+  c.setPayments(complete([{ Id: paymentId, STEM__c: stemId, Buyer_Invoice__c: null }]));
+  assert.equal((await c.review()).paymentReminderEligible, false);
+  c.setPayments({ ...complete([]), done: false });
+  await assert.rejects(c.review(), /evidence is incomplete/);
+  c.setPayments(complete([]));
+  c.setBroadCash(complete([{ Id: sideId, STEM__c: stemId, FX_Valuation_Basis__c: null, FX_Native_Currency__c: null, Cash_Native_Amount__c: null }]));
+  assert.equal((await c.review()).paymentReminderEligible, false);
+  c.setBroadCash(complete([]));
+  c.setLedgerEvents(complete([{ Id: sideId, STEM__c: stemId, Direction__c: 'Sell' }]));
+  assert.equal((await c.review()).paymentReminderEligible, false);
+  c.setLedgerEvents(complete([]));
+  c.setAllocations(complete([{ Id: sfId('a06', 1), Cash_Event__c: sideId }]));
+  await assert.rejects(c.review(), /evidence is incomplete/);
+  c.setAllocations(complete([]));
+  c.setActiveDocuments({ ...complete(c.f.invoices), totalSize: 2 });
+  await assert.rejects(c.review(), /evidence is incomplete/);
 });
