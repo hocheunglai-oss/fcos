@@ -69,14 +69,78 @@ function salesforceProjection(records, target, actors) {
   return null;
 }
 
+// The protected schema-free Salesforce runner records verified sandbox jobs
+// directly in the native release journal. Its reviewed fingerprint binds the
+// full metadata tree, manifest and per-org inventories.
+function nativeSalesforceProjection(chain, target) {
+  const initial = chain[0]?.payload;
+  const anchor = initial?.data;
+  if (initial?.event !== 'release.prepared' || anchor?.candidateSha !== target.journalSha
+    || anchor.fingerprint !== target.revision || anchor.environment !== 'fcos-salesforce-sandbox-release'
+    || !sha256.test(anchor.ownerDigest || '') || !/^[a-f0-9]{40}$/.test(anchor.controllerSha || '')) return null;
+  const scopeMatches = data => data?.fingerprint === target.revision && data.candidateSha === target.journalSha
+    && data.controllerSha === anchor.controllerSha && sha256.test(data.ownerDigest || '')
+    && Number.isSafeInteger(data.runId) && data.runId > 0;
+  const sandbox = chain.find(({ payload }) => payload.event === 'release.waiting'
+    && payload.data?.state === 'salesforce_metadata_awaiting_production' && scopeMatches(payload.data));
+  if (!sandbox) return null;
+  const data = sandbox.payload.data;
+  if (data.runId !== anchor.runId || data.environment !== anchor.environment
+    || !/^[a-f0-9]{40}$/.test(data.mirror?.commit || '') || !Number.isSafeInteger(data.mirror?.pullRequest)
+    || data.mirror.pullRequest < 1 || data.devee?.packageSha256 !== data.qat?.packageSha256) return null;
+
+  const checkpoint = (stage, operation, until) => chain.slice(0, until).findLast(({ payload }) => payload.event === 'salesforce.checkpoint'
+    && payload.data?.fingerprint === target.revision && payload.data.stage === stage && payload.data.operation === operation)?.payload;
+  function verifyStage(stage, receipt, until) {
+    if (!jobId.test(receipt?.deploymentJob || '') || !jobId.test(receipt?.validationJob || '') || receipt.deploymentJob === receipt.validationJob
+      || ![receipt.inventoryDigest, receipt.packageSha256, receipt.deploymentReportDigest, receipt.validationReportDigest].every(hash => sha256.test(hash || ''))) return null;
+    const validated = checkpoint(stage, 'validation', until);
+    const deployed = checkpoint(stage, 'deployment', until);
+    if (validated?.data.outcome !== 'resolved' || deployed?.data.outcome !== 'resolved' || validated.data.validationTerminal
+      || validated.sequence >= deployed.sequence || validated.data.job?.id !== receipt.validationJob
+      || validated.data.job.packageSha256 !== receipt.packageSha256 || deployed.data.job?.id !== receipt.deploymentJob
+      || deployed.data.job.validationId !== receipt.validationJob) return null;
+    const org = fcosSalesforceEnvironment(stage);
+    return { validated: validated.sequence, deployed: deployed.sequence, evidence: link(`${org.label} deployment ${receipt.deploymentJob}`, `${org.instanceUrl}/lightning/setup/DeployStatus/home`) };
+  }
+  const until = sandbox.payload.sequence;
+  const devee = verifyStage('devee', data.devee, until);
+  const qat = verifyStage('qat', data.qat, until);
+  const publication = checkpoint('shared_mirror', 'publication', until);
+  if (!devee || !qat || publication?.data.outcome !== 'resolved'
+    || publication.data.mirror?.commit !== data.mirror.commit || publication.data.mirror.pullRequest !== data.mirror.pullRequest
+    || devee.deployed >= publication.sequence || publication.sequence >= qat.validated) return null;
+
+  const evidence = [devee.evidence, link('Verified shared mirror', `https://github.com/${mirror}/commit/${data.mirror.commit}`),
+    qat.evidence, link('Protected sandbox workflow', actionsUrl(data.runId))];
+  const live = chain.find(({ payload }) => payload.event === 'release.complete' && payload.data?.state === 'salesforce_metadata_live'
+    && payload.data.environment === 'fcos-production-release' && payload.data.sandboxReceiptId === sandbox.id && scopeMatches(payload.data));
+  const production = live && live.payload.sequence > until
+    && live.payload.data.production?.packageSha256 === data.qat.packageSha256
+    && live.payload.data.mirror?.commit === data.mirror.commit
+    ? verifyStage('production', live.payload.data.production, live.payload.sequence) : null;
+  if (production) evidence.push(production.evidence, link('Protected Production workflow', actionsUrl(live.payload.data.runId)));
+  return {
+    evidenceFingerprint: digest({ target: 'salesforce', revision: target.revision,
+      orgId: fcosSalesforceEnvironment('qat').orgId, jobId: data.qat.deploymentJob }),
+    evidence, approved: !!production, released: !!production,
+  };
+}
+
 export function projectReleaseEvidence(records, target, allowedActors) {
   try {
-    if (target.target === 'salesforce') return salesforceProjection(records, target, allowedActors);
-    const sha = target.revision;
-    const own = records.filter(record => record.payload?.releaseId === target.releaseId);
+    const salesforce = target.target === 'salesforce';
+    if (salesforce) {
+      const published = salesforceProjection(records, target, allowedActors);
+      if (published) return published;
+    }
+    const sha = salesforce ? target.journalSha : target.revision;
+    const own = records.filter(record => record.environment === 'fcos-release-journal-v1'
+      && record.payload?.releaseId === target.releaseId);
     if (!own.length || own.some(record => record.sha !== sha || !allowedActors.has(record.creator?.id)
       || record.environment !== 'fcos-release-journal-v1' || record.task !== 'fcos-release-journal')) return null;
     const chain = validateChain(own, own[0].payload.manifestHash, target.releaseId);
+    if (salesforce) return nativeSalesforceProjection(chain, target);
     const manifest = chain[0]?.payload.event === 'release.prepared' ? chain[0].payload.data.manifest : null;
     if (!manifest || validateManifest(manifest) !== chain[0].payload.manifestHash || manifest.candidate.sha !== sha
       || manifest.releaseId !== target.releaseId) return null;
@@ -90,10 +154,7 @@ export function createReleaseEvidenceReader({ env = process.env, fetcher = fetch
   const credentials = env.FCOS_RELEASE_LIST_GITHUB_READ_TOKEN;
   const actors = new Set(String(env.FCOS_RELEASE_LIST_JOURNAL_ACTOR_IDS || '').split(',').map(Number).filter(id => Number.isSafeInteger(id) && id > 0));
   const reads = new Map();
-  return async target => {
-    const sha = target.target === 'salesforce' ? target.journalSha : target.revision;
-    if (!credentials || !actors.size || !target.releaseId || !/^[a-f0-9]{40}$/.test(sha || '')) return null;
-    const environment = target.target === 'salesforce' ? SALESFORCE_RELEASE_LIST_ENVIRONMENT : 'fcos-release-journal-v1';
+  function read(sha, environment) {
     const key = `${environment}:${sha}`;
     if (!reads.has(key)) reads.set(key, (async () => {
       try {
@@ -115,6 +176,14 @@ export function createReleaseEvidenceReader({ env = process.env, fetcher = fetch
         return [];
       }
     })());
-    return projectReleaseEvidence(await reads.get(key), target, actors);
+    return reads.get(key);
+  }
+  return async target => {
+    const salesforce = target.target === 'salesforce';
+    const sha = salesforce ? target.journalSha : target.revision;
+    if (!credentials || !actors.size || !target.releaseId || !/^[a-f0-9]{40}$/.test(sha || '')) return null;
+    const environments = salesforce ? [SALESFORCE_RELEASE_LIST_ENVIRONMENT, 'fcos-release-journal-v1'] : ['fcos-release-journal-v1'];
+    const records = await Promise.all(environments.map(environment => read(sha, environment)));
+    return projectReleaseEvidence(records.flat(), target, actors);
   };
 }

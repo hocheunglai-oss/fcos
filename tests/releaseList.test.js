@@ -117,3 +117,40 @@ test('standalone Release List routes require an authenticated caller', async () 
     assert.equal(headers.get('cache-control'), 'no-store');
   }
 });
+
+test('protected native Salesforce sandbox journal admits only the reviewed fingerprint and ordered QAT proof', () => {
+  const records = [];
+  const controllerSha = 'f'.repeat(40);
+  const hash = 'a'.repeat(64);
+  const scope = { candidateSha: journalSha, fingerprint: revision, controllerSha,
+    ownerDigest: hash, runId: 123, environment: 'fcos-salesforce-sandbox-release' };
+  const devee = { validationJob: job('devee', 'a').jobId, deploymentJob: job('devee', 'b').jobId };
+  const qat = { validationJob: job('qat', 'c').jobId, deploymentJob: job('qat', 'd').jobId };
+  for (const deployment of [devee, qat]) Object.assign(deployment, {
+    inventoryDigest: hash, packageSha256: hash, deploymentReportDigest: hash, validationReportDigest: hash,
+  });
+  const mirror = { pullRequest: 9, commit: journalSha };
+  function append(event, data) {
+    const payload = { schemaVersion: 1, kind: 'fcos_rapid_release_event', manifestHash: hash, releaseId,
+      sequence: records.length, previousHash: records.at(-1)?.payload.recordHash || null, event, data };
+    records.push({ id: records.length + 1, sha: journalSha, creator: { id: 42 }, task: 'fcos-release-journal',
+      environment: 'fcos-release-journal-v1', payload: { ...payload, recordHash: digest(payload) } });
+  }
+  function finishStage(stage, receipt) {
+    append('salesforce.checkpoint', { stage, operation: 'validation', fingerprint: revision, outcome: 'resolved',
+      job: { id: receipt.validationJob, packageSha256: hash } });
+    append('salesforce.checkpoint', { stage, operation: 'deployment', fingerprint: revision, outcome: 'resolved',
+      job: { id: receipt.deploymentJob, validationId: receipt.validationJob } });
+  }
+  const read = (input = target) => projectReleaseEvidence(records, input, new Set([42]));
+  append('release.prepared', scope);
+  finishStage('devee', devee);
+  append('salesforce.checkpoint', { stage: 'shared_mirror', operation: 'publication', fingerprint: revision, outcome: 'resolved', mirror });
+  finishStage('qat', qat);
+  assert.equal(read(), null);
+  append('release.waiting', { ...scope, state: 'salesforce_metadata_awaiting_production', mirror, devee, qat });
+  assert.equal(read()?.evidence.length, 4);
+  assert.equal(read()?.approved, false);
+  assert.equal(read()?.released, false);
+  assert.equal(read({ ...target, revision: 'c'.repeat(64) }), null);
+});
