@@ -1,0 +1,32 @@
+<template>
+    <fieldset class="transport-panel" disabled={disabled}>
+        <legend>{label}</legend>
+        <template lwc:if={row}>
+            <p class="transport-product">{productDescription}</p>
+            <div class="transport-settings">
+                <c-fcos-charge-currency-picker direction={pickerDirection} currency={row.currency} allow-hkd={allowHkd}
+                    disabled={pickerDisabled} oncurrencychange={handleCurrencyChange}></c-fcos-charge-currency-picker>
+                <lightning-input type="checkbox" name="fixedCost" label="Fixed lump sum"
+                    checked={row.fixedCost} disabled={disabled} onchange={handleEdit}></lightning-input>
+            </div>
+            <div class="transport-amounts">
+                <template for:each={inputs} for:item="input">
+                    <div key={input.name} class="slds-form-element">
+                        <lightning-input type="number" name={input.name} label={input.label}
+                            min="1" step={input.step} value={input.value} disabled={disabled} onchange={handleEdit}>
+                        </lightning-input>
+                        <template lwc:if={input.invalid}>
+                            <p class="slds-form-element__help" role="alert">Check {input.label}.</p>
+                        </template>
+                    </div>
+                </template>
+            </div>
+        </template>
+        <template lwc:elseif={ready}>
+            <p role="alert">The transportation charge could not be loaded.</p>
+        </template>
+        <template lwc:else>
+            <p role="status">Loading transportation charge…</p>
+        </template>
+    </fieldset>
+</template>

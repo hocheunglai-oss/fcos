@@ -1,3 +1,9 @@
+import getReviewedBuyerProformaIds from "@salesforce/apex/InvoiceController.getReviewedBuyerProformaIds";
+import deleteReviewedBuyerProforma from "@salesforce/apex/InvoiceController.deleteReviewedBuyerProforma";
+import LightningConfirm from "lightning/confirm";
+import buyerReviewedProformaAvailable from "@salesforce/apex/InvoiceController.buyerReviewedProformaAvailable";
+import getBuyerInvoiceTabReadiness from "@salesforce/apex/InvoiceController.getBuyerInvoiceTabReadiness";
+import sendBuyerChargeReminder from "@salesforce/apex/InvoiceController.sendBuyerChargeReminder";
 import { LightningElement, api, wire, track } from "lwc";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import { getRecord } from "lightning/uiRecordApi";
@@ -86,8 +92,9 @@ const INVOICE_COLS = [
     label: 'Deprecated',
     fieldName: 'Deprecated__c',
     type: 'boolean',
-    editable: true
+    editable: false
   },
+  { label: 'Document status', fieldName: 'documentStatus', type: 'text' },
   {
     label: 'Sent',
     fieldName: 'Sent__c',
@@ -101,18 +108,7 @@ const INVOICE_COLS = [
   {
     type: "action",
     typeAttributes: {
-      rowActions: [
-        {
-          label: "View",
-          iconName: "utility:chevronup",
-          name: "viewRow"
-        },
-        {
-          label: "Remove",
-          iconName: "utility:delete",
-          name: "delete"
-        }
-      ]
+      rowActions: { fieldName: 'invoiceActions' }
     }
   }
 ]
@@ -158,6 +154,63 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
   openEmail = false;
   productDisabled = true;
   proformaDisabled = true;
+  invoiceReadiness = null;
+  readinessSequence = 0;
+  reminderInFlight = false;
+  reminderRequestId = null;
+  reminderResult = '';
+  savingInvoiceDetails = false;
+
+  get finalReadinessBlocked() {
+    return !this.invoiceReadiness || this.invoiceReadiness.ready !== true || this.invoiceReadiness.pendingBuyerApproval === true;
+  }
+  get isCreditSelection() {
+    return this.selectedProducts.length > 0 && this.selectedProducts.every(product => product.total < 0);
+  }
+  get readinessApplies() { return this.invoiceButtonLabel !== PROFORMA_INVOICE_LABEL && !this.isCreditSelection; }
+  get canReviewProforma() {
+    return this.buyerProformaAccess?.data === true && !this.isCreditSelection;
+  }
+  get invoiceActionDisabled() {
+    return this.createInvoiceDisabled || this.savingInvoiceDetails
+      || (this.readinessApplies && this.finalReadinessBlocked && !this.canReviewProforma);
+  }
+  get lastInvoiceActionDisabled() { return this.disabledLastInvoiceForm || this.savingInvoiceDetails || (this.readinessApplies && this.finalReadinessBlocked); }
+  get readinessMessage() { return this.invoiceReadiness?.reason || (this.invoiceReadiness?.pendingBuyerApproval ? 'Buyer approval is pending.' : 'Checking final Buyer Invoice readiness.'); }
+  get readinessUrl() { return this.invoiceReadiness?.fcosUrl; }
+  get showReadiness() { return this.readinessApplies && this.finalReadinessBlocked; }
+  get showReminder() { return this.showReadiness && this.invoiceReadiness?.pendingBuyerApproval === true; }
+
+  async refreshInvoiceReadiness() {
+    const sequence = ++this.readinessSequence;
+    this.invoiceReadiness = null;
+    try {
+      const result = await getBuyerInvoiceTabReadiness({ stemId: this.recordId });
+      if (sequence !== this.readinessSequence) return null;
+      this.invoiceReadiness = result;
+      return result;
+    } catch (error) {
+      const result = { ready: false, reason: 'Final Buyer Invoice readiness could not be checked. Refresh and try again.' };
+      if (sequence !== this.readinessSequence) return null;
+      this.invoiceReadiness = result;
+      return result;
+    }
+  }
+  handleInvoiceTabActive() { this.refreshInvoiceReadiness(); }
+  handleReadinessChanged() { this.refreshInvoiceReadiness(); }
+  async handleTraderReminder() {
+    if (this.reminderInFlight) return;
+    this.reminderInFlight = true;
+    if (!this.reminderRequestId) this.reminderRequestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+      this.reminderResult = await sendBuyerChargeReminder({ stemId: this.recordId, requestId: this.reminderRequestId });
+      this.reminderRequestId = null;
+      await this.refreshInvoiceReadiness();
+    } catch (error) {
+      this.reminderResult = getErrorMessage(error);
+    } finally { this.reminderInFlight = false; }
+  }
+
   createInvoiceDisabled = true;
   sendInvoiceDisabled = true;
   dueDateOverride = false;
@@ -176,6 +229,29 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
   @track productInfo = [];
   wiredProductInfo = [];
   @track invoices = [];
+  invoiceRows = [];
+  reviewedProformaIds;
+  wiredReviewedProformaIds;
+  @wire(getReviewedBuyerProformaIds, { stemId: "$recordId" })
+  wiredReviewedProformas(value) {
+    this.wiredReviewedProformaIds = value;
+    this.reviewedProformaIds = value.data ? new Set(value.data) : undefined;
+    this.applyInvoiceActions();
+  }
+  applyInvoiceActions() {
+    this.invoices = this.invoiceRows.map(row => {
+      const known = Boolean(this.reviewedProformaIds);
+      const reviewed = known && this.reviewedProformaIds.has(row.Id);
+      const actions = [{ label: 'View', name: 'viewRow' }];
+      if (reviewed && !row.Sent__c && !row.Deprecated__c) actions.push({ label: 'Delete proforma', name: 'deleteProforma' });
+      if (known && !reviewed) {
+        actions.push({ label: row.Deprecated__c ? 'Mark active' : 'Mark deprecated', name: 'toggleDeprecated' });
+        actions.push({ label: 'Remove', name: 'delete' });
+      }
+      return { ...row, documentStatus: !known ? 'Checking status' : row.Deprecated__c ? 'Deprecated' : reviewed ? 'Reviewed proforma' : (row.Proforma__c ? 'Proforma' : 'Invoice'), invoiceActions: actions };
+    });
+  }
+
   wiredInvoices = [];
   @track lastInvoiceForm;
   wiredLastInvoiceForm;
@@ -267,16 +343,36 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
 
   @track showMessage = false;
 
+  @wire(buyerReviewedProformaAvailable) buyerProformaAccess;
+
   @wire(CurrentPageReference) pageRef;
 
   @wire(getObjectInfo, { objectApiName: STEM_OBJECT })
   wiredObjectInfo({error, data}) {
     if (data) {
+      this.koreaDeskField = data.fields?.Korea_Desk__c;
       const rtis = data.recordTypeInfos;
       this.recordTypeId = Object.keys(rtis).find(rti => rtis[rti].name === 'Originated');
     } else if (error) {
       console.error(error);
     }
+  }
+
+  koreaDeskField;
+
+  get isKoreaDeskFixed() {
+    const country = this.stem?.Port__r?.value?.fields?.Country__c?.value;
+    return country === KOREA_PORT || country === 'KOREA, REPUBLIC OF';
+  }
+
+  get isKoreaDeskChoiceVisible() {
+    const buyer = this.stem?.Account__r?.value?.fields?.Name?.value;
+    return !this.isKoreaDeskFixed && Boolean(this.koreaDeskField)
+      && buyer?.trim().toUpperCase() === FCBS_NAME;
+  }
+
+  get canEditKoreaDesk() {
+    return this.koreaDeskField?.updateable === true;
   }
 
   @wire(getPicklistValues, { recordTypeId: "$recordTypeId", fieldApiName: DISPUTE_STATUS_FIELD })
@@ -529,7 +625,8 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
           Invoice_Due_Date: invoice.Invoice_Due_Date__c ? new Date(invoice.Invoice_Due_Date__c).toLocaleDateString('en-GB') : '',
         })
       })
-      this.invoices = invoicesList;
+      this.invoiceRows = invoicesList;
+      this.applyInvoiceActions();
       this.error = undefined;
     } else if (error) {
       console.error(error)
@@ -576,6 +673,7 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
 
   handleRefreshStemItems(ref) {
     if (ref) {
+      this.refreshInvoiceReadiness();
       refreshApex(this.wiredStemLineItems).then(() => {
         refreshApex(this.wiredStemInfo);
         refreshApex(this.wiredProductInfo).then(() => {
@@ -641,6 +739,9 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
       this.selectedProducts = [];
       this.createInvoiceDisabled = true;
       this.createInvoiceDisabledMessage = "Pick at least one product";
+      this.reviewedProformaIds = undefined;
+      this.applyInvoiceActions();
+      refreshApex(this.wiredReviewedProformaIds);
       refreshApex(this.wiredInvoices);
       refreshApex(this.wiredLastInvoiceForm);
       this.actionExecuted = true;
@@ -648,7 +749,8 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
   }
 
   handleRefreshSupplierInvoices(ref) {
-    if (ref) {      
+    if (ref) {
+      this.refreshInvoiceReadiness();
       this.template.querySelector("c-fcb-supplier-invoices")?.refreshData();
       refreshApex(this.wiredStemInfo).then(() => {
         let components = [
@@ -660,55 +762,75 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
     }
   }
 
+  isSavingStem = false;
+
   handleSubmit(event) {
+    event.preventDefault();
+    if (this.isSavingStem) return;
+
+    this.isSavingStem = true;
     try {
-      event.preventDefault();
-      const fields = event.detail.fields;
-      fields.Expected_Delivery_Date__c = this.expectedDeliveryDateValue;
-      fields.Payment_Term__c = this.paymentTermValue;
-      fields.Dispute_Status__c = this.disputeStatusValue;
-      fields.Hold_Payment__c = this.holdPaymentValue === 'Yes';
+      const fields = {
+        ...event.detail.fields,
+        Expected_Delivery_Date__c: this.expectedDeliveryDateValue,
+        Payment_Term__c: this.paymentTermValue,
+        Dispute_Status__c: this.disputeStatusValue,
+        Hold_Payment__c: this.holdPaymentValue === 'Yes',
+      };
       this.template.querySelector(".main-form").submit(fields);
-      console.log('save');
-      
     } catch (error) {
-      console.error(error)
+      this.handleError(error);
     }
-
   }
 
-  handleSuccess(event) {
-    try {
-      let evt = new ShowToastEvent({
-        title: "Record updated",
-        variant: "success",
-      });
-      if(this.template.querySelector("c-fcb-stem-payment")){
-        this.template.querySelector("c-fcb-stem-payment").refreshGridData();
-      }
-      if(this.template.querySelector("c-fcb-commission-invoice-form")){
-        this.template.querySelector("c-fcb-commission-invoice-form").refreshData()
-      }
-      refreshApex(this.wiredStemLineItems).then(() => {
-        let components = [
-          ...this.template.querySelectorAll("c-fcb-commision-invoices"),
-        ].map((component) => component.resetFields());
-      })
-      console.log(this.disputeStatusValue);
-      
-      this.dispatchEvent(evt);
-      this.showSaveButton = false;
-      refreshApex(this.wiredStemInfo).then(() => {
+  async handleSuccess() {
+    this.isSavingStem = false;
+    this.showSaveButton = false;
+    this.dispatchEvent(new ShowToastEvent({
+      title: "STEM saved",
+      variant: "success",
+    }));
+
+    this.refreshInvoiceReadiness();
+    const refreshes = [
+      () => this.template.querySelector("c-fcb-stem-payment")?.refreshGridData(),
+      () => this.template.querySelector("c-fcb-commission-invoice-form")?.refreshData(),
+      async () => {
+        await refreshApex(this.wiredStemLineItems);
+        for (const component of this.template.querySelectorAll("c-fcb-commision-invoices")) {
+          component.resetFields();
+        }
+      },
+      async () => {
+        await refreshApex(this.wiredStemInfo);
         this.handleInvoiceFormChange();
-      })
-    } catch (error) {
-      console.error(error)
+      },
+    ];
+    const results = await Promise.allSettled(refreshes.map(refresh => Promise.resolve().then(refresh)));
+    if (results.some(result => result.status === "rejected")) {
+      this.dispatchEvent(new ShowToastEvent({
+        title: "STEM saved, but some details did not refresh",
+        message: "Reload the STEM page to see the saved values.",
+        variant: "warning",
+      }));
     }
-
   }
 
-  handleError(event){
-    console.error('Save error:', JSON.stringify(event.detail));
+  handleError(error) {
+    this.isSavingStem = false;
+    const detail = error?.detail ?? error?.body ?? error;
+    const output = detail?.output;
+    const issues = [
+      ...(output?.errors ?? []),
+      ...Object.values(output?.fieldErrors ?? {}).flat(),
+    ];
+    const messages = [...new Set(issues.map(issue => issue.message).filter(Boolean))];
+    this.dispatchEvent(new ShowToastEvent({
+      title: "STEM was not saved",
+      message: messages.join(" ") || detail?.detail || detail?.message || "Review the STEM fields and try again.",
+      variant: "error",
+      mode: "sticky",
+    }));
   }
 
   handleReset(event) {
@@ -874,38 +996,6 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
     }
   }
 
-  handleSave(event) {
-    let recordsToUpdate = [];
-    event.detail.draftValues.forEach((changedRecord) => {
-      const fields = {};
-      fields.Id = changedRecord.Id;
-      fields.Deprecated__c = changedRecord.Deprecated__c;
-      recordsToUpdate.push({ fields });
-    });
-    Promise.all(recordsToUpdate.map((record) => updateRecord(record)))
-      .then((record) => {
-        this.handleRefreshProductInfo();
-        this.dispatchEvent(
-          new ShowToastEvent({
-            title: "Success",
-            message: "Invoices updated",
-            variant: "success",
-          })
-        );
-        this.template.querySelector(".invoice-info").draftValues = [];
-      })
-      .catch((error) => {
-        this.dispatchEvent(
-          new ShowToastEvent({
-            title: "Error Updating Invoices",
-            message: error.body.output.errors[0].message,
-            variant: "error",
-          })
-        );
-        this.template.querySelector(".invoice-info").draftValues = [];
-      });
-  }
-
   /**
    *
    * @param {*} event
@@ -921,6 +1011,7 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
 
       this.showSaveAllButton = false;
       await refreshApex(this.wiredStemLineItems);
+      await this.refreshInvoiceReadiness();
       this.dispatchEvent(
         new ShowToastEvent({
           title: "BDN details saved",
@@ -988,41 +1079,54 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
    *
    * @param {*} event
    */
-  generateInvoice(event) {
+  async persistInvoiceDetails() {
+    const fields = {
+      Id: this.recordId,
+      Delivery_Date__c: this.productInfo.every(product => product.issued && product.objectName === 'STEM_Extra_Cost__c') ? null : this.deliveryDateValue,
+      Invoice_Due_Date__c: this.invoiceDueDateValue,
+      Due_Date_Override__c: !this.dueDateDisabled,
+      FCBS_Reference__c: this.fcbsReferenceVisible ? this.fcbsReference : null,
+    };
+    await updateRecord({ fields });
+    await updateAllStemExtraCosts({ stemExtraCosts: this.extraCosts });
+  }
+
+  async handleSaveInvoiceDetails() {
+    if (this.savingInvoiceDetails || !this.validateFields(false)) return;
+    this.savingInvoiceDetails = true;
     try {
-      let buttonName = event.target.dataset.name;
-      this.actionExecuted = false;
-      let fields = {};
-      let isValid = this.validateFields();
-      if (isValid) {
-        fields["Id"] = this.recordId;
-        fields["Delivery_Date__c"] = this.productInfo.every(product => product.issued && product.objectName === 'STEM_Extra_Cost__c') 
-          ? null
-          : this.deliveryDateValue;
-        fields["Invoice_Due_Date__c"] = this.invoiceDueDateValue;
-        fields["Due_Date_Override__c"] = !this.dueDateDisabled;
-        fields["FCBS_Reference__c"] = this.fcbsReferenceVisible ? this.fcbsReference : null;
-        let recordInput = {fields}
-        updateRecord(recordInput).then(() => {
-          updateAllStemExtraCosts({ stemExtraCosts: this.extraCosts });
-          let createProforma = this.template.querySelector('[data-name="createInvoiceButton"]').label === "Create Proforma Invoice" ? true : false;
-          let invoiceFormModal = this.template.querySelector(
-            "c-fcb-invoice-form"
-          );
-          if(buttonName === 'lastInvoiceForm'){
-            invoiceFormModal.openModal(this.recordId, this.selectedProducts, createProforma, this.isProductLineItemExisting, this.lastInvoiceForm);
-          } else{
-            this.selectedProducts = this.template.querySelector(".product-info").getSelectedRows();
-            invoiceFormModal.openModal(this.recordId, this.selectedProducts, createProforma, this.isProductLineItemExisting, null);
-          }
-          this.actionExecuted = true;
-        })
-      } else{
-        this.actionExecuted = true;
-      }
+      await this.persistInvoiceDetails();
+      this.dispatchEvent(new ShowToastEvent({ title: 'Invoice details saved', variant: 'success' }));
     } catch (error) {
-      console.error(error)
+      this.dispatchEvent(new ShowToastEvent({ title: 'Invoice details could not be saved', message: getErrorMessage(error), variant: 'error', mode: 'sticky' }));
+    } finally {
+      await this.refreshInvoiceReadiness();
+      this.savingInvoiceDetails = false;
     }
+  }
+
+  async generateInvoice(event) {
+    const buttonName = event.target.dataset.name;
+    if (this.savingInvoiceDetails || !this.validateFields()) return;
+    this.savingInvoiceDetails = true;
+    try {
+      await this.persistInvoiceDetails();
+      const readiness = await this.refreshInvoiceReadiness();
+      const lastSaved = buttonName === 'lastInvoiceForm';
+      const finalBlocked = this.readinessApplies && (!readiness || readiness.ready !== true || readiness.pendingBuyerApproval === true);
+      if (finalBlocked && (!this.canReviewProforma || lastSaved)) return;
+      const products = lastSaved ? this.selectedProducts : this.template.querySelector('.product-info').getSelectedRows();
+      this.selectedProducts = products;
+      this.template.querySelector('c-fcb-invoice-form').openModal(this.recordId, products,
+        this.invoiceButtonLabel === PROFORMA_INVOICE_LABEL, this.isProductLineItemExisting,
+        lastSaved ? this.lastInvoiceForm : null, true, {
+          available: this.canReviewProforma,
+          defaultToProforma: finalBlocked
+        });
+    } catch (error) {
+      this.dispatchEvent(new ShowToastEvent({ title: 'Invoice details could not be saved', message: getErrorMessage(error), variant: 'error', mode: 'sticky' }));
+      await this.refreshInvoiceReadiness();
+    } finally { this.savingInvoiceDetails = false; }
   }
 
   sendInvoice(event) {
@@ -1036,7 +1140,7 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
     }, 10);
   }
 
-  validateFields(fields) {
+  validateFields(checkProducts = true) {
     if (!this.deliveryDateValue && this.deliveryDateRequired) {
       this.dispatchEvent(
         new ShowToastEvent({
@@ -1067,7 +1171,7 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
       );
       return false;
     }
-    if(Array.isArray(this.selectedProducts)){
+    if(checkProducts && Array.isArray(this.selectedProducts)){
       if(this.selectedProducts.filter(product => product.issued).length > 0){
         this.dispatchEvent(
           new ShowToastEvent({
@@ -1079,7 +1183,7 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
         return false;
       }
     }
-    if(Array.isArray(this.selectedProducts)){
+    if(checkProducts && Array.isArray(this.selectedProducts)){
       let selectedSTEMLineItems = this.selectedProducts.filter(product => product.objectName === 'STEM_Line_Item__c');
       if(Array.isArray(selectedSTEMLineItems) && selectedSTEMLineItems.length > 0){
         let bdnDeliveryDate = selectedSTEMLineItems[0].bdnDeliveryDate;
@@ -1171,6 +1275,7 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
   }
 
   handleInvoiceTableRefresh() {
+    this.refreshInvoiceReadiness();
     this.isLoading = true;
     this.sendInvoiceDisabled = true;
     this.template.querySelector('.invoice-info').selectedRows = [];
@@ -1194,11 +1299,49 @@ export default class FcbStemProcessing extends NavigationMixin(LightningElement)
       case "viewRow":
         this.openInvoice(row);
         break;
+      case "deleteProforma":
+        this.deleteReviewedProforma(row);
+        break;
+      case "toggleDeprecated":
+        if (this.reviewedProformaIds && !this.reviewedProformaIds.has(row.Id)) {
+          updateRecord({ fields: { Id: row.Id, Deprecated__c: !row.Deprecated__c } })
+            .then(() => refreshApex(this.wiredInvoices))
+            .catch(error => this.dispatchEvent(new ShowToastEvent({ title: 'Error updating invoice', message: getErrorMessage(error), variant: 'error' })));
+        }
+        break;
       case "delete":
-        this.removeInvoice(row.Id);
+        if (this.reviewedProformaIds && !this.reviewedProformaIds.has(row.Id)) this.removeInvoice(row.Id);
         break;
       default:
         break;
+    }
+  }
+
+  async deleteReviewedProforma(row) {
+    if (!this.reviewedProformaIds?.has(row.Id) || this.deletingReviewedProforma || row.Sent__c || row.Deprecated__c) return;
+    this.deletingReviewedProforma = true;
+    try {
+      const confirmed = await LightningConfirm.open({
+        label: 'Delete proforma',
+        message: `Delete reviewed proforma ${row.Name}? Its saved PDF will stay in Salesforce.`,
+        theme: 'warning'
+      });
+      if (!confirmed || !this.reviewedProformaIds?.has(row.Id)) return;
+      await deleteReviewedBuyerProforma({ invoiceId: row.Id });
+      this.invoiceRows = this.invoiceRows.filter(invoice => invoice.Id !== row.Id);
+      this.reviewedProformaIds = undefined;
+      this.applyInvoiceActions();
+      this.dispatchEvent(new ShowToastEvent({ title: 'Proforma deleted', variant: 'success' }));
+      await Promise.all([refreshApex(this.wiredInvoices), refreshApex(this.wiredReviewedProformaIds)])
+        .catch(() => this.dispatchEvent(new ShowToastEvent({
+          title: 'Refresh the invoice list',
+          message: 'The proforma was deleted, but the invoice list did not refresh.',
+          variant: 'warning'
+        })));
+    } catch (error) {
+      this.dispatchEvent(new ShowToastEvent({ title: 'Proforma could not be deleted', message: getErrorMessage(error), variant: 'error', mode: 'sticky' }));
+    } finally {
+      this.deletingReviewedProforma = false;
     }
   }
 

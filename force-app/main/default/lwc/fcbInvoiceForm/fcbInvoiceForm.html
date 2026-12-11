@@ -15,12 +15,110 @@
                     </button>
                 </header>
                 <div class="slds-modal__content slds-p-around_medium" id="modal-content-id-1">
+                    <template if:true={invoiceFormError}>
+                        <div class="slds-notify slds-notify_alert slds-alert_error slds-m-bottom_small" role="alert">
+                            <span>{invoiceFormError}</span>
+                        </div>
+                    </template>
                     <template if:true={readinessBannerVisible}>
                         <div class="slds-notify slds-notify_alert slds-alert_error slds-m-bottom_small" role="alert">
                             <span>{variableChargeReadinessReason}</span>
                             <a class="slds-m-left_small" href={variableChargeFcosUrl} target="_blank" rel="noopener">Open FCOS task</a>
                         </div>
                     </template>
+                    <template if:true={legacyTradeDocumentError}>
+                        <div class="slds-notify slds-notify_alert slds-alert_error slds-m-bottom_small" role="alert">
+                            <span>{tradeDocumentError}</span>
+                        </div>
+                    </template>
+                    <template lwc:if={buyerV2CanChooseProforma}>
+                        <lightning-input class="slds-m-bottom_small" type="checkbox" label="Create proforma"
+                            checked={buyerV2Proforma} disabled={buyerV2DatesLocked} onchange={handleBuyerV2Proforma}></lightning-input>
+                    </template>
+                    <template lwc:if={savedProformaLookupError}>
+                        <div class="slds-notify slds-notify_alert slds-alert_error slds-m-bottom_small" role="alert">Existing proforma check failed: {savedProformaLookupError}. Close and reopen to retry.</div>
+                    </template>
+                    <template lwc:if={showSavedBuyerProforma}>
+                        <div class="slds-box slds-m-bottom_small" role="status">
+                            <h2 class="slds-text-heading_small">Existing proforma: {savedBuyerProforma.name}</h2>
+                            <template lwc:if={savedBuyerProforma.fileUrl}>
+                                <a href={savedBuyerProforma.fileUrl} target="_blank" rel="noopener">Open PDF</a>
+                            </template>
+                            <a class="slds-m-left_small" href={savedProformaRecordUrl} target="_blank" rel="noopener">View record</a>
+                            <template lwc:if={savedProformaNeedsPdf}>
+                                <lightning-button class="slds-m-left_small" label="Finish saving PDF" onclick={handleFinishSavedProformaPdf} disabled={savedProformaPdfDisabled}></lightning-button>
+                            </template>
+                            <template lwc:if={savedBuyerProforma.finalInvoiceId}>
+                                <a class="slds-m-left_small" href={savedFinalRecordUrl} target="_blank" rel="noopener">View final invoice</a>
+                            </template>
+                        </div>
+                    </template>
+                    <template lwc:if={usesReviewedBuyerForm}>
+                        <template lwc:if={showBuyerV2Entry}>
+                            <h2 class="slds-text-heading_small slds-m-bottom_small">{buyerV2Title}</h2>
+                            <div class="slds-grid slds-gutters slds-wrap">
+                                <lightning-input class="slds-col slds-size_4-of-12" type="date"
+                                    data-field="invoiceDate" value={buyerV2Dates.invoiceDate} label={buyerV2DocumentDateLabel}
+                                    onchange={handleBuyerV2Date} disabled={buyerV2InvoiceDateLocked} required></lightning-input>
+                                <lightning-input class="slds-col slds-size_4-of-12" type="date"
+                                    data-field="deliveryDate" value={buyerV2Dates.deliveryDate} label="Delivery date"
+                                    onchange={handleBuyerV2Date} disabled={buyerV2DatesLocked}></lightning-input>
+                                <lightning-input class="slds-col slds-size_4-of-12" type="date"
+                                    data-field="invoiceDueDate" value={buyerV2Dates.invoiceDueDate} label="Due date"
+                                    onchange={handleBuyerV2Date} disabled={buyerV2DatesLocked} required></lightning-input>
+                            </div>
+                            <template lwc:if={buyerV2Proforma}>
+                                <div class="slds-grid slds-gutters slds-wrap slds-m-top_small">
+                                    <lightning-input class="slds-col slds-size_4-of-12" type="number" min="0.01" step="0.01"
+                                        data-field="depositNative" value={buyerV2Deposit.depositNative} label="Deposit amount (optional)"
+                                        field-level-help="Enter amounts in the confirmed trading currency. Leave both deposit fields blank to request the full value."
+                                        onchange={handleBuyerV2Deposit} disabled={buyerV2DatesLocked}></lightning-input>
+                                    <lightning-input class="slds-col slds-size_4-of-12" type="date"
+                                        data-field="depositDueDate" value={buyerV2Deposit.depositDueDate} label="Deposit due date"
+                                        onchange={handleBuyerV2Deposit} disabled={buyerV2DatesLocked}></lightning-input>
+                                </div>
+                            </template>
+                            <template lwc:if={buyerV2DraftStatus}>
+                                <p class="slds-m-top_small" role="status">{buyerV2DraftStatus}</p>
+                            </template>
+                            <template lwc:if={buyerV2Review}>
+                                <dl class="slds-list_horizontal slds-wrap slds-m-top_medium">
+                                    <dt class="slds-item_label slds-truncate">Invoice number</dt>
+                                    <dd class="slds-item_detail">{buyerV2Review.invoiceName}</dd>
+                                    <template lwc:if={buyerV2Review.proformaReference}>
+                                        <dt class="slds-item_label slds-truncate">Final of proforma</dt>
+                                        <dd class="slds-item_detail">{buyerV2Review.proformaReference}</dd>
+                                    </template>
+                                    <dt class="slds-item_label slds-truncate">Document total</dt>
+                                    <dd class="slds-item_detail">{buyerV2Review.currencyCode} {buyerV2Review.nativeAmount}</dd>
+                                    <template lwc:if={buyerV2Review.depositNative}>
+                                        <dt class="slds-item_label slds-truncate">Deposit requested</dt>
+                                        <dd class="slds-item_detail">{buyerV2Review.currencyCode} {buyerV2Review.depositNative}, due {buyerV2Review.depositDueDate}</dd>
+                                    </template>
+                                    <dt class="slds-item_label slds-truncate">USD reporting total</dt>
+                                    <dd class="slds-item_detail"><template lwc:if={buyerV2RateMissing}>Pending Finance rate approval</template>
+                                        <template lwc:else>USD {buyerV2Review.accountingUsd}</template>
+                                    </dd>
+                                    <template lwc:if={buyerV2Review.approvedRate}>
+                                        <dt class="slds-item_label slds-truncate">Approved rate</dt>
+                                        <dd class="slds-item_detail">{buyerV2Review.approvedRate} {buyerV2RateLabel}</dd>
+                                    </template>
+                                </dl>
+                                <ul class="slds-list_dotted slds-m-top_small">
+                                    <template for:each={buyerV2Review.lines} for:item="line">
+                                        <li key={line.id}>
+                                            {line.name}
+                                            <template lwc:if={line.originalChargeCurrency}> · {line.originalChargeCurrency} {line.originalChargeAmount}</template>
+                                            <template lwc:if={line.chargeRatePending}> · Pending Finance rate approval</template>
+                                            <template lwc:else> · {buyerV2Review.currencyCode} {line.nativeAmount}</template>
+                                            <template lwc:if={line.chargeInvoiceRate}> · Invoice-date rate {line.chargeInvoiceRate}</template>
+                                        </li>
+                                    </template>
+                                </ul>
+                            </template>
+                        </template>
+                    </template>
+                    <template lwc:else>
                     <div class="slds-grid slds-gutters slds-wrap">
                         <lightning-input class="slds-col slds-size_1-of-2" value={vesselText} label="Vessel Text" onchange={handleChangeVesselText}></lightning-input>
                         <lightning-input class="slds-col slds-size_1-of-2" value={invoiceNumber} label={invoiceNumberLabel} onchange={handleChangeInvoiceNumber}></lightning-input>
@@ -53,10 +151,10 @@
                             <template if:false={input.isHidden}>
                                 <div class="slds-grid slds-gutters" key={input.id} draggable="true" ondragstart={handleDragProductStart} ondragover={handleDragProductOver} ondrop={handleProductDrop} data-id={input.id}>
                                     <lightning-input class="slds-col slds-size_3-of-12" value={input.name} onchange={handleChangeProductName} data-id={input.id}></lightning-input>
-                                    <lightning-input class="slds-col slds-size_2-of-12" value={input.quantity} onchange={handleChangeProductQuantity} data-id={input.id}></lightning-input>
-                                    <lightning-input class="slds-col slds-size_2-of-12" type="number" step=".01" value={input.unitPrice} onchange={handleChangeProductUnitPrice} data-id={input.id}></lightning-input>
-                                    <lightning-input class="slds-col slds-size_2-of-12" type="number" step=".01" value={input.amount} onchange={handleChangeProductAmount} data-id={input.id}></lightning-input>
-                                    <lightning-button onclick={removeProductInput} data-id={input.id}
+                                    <lightning-input class="slds-col slds-size_2-of-12" value={input.quantity} onchange={handleChangeProductQuantity} data-id={input.id} disabled={isManagedDocument}></lightning-input>
+                                    <lightning-input class="slds-col slds-size_2-of-12" label={unitPriceHeading} type="number" step=".01" value={input.unitPrice} onchange={handleChangeProductUnitPrice} data-id={input.id} disabled={isManagedDocument}></lightning-input>
+                                    <lightning-input class="slds-col slds-size_2-of-12" label={amountHeading} type="number" step=".01" value={input.amount} onchange={handleChangeProductAmount} data-id={input.id} disabled={isManagedDocument}></lightning-input>
+                                    <lightning-button onclick={removeProductInput} data-id={input.id} disabled={isManagedDocument}
                                                     variant="base" title="Remove Product" icon-name="utility:close"
                                                     class="slds-col slds-size_1-of-12 slds-m-top_x-small slds-m-left_small">
                                     </lightning-button>
@@ -65,7 +163,7 @@
                         </template>
                     </template>
                     <div class="slds-m-top_small">
-                        <lightning-button-icon size="x-small" icon-name="utility:add" variant="brand"
+                        <lightning-button-icon size="x-small" icon-name="utility:add" variant="brand" disabled={isManagedDocument}
                                             alternative-text="Add Product" onclick={addNewProduct}>
                         </lightning-button-icon>
                     </div>
@@ -74,7 +172,7 @@
                         <lightning-input class="slds-col slds-size_3-of-12" value={total.name} onchange={handleChangeTotalName}></lightning-input>
                         <lightning-input class="slds-col slds-size_2-of-12" disabled></lightning-input>
                         <lightning-input class="slds-col slds-size_2-of-12" disabled></lightning-input>
-                        <lightning-input class="slds-col slds-size_2-of-12" type="number" step=".01" value={total.amount} onchange={handleChangeTotalAmount}></lightning-input>
+                        <lightning-input class="slds-col slds-size_2-of-12" label={amountHeading} type="number" step=".01" value={total.amount} onchange={handleChangeTotalAmount} disabled={isManagedDocument}></lightning-input>
                     </div>
                     <template if:true={showBalanceRows}>
                         <template if:true={balance} for:each={balance} for:item="balanceRow" for:index="index">
@@ -82,7 +180,7 @@
                                 <lightning-input class="slds-col slds-size_3-of-12" value={balanceRow.name} data-id={balanceRow.id} onchange={handleChangeBalanceName}></lightning-input>
                                 <lightning-input class="slds-col slds-size_2-of-12" disabled></lightning-input>
                                 <lightning-input class="slds-col slds-size_2-of-12" disabled></lightning-input>
-                                <lightning-input class="slds-col slds-size_2-of-12" type="number" step=".01" value={balanceRow.amount} data-id={balanceRow.id} onchange={handleChangeBalanceAmount}></lightning-input>
+                                <lightning-input class="slds-col slds-size_2-of-12" label={balanceRow.amountHeading} type="number" step=".01" value={balanceRow.amount} data-id={balanceRow.id} onchange={handleChangeBalanceAmount} disabled={isManagedDocument}></lightning-input>
                             </div>
                         </template>
 
@@ -93,9 +191,10 @@
                             <template if:false={input.isDisabled}>
                                 <template if:false={input.isHidden}>
                                     <div class="slds-grid slds-gutters" key={input.id} draggable="true" ondragstart={handleDragStart} ondragover={handleDragOver} ondrop={handleDrop} data-id={input.id}>
-                                        <lightning-input class="slds-col slds-size_5-of-12" value={input.label} onchange={handleChangeInputLabel} data-id={input.id}></lightning-input>
-                                        <lightning-input class="slds-col slds-size_5-of-12" value={input.value} onchange={handleChangeInputValue} data-id={input.id}></lightning-input>
+                                        <lightning-input class="slds-col slds-size_5-of-12" value={input.label} read-only={input.isPaymentTermLocked} onchange={handleChangeInputLabel} data-id={input.id}></lightning-input>
+                                        <lightning-input class="slds-col slds-size_5-of-12" value={input.value} read-only={input.isPaymentTermLocked} onchange={handleChangeInputValue} data-id={input.id}></lightning-input>
                                         <lightning-button onclick={removeInput} data-id={input.id}
+                                            disabled={input.isPaymentTermLocked}
                                             variant="base" title="Remove Input" icon-name="utility:close"
                                             class="slds-col slds-size_1-of-12 slds-m-top_x-small slds-m-left_small"></lightning-button>
                                     </div>
@@ -108,10 +207,23 @@
                             </lightning-button-icon>
                         </div>
                     </template>
+                    </template>
                 </div>
 
                 <footer class="slds-modal__footer">
-                    <button class="slds-button slds-button_brand" onclick={handleGeneratePDF} title="Generate" disabled={isGenerateDisabled}>Generate</button>
+                    <template lwc:if={usesReviewedBuyerForm}>
+                        <template lwc:if={showBuyerV2Entry}>
+                            <template lwc:if={buyerV2CanSaveDraft}>
+                                <lightning-button label="Save draft" onclick={handleSaveBuyerV2Draft} disabled={buyerV2SaveDraftDisabled}></lightning-button>
+                            </template>
+                            <lightning-button class="slds-m-left_x-small" label={buyerV2ReviewLabel} onclick={handleReviewBuyerV2} disabled={buyerV2ReviewDisabled}></lightning-button>
+                            <lightning-button class="slds-m-left_x-small" label={buyerV2ActionLabel} variant="brand"
+                                onclick={handleIssueBuyerV2} disabled={buyerV2ActionDisabled}></lightning-button>
+                        </template>
+                    </template>
+                    <template lwc:else>
+                        <button class="slds-button slds-button_brand" onclick={handleGeneratePDF} title="Generate" disabled={isGenerateDisabled}>Generate</button>
+                    </template>
                 </footer>
             </div>
         </section>

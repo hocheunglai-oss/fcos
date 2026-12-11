@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Staff_Cash_Sequence__c</fullName>
+    <description>Immutable order of allocations under an actual-cash remittance.</description>
+    <label>Actual Cash Allocation Sequence</label>
+    <precision>3</precision>
+    <scale>0</scale>
+    <type>Number</type>
+</CustomField>

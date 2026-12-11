@@ -1,0 +1,148 @@
+.slds-table {
+    /*font-size: 0.2rem;*/
+}
+
+.slds-table td,
+.slds-table th {
+    padding: 0.25rem 0.25rem;
+}
+
+.slds-input {
+    padding: 0 0.25rem 0 0.5rem;
+}
+
+.total-col {
+    text-align: right;
+}
+.desktop-charges {
+    container-type: inline-size;
+    min-inline-size: 0;
+}
+
+.charge-heading,
+.charge-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.charge-heading {
+    margin-block: 0.25rem 0.75rem;
+}
+
+.charge-heading h4,
+.charge-name {
+    font-weight: 600;
+}
+
+.charge-table {
+    inline-size: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+}
+
+.charge-description-column {
+    inline-size: 30%;
+}
+
+.charge-price-column {
+    inline-size: 33%;
+}
+
+.charge-action-column {
+    inline-size: 4%;
+}
+
+.charge-table th {
+    padding: 0.55rem 0.65rem;
+    background: var(--lwc-colorBackground, #f3f3f3);
+    color: var(--lwc-colorTextLabel, #444);
+    font-weight: 600;
+    text-align: start;
+}
+
+.charge-table td {
+    padding: 0.65rem;
+    border-bottom: 1px solid var(--lwc-colorBorder, #c9c9c9);
+    vertical-align: top;
+}
+
+.charge-table .charge-action {
+    padding-inline: 0;
+    text-align: center;
+}
+
+.charge-money-grid,
+.charge-quantity-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.5rem;
+}
+
+.charge-money-grid {
+    grid-template-columns: minmax(5.75rem, 0.8fr) repeat(2, minmax(0, 1fr));
+}
+
+.charge-quantity-grid {
+    margin-block: 0.4rem;
+}
+
+.charge-field {
+    display: grid;
+    min-inline-size: 0;
+    align-content: start;
+}
+
+.charge-field span {
+    min-block-size: 1.5rem;
+    padding-block: 0.125rem 0.25rem;
+    color: var(--lwc-colorTextLabel, #444);
+    font-size: 0.75rem;
+    line-height: 1.125rem;
+}
+
+.charge-field input {
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding-inline: 0.5rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.charge-lump-sum {
+    grid-column: span 2;
+}
+
+.charge-summary {
+    justify-content: flex-end;
+    margin-block: 0.5rem 0;
+    padding: 0.5rem 0.65rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.charge-summary dd {
+    margin: 0;
+    font-weight: 600;
+}
+
+.charge-empty {
+    padding: 0.75rem 0.65rem;
+    background: var(--lwc-colorBackground, #f3f3f3);
+}
+
+@container (max-width: 76rem) {
+    .charge-money-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .charge-money-grid c-fcos-charge-currency-picker {
+        grid-column: 1 / -1;
+        max-inline-size: 6.75rem;
+    }
+
+    .charge-action-column {
+        inline-size: 2.25rem;
+    }
+}
