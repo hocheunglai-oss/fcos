@@ -42,7 +42,13 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
   let unresolvedProduction = 0;
   for (const [id, group] of groups) {
     const chain = validateChain(group, group[0].payload.manifestHash, id);
-    if (id === ignoredQualification.releaseId && group[0].payload.manifestHash === ignoredQualification.manifestHash) continue;
+    if (id === ignoredQualification.releaseId) {
+      const sameManifest = group[0].payload.manifestHash === ignoredQualification.manifestHash;
+      // An explicit identity is used for readback of an unstaged attempt. A
+      // live manifest must own its release ID before database preparation.
+      requireCondition(!manifest || sameManifest, 'HANDOVER_QUALIFICATION_RELEASE_ID_ALREADY_BOUND');
+      if (sameManifest) continue;
+    }
     unresolvedProduction += pendingOperations(chain).length;
     evidence.push(...chain.map(row => row.payload));
   }
