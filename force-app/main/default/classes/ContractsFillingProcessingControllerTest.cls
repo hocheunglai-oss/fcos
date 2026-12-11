@@ -11,17 +11,27 @@ public class ContractsFillingProcessingControllerTest {
         system.assertEquals(1, ContractsFillingProcessingController.getContracts(null, null, Date.today().addDays(-7), Date.today().addDays(7), 50, 0).size());
         Test.stopTest();
     }
-    
-    @isTest
-    static void testRunApp(){
-        Test.startTest();
+
+   @IsTest
+    static void testRunApp() {
         Test.setMock(HttpCalloutMock.class, new UploadVesselReportAppMock());
-        try {
-            ContractsFillingProcessingController.runVesselUpload('');
-            ContractsFillingProcessingController.runCompanyUpload('');
-        } catch (AuraHandledException error) {
-            System.assertNotEquals(null, error, 'Missing upload configuration must fail with a controlled Aura exception.');
-        }
+
+        List<ContractsFillingProcessingController.VesselUploadItem> sampleItems =
+            new List<ContractsFillingProcessingController.VesselUploadItem>();
+
+        ContractsFillingProcessingController.VesselUploadItem item =
+            new ContractsFillingProcessingController.VesselUploadItem();
+        // Set fields on item as required by your controller, e.g.:
+        // item.imo = '1234567';
+        // item.vesselName = 'Test Vessel';
+        // item.stemId = ...;
+        sampleItems.add(item);
+
+        String jsonPayload = JSON.serialize(sampleItems);
+
+        Test.startTest();
+        ContractsFillingProcessingController.runVesselUpload(jsonPayload);
+        ContractsFillingProcessingController.runCompanyUpload(jsonPayload);
         Test.stopTest();
     }
 }
