@@ -12,7 +12,7 @@ import { verifyProformaDateDeveeGithub, withProtectedProformaProductionOwner, wi
 import { liveSha } from './lib/rapid-release/proforma-date-devee-source.mjs';
 import { assertQuietLifecycleOrg, lifecycleCommand } from './lib/rapid-release/proforma-lifecycle-native.mjs';
 import { readLifecycleQatFailure } from './lib/rapid-release/proforma-lifecycle-qat-failure-proof.mjs';
-import { createRecoveryReview, readRecoveryQatProof, recoveryDecision, recoveryReleaseId } from './lib/rapid-release/proforma-lifecycle-recovery-gates.mjs';
+import { createRecoveryReview, readPriorRecoveryRun, readRecoveryQatProof, recoveryDecision, recoveryReleaseId } from './lib/rapid-release/proforma-lifecycle-recovery-gates.mjs';
 import { readRecoveryInventory } from './lib/rapid-release/proforma-lifecycle-recovery-inventory.mjs';
 import { correctionMirrorAfter, correctionMirrorBefore, correctionPackageSha256, correctionValidationJob,
   prepareProformaLifecycleRecoverySource } from './lib/rapid-release/proforma-lifecycle-recovery-source.mjs';
@@ -93,7 +93,17 @@ async function execute({ owner, env, cwd, phase, review, fingerprint }) {
   const journal=released(github,phase,fingerprint);
   const chain=await readJournal(journal,phase,fingerprint);
   const bound={review,fingerprint,runId,handoverId,ownerDigest};
-  if(chain.length)check(canonical(chain[0].payload.data)===canonical(bound),'PROFORMA_RECOVERY_ORIGINAL_OWNER_CHANGED');
+  if(chain.length){
+    const prepared=chain[0].payload.data;
+    check(prepared.fingerprint===fingerprint&&canonical(prepared.review)===canonical(review)&&prepared.handoverId===handoverId
+      &&isDigest(prepared.ownerDigest)&&Number.isSafeInteger(prepared.runId)
+      &&prepared.runId>0&&prepared.runId<=runId,'PROFORMA_RECOVERY_ORIGINAL_SCOPE_CHANGED');
+    if(prepared.runId===runId){
+      check(prepared.ownerDigest===ownerDigest,'PROFORMA_RECOVERY_ORIGINAL_OWNER_CHANGED');
+    }else{
+      await readPriorRecoveryRun(github,{phase,runId:prepared.runId,revision:review.revision,fingerprint});
+    }
+  }
   const directory=mkdtempSync(join(env.RUNNER_TEMP,'fcos-proforma-lifecycle-recovery-'));
   try{
     const mirrorEnv=reviewedMirrorEnvironment(env);

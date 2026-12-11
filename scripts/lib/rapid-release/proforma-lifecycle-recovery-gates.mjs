@@ -36,6 +36,30 @@ export function createRecoveryReview(phase, revision, original, sandbox = null) 
   };
 }
 
+export async function readPriorRecoveryRun(github, { phase, runId, revision, fingerprint }) {
+  check(['qat','production'].includes(phase)&&nativeId(runId)&&isSha(revision)&&isDigest(fingerprint),
+    'PROFORMA_RECOVERY_PRIOR_SCOPE_CHANGED');
+  const route=api+'/actions/runs/'+runId;
+  const [run,jobs,reviews]=await Promise.all([
+    github.read(route),github.read(route+'/attempts/1/jobs?per_page=100'),github.read(route+'/approvals'),
+  ]);
+  const decision=recoveryDecision(phase,fingerprint);
+  const terminal=['failure','cancelled','timed_out'];
+  check(run?.id===runId&&run.repository?.id===1278654816&&run.head_sha===revision&&run.head_branch==='main'
+    &&run.run_attempt===1&&run.event==='workflow_dispatch'&&run.status==='completed'&&terminal.includes(run.conclusion)
+    &&nativeWorkflowPath(run)===decision.workflow&&run.display_title===decision.title&&actor(run.actor)&&actor(run.triggering_actor),
+  'PROFORMA_RECOVERY_PRIOR_RUN_CHANGED');
+  check(jobs?.total_count===2&&jobs.jobs?.length===2&&jobs.jobs.every(job=>nativeId(job.id)&&job.run_id===runId
+    &&job.run_attempt===1&&job.status==='completed')
+    &&jobs.jobs.some(job=>job.name==='preflight'&&job.conclusion==='success')
+    &&jobs.jobs.some(job=>job.name===phase&&terminal.includes(job.conclusion)),
+  'PROFORMA_RECOVERY_PRIOR_JOBS_CHANGED');
+  const approvals=reviews.filter(row=>row.environments?.some(env=>env.id===23178773471&&env.name==='fcos-production-release'));
+  check(approvals.length===1&&approvals[0].state==='approved'&&actor(approvals[0].user)
+    &&approvals[0].comment===decision.approval,'PROFORMA_RECOVERY_PRIOR_APPROVAL_CHANGED');
+  return run;
+}
+
 export async function readRecoveryQatProof(github, { runId, receiptId, revision, original }) {
   check(nativeId(runId)&&nativeId(receiptId)&&isSha(revision),'PROFORMA_RECOVERY_QAT_NATIVE_RECEIPT_REQUIRED');
   const route=api+'/actions/runs/'+runId;
@@ -65,10 +89,16 @@ export async function readRecoveryQatProof(github, { runId, receiptId, revision,
   check(chain.length===14&&!pendingOperations(chain).length&&last?.id===receiptId
     &&chain.every(row=>row.creator?.id===41898282&&row.sha===github.candidateSha&&row.environment==='fcos-release-journal-v1')
     && prepared?.event==='release.prepared'&&last.payload.event==='release.waiting'
-    &&prepared.data.runId===runId&&data.runId===runId&&isDigest(data.ownerDigest)
-    &&prepared.data.ownerDigest===data.ownerDigest&&prepared.data.handoverId===data.handoverId
+    &&nativeId(prepared.data.runId)&&prepared.data.runId<=runId&&data.runId===runId
+    &&isDigest(prepared.data.ownerDigest)&&isDigest(data.ownerDigest)
+    &&(prepared.data.runId!==runId||prepared.data.ownerDigest===data.ownerDigest)
+    &&nativeId(data.handoverId)&&prepared.data.handoverId===data.handoverId
+    &&prepared.data.fingerprint===fingerprint&&data.fingerprint===fingerprint
     &&canonical(prepared.data.review)===canonical(review)&&canonical(data.review)===canonical(review)
     &&data.state==='awaiting_exact_production_approval','PROFORMA_RECOVERY_QAT_JOURNAL_CHANGED');
+  if(prepared.data.runId!==runId) await readPriorRecoveryRun(github,{
+    phase:'qat',runId:prepared.data.runId,revision,fingerprint,
+  });
   const checkpoints=chain.slice(1,-1).map(row=>row.payload);
   const expected=[
     ['devee','validation','resolved'],['devee','deployment','pending'],['devee','deployment','pending'],['devee','deployment','resolved'],

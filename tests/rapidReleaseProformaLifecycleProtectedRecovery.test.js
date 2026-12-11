@@ -2,9 +2,33 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { createRecoveryReview, recoveryDecision } from '../scripts/lib/rapid-release/proforma-lifecycle-recovery-gates.mjs';
+import { createRecoveryReview, recoveryDecision, readPriorRecoveryRun } from '../scripts/lib/rapid-release/proforma-lifecycle-recovery-gates.mjs';
 import { correctionPackageSha256, correctionValidationJob } from '../scripts/lib/rapid-release/proforma-lifecycle-recovery-source.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
+
+test('prior recovery run requires its exact terminal native job and approval',async()=>{
+  const phase='qat',runId=123,revision='a'.repeat(40),fingerprint='b'.repeat(64);
+  const decision=recoveryDecision(phase,fingerprint);
+  const actor={id:265701760,login:'hocheunglai-oss'};
+  const run={id:runId,repository:{id:1278654816},head_sha:revision,head_branch:'main',run_attempt:1,
+    event:'workflow_dispatch',status:'completed',conclusion:'failure',path:decision.workflow,
+    display_title:decision.title,actor,triggering_actor:actor};
+  const jobs={total_count:2,jobs:[{id:1,name:'preflight',conclusion:'success'},
+    {id:2,name:'qat',conclusion:'failure'}].map(job=>({...job,run_id:runId,run_attempt:1,status:'completed'}))};
+  const approvals=[{state:'approved',user:actor,comment:decision.approval,
+    environments:[{id:23178773471,name:'fcos-production-release'}]}];
+  const github={read:async route=>route.endsWith('/approvals')?approvals:route.includes('/jobs?')?jobs:run};
+  const input={phase,runId,revision,fingerprint};
+  assert.equal(await readPriorRecoveryRun(github,input),run);
+  approvals[0].comment='wrong approval';
+  await assert.rejects(readPriorRecoveryRun(github,input),/PROFORMA_RECOVERY_PRIOR_APPROVAL_CHANGED/);
+  approvals[0].comment=decision.approval;
+  approvals[0].environments[0].id=1;
+  await assert.rejects(readPriorRecoveryRun(github,input),/PROFORMA_RECOVERY_PRIOR_APPROVAL_CHANGED/);
+  approvals[0].environments[0].id=23178773471;
+  run.path='.github/workflows/other.yml';
+  await assert.rejects(readPriorRecoveryRun(github,input),/PROFORMA_RECOVERY_PRIOR_RUN_CHANGED/);
+});
 
 test('the corrected scope binds the original terminal validation and positive DEVEE job',()=>{
   const revision='a'.repeat(40);
