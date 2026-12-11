@@ -64,9 +64,11 @@ public class PaidAmountServiceTest {
         Commission_Invoice__c commInvoice = new Commission_Invoice__c(STEM__c = stem.Id, Broker__c = testBroker.Id, Invoice_Amount__c = 100);
         insert commInvoice;
         Id commissionRecordTypeId = Schema.SObjectType.Payment__c.getRecordTypeInfosByName().get('Commission').getRecordTypeId();
-        Payment__c payment = new Payment__c(STEM__c = stem.Id, Account__c = testBroker.Id, Amount__c = 10, Date__c = Date.today(), Commission_Invoice__c = commInvoice.Id);
+        Payment__c payment = new Payment__c(STEM__c = stem.Id, Account__c = testBroker.Id, Amount__c = 10, Date__c = Date.today(), Commission_Invoice__c = commInvoice.Id, RecordTypeId = commissionRecordTypeId);
         insert payment;
-        system.assertEquals(commInvoice.Invoice_Amount__c - payment.Amount__c, [SELECT Id, Payable_Balance__c FROM Commission_Invoice__c WHERE Id =: commInvoice.Id][0].Payable_Balance__c);
+        Commission_Invoice__c savedInvoice = [SELECT Paid_Amount__c, Payable_Balance__c FROM Commission_Invoice__c WHERE Id = :commInvoice.Id];
+        System.assertEquals(payment.Amount__c, savedInvoice.Paid_Amount__c);
+        System.assertEquals(commInvoice.Invoice_Amount__c - payment.Amount__c, savedInvoice.Payable_Balance__c);
         Test.stopTest();
     }
 }
