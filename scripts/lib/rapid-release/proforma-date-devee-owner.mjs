@@ -83,7 +83,8 @@ export function withProtectedProformaSandboxOwner({ env, cwd, execute, scope }) 
 }
 
 export function withProtectedProformaProductionOwner({ env, cwd, execute, scope }) {
-  check(['.github/workflows/fcos-proforma-pdf-production.yml', '.github/workflows/fcos-proforma-lifecycle-production.yml']
+  check(['.github/workflows/fcos-proforma-pdf-production.yml', '.github/workflows/fcos-proforma-lifecycle-production.yml',
+    '.github/workflows/fcos-proforma-lifecycle-recovery-production.yml']
     .includes(scope.workflow) && scope.job === 'production' && scope.sandboxMirrorAndQat === false,
   'PROFORMA_PDF_PRODUCTION_OWNER_SCOPE_REQUIRED');
   return withProtectedProformaOwner({ env, cwd, execute, scope, production: true });
