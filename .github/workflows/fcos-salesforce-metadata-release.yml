@@ -168,7 +168,7 @@ jobs:
     name: ${{ inputs.phase }}
     needs: [preflight, sandbox-evidence]
     if: >-
-      always() && needs.preflight.result == 'success' &&
+      !cancelled() && needs.preflight.result == 'success' &&
       ((inputs.phase == 'sandbox' && needs.sandbox-evidence.result == 'skipped') ||
        (inputs.phase == 'production' && needs.sandbox-evidence.result == 'success')) &&
       github.repository == 'hocheunglai-oss/fcos' && github.repository_id == '1278654816' &&

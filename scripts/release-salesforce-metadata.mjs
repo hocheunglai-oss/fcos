@@ -13,7 +13,7 @@ import { verifyProformaDateDeveeGithub } from './lib/rapid-release/proforma-date
 import { publishSalesforceMetadataMirror } from './lib/rapid-release/salesforce-metadata-release-mirror.mjs';
 import { readSalesforceMetadataEvidenceOwner, salesforceMetadataDecision, salesforceMetadataWorkflow, withSalesforceMetadataReleaseOwner } from
   './lib/rapid-release/salesforce-metadata-release-owner.mjs';
-import { loadRoutineSalesforceMetadataCandidate, salesforceSandboxEvidenceProof, verifySalesforceMetadataReleasePlan } from
+import { assertSalesforceSandboxAvailable, loadRoutineSalesforceMetadataCandidate, salesforceSandboxEvidenceProof, verifySalesforceMetadataReleasePlan } from
   './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { matchesHistoricalRoutineSalesforceReport, normalizeRoutineSalesforceReport } from
@@ -118,6 +118,8 @@ async function readSandbox(github, scope, chain, source) {
 }
 
 async function readProductionSandbox(github, scope, chain, source) {
+  const records = await github.pages(repo + '/deployments?environment=fcos-release-journal-v1&sha=' + scope.candidateSha + '&per_page=100');
+  assertSalesforceSandboxAvailable(records, scope);
   const recovery = scope.adoptedSandbox;
   if (!recovery) return readSandbox(github, scope, chain, source);
   const legacyScope = { ...scope, releaseId: recovery.releaseId, manifestHash: recovery.manifestHash,
@@ -229,7 +231,8 @@ async function verifySandboxProviderEvidence({ provider, plan, scope, sandbox, r
     const sameReports = scope.adoptedSandbox?.failedProductionRunId
       ? matchesHistoricalRoutineSalesforceReport(validation, receipt.validationReportDigest, { checkOnly: true, components: plan.manifest })
         && matchesHistoricalRoutineSalesforceReport(deployment, receipt.deploymentReportDigest, { checkOnly: false, components: plan.manifest })
-      : valid.reportSha256 === receipt.validationReportDigest && applied.reportSha256 === receipt.deploymentReportDigest;
+      : (valid.reportSha256 === receipt.validationReportDigest || digest(JSON.stringify(validation)) === receipt.validationReportDigest)
+        && (applied.reportSha256 === receipt.deploymentReportDigest || digest(JSON.stringify(deployment)) === receipt.deploymentReportDigest);
     check(sameReports, 'SALESFORCE_METADATA_RELEASE_SANDBOX_PROVIDER_RESULT_CHANGED');
   }
   readbacks.checkMirror(sandbox.mirror.commit, sandbox.devee.deploymentJob);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
-import { salesforceSandboxEvidenceProof, verifyRoutineSalesforceMetadataScope, verifySalesforceMetadataReleasePlan } from
+import { assertSalesforceSandboxAvailable, salesforceSandboxEvidenceProof, verifyRoutineSalesforceMetadataScope, verifySalesforceMetadataReleasePlan } from
   '../scripts/lib/rapid-release/salesforce-metadata-release-plan.mjs';
 
 const sha = value => value.repeat(40);
@@ -64,6 +64,18 @@ test('requires sandbox evidence for the same native run, controller, package, re
     { sandbox: { ...sandbox, mirror: { commit: sha('a') } } },
     { sandbox: { ...sandbox, qat: { deploymentJob: 'another' } } },
   ]) assert.notEqual(salesforceSandboxEvidenceProof({ scope, sandbox, ownership, ...change }), proof);
+});
+
+test('an existing sandbox claim can resume only in that successor journal', () => {
+  const scope = { ...verifySalesforceMetadataReleasePlan(input(sample())), sandboxReceiptId: 42 };
+  const claim = { kind: 'fcos_rapid_release_event', event: 'release.prepared', releaseId: scope.releaseId,
+    manifestHash: scope.manifestHash, data: { adoptedSandboxReceiptId: 42 } };
+  assert.doesNotThrow(() => assertSalesforceSandboxAvailable([{ payload: claim }], scope));
+  assert.doesNotThrow(() => assertSalesforceSandboxAvailable([{ payload: claim }], { ...scope, sandboxReceiptId: 43 }));
+  assert.throws(() => assertSalesforceSandboxAvailable([{ payload: claim }],
+    { ...scope, releaseId: 'another-production-successor' }), /SANDBOX_ALREADY_CLAIMED/);
+  assert.throws(() => assertSalesforceSandboxAvailable([{ payload: claim }],
+    { ...scope, manifestHash: hash('x') }), /SANDBOX_ALREADY_CLAIMED/);
 });
 
 test('matches the reviewed native plan and confines the routine lane to reviewed schema-free metadata', () => {

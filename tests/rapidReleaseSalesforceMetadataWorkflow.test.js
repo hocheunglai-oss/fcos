@@ -71,7 +71,8 @@ test('workflow isolates source and controller and exposes Production credentials
   assert.match(evidence, /FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY/u);
   assert.match(evidence, /FCOS_RAPID_SALESFORCE_MIRROR_TOKEN/u);
   assert.match(apply, /needs: \[preflight, sandbox-evidence\]/u);
-  assert.match(apply, /always\(\).*needs.preflight.result == 'success'/u);
+  assert.match(apply, /!cancelled\(\).*needs.preflight.result == 'success'/u);
+  assert.doesNotMatch(apply, /always\(\)/u);
   assert.match(apply, /inputs.phase == 'sandbox' && needs.sandbox-evidence.result == 'skipped'/u);
   assert.match(apply, /inputs.phase == 'production' && needs.sandbox-evidence.result == 'success'/u);
   assert.match(apply, /FCOS_METADATA_SANDBOX_EVIDENCE: \$\{\{ needs.sandbox-evidence.outputs.proof \}\}/u);

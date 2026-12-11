@@ -75,6 +75,13 @@ export function salesforceSandboxEvidenceProof({ scope, sandbox, ownership }) {
     runId: ownership.runId, dispatcherSha: ownership.dispatcherSha, handoverId: ownership.handoverId, sandbox });
 }
 
+export function assertSalesforceSandboxAvailable(records, scope) {
+  check(!records.some(({ payload }) => payload?.kind === 'fcos_rapid_release_event'
+    && payload.event === 'release.prepared' && payload.data?.adoptedSandboxReceiptId === scope.sandboxReceiptId
+    && (payload.releaseId !== scope.releaseId || payload.manifestHash !== scope.manifestHash)),
+  'SALESFORCE_METADATA_RELEASE_SANDBOX_ALREADY_CLAIMED');
+}
+
 // This is the ordinary schema-free lane. Other reviewed metadata operations
 // retain their existing dedicated qualification and authorization paths.
 export function verifyRoutineSalesforceMetadataScope(binding, plan) {
