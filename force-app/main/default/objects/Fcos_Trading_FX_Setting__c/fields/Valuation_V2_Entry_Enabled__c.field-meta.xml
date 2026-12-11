@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Valuation_V2_Entry_Enabled__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Admission gate for new v2 trading prices. Rate lookup and recovery use the separate valuation support setting.</description>
+    <label>FX Valuation V2 Entry Enabled</label>
+    <type>Checkbox</type>
+</CustomField>

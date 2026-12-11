@@ -37,13 +37,33 @@ public class ContractsFillingProcessingController {
     @AuraEnabled
     public static void runVesselUpload(String vesselsJson) {
         String token = getUploadToken();
-        
+
+        List<VesselUploadItem> vesselsList = (List<VesselUploadItem>) JSON.deserialize(
+            vesselsJson,
+            List<VesselUploadItem>.class
+        );
+
+        if (vesselsList == null || vesselsList.isEmpty()) {
+            throw new AuraHandledException('Vessel list is empty.');
+        }
+
+        Organization orgInfo = [SELECT Id, IsSandbox FROM Organization LIMIT 1];
+        String envKey = orgInfo.IsSandbox ? 'sbx' : 'prod';
+        system.debug(envKey);
+        Map<String, Object> payload = new Map<String, Object>{
+            'env' => envKey,
+            'orgId' => String.valueOf(orgInfo.Id),
+            'vessels' => vesselsList
+        };
+
+        String requestBody = JSON.serialize(payload);
+        system.debug(requestBody);
         HttpRequest req = new HttpRequest();
         req.setEndpoint('https://fcbhk.org/api/movement');
         req.setMethod('POST');
         req.setHeader('Content-Type', 'application/json');
         req.setHeader('Authorization', 'Bearer ' + token);
-        req.setBody(vesselsJson);
+        req.setBody(requestBody);
 
         try {
             Http http = new Http();
@@ -70,12 +90,32 @@ public class ContractsFillingProcessingController {
     public static void runCompanyUpload(String vesselsJson) {
         String token = getUploadToken();
         
+        List<VesselUploadItem> vesselsList = (List<VesselUploadItem>) JSON.deserialize(
+            vesselsJson,
+            List<VesselUploadItem>.class
+        );
+
+        if (vesselsList == null || vesselsList.isEmpty()) {
+            throw new AuraHandledException('Vessel list is empty.');
+        }
+
+        Organization orgInfo = [SELECT Id, IsSandbox FROM Organization LIMIT 1];
+        String envKey = orgInfo.IsSandbox ? 'sbx' : 'prod';
+        system.debug(envKey);
+        Map<String, Object> payload = new Map<String, Object>{
+            'env' => envKey,
+            'orgId' => String.valueOf(orgInfo.Id),
+            'vessels' => vesselsList
+        };
+
+        String requestBody = JSON.serialize(payload);
+
         HttpRequest req = new HttpRequest();
         req.setEndpoint('https://fcbhk.org/api/company');
         req.setMethod('POST');
         req.setHeader('Content-Type', 'application/json');
         req.setHeader('Authorization', 'Bearer ' + token);
-        req.setBody(vesselsJson);
+        req.setBody(requestBody);
 
         try {
             Http http = new Http();
@@ -104,5 +144,15 @@ public class ContractsFillingProcessingController {
             throw new AuraHandledException('Upload configuration is unavailable.');
         }
         return config.Token__c;
+    }
+
+    public class VesselUploadItem {
+        public String imo { get; set; }
+        public String accountName { get; set; }
+        public String recordId { get; set; }
+        public String movementFileName { get; set; }
+        public String companyFileName { get; set; }
+        public Id movementContentDocumentId { get; set; }
+        public Id companyContentDocumentId { get; set; }
     }
 }

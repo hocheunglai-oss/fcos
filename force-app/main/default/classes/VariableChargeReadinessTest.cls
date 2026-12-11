@@ -43,6 +43,97 @@ private class VariableChargeReadinessTest {
         update stage;
     }
 
+    @IsTest
+    static void invoiceTabCollectsOnlyOutstandingBuyerApprovalSuppliers() {
+        Map<String, Id> ids = prepareRequiredSupplier(true);
+        Id stemId = ids.get('stem');
+        Account other = TestDataFactory.createTestAccount('Second invoice reminder supplier', 'SUPPLIER', false);
+        other.Is_Variable__c = true;
+        insert other;
+        STEM_Extra_Cost__c extra = TestDataFactory.createTestStemExtraCost(
+            stemId, null, null, null, null, 25, 20, null, 'STEM Charge', false
+        );
+        extra.Supplier__c = other.Id;
+        extra.Fixed__c = true;
+        ContextManager.skipTriggers = true;
+        try {
+            insert extra;
+        } finally {
+            ContextManager.skipTriggers = false;
+        }
+
+        Test.startTest();
+        VariableChargeInvoiceReadinessService.Readiness tab =
+            VariableChargeInvoiceReadinessService.getBuyerInvoiceTabReadiness(String.valueOf(stemId));
+        System.assertEquals(false, tab.ready);
+        System.assertEquals(true, tab.pendingBuyerApproval);
+        System.assertEquals(new Set<Id>{ids.get('supplier'), other.Id}, new Set<Id>(tab.blockingBuyerSupplierIds));
+
+        verifyBuyerSide(ids);
+        tab = VariableChargeInvoiceReadinessService.getBuyerInvoiceTabReadiness(String.valueOf(stemId));
+        System.assertEquals(new List<Id>{other.Id}, tab.blockingBuyerSupplierIds);
+        Test.stopTest();
+    }
+
+    @IsTest
+    static void invoiceTabDoesNotOfferReminderForDeliveryOrAggregateFlag() {
+        Map<String, Id> ids = prepareRequiredSupplier(true);
+        Id stemId = ids.get('stem');
+        verifyBuyerSide(ids);
+
+        Test.startTest();
+        VariableChargeInvoiceReadinessService.Readiness aggregate =
+            VariableChargeInvoiceReadinessService.getBuyerInvoiceTabReadiness(String.valueOf(stemId));
+        System.assertEquals(false, aggregate.ready);
+        System.assertEquals(false, aggregate.pendingBuyerApproval);
+        System.assert(aggregate.reason.contains('STEM-level Buyer Charges Confirmed'));
+
+        ContextManager.skipTriggers = true;
+        try {
+            update new STEM__c(Id = stemId, Delivery_Date__c = null);
+        } finally {
+            ContextManager.skipTriggers = false;
+        }
+        VariableChargeInvoiceReadinessService.Readiness missingDelivery =
+            VariableChargeInvoiceReadinessService.getBuyerInvoiceTabReadiness(String.valueOf(stemId));
+        System.assertEquals(false, missingDelivery.pendingBuyerApproval);
+        System.assert(missingDelivery.reason.contains('Add the Salesforce Delivery Date'));
+        Test.stopTest();
+    }
+
+    @IsTest
+    static void nonHongKongAgentDoesNotRequireHongKongCurrencyConfiguration() {
+        Map<String, Id> ids = prepareRequiredSupplier(false);
+        Port__c nonHongKong = TestDataFactory.createTestPort('GIBRALTAR', 'GIBRALTAR', true);
+        Port__c hongKong = TestDataFactory.createTestPort('HONG KONG', 'HONG KONG', true);
+        ContextManager.skipTriggers = true;
+        try {
+            update new STEM__c(Id = ids.get('stem'), Port__c = nonHongKong.Id);
+            update new Account(Id = ids.get('supplier'), Agency_Fee_Currency__c = null);
+        } finally {
+            ContextManager.skipTriggers = false;
+        }
+        Test.startTest();
+        System.assertEquals(null, VariableChargeInvoiceReadinessService.agentCurrencyProblem(ids.get('stem'), ids.get('supplier')));
+        ContextManager.skipTriggers = true;
+        try {
+            update new Account(Id = ids.get('supplier'), Agency_Fee_Currency__c = 'HKD');
+        } finally {
+            ContextManager.skipTriggers = false;
+        }
+        System.assertEquals(null, VariableChargeInvoiceReadinessService.agentCurrencyProblem(ids.get('stem'), ids.get('supplier')),
+            'A shared agent Account must not impose its Hong Kong currency on another port.');
+        ContextManager.skipTriggers = true;
+        try {
+            update new STEM__c(Id = ids.get('stem'), Port__c = hongKong.Id);
+            update new Account(Id = ids.get('supplier'), Agency_Fee_Currency__c = null);
+        } finally {
+            ContextManager.skipTriggers = false;
+        }
+        System.assert(VariableChargeInvoiceReadinessService.agentCurrencyProblem(ids.get('stem'), ids.get('supplier')).contains('Agreed Agency Fee Currency'));
+        Test.stopTest();
+    }
+
     private static void verifyBuyerSide(Map<String, Id> ids) {
         STEM_Variable_Charge_Supplier__c stage = [
             SELECT Id, Buyer_Charge_Status__c, Buyer_Charge_Confirmed_At__c,
@@ -54,6 +145,82 @@ private class VariableChargeReadinessTest {
         stage.Buyer_Charge_Confirmed_By_Email__c = 'supplier.trader@example.com';
         stage.Buyer_Charge_Reviewed_Source_Fingerprint__c = VariableChargeInvoiceReadinessService.buyerChargeFingerprint(ids.get('stem'), ids.get('supplier'));
         update stage;
+    }
+
+    @IsTest
+    static void buyerApprovalAcceptsLegacyApiLinksAndDetectsChangedInputs() {
+        Map<String, Id> ids = prepareRequiredSupplier(true);
+        Id stemId = ids.get('stem');
+        Id supplierId = ids.get('supplier');
+        verifyBuyerSide(ids);
+        String stable = VariableChargeInvoiceReadinessService.buyerChargeFingerprint(stemId, supplierId);
+        String legacy = VariableChargeInvoiceReadinessService.buyerChargeFingerprintForVersion(stemId, supplierId, '68.0');
+        System.assertNotEquals(stable, legacy, 'The generated API links must produce different historical fingerprints.');
+        update new STEM_Variable_Charge_Supplier__c(Id = ids.get('stage'), Buyer_Charge_Reviewed_Source_Fingerprint__c = legacy);
+
+        Test.startTest();
+        VariableChargeInvoiceReadinessService.Readiness incomplete = VariableChargeInvoiceReadinessService.evaluateBuyer(stemId);
+        System.assertEquals(false, incomplete.ready);
+        System.assert(incomplete.reason.contains('STEM-level Buyer Charges Confirmed flag is off'), incomplete.reason);
+        update new STEM__c(Id = stemId, Variable_Charges_Confirmed__c = true);
+        System.assertEquals(true, VariableChargeInvoiceReadinessService.evaluateBuyer(stemId).ready);
+
+        ContextManager.skipTriggers = true;
+        try {
+            update new STEM__c(Id = stemId, Delivery_Date__c = Date.today().addDays(-2));
+        } finally {
+            ContextManager.skipTriggers = false;
+        }
+        VariableChargeInvoiceReadinessService.Readiness mismatch = VariableChargeInvoiceReadinessService.evaluateBuyerSupplier(stemId, supplierId);
+        System.assertEquals(false, mismatch.ready);
+        System.assert(mismatch.reason.contains('differs from the fingerprint of the current delivery, product and charge inputs'), mismatch.reason);
+        Test.stopTest();
+    }
+
+    @IsTest
+    static void buyerApprovalAcceptsRecordTypeMetadataFromLegacyCallers() {
+        Map<String, Id> ids = prepareRequiredSupplier(true);
+        Id stemId = ids.get('stem');
+        Id supplierId = ids.get('supplier');
+        String canonical = VariableChargeInvoiceReadinessService.buyerChargeFingerprint(stemId, supplierId);
+
+        Test.startTest();
+        for (String version : new List<String>{'67.0', '68.0'}) {
+            String legacy = VariableChargeInvoiceReadinessService.buyerChargeFingerprintWithLegacyRecordType(stemId, supplierId, version);
+            System.assertNotEquals(canonical, legacy, 'The fixture must exercise a distinct historical header.');
+            System.assertEquals(canonical, VariableChargeInvoiceReadinessService.matchingBuyerChargeFingerprint(stemId, supplierId, legacy));
+        }
+        String oldFingerprint = VariableChargeInvoiceReadinessService.buyerChargeFingerprintWithLegacyRecordType(stemId, supplierId, '68.0');
+        ContextManager.skipTriggers = true;
+        try { update new STEM__c(Id = stemId, Delivery_Date__c = Date.today().addDays(-2)); }
+        finally { ContextManager.skipTriggers = false; }
+        System.assertEquals(null, VariableChargeInvoiceReadinessService.matchingBuyerChargeFingerprint(stemId, supplierId, oldFingerprint));
+        Test.stopTest();
+    }
+
+    @IsTest
+    static void buyerApprovalAcceptsLegacyUtcOffsetWithoutIgnoringDeliveryChanges() {
+        Map<String, Id> ids = prepareRequiredSupplier(true);
+        Id stemId = ids.get('stem');
+        Id supplierId = ids.get('supplier');
+        String canonical = VariableChargeInvoiceReadinessService.buyerChargeFingerprint(stemId, supplierId);
+        Set<String> approvedVariants = new Set<String>();
+        Test.startTest();
+        for (String version : new List<String>{'67.0', '68.0'}) {
+            for (Boolean withRecordType : new List<Boolean>{false, true}) {
+                String legacy = VariableChargeInvoiceReadinessService.legacyBuyerCreatedDateFingerprint(stemId, supplierId, version, withRecordType);
+                System.assertNotEquals(canonical, legacy);
+                approvedVariants.add(legacy);
+                System.assertEquals(canonical, VariableChargeInvoiceReadinessService.matchingBuyerChargeFingerprint(stemId, supplierId, legacy));
+            }
+        }
+        ContextManager.skipTriggers = true;
+        try { update new STEM__c(Id = stemId, Delivery_Date__c = Date.today().addDays(-2)); }
+        finally { ContextManager.skipTriggers = false; }
+        for (String approved : approvedVariants) {
+            System.assertEquals(null, VariableChargeInvoiceReadinessService.matchingBuyerChargeFingerprint(stemId, supplierId, approved));
+        }
+        Test.stopTest();
     }
 
     private static Invoice__c insertInvoiceWithoutTriggers(Id stemId) {
@@ -377,6 +544,42 @@ private class VariableChargeReadinessTest {
     }
 
     @IsTest
+    static void buyerInvoiceUsesItsApprovedChargesWhenSupplierCurrencyIsUnreviewed() {
+        Map<String, Id> ids = prepareRequiredSupplier(false);
+        Port__c hongKong = TestDataFactory.createTestPort('HONG KONG', 'HONG KONG', true);
+        ContextManager.skipTriggers = true;
+        try {
+            update new STEM__c(Id = ids.get('stem'), Port__c = hongKong.Id, Variable_Charges_Confirmed__c = false);
+            update new Account(Id = ids.get('supplier'), Agency_Fee_Currency__c = null);
+        } finally {
+            ContextManager.skipTriggers = false;
+        }
+        verifyBuyerSide(ids);
+
+        Test.startTest();
+        VariableChargeInvoiceReadinessService.Readiness supplier =
+            VariableChargeInvoiceReadinessService.evaluateSupplier(ids.get('stem'), ids.get('supplier'));
+        System.assertEquals(false, supplier.ready);
+        System.assert(supplier.reason.contains('Agreed Agency Fee Currency'), supplier.reason);
+
+        VariableChargeInvoiceReadinessService.Readiness unconfirmedBuyer =
+            VariableChargeInvoiceReadinessService.evaluateBuyer(ids.get('stem'));
+        System.assertEquals(false, unconfirmedBuyer.ready);
+        System.assert(unconfirmedBuyer.reason.contains('STEM-level Buyer Charges Confirmed flag is off'), unconfirmedBuyer.reason);
+
+        ContextManager.skipTriggers = true;
+        try {
+            update new STEM__c(Id = ids.get('stem'), Variable_Charges_Confirmed__c = true);
+        } finally {
+            ContextManager.skipTriggers = false;
+        }
+        VariableChargeInvoiceReadinessService.Readiness confirmedBuyer =
+            VariableChargeInvoiceReadinessService.evaluateBuyer(ids.get('stem'));
+        System.assertEquals(true, confirmedBuyer.ready, 'Current buyer approval should allow the buyer invoice.');
+        Test.stopTest();
+    }
+
+    @IsTest
     static void noRequirementBypassesBothGates() {
         Map<String, Id> ids = prepareRequiredSupplier(false);
         Test.startTest();
@@ -444,6 +647,142 @@ private class VariableChargeReadinessTest {
         Test.startTest();
         insert new Invoice__c(Name = '00001T-PROFORMA-VC', STEM__c = ids.get('stem'), Proforma__c = true);
         insert new Invoice__c(Name = '00001T-CN-VC', STEM__c = ids.get('stem'), Proforma__c = false);
+        Test.stopTest();
+    }
+
+    private static Map<String, Id> prepareUnrelatedCharge() {
+        Map<String, Id> ids = prepareRequiredSupplier(true);
+        Account ordinary = TestDataFactory.createTestAccount('Unrelated fixed supplier', 'SUPPLIER', true);
+        STEM_Extra_Cost__c extra = TestDataFactory.createTestStemExtraCost(
+            ids.get('stem'), null, null, null, null, 75, 50, null, 'STEM Charge', false);
+        extra.Supplier__c = ordinary.Id;
+        extra.Fixed__c = true;
+        ContextManager.skipTriggers = true;
+        try { insert extra; } finally { ContextManager.skipTriggers = false; }
+        ids.put('extra', extra.Id);
+        ids.put('ordinary', ordinary.Id);
+        verifyBuyerSide(ids);
+        update new STEM__c(Id = ids.get('stem'), Variable_Charges_Confirmed__c = true);
+        return ids;
+    }
+
+    private static void assertOriginalBuyerApproval(Map<String, Id> ids, STEM_Variable_Charge_Supplier__c before) {
+        STEM_Variable_Charge_Supplier__c after = [
+            SELECT Buyer_Charge_Status__c, Buyer_Charge_Confirmed_At__c, Buyer_Charge_Confirmed_By_Email__c,
+                Buyer_Charge_Reviewed_Source_Fingerprint__c, Buyer_Charge_Revision__c
+            FROM STEM_Variable_Charge_Supplier__c WHERE Id = :ids.get('stage')
+        ];
+        System.assertEquals(JSON.serialize(before), JSON.serialize(after), 'An unrelated charge must preserve the original buyer approval.');
+        System.assertEquals(true, [SELECT Variable_Charges_Confirmed__c FROM STEM__c WHERE Id = :ids.get('stem')].Variable_Charges_Confirmed__c);
+        System.assertEquals(true, VariableChargeInvoiceReadinessService.evaluateBuyer(ids.get('stem')).ready);
+    }
+
+    private static STEM_Variable_Charge_Supplier__c originalBuyerApproval(Map<String, Id> ids) {
+        return [SELECT Buyer_Charge_Status__c, Buyer_Charge_Confirmed_At__c, Buyer_Charge_Confirmed_By_Email__c,
+            Buyer_Charge_Reviewed_Source_Fingerprint__c, Buyer_Charge_Revision__c
+            FROM STEM_Variable_Charge_Supplier__c WHERE Id = :ids.get('stage')];
+    }
+
+    @IsTest static void unrelatedExtraCostInsertPreservesBuyerConfirmation() {
+        Map<String, Id> ids = prepareUnrelatedCharge();
+        STEM_Variable_Charge_Supplier__c before = originalBuyerApproval(ids);
+        STEM_Extra_Cost__c extra = TestDataFactory.createTestStemExtraCost(
+            ids.get('stem'), null, null, null, null, 125, 100, null, 'STEM Charge', false);
+        extra.Supplier__c = ids.get('ordinary');
+        extra.Fixed__c = true;
+        Test.startTest();
+        insert extra;
+        assertOriginalBuyerApproval(ids, before);
+        Test.stopTest();
+    }
+
+    @IsTest static void unrelatedExtraCostUpdatePreservesBuyerConfirmation() {
+        Map<String, Id> ids = prepareUnrelatedCharge();
+        STEM_Variable_Charge_Supplier__c before = originalBuyerApproval(ids);
+        Test.startTest();
+        update new STEM_Extra_Cost__c(Id = ids.get('extra'), Lumpsum_Price__c = 95);
+        assertOriginalBuyerApproval(ids, before);
+        Test.stopTest();
+    }
+
+    @IsTest static void unrelatedExtraCostDeletePreservesBuyerConfirmation() {
+        Map<String, Id> ids = prepareUnrelatedCharge();
+        STEM_Variable_Charge_Supplier__c before = originalBuyerApproval(ids);
+        Test.startTest();
+        delete new STEM_Extra_Cost__c(Id = ids.get('extra'));
+        assertOriginalBuyerApproval(ids, before);
+        Test.stopTest();
+    }
+
+    @IsTest static void unrelatedExtraCostCannotRestoreExplicitlyClearedConfirmation() {
+        Map<String, Id> ids = prepareUnrelatedCharge();
+        update new STEM__c(Id = ids.get('stem'), Variable_Charges_Confirmed__c = false);
+        Test.startTest();
+        update new STEM_Extra_Cost__c(Id = ids.get('extra'), Lumpsum_Price__c = 95);
+        System.assertEquals(false, [SELECT Variable_Charges_Confirmed__c FROM STEM__c WHERE Id = :ids.get('stem')].Variable_Charges_Confirmed__c);
+        System.assertEquals(false, VariableChargeInvoiceReadinessService.evaluateBuyer(ids.get('stem')).ready);
+        Test.stopTest();
+    }
+
+    private static STEM_Line_Item__c unrelatedProduct(Map<String, Id> ids) {
+        STEM_Line_Item__c source = [SELECT Product__c FROM STEM_Line_Item__c WHERE STEM__c = :ids.get('stem') LIMIT 1];
+        return TestDataFactory.createTestStemLineItem('Unrelated product', String.valueOf(ids.get('stem')),
+            String.valueOf(ids.get('ordinary')), String.valueOf(source.Product__c), 10, 100, 90, 10, '30', false);
+    }
+
+    @IsTest static void unrelatedProductPricePreservesBuyerConfirmation() {
+        Map<String, Id> ids = prepareUnrelatedCharge();
+        STEM_Line_Item__c line = unrelatedProduct(ids);
+        ContextManager.skipTriggers = true;
+        try { insert line; } finally { ContextManager.skipTriggers = false; }
+        verifyBuyerSide(ids);
+        STEM_Variable_Charge_Supplier__c before = originalBuyerApproval(ids);
+        Test.startTest();
+        update new STEM_Line_Item__c(Id = line.Id, Unit_Sell_At__c = 110);
+        assertOriginalBuyerApproval(ids, before);
+        Test.stopTest();
+    }
+
+    @IsTest static void unrelatedProductInsertRevokesBuyerConfirmation() {
+        Map<String, Id> ids = prepareUnrelatedCharge();
+        STEM_Line_Item__c line = unrelatedProduct(ids);
+        Test.startTest();
+        insert line;
+        System.assertEquals(false, [SELECT Variable_Charges_Confirmed__c FROM STEM__c WHERE Id = :ids.get('stem')].Variable_Charges_Confirmed__c);
+        System.assertEquals('Invalidated', [SELECT Buyer_Charge_Status__c FROM STEM_Variable_Charge_Supplier__c WHERE Id = :ids.get('stage')].Buyer_Charge_Status__c);
+        Test.stopTest();
+    }
+
+    @IsTest static void unrelatedProductDeleteRevokesBuyerConfirmation() {
+        Map<String, Id> ids = prepareUnrelatedCharge();
+        STEM_Line_Item__c line = unrelatedProduct(ids);
+        ContextManager.skipTriggers = true;
+        try { insert line; } finally { ContextManager.skipTriggers = false; }
+        verifyBuyerSide(ids);
+        Test.startTest();
+        delete line;
+        System.assertEquals(false, [SELECT Variable_Charges_Confirmed__c FROM STEM__c WHERE Id = :ids.get('stem')].Variable_Charges_Confirmed__c);
+        System.assertEquals('Invalidated', [SELECT Buyer_Charge_Status__c FROM STEM_Variable_Charge_Supplier__c WHERE Id = :ids.get('stage')].Buyer_Charge_Status__c);
+        Test.stopTest();
+    }
+
+    @IsTest static void requiredExtraCostWithoutStageStillRevokesBuyerConfirmation() {
+        Map<String, Id> ids = prepareUnrelatedCharge();
+        ContextManager.skipTriggers = true;
+        try { update new Account(Id = ids.get('ordinary'), Is_Variable__c = true); }
+        finally { ContextManager.skipTriggers = false; }
+        Test.startTest();
+        update new STEM_Extra_Cost__c(Id = ids.get('extra'), Lumpsum_Price__c = 95);
+        System.assertEquals(false, [SELECT Variable_Charges_Confirmed__c FROM STEM__c WHERE Id = :ids.get('stem')].Variable_Charges_Confirmed__c);
+        Test.stopTest();
+    }
+
+    @IsTest static void deletingLastRequiredManualExtraStillRevokesBuyerConfirmation() {
+        Map<String, Id> ids = prepareUnrelatedCharge();
+        insert new STEM_Variable_Charge_Supplier__c(STEM__c = ids.get('stem'), Supplier__c = ids.get('ordinary'), Manual_Review_Required__c = true);
+        Test.startTest();
+        delete new STEM_Extra_Cost__c(Id = ids.get('extra'));
+        System.assertEquals(false, [SELECT Variable_Charges_Confirmed__c FROM STEM__c WHERE Id = :ids.get('stem')].Variable_Charges_Confirmed__c);
         Test.stopTest();
     }
 }

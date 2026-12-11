@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>FX_Valuation_Basis__c</fullName>
+    <description>Cash-date basis of the v2 valuation. Leave blank for legacy records.</description>
+    <label>FX Valuation Basis</label>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>cash-date-v2</fullName>
+                <default>false</default>
+                <label>Cash Date V2</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+</CustomField>

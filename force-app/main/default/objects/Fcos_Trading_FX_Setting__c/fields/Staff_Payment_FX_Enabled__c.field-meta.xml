@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Staff_Payment_FX_Enabled__c</fullName>
+    <description>Enables new signed bank amounts in the existing Payment and remittance entry flow.</description>
+    <label>Staff Payment FX Enabled</label>
+    <defaultValue>false</defaultValue>
+    <type>Checkbox</type>
+</CustomField>
