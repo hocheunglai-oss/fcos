@@ -1884,8 +1884,12 @@ test('native PermissionSet projection requires the full grants even when its XML
     const root = content => `<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata"><label>Reviewed</label>${content}</PermissionSet>`;
 
     const apex = name => '<classAccesses><apexClass>' + name + '</apexClass><enabled>true</enabled></classAccesses>';
-    const source = root(apex('Second') + '<!-- Source-only rationale. -->' + apex('First') + '<fieldPermissions><editable>false</editable><field>Account.Example__c</field><readable>true</readable></fieldPermissions>');
-    let native = root(apex('First') + apex('Second') + '<hasActivationRequired>false</hasActivationRequired>');
+    const page = (name, enabled = true) => `<pageAccesses><apexPage>${name}</apexPage><enabled>${enabled}</enabled></pageAccesses>`;
+    const source = root(apex('Second') + '<!-- Source-only rationale. -->' + apex('First')
+      + '<fieldPermissions><editable>false</editable><field>Account.Example__c</field><readable>true</readable></fieldPermissions>'
+      + page('NativeCredit') + page('BuyerProforma') + page('NativeInvoice'));
+    const nativePages = page('BuyerProforma') + page('NativeCredit') + page('NativeInvoice');
+    let native = root(apex('First') + apex('Second') + '<hasActivationRequired>false</hasActivationRequired>' + nativePages);
     const target = path.join(cwd, policy.publication.sourceRoot, file);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, source);
@@ -1935,6 +1939,12 @@ test('native PermissionSet projection requires the full grants even when its XML
     assert.throws(verify, /differs from the reviewed non-grant definition/u);
     native = equivalent.replace('Second', 'First');
     assert.throws(verify, /duplicate classAccesses/u);
+    native = equivalent.replace(page('NativeCredit'), page('NativeCredit', false));
+    assert.throws(verify, /differs from the reviewed non-grant definition/u);
+    native = equivalent.replace(page('BuyerProforma'), page('NativeCredit'));
+    assert.throws(verify, /duplicate pageAccesses/u);
+    native = equivalent.replace(page('BuyerProforma'), '');
+    assert.throws(verify, /differs from the reviewed non-grant definition/u);
     native = equivalent;
     fieldRows = [];
     assert.throws(verify, /catalog differs.*Account.Example__c/);
@@ -1948,7 +1958,7 @@ test('native PermissionSet projection requires the full grants even when its XML
     incomplete = false;
     native = root('<userPermissions><enabled>true</enabled><name>ModifyAllData</name></userPermissions>');
     assert.throws(verify, /differs from the reviewed non-grant definition/);
-    native = root(apex('First') + apex('Second') + '<fieldPermissions><editable>true</editable><field>Account.Example__c</field><readable>true</readable></fieldPermissions>');
+    native = root(apex('First') + apex('Second') + '<fieldPermissions><editable>true</editable><field>Account.Example__c</field><readable>true</readable></fieldPermissions>' + nativePages);
     assert.throws(verify, /unexpected exported fieldPermissions/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });

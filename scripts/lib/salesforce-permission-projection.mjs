@@ -64,6 +64,7 @@ function parseGrants(xml) {
 const unorderedGrants = {
   classAccesses: 'apexClass',
   customPermissions: 'name',
+  pageAccesses: 'apexPage',
 };
 
 function normalizePermissionSetDefinition(xml, document, normalize) {

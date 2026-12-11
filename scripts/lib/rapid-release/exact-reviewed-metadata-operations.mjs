@@ -5,7 +5,7 @@ const jobId = value => /^0Af[A-Za-z0-9]{15}$/u.test(value || '');
 export const sameReviewedComponents = (a, b) => Array.isArray(a) && a.length === b.length && new Set(a).size === a.length
   && [...a].sort().every((value, index) => value === [...b].sort()[index]);
 
-function exactBundleReport(report, environment, record, testPlan, expected, quickValidation) {
+export function exactBundleReport(report, environment, record, testPlan, expected, quickValidation) {
   const proof = assertReviewedJobReport(report, {
     environment, jobId: record.id, validation: quickValidation === undefined,
     testPlan, expectedComponents: expected, quickValidation,
