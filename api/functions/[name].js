@@ -429,7 +429,6 @@ function schedulePortalOutboxRetry(client) {
 const ADMIN_MODULE_IDS = new Set(ADMIN_APP_MODULES.map((module) => module.id));
 const ADMIN_FULL_ACCESS = Object.fromEntries(ADMIN_APP_MODULES.map((module) => [module.id, true]));
 const ADMINISTRATIVE_USER_TYPES = new Set(['administrator', 'general_manager']);
-
 function isAdministratorUserType(userType) {
   return ADMINISTRATIVE_USER_TYPES.has(String(userType || ''));
 }
@@ -438,6 +437,7 @@ function canOverridePaymentPostingReminder(profile) {
   return isAdministratorUserType(profile?.user_type) || profile?.user_type === 'finance';
 }
 const ADMIN_CAPABILITIES = [
+  { id: 'release_list_qat_test', label: 'Release List QAT tester', description: 'View the release list and record QAT outcomes for verified deployments.' },
   {
     id: 'disputes_approve',
     label: 'Approve Dispute Instructions',

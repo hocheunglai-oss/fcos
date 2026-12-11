@@ -7,6 +7,7 @@ import {
   HeartPulse,
   History,
   LogOut,
+  ListChecks,
   Mail,
   Megaphone,
   Settings2,
@@ -25,6 +26,7 @@ const UniversalAuditTrail = lazy(() => import('@/pages/UniversalAuditTrail'));
 const AdminControl = lazy(() => import('@/pages/AdminControl'));
 const FinanceSettings = lazy(() => import('@/components/settings/FinanceSettings'));
 const FcosUpdatesPanel = lazy(() => import('@/components/admin/FcosUpdatesPanel'));
+const ReleaseListPanel = lazy(() => import('@/components/admin/ReleaseListPanel'));
 
 const RELATED_SETTINGS_LINK_CLASS = 'block rounded px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground';
 
@@ -52,6 +54,7 @@ const SECTION_GROUPS = [
     label: 'Operations',
     sections: [
       { id: 'health', label: 'System Health', description: 'Services, KPIs and provider connections', icon: HeartPulse, access: 'all' },
+      { id: 'release-list', label: 'Release List', description: 'Release targets and QAT outcomes', icon: ListChecks, access: 'release-list' },
       { id: 'audit', label: 'Audit Trail', description: 'Redacted operational history', icon: History, access: 'administrator' },
     ],
   },
@@ -104,6 +107,7 @@ export default function SettingsWorkspace() {
     sections: group.sections.filter((section) => {
       if (section.access === 'all') return true;
       if (section.access === 'administrator') return isAdministrator;
+      if (section.access === 'release-list') return isAdministrator || hasCapability('release_list_qat_test');
       if (section.access === 'finance') return hasModuleAccess('dashboard') || hasCapability('financial_report_settings_manage');
       if (section.access === 'ai') return isAdministrator || hasCapability('hedge_admin');
       return false;
@@ -213,6 +217,7 @@ export default function SettingsWorkspace() {
         {active === 'finance' && <Suspense fallback={<LoadingSection>Loading Finance settings…</LoadingSection>}><FinanceSettings methodologyAction={methodologyAction} /></Suspense>}
         {['email-delivery', 'ai', 'health'].includes(active) && <SettingsPage key={active} section={active} methodologyAction={methodologyAction} />}
         {active === 'updates' && <FcosUpdatesSection methodologyAction={methodologyAction} />}
+        {active === 'release-list' && <Suspense fallback={<LoadingSection>Loading Release List…</LoadingSection>}><ReleaseListPanel /></Suspense>}
         {active === 'audit' && (
           <Suspense fallback={<LoadingSection>Loading Audit Trail…</LoadingSection>}>
             <UniversalAuditTrail methodologyAction={methodologyAction} />
