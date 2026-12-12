@@ -5,8 +5,14 @@ import { readLocalMirrorDeployments } from './local-mirror-handoff.mjs';
 import { githubClient } from './providers.mjs';
 import { reviewedMigrationAdapter } from './reviewed-migration-adapter.mjs';
 import { prepareReviewedSalesforcePrerequisites, verifyPreBootstrapStage as verifySalesforceStage } from './salesforce-reviewed-adapter.mjs';
+import { applyTradingFxPaymentSuccessor, readTradingFxPaymentSuccessor } from './trading-fx-payment-successor.mjs';
 import { TRADING_FX_MIGRATIONS } from './trading-fx-migrations.mjs';
 import { runTradingFxTransaction } from './trading-fx-transaction.mjs';
+import { readTradingFxProductionBootstrapClosure } from './trading-fx-production-bootstrap-checkpoint.mjs';
+import { assertTradingFxFieldBoundCorrectionSuccessor, assertTradingFxProductionBootstrapSuccessor, assertTradingFxViewAllFieldsCorrectionSuccessor } from './trading-fx-production-bootstrap-successor.mjs';
+import { readFailedBootstrapSuccessor } from './trading-fx-failed-bootstrap-closure.mjs';
+import { readTradingFxPostQatRecovery } from './trading-fx-post-qat-recovery.mjs';
+import { readTradingFxQatRecovery } from './trading-fx-qat-recovery.mjs';
 import { verifyTradingFxXeroQualification } from './trading-fx-xero-qualification.mjs';
 
 const workflowPaths = ['api/_xeroNativeDocumentActions.js', 'api/_xeroPaymentPosting.js'];
@@ -110,14 +116,61 @@ export async function readTradingFxRecovery({ manifest, plan, env }, { github = 
   };
 }
 
+async function readQatRecovery({ manifest, plan, env }) {
+  const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha });
+  return readTradingFxQatRecovery({ manifest, github, receiptId: plan.tradingFxQatRecoveryReceiptId, ownerId,
+    readOriginalRecovery: prior => readTradingFxRecovery({ manifest: prior, plan: prior.prerequisites.plan, env }) });
+}
+
+async function readPostQatRecovery({ manifest, plan, env }) {
+  const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha });
+  return readTradingFxPostQatRecovery({ manifest, github, receiptId: plan.tradingFxPostQatRecoveryReceiptId, ownerId,
+    readQatRecovery: prior => readQatRecovery({ manifest: prior, plan: prior.prerequisites.plan, env }) });
+}
+
+async function readStoppedBootstrap({ manifest, env, provider }) {
+  const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha });
+  return readFailedBootstrapSuccessor({ manifest, github, ownerId, provider,
+    readPostQatRecovery: previous => readPostQatRecovery({ manifest: previous, plan: previous.prerequisites.plan, env }) });
+}
+
+async function readStoppedProductionBootstrap(input, readHistorical) {
+  const { manifest, env, plan, provider } = input;
+  const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha });
+  const recovery = await readTradingFxProductionBootstrapClosure({
+    github, receiptId: plan.tradingFxProductionBootstrapRecoveryReceiptId,
+  });
+  const { prior } = recovery.checkpoint;
+  assertTradingFxProductionBootstrapSuccessor(manifest, prior);
+  let fieldBoundClosure, viewAllFieldsClosure;
+  if (plan.tradingFxFieldBoundCorrectionClosureReceiptId !== undefined) {
+    const { readTradingFxSalesSupportNoEffectClosure } = await import('./trading-fx-sales-support-no-effect-checkpoint.mjs');
+    fieldBoundClosure = await readTradingFxSalesSupportNoEffectClosure({ github, receiptId: plan.tradingFxFieldBoundCorrectionClosureReceiptId });
+    if (plan.tradingFxViewAllFieldsClosureReceiptId !== undefined) {
+      const { readTradingFxFieldBoundNoEffectClosure } = await import('./trading-fx-field-bound-no-effect-checkpoint.mjs');
+      viewAllFieldsClosure = await readTradingFxFieldBoundNoEffectClosure({ github, receiptId: plan.tradingFxViewAllFieldsClosureReceiptId });
+      assertTradingFxFieldBoundCorrectionSuccessor(viewAllFieldsClosure.checkpoint.prior, fieldBoundClosure.checkpoint.prior);
+      assertTradingFxViewAllFieldsCorrectionSuccessor(manifest, viewAllFieldsClosure.checkpoint.prior);
+    } else {
+      assertTradingFxFieldBoundCorrectionSuccessor(manifest, fieldBoundClosure.checkpoint.prior);
+    }
+  }
+  const historical = await readHistorical({ ...input, manifest: prior, plan: prior.prerequisites.plan, provider });
+  requireCondition(historical?.database?.schemaDigest === manifest.previous.schemaDigest
+    && isDigest(historical.database.operationDigest) && historical.qualificationManifest,
+  'TRADING_FX_PRODUCTION_BOOTSTRAP_DATABASE_HISTORY_CHANGED');
+  return { ...recovery, fieldBoundClosure, viewAllFieldsClosure, database: historical.database, qualificationManifest: historical.qualificationManifest };
+}
+
 export function createTradingFxPrerequisiteAdapter({
   verifyXeroQualification, applyDatabase = applyTradingFxDatabase,
   prepareSalesforce = prepareReviewedSalesforcePrerequisites, verifyStage = verifySalesforceStage,
-  readRecovery = readTradingFxRecovery,
+  readRecovery = readTradingFxRecovery, readStoppedQatRecovery = readQatRecovery,
+  readStoppedPostQatRecovery = readPostQatRecovery, readStoppedBootstrapRecovery = readStoppedBootstrap,
 } = {}) {
   requireCondition(typeof verifyXeroQualification === 'function', 'TRADING_FX_XERO_VERIFIER_REQUIRED');
 
-  async function verifyScope(input) {
+  async function verifyScope(input, prior) {
     const { manifest, plan } = input;
     requireCondition(manifest.selection.salesforce === true && manifest.selection.database === true
       && manifest.selection.normalRole === true && manifest.selection.modules.includes('xero_portal')
@@ -128,26 +181,70 @@ export function createTradingFxPrerequisiteAdapter({
       && workflowPaths.every(path => manifest.paths.includes(path))
       && digest(manifest.paths.filter(path => path.startsWith('supabase/migrations/'))) === digest(migrationPaths)
       && isDigest(plan.xeroQualificationDigest), 'TRADING_FX_REVIEWED_PLAN_REQUIRED');
-    const qualification = await verifyXeroQualification(input);
+    // The stopped-QAT reader proves that the successor changed only the Apex
+    // test fixture and reviewed source hash. Reverify the original Demo receipt
+    // against its own candidate and keep its original evidence identity.
+    const qualifiedManifest = prior || manifest;
+    const qualifiedPlan = qualifiedManifest.prerequisites?.plan || plan;
+    requireCondition(!prior || (plan.xeroQualificationDeploymentId === qualifiedPlan.xeroQualificationDeploymentId
+      && plan.xeroQualificationDigest === qualifiedPlan.xeroQualificationDigest),
+    'TRADING_FX_QAT_XERO_QUALIFICATION_CHANGED');
+    const qualification = await verifyXeroQualification({ ...input, manifest: qualifiedManifest, plan: qualifiedPlan });
     requireCondition(qualification?.verified === true && qualification.testCompany === true
-      && qualification.candidateSha === manifest.candidate.sha && qualification.sourceDigest === manifest.candidate.sourceDigest
+      && qualification.candidateSha === qualifiedManifest.candidate.sha && qualification.sourceDigest === qualifiedManifest.candidate.sourceDigest
       && qualification.migrationDigest === migrationDigest && qualification.evidenceDigest === plan.xeroQualificationDigest,
     'TRADING_FX_XERO_QUALIFICATION_REQUIRED');
   }
 
+  async function recoveryFor(input) {
+    const original = Object.hasOwn(input.plan, 'tradingFxRecoveryReceiptId');
+    const stoppedQat = Object.hasOwn(input.plan, 'tradingFxQatRecoveryReceiptId');
+    const postQat = Object.hasOwn(input.plan, 'tradingFxPostQatRecoveryReceiptId');
+    const failedBootstrap = Object.hasOwn(input.plan, 'tradingFxFailedBootstrapReceiptId');
+    requireCondition(Number(original) + Number(stoppedQat) + Number(postQat) + Number(failedBootstrap) <= 1, 'TRADING_FX_RECOVERY_LOCATOR_INVALID');
+    const productionBootstrap = Object.hasOwn(input.plan, 'tradingFxProductionBootstrapRecoveryReceiptId');
+    requireCondition(!productionBootstrap || failedBootstrap, 'TRADING_FX_RECOVERY_LOCATOR_INVALID');
+    requireCondition(productionBootstrap || !Object.hasOwn(input.plan, 'salesSupportRepair'), 'TRADING_FX_RECOVERY_LOCATOR_INVALID');
+    requireCondition(productionBootstrap || (!Object.hasOwn(input.plan, 'tradingFxFieldBoundCorrectionClosureReceiptId')
+      && !Object.hasOwn(input.plan, 'tradingFxViewAllFieldsClosureReceiptId')),
+      'TRADING_FX_RECOVERY_LOCATOR_INVALID');
+    if (productionBootstrap) return { productionBootstrap: await readStoppedProductionBootstrap(input, readStoppedBootstrapRecovery) };
+    if (failedBootstrap) return { failedBootstrap: await readStoppedBootstrapRecovery(input) };
+    if (postQat) return { postQat: await readStoppedPostQatRecovery(input) };
+    if (stoppedQat) return { qat: await readStoppedQatRecovery(input) };
+    return { original: original ? await readRecovery(input) : undefined };
+  }
+
+  const paymentContext = input => {
+    const github = githubClient({ token: input.env.GITHUB_TOKEN, candidateSha: input.manifest.candidate.sha });
+    return { github, load: () => readTradingFxPaymentSuccessor({ manifest: input.manifest, github }) };
+  };
   return {
     async verifyPreBootstrapStage(input) {
-      await verifyScope(input);
-      if (Object.hasOwn(input.plan, 'tradingFxRecoveryReceiptId')) await readRecovery(input);
+      if (input.plan.paymentRepair) {
+        const verified = await paymentContext(input).load();
+        const original = { ...input, manifest: verified.manifest, plan: verified.manifest.prerequisites.plan };
+        const recovered = await readStoppedProductionBootstrap(original, readStoppedBootstrapRecovery);
+        await verifyScope(input, recovered.qualificationManifest);
+        return verifyStage(input, { withDatabase: true });
+      }
+      const recovery = await recoveryFor(input);
+      await verifyScope(input, (recovery.productionBootstrap || recovery.failedBootstrap)?.qualificationManifest || (recovery.qat || recovery.postQat?.nested)?.prior);
       return verifyStage(input, { withDatabase: true });
     },
     async applyReviewedPrerequisites(input) {
-      await verifyScope(input);
-      const recovery = Object.hasOwn(input.plan, 'tradingFxRecoveryReceiptId') ? await readRecovery(input) : undefined;
-      const applySalesforce = prepareSalesforce(input, { withDatabase: true, tradingFxRecovery: recovery });
+      if (input.plan.paymentRepair) {
+        const payment = paymentContext(input);
+        return applyTradingFxPaymentSuccessor({ input, verified: await payment.load(), github: payment.github });
+      }
+      const recovery = await recoveryFor(input);
+      await verifyScope(input, (recovery.productionBootstrap || recovery.failedBootstrap)?.qualificationManifest || (recovery.qat || recovery.postQat?.nested)?.prior);
+      const applySalesforce = prepareSalesforce(input, { withDatabase: true, tradingFxRecovery: recovery.original,
+        tradingFxQatRecovery: recovery.qat, tradingFxPostQatRecovery: recovery.postQat,
+        tradingFxProductionBootstrapRecovery: recovery.productionBootstrap });
       // The reviewed DB additions are backward compatible. Complete and
       // verify them before Salesforce can expose any native financial records.
-      const database = await applyDatabase({ ...input, originalDatabaseOperation: recovery?.database });
+      const database = await applyDatabase({ ...input, originalDatabaseOperation: (recovery.productionBootstrap || recovery.failedBootstrap || recovery.postQat || recovery.qat || recovery.original)?.database });
       const manifestHash = digest(input.manifest);
       requireCondition(database?.passed === true && database.manifestHash === manifestHash && database.backwardCompatible === true
         && database.database?.readbackVerified === true && database.database.destructiveRollback === false

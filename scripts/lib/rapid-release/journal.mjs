@@ -1,10 +1,13 @@
-import { canonical, digest, requireCondition, targets } from './contract.mjs';
+import { canonical, digest, isSha, requireCondition, targets } from './contract.mjs';
 
 export const EVENT_TYPES = Object.freeze(['release.prepared', 'quality.passed', 'build.passed', 'stage.intent', 'stage.result',
-  'smoke.passed', 'stage.pre_bootstrap_passed', 'approval.accepted', 'prerequisites.intent', 'prerequisites.database_submitting',
-  'prerequisites.result', 'prerequisites.passed', 'prerequisites.smoke_passed', 'promote.intent', 'promote.result', 'live.passed',
-  'rollback.intent', 'rollback.result', 'release.complete', 'obstacle.detected', 'repair.attempted', 'repair.verified',
-  'repair.disabled', 'release.waiting', 'salesforce.checkpoint', 'handover.completed']);
+  'smoke.passed', 'stage.pre_bootstrap_passed', 'approval.accepted', 'approval.reconfirmed', 'prerequisites.intent', 'prerequisites.database_submitting',
+  'prerequisites.result', 'prerequisites.passed', 'prerequisites.smoke_passed', 'trade_fx.reporting_readiness', 'trade_fx.live_readiness', 'trade_fx.entry_activation.intent', 'trade_fx.entry_activation.result', 'trade_fx.reporting_grant.intent', 'trade_fx.reporting_grant.result', 'promote.intent', 'promote.result', 'production.activated', 'label.publish_requested', 'label.published', 'live.passed',
+  'trade_fx.staff_grants.intent', 'trade_fx.staff_grants.result', 'trade_fx.finance_wait', 'trade_fx.cash_witness_verified', 'rollback.intent', 'rollback.result',
+  'staff_payment.schedule.intent', 'staff_payment.schedule.result', 'staff_payment.enable.intent', 'staff_payment.enable.result',
+  'staff_payment.cutover_verified', 'release.complete', 'release.terminated', 'obstacle.detected', 'repair.attempted', 'repair.verified',
+  'repair.disabled', 'release.waiting', 'salesforce.checkpoint', 'handover.completed',
+  'signing_setup.intent', 'signing_setup.result', 'signing_provider.intent', 'signing_provider.result']);
 const forbiddenKeys = /(?:password|token|secret|cookie|authorizationheader|databaseurl|financialrecords|customeremail)/i;
 export function assertPublicPayload(value, depth = 0) {
   requireCondition(depth <= 20, 'JOURNAL_PAYLOAD_DEPTH');
@@ -42,39 +45,99 @@ export class DeploymentJournal {
     for (const record of own) requireCondition(this.actorIds.includes(record.creator?.id), 'JOURNAL_ACTOR_MISMATCH');
     return validateChain(own, this.manifestHash, this.releaseId);
   }
-  async append(event, data, { expectedPreviousHash } = {}) {
+  async append(event, data, { expectedPreviousHash, idempotent = false } = {}) {
     requireCondition(EVENT_TYPES.includes(event), 'JOURNAL_EVENT_INVALID'); assertPublicPayload(data);
     const chain = await this.read(), last = chain.at(-1)?.payload.recordHash || null;
     if (expectedPreviousHash !== undefined) requireCondition(last === expectedPreviousHash, 'JOURNAL_ADVANCED');
+    const find = entries => entries.find(entry => entry.payload.event === event
+      && canonical(entry.payload.data) === canonical(data));
+    const saved = idempotent ? find(chain) : undefined;
+    if (saved) return saved;
     const content = { schemaVersion: 1, kind: 'fcos_rapid_release_event', releaseId: this.releaseId,
       manifestHash: this.manifestHash, sequence: chain.length, previousHash: last, event, data };
     const payload = { ...content, recordHash: digest(content) };
     // Deployment OBJECT payloads retain recovery data; expiring statuses/artifacts are projections only.
-    // A lost acknowledgement is read back, never blindly retried by this method.
-    await this.github.write(`/repos/${targets().repository}/deployments`, {
-      ref: this.github.candidateSha, task: 'fcos-release-journal', auto_merge: false,
-      // This is an internal append-only record, not a deployment approval/check gate.
-      // The executor independently verifies the exact native quality producer and final review.
-      required_contexts: [], environment: 'fcos-release-journal-v1',
-      production_environment: false, transient_environment: false, payload,
-    });
-    const written = (await this.read()).filter(record => record.payload.recordHash === payload.recordHash);
-    requireCondition(written.length === 1, 'JOURNAL_WRITE_UNCERTAIN'); return written[0];
+    try {
+      await this.github.write(`/repos/${targets().repository}/deployments`, {
+        ref: this.github.candidateSha, task: 'fcos-release-journal', auto_merge: false,
+        // This is an internal append-only record, not a deployment approval/check gate.
+        // The executor independently verifies the exact native quality producer and final review.
+        required_contexts: [], environment: 'fcos-release-journal-v1',
+        production_environment: false, transient_environment: false, payload,
+      });
+      const written = (await this.read()).find(record => record.payload.recordHash === payload.recordHash);
+      requireCondition(written, 'JOURNAL_WRITE_UNCERTAIN'); return written;
+    } catch (error) {
+      // A lost acknowledgement is read back; this method never retries the write.
+      if (idempotent) {
+        const recovered = find(await this.read());
+        if (recovered) return recovered;
+      }
+      throw error;
+    }
   }
-  async checkpoint({ fingerprint, stage, operation, record }) {
+  async checkpoint({ fingerprint, stage, operation, record, productionRunId }) {
     requireCondition(/^[a-f0-9]{64}$/.test(fingerprint || '')
       && ['devee', 'shared_mirror', 'qat', 'production'].includes(stage)
-      && /^(?:validation|deployment|bootstrap|publication|inventory-checkpoint|preparation|restoration-checkpoint|permission:[A-Za-z][A-Za-z0-9_]*)$/.test(operation || '')
+      && /^(?:validation|deployment|bootstrap|sales-support-correction|buyer-history-correction|publication|inventory-checkpoint|native-desktop-smoke|native-desktop-preflight|preparation|restoration-checkpoint|permission:[A-Za-z][A-Za-z0-9_]*)$/.test(operation || '')
+      && (!['sales-support-correction', 'buyer-history-correction'].includes(operation) || stage !== 'shared_mirror')
       && record && typeof record === 'object' && !Array.isArray(record), 'SALESFORCE_CHECKPOINT_INVALID');
-    const providerOperation = /^(?:validation|deployment|bootstrap|publication|permission:)/.test(operation);
+    const providerOperation = /^(?:validation|deployment|bootstrap|sales-support-correction|buyer-history-correction|publication|permission:)/.test(operation);
     const status = record.status;
+    const correctionTerminal = ['sales-support-correction', 'buyer-history-correction'].includes(operation) && ['Failed', 'Canceled'].includes(status);
+    if (correctionTerminal) {
+      requireCondition(record.terminalOutcome === (status === 'Failed' ? 'failed_rolled_back' : 'canceled_rolled_back')
+        && /^[a-f0-9]{64}$/u.test(record.reportDigest || '') && record.validationJobId === null
+        && /^0Af[A-Za-z0-9]{15}$/u.test(record.jobId || ''), 'SALESFORCE_CORRECTION_TERMINAL_INVALID');
+    }
     const outcome = !providerOperation || !status || ['observed', 'ready', 'awaiting-authorized-bootstrap', 'review-required'].includes(status)
       ? 'evidence'
-      : status === 'Succeeded' || (operation === 'validation' && ['Failed', 'Canceled', 'Expired'].includes(status))
+      : status === 'Succeeded' || correctionTerminal || (operation === 'validation' && ['Failed', 'Canceled', 'Expired'].includes(status))
         ? 'resolved'
         : 'pending';
-    const data = { fingerprint, stage, operation, outcome, evidenceDigest: digest(record) };
-    if (['validation', 'deployment', 'bootstrap'].includes(operation) && Object.hasOwn(record, 'jobId')) {
+    const data = { fingerprint, stage, operation, outcome, evidenceDigest: digest(record),
+      ...(correctionTerminal ? { terminalOutcome: record.terminalOutcome, reportDigest: record.reportDigest } : {}) };
+    if (productionRunId !== undefined) {
+      requireCondition(stage === 'production' && ['validation', 'deployment'].includes(operation)
+        && Number.isSafeInteger(productionRunId) && productionRunId > 0, 'SALESFORCE_CHECKPOINT_RUN_INVALID');
+      data.productionRunId = productionRunId;
+    }
+    if (record.terminalValidation === true) {
+      requireCondition(operation === 'validation' && ['Failed', 'Canceled', 'Expired'].includes(status)
+        && /^[a-f0-9]{64}$/u.test(record.reportDigest || '') && record.validationJobId === null,
+      'SALESFORCE_TERMINAL_VALIDATION_INVALID');
+      data.validationTerminal = { status, reportDigest: record.reportDigest };
+    }
+    if (record.mirrorIntent !== undefined) {
+      const locator = record.mirrorIntent;
+      requireCondition(stage === 'shared_mirror' && operation === 'publication' && status === 'submitting'
+        && locator && Object.keys(locator).length === 4 && Number.isSafeInteger(locator.pullRequest) && locator.pullRequest > 0
+        && /^[A-Za-z0-9][A-Za-z0-9._/-]{1,159}$/u.test(locator.branch || '')
+        && locator.branch.split('/').every(part => part && part !== '.' && part !== '..')
+        && /^[a-f0-9]{40}$/u.test(locator.parent || '') && /^[a-f0-9]{64}$/u.test(locator.changedPathsDigest || ''),
+      'SALESFORCE_MIRROR_INTENT_LOCATOR_INVALID');
+      data.mirrorIntent = locator;
+    }
+    if (operation === 'native-desktop-smoke') {
+      const { runId, runAttempt, requestId, requestDigest, proofId, proofDigest, sourceTreeHash, inventoryHash,
+        installedInventoryHash, finalInventoryReceiptDigest, caseSetDigest } = record;
+      requireCondition(stage === 'devee' && status === 'observed'
+        && [runId, runAttempt, requestId, proofId].every(id => Number.isSafeInteger(id) && id > 0)
+        && requestId !== proofId
+        && [requestDigest, proofDigest, sourceTreeHash, inventoryHash, installedInventoryHash, finalInventoryReceiptDigest, caseSetDigest]
+          .every(hash => /^[a-f0-9]{64}$/u.test(hash || '')), 'DEVEE_DESKTOP_CHECKPOINT_INVALID');
+      data.desktop = { runId, runAttempt, requestId, requestDigest, proofId, proofDigest, sourceTreeHash, inventoryHash,
+        installedInventoryHash, finalInventoryReceiptDigest, caseSetDigest };
+    }
+    if (operation === 'native-desktop-preflight') {
+      const { runId, proofId, proofDigest, finalInventoryReceiptDigest } = record;
+      requireCondition(stage === 'devee' && status === 'observed' && Number.isSafeInteger(proofId) && proofId > 0
+        && Number.isSafeInteger(runId) && runId > 0
+        && [proofDigest, finalInventoryReceiptDigest].every(hash => /^[a-f0-9]{64}$/u.test(hash || '')),
+      'EDITOR_PREFLIGHT_CHECKPOINT_INVALID');
+      data.desktop = { runId, proofId, proofDigest, finalInventoryReceiptDigest };
+    }
+    if (['validation', 'deployment', 'bootstrap', 'sales-support-correction', 'buyer-history-correction'].includes(operation) && Object.hasOwn(record, 'jobId')) {
       const validJob = value => typeof value === 'string' && /^0Af[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/u.test(value);
       const { jobId, validationJobId, submittedAt } = record;
       const submitted = Date.parse(submittedAt);
@@ -83,6 +146,12 @@ export class DeploymentJournal {
         && Number.isFinite(submitted) && new Date(submitted).toISOString() === submittedAt,
       'SALESFORCE_CHECKPOINT_JOB_INVALID');
       data.job = { id: jobId, validationId: validationJobId, submittedAt };
+      if (Object.hasOwn(record, 'method')) {
+        requireCondition(operation === 'deployment' && ['devee', 'qat'].includes(stage)
+          && record.method === 'sandbox_run_local_tests' && validJob(validationJobId),
+        'SALESFORCE_CHECKPOINT_JOB_INVALID');
+        data.job.method = record.method;
+      }
       if (Object.hasOwn(record, 'packageSha256')) {
         requireCondition(/^[a-f0-9]{64}$/u.test(record.packageSha256 || '') && operation !== 'deployment',
           'SALESFORCE_CHECKPOINT_JOB_INVALID');
@@ -114,19 +183,7 @@ export class DeploymentJournal {
         && !Object.hasOwn(record, 'validationJobId'), 'SALESFORCE_CHECKPOINT_PREPARATION_INVALID');
       data.preparation = { status, bootstrapSha256: record.bootstrapSha256, recordedAt: record.recordedAt };
     }
-    const find = chain => chain.find(entry => entry.payload.event === 'salesforce.checkpoint'
-      && canonical(entry.payload.data) === canonical(data));
-    const chain = await this.read();
-    const saved = find(chain);
-    if (saved) return saved;
-    try {
-      return await this.append('salesforce.checkpoint', data, { expectedPreviousHash: chain.at(-1)?.payload.recordHash || null });
-    } catch (error) {
-      // Read back the same checkpoint after a lost acknowledgement.
-      const recovered = find(await this.read());
-      if (recovered) return recovered;
-      throw error;
-    }
+    return this.append('salesforce.checkpoint', data, { idempotent: true });
   }
   async readSalesforceCheckpoints(fingerprint) {
     requireCondition(/^[a-f0-9]{64}$/u.test(fingerprint || ''), 'SALESFORCE_CHECKPOINT_INVALID');
@@ -142,7 +199,12 @@ export class DeploymentJournal {
     const releases = new Map();
     for (const record of records) {
       const p = record.payload;
-      if (p?.kind !== 'fcos_rapid_release_event' || p.releaseId === this.releaseId) continue;
+      if (p?.kind !== 'fcos_rapid_release_event') continue;
+      if (p.releaseId === this.releaseId) {
+        requireCondition(isSha(record.sha) && record.sha === this.github.candidateSha
+          && p.manifestHash === this.manifestHash, 'JOURNAL_RELEASE_ID_COLLISION');
+        continue;
+      }
       requireCondition(this.otherReleaseActorIds.includes(record.creator?.id), 'JOURNAL_ACTOR_MISMATCH');
       const group = releases.get(p.releaseId) || []; group.push(record); releases.set(p.releaseId, group);
     }

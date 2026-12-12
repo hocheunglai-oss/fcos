@@ -12,9 +12,13 @@ export function assertHostedSalesforceRunner(env) {
     'SALESFORCE_HOSTED_RUNNER_REQUIRED');
 }
 
-export function authenticateHostedSalesforce({ directory, cwd, env = process.env, spawn = spawnSync, requireMirrorCredential = true }) {
+export function authenticateHostedSalesforce({ directory, cwd, env = process.env, spawn = spawnSync, requireMirrorCredential = true,
+  onlyProductionForSigningRead = false, onlyDeveeForPreparation = false, sandboxOnly = false }) {
   assertHostedSalesforceRunner(env);
-  const credentials = environments.map(environment => {
+  requireCondition([onlyProductionForSigningRead, onlyDeveeForPreparation, sandboxOnly].filter(Boolean).length <= 1, 'SALESFORCE_HOSTED_SCOPE_CONFLICT');
+  const limitedEnvironment = onlyProductionForSigningRead ? 'production' : onlyDeveeForPreparation ? 'devee' : null;
+  const selected = sandboxOnly ? environments.filter(environment => environment.isSandbox === true) : limitedEnvironment ? environments.filter(environment => environment.key === limitedEnvironment) : environments;
+  const credentials = selected.map(environment => {
     const prefix = 'FCOS_RAPID_SALESFORCE_' + environment.key.toUpperCase();
     const clientId = env[prefix + '_CLIENT_ID']?.trim();
     const privateKey = env[prefix + '_PRIVATE_KEY'];
@@ -39,15 +43,21 @@ export function authenticateHostedSalesforce({ directory, cwd, env = process.env
   for (const { environment, clientId, privateKey } of credentials) {
     const keyPath = join(directory, environment.key + '.pem');
     writeFileSync(keyPath, privateKey, { flag: 'wx', mode: 0o600 });
-    const result = spawn('sf', ['org', 'login', 'jwt', '--username', environment.username,
+    const args = ['org', 'login', 'jwt', '--username', environment.username,
       '--client-id', clientId, '--jwt-key-file', keyPath, '--instance-url', environment.instanceUrl,
-      '--alias', environment.alias, '--json'], {
+      '--alias', environment.alias, '--json'];
+    const options = {
       cwd, env: commandEnvironment, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000,
-    });
+    };
+    let result = spawn('sf', args, options);
+    if (result.error?.code === 'ETIMEDOUT') result = spawn('sf', args, options);
+    const stage = environment.key.toUpperCase();
+    requireCondition(result.error?.code !== 'ETIMEDOUT', 'SALESFORCE_HOSTED_LOGIN_TIMEOUT_' + stage);
+    requireCondition(!result.error && result.status === 0, 'SALESFORCE_HOSTED_LOGIN_FAILED_' + stage);
     let login;
     try { login = JSON.parse(result.stdout); }
-    catch { throw new Error('SALESFORCE_HOSTED_LOGIN_FAILED_' + environment.key.toUpperCase()); }
-    requireCondition(result.status === 0 && login.status === 0, 'SALESFORCE_HOSTED_LOGIN_FAILED_' + environment.key.toUpperCase());
+    catch { requireCondition(false, 'SALESFORCE_HOSTED_LOGIN_INVALID_RESPONSE_' + stage); }
+    requireCondition(login?.status === 0, 'SALESFORCE_HOSTED_LOGIN_FAILED_' + stage);
     requireCondition(login.result?.orgId === environment.orgId && login.result?.username === environment.username
       && login.result?.instanceUrl === environment.instanceUrl, 'SALESFORCE_HOSTED_LOGIN_IDENTITY_MISMATCH_' + environment.key.toUpperCase());
   }

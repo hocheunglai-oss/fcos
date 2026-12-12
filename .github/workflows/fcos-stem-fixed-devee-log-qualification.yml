@@ -1,0 +1,36 @@
+name: FCOS STEM DEVEE original log qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fcos-stem-fixed-devee-log-qualification.yml'
+      - 'scripts/release-stem-fixed-devee-quick-closure.mjs'
+      - 'tests/fcosStemFixedDeveeQuickClosure.test.js'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify-original-log:
+    if: >-
+      github.repository_id == '1278654816' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/fcosStemFixedDeveeQuickClosure.test.js
+      - name: Verify the pinned original GitHub job log without deployment credentials
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readOriginalLog } from './scripts/release-stem-fixed-devee-quick-closure.mjs';
+          await readOriginalLog(process.env.GITHUB_TOKEN);
+          console.log('The original log digest matched.');
+          NODE

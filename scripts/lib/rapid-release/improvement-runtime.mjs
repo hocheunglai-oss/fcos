@@ -4,6 +4,7 @@ import { constants, lstat, mkdir, open, readFile, readdir, realpath, rename } fr
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { MODULE_READERS } from './normal-role-readers.mjs';
+import { BASELINE_NAVIGATION_CATEGORIES, isSafeSmokeBrowserDiagnostic } from './smoke-policy.mjs';
 import { FCOS_CONNECTION_POLICY, fcosConnectionIdentifier } from '../../../config/fcosConnections.js';
 
 const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
@@ -15,8 +16,13 @@ const ownedCodes = Object.freeze({
   QUALITY_TYPECHECK_FAILED: 'test_failure', QUALITY_TESTS_FAILED: 'test_failure', QUALITY_BUILD_FAILED: 'build_failure',
   QUALITY_PERFORMANCE_FAILED: 'test_failure', QUALITY_MIGRATION_INTEGRITY_FAILED: 'test_failure',
   QUALITY_COMPATIBILITY_FAILED: 'test_failure', QUALITY_GRAPH_ONLY_FAILED: 'test_failure', QUALITY_FCUNO_CONTRACT_FAILED: 'test_failure',
+  QUALITY_FCUNO_CONTRACT_PIN_CHANGED: 'source_mismatch', QUALITY_FCUNO_CONTRACT_SNAPSHOT_REQUIRED: 'source_mismatch',
   SOURCE_BYTES_CHANGED: 'source_mismatch', SOURCE_NOT_CLEAN: 'source_mismatch', MANIFEST_CHANGED: 'source_mismatch',
   SOURCE_SHA_INVALID: 'source_mismatch', BUILD_RECEIPT_MISMATCH: 'stale_evidence', STAGED_BUILD_NOT_READY: 'stale_evidence',
+  STAGING_BASELINE_CHANGED: 'stale_evidence', RAPID_STAGING_HANDOVER_OVERLAP: 'stale_evidence',
+  TRADE_FX_ACTIVE_RUNTIME_WOULD_BE_LOST: 'stale_evidence', TRADE_FX_ACTIVE_REPORTER_WOULD_BE_LOST: 'stale_evidence',
+  APP_REPORTER_BASELINE_REQUIRED: 'stale_evidence', STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED: 'stale_evidence',
+  MONTHLY_OFFICE_REPORTER_BASELINE_REQUIRED: 'stale_evidence', MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED: 'stale_evidence',
   SMOKE_BROWSER_BASELINE_DASHBOARD_FAILED: 'test_failure', SMOKE_BROWSER_BASELINE_MARKETS_FAILED: 'test_failure',
   SMOKE_BASELINE_NAVIGATION_FAILED: 'test_failure', SMOKE_BASELINE_RESPONSE_FAILED: 'test_failure',
   SMOKE_BASELINE_RESPONSE_TIMEOUT: 'test_failure',
@@ -33,6 +39,8 @@ const ownedCodes = Object.freeze({
   SMOKE_GROUPED_PETROLEUM_WRITE_NOT_DENIED: 'test_failure', SMOKE_GROUPED_PETROLEUM_NORMAL_ROLE_REQUIRED: 'test_failure',
   GROUPED_PETROLEUM_COMMIT_OUTCOME_UNKNOWN: 'write_uncertain',
   GROUPED_PETROLEUM_ORIGINAL_SUBMISSION_REVIEW_REQUIRED: 'write_uncertain',
+  SMOKE_MONTHLY_OFFICE_EXPORT_FAILED: 'test_failure', SMOKE_MONTHLY_OFFICE_WORKBOOK_INVALID: 'test_failure',
+  SMOKE_MONTHLY_OFFICE_PROOF_REQUIRED: 'test_failure', SMOKE_MONTHLY_OFFICE_NORMAL_ROLE_REQUIRED: 'test_failure',
   SMOKE_LOGIN_NOT_PROVEN: 'test_failure', SMOKE_RESTRICTED_ACCESS_NOT_PROVEN: 'test_failure',
   SMOKE_NORMAL_MUTATION_NOT_DENIED: 'test_failure', SMOKE_NORMAL_READS_NOT_BOUND: 'test_failure',
   SMOKE_BOUND_READ_FAILED: 'test_failure', SMOKE_PROTECTION_BOOTSTRAP_FAILED: 'test_failure',
@@ -44,11 +52,28 @@ const ownedCodes = Object.freeze({
   ORIGINAL_OPERATION_READBACK_REQUIRED: 'write_uncertain', PROVIDER_OUTCOME_UNCERTAIN: 'write_uncertain',
   PROVIDER_ACKNOWLEDGEMENT_MISSING: 'write_uncertain', DEPLOYMENT_ACK_UNCERTAIN: 'write_uncertain', JOURNAL_WRITE_UNCERTAIN: 'write_uncertain',
   PRIOR_OPERATION_FAILED: 'known_job_failed', EXACT_PRODUCTION_AUTHORIZATION_REQUIRED: 'authorization_required',
-  NATIVE_PRODUCTION_REVIEW_REQUIRED: 'authorization_required', GOVERNED_CI_CREDENTIALS_MISSING: 'credential_entry_required',
+  FRESH_NATIVE_APPROVAL_REQUIRED: 'authorization_required', NATIVE_PRODUCTION_REVIEW_REQUIRED: 'authorization_required', GOVERNED_CI_CREDENTIALS_MISSING: 'credential_entry_required',
+  SALESFORCE_PRODUCTION_PROTECTED_CUSTOM_SETTING: 'source_mismatch',
+  TRADING_FX_SALES_SUPPORT_DENY_UNVERIFIED: 'test_failure',
+  TRADING_FX_FINAL_NATIVE_INVENTORY_CHANGED: 'source_mismatch',
+  TRADING_FX_SALES_SUPPORT_FINAL_FORMULA_DENIAL_UNVERIFIED: 'source_mismatch',
+  TRADING_FX_SALES_SUPPORT_PAYMENT_DENIAL_UNVERIFIED: 'test_failure',
+  TRADING_FX_SALES_SUPPORT_FINAL_PAYMENT_DRIFT_CHANGED: 'source_mismatch',
+  TRADING_FX_SALES_SUPPORT_OBJECT_PERMISSIONS_CHANGED: 'source_mismatch',
+  TRADING_FX_SALES_SUPPORT_UNRELATED_GRANTS_CHANGED: 'source_mismatch',
+  TRADING_FX_FIELD_DENIAL_QUALIFIED_PACKAGE_CHANGED: 'source_mismatch',
+  SALESFORCE_LEGACY_DOCUMENT_APEX_ACCESS_REQUIRED: 'source_mismatch',
   SALESFORCE_HOSTED_MIRROR_CREDENTIAL_REQUIRED: 'credential_entry_required',
   SALESFORCE_HOSTED_CREDENTIAL_REQUIRED_DEVEE: 'credential_entry_required',
   SALESFORCE_HOSTED_CREDENTIAL_REQUIRED_QAT: 'credential_entry_required',
   SALESFORCE_HOSTED_CREDENTIAL_REQUIRED_PRODUCTION: 'credential_entry_required',
+  DEVEE_DESKTOP_REVIEW_SCOPE_INVALID: 'source_mismatch', DEVEE_DESKTOP_HOSTED_SCOPE_INVALID: 'source_mismatch',
+  DEVEE_DESKTOP_WORKFLOW_INVALID: 'authorization_required', DEVEE_DESKTOP_POSTIMAGE_REQUIRED: 'stale_evidence',
+  DEVEE_DESKTOP_APPROVAL_JOURNAL_CONFLICT: 'stale_evidence',
+  DEVEE_DESKTOP_POSTIMAGE_CHANGED: 'source_mismatch', DEVEE_DESKTOP_EVIDENCE_WINDOW_ENDED: 'stale_evidence',
+  DEVEE_DESKTOP_NATIVE_REQUEST_INVALID: 'stale_evidence', DEVEE_DESKTOP_NATIVE_RECEIPT_INVALID: 'stale_evidence',
+  DEVEE_DESKTOP_NATIVE_RECEIPT_DUPLICATE: 'stale_evidence',
+  DEVEE_DESKTOP_EVIDENCE_INVALID: 'test_failure', DEVEE_DESKTOP_CHECKPOINT_ACK_UNCERTAIN: 'write_uncertain',
   NORMAL_ROLE_COVERAGE_MISSING: 'credential_entry_required', PHASE_PERFORMANCE_BUDGET_EXCEEDED: 'slow_phase',
 });
 const steps = new Set(['controls', 'lint', 'typecheck', 'product_tests', 'affected_tests', 'build', 'performance',
@@ -127,6 +152,13 @@ export async function handleReleaseObstacle({ error, phase, manifest, journal, p
   if (code.startsWith('SMOKE_') && Object.hasOwn(MODULE_READERS, error?.smokeModule)
     && ['read', 'desktop'].includes(error.smokeSurface)) {
     Object.assign(inputs, { smokeModule: error.smokeModule, smokeSurface: error.smokeSurface });
+    if (code === 'SMOKE_BASELINE_NAVIGATION_FAILED' && BASELINE_NAVIGATION_CATEGORIES.includes(error.smokeNavigationCategory)) {
+      inputs.smokeNavigationCategory = error.smokeNavigationCategory;
+    }
+  }
+  if (code.startsWith('SMOKE_') && isSafeSmokeBrowserDiagnostic(error?.smokeBrowserDiagnostic)) {
+    const { kind, role, phase } = error.smokeBrowserDiagnostic;
+    Object.assign(inputs, { smokeBrowserKind: kind, smokeBrowserRole: role, smokeBrowserPhase: phase });
   }
   const incident = module.obstacle({ kind: ownedCodes[code] || 'unknown', phase: safePhase(phase), code,
     inputs, completedSteps: completedSteps.filter(step => steps.has(step)),
@@ -195,7 +227,8 @@ export async function handleReleaseObstacle({ error, phase, manifest, journal, p
   return { ...result, incident, metrics, checkpoint: { releaseId: manifest.releaseId, manifestHash,
     completedSteps: incident.completedSteps, originalEvidencePreserved: true },
     ...(verified ? {} : { workRequest: { type: 'supervisor_work_request', kind: incident.kind, phase: incident.phase,
-      code: incident.code, inputs: incident.inputs, nextAction: incident.kind === 'write_uncertain' ? 'reconcile_original_operation' : 'focused_diagnosis',
+      code: incident.code, inputs: incident.inputs, nextAction: incident.kind === 'write_uncertain' ? 'reconcile_original_operation'
+        : code === 'FRESH_NATIVE_APPROVAL_REQUIRED' ? 'prepare_fresh_attempt_one' : 'focused_diagnosis',
       sourceChangesRequireNewCandidate: true, noAutomaticResubmission: true } }),
     measuredSavings: null };
 }

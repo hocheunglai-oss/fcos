@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { strToU8, zipSync } from 'fflate';
 import { FCOS_CONNECTION_POLICY, fcosConnectionIdentifier } from '../config/fcosConnections.js';
 import { APP_MODULES } from '../src/lib/authModules.js';
 import { MODULE_READERS, MODULE_SURFACES, moduleReadBody, moduleReaderPayloadVerified } from '../scripts/lib/rapid-release/normal-role-readers.mjs';
+import { isSafeSmokeBrowserDiagnostic } from '../scripts/lib/rapid-release/smoke-policy.mjs';
 import { FCOS_READ_ONLY_CI as ci } from '../config/fcosCiIdentity.js';
-import { diagnoseStagedSmoke, runPreBootstrapSmoke, runStagedSmoke, observeLive, stagedBrowserRequestAllowed, TRADING_FX_STAGED_DENIAL_HANDLERS } from '../scripts/lib/rapid-release/smoke.mjs';
+import { diagnoseStagedSmoke, runPreBootstrapSmoke, runStagedSmoke, observeLive, stagedBrowserRequestAllowed, verifyMonthlyOfficeDownload, TRADING_FX_STAGED_DENIAL_HANDLERS } from '../scripts/lib/rapid-release/smoke.mjs';
 
 const origin = 'https://fcos-a1b2c3d4e-hocheunglai-6535s-projects.vercel.app';
 const issuer = new URL(FCOS_CONNECTION_POLICY.integrations.fcunoIdentityFederation.issuer).origin;
@@ -48,12 +52,13 @@ const readPayloads = {
 
 // Fixtures replace browser/provider transports. They simulate the app-owned
 // bootstrap response and actual response events; they never establish live proof.
-function browserFixture({ badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, marketReadTimeouts = 0, marketResponseStatus = 200, moduleReadTimeouts = {} } = {}) {
+function browserFixture({ badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, existingDraftActionVisible = false, existingDraftRouteRegression = false, marketReadTimeouts = 0, marketResponseStatus = 200, marketNavigationError = null, marketPageClosed = false, closeFirstMarketsFor = null, nativeGateFailure = false, runtimeFailure = false, websocketFailure = false, failContextCleanup = false, moduleReadTimeouts = {} } = {}) {
   const observations = { launches: [], reads: [], contextsClosed: 0, browsersClosed: 0, nativeAborts: 0 };
   const remainingTimeouts = { ...moduleReadTimeouts };
+  let firstClosure = Boolean(closeFirstMarketsFor);
   const browserFactory = async options => {
     observations.launches.push(options);
-    let routeHandler, pausedHandler, websocketHandler, location = 'about:blank', email = '', password = '';
+    let routeHandler, pausedHandler, websocketHandler, pageErrorHandler, location = 'about:blank', email = '', password = '';
     const responseWaiters = [], urlWaiters = [];
     const changeLocation = value => { location = value; for (const waiter of urlWaiters.splice(0)) { if (waiter.predicate(new URL(location))) waiter.resolve(); else urlWaiters.push(waiter); } };
     const requestOf = (url, method = 'GET', body = {}, type = 'fetch') => ({ url: () => url, method: () => method,
@@ -74,11 +79,12 @@ function browserFixture({ badIdentity = false, badRead = false, badDenial = fals
         fulfill: async ({ response }) => emit(response),
         fetch: async (overrides = {}) => {
           const url = overrides.url || request.url();
-          observations.reads.push({ url, method: overrides.method || request.method(), body: overrides.postData });
+          observations.reads.push({ url, method: overrides.method || request.method(), body: overrides.postData, timeout: overrides.timeout });
           if (url.endsWith('/authContext')) return apiResponse(url, auth(), 200, request);
           if (url.endsWith('/companyFxHistoryGet')) return apiResponse(url, { canSave: true, rows: companyFxRows });
           if (groupedBoundaryRegression && url.endsWith('/xeroFinancialDocumentPreservationRun')) return apiResponse(url, {});
           if (tradingFxRouteRegression && email !== ci.email && url.endsWith('/xeroNativeDocumentApply')) return apiResponse(url, {});
+          if (existingDraftRouteRegression && url.endsWith('/xeroExistingDraftAuthorisationApply')) return apiResponse(url, {});
           const supplierAction = /\/xeroSupplierFinancialBucket(Read|Preview|Apply)$/.exec(url)?.[1];
           if (supplierAction) {
             const restricted = email === ci.email;
@@ -101,7 +107,16 @@ function browserFixture({ badIdentity = false, badRead = false, badDenial = fals
     };
     const locator = (role, name) => ({
       first() { return this; },
-      getByRole: () => ({ count: async () => tradingFxActionVisible ? 1 : 0 }),
+      getByRole: childRole => {
+        if (childRole === 'status' && name === 'Existing draft status authorisation') return {
+          filter({ hasText }) {
+            assert.match('Draft authorisation is disabled on this deployment.', hasText);
+            return { async waitFor({ state }) { assert.equal(state, 'visible'); } };
+          },
+        };
+        return { count: async () => name === 'Existing draft status authorisation'
+          ? Number(existingDraftActionVisible) : Number(tradingFxActionVisible) };
+      },
       waitFor: async () => {
         if (groupedDesktopMissing && name === 'Preserve verified documents') throw Error('MISSING_PRESERVATION_CONTROL');
       },
@@ -112,6 +127,8 @@ function browserFixture({ badIdentity = false, badRead = false, badDenial = fals
         if (name === 'Continue with FCUNO') { changeLocation(`${issuer}/admin`); return; }
         assert.equal(name, 'Login');
         assert.ok(password.startsWith('PRIVATE_'));
+        if (runtimeFailure) pageErrorHandler(Error('PRIVATE_RUNTIME_DETAIL'));
+        if (websocketFailure) websocketHandler({ close() {} });
         if (unexpected) await pausedHandler({ requestId: 'unexpected-redirect', request: { url: 'https://unexpected.invalid/collect', method: 'POST', headers: {}, postData: '{}' }, resourceType: 'fetch' });
         if (optionalRequest) await pausedHandler({ requestId: 'optional-read', request: optionalRequest, resourceType: optionalRequest.type || 'XHR' });
         if (background && email !== ci.email) await pausedHandler({ requestId: 'automatic-mailbox-sync', request: { url: `${origin}/api/email-router-background-sync`, method: 'POST', headers: {}, postData: '{}' }, resourceType: 'fetch' });
@@ -121,9 +138,10 @@ function browserFixture({ badIdentity = false, badRead = false, badDenial = fals
     });
     const page = {
       url: () => location,
-      on: () => {},
+      isClosed: () => marketPageClosed,
+      on: (name, handler) => { if (name === 'pageerror') pageErrorHandler = handler; },
       waitForLoadState: async () => {}, waitForFunction: async () => {},
-      locator: selector => ({ or() { return this; }, count: async () => badDesktop ? 0 : 1, first() { return this; }, waitFor: async () => { if (badDesktop) throw Error('MISSING_DESKTOP_SURFACE'); }, innerText: async () => badDesktop ? 'Something went wrong' : 'Verified fixture business surface' }),
+      locator: () => ({ or() { return this; }, count: async () => badDesktop ? 0 : 1, first() { return this; }, waitFor: async () => { if (badDesktop) throw Error('MISSING_DESKTOP_SURFACE'); }, innerText: async () => badDesktop ? 'Something went wrong' : 'Verified fixture business surface' }),
       getByText: () => ({ first() { return this; }, waitFor: async () => { if (badDesktop) throw Error('MISSING_DESKTOP_SURFACE'); } }),
       getByRole: (role, options) => locator(role, options.name),
       getByLabel: name => locator('label', name),
@@ -135,6 +153,16 @@ function browserFixture({ badIdentity = false, badRead = false, badDenial = fals
         const handler = new URL(url).pathname === '/' ? 'dashboardSummary' : new URL(url).pathname === '/markets' ? 'marketPulseSnapshot' : null;
         if (handler === 'marketPulseSnapshot') {
           observations.marketNavigations = (observations.marketNavigations || 0) + 1;
+          const roleName = email === ci.email ? 'restricted' : 'normal';
+          if (firstClosure && roleName === closeFirstMarketsFor) {
+            firstClosure = false;
+            responseWaiters.shift().reject(Error('PRIVATE_FIXTURE_READ_FAILURE'));
+            throw Error('page.goto: Target page, context or browser has been closed');
+          }
+          if (marketNavigationError) {
+            responseWaiters.shift().reject(Error('PRIVATE_FIXTURE_READ_FAILURE'));
+            throw marketNavigationError;
+          }
           if (observations.marketNavigations <= marketReadTimeouts) {
             responseWaiters.shift().reject(Object.assign(new Error('PRIVATE_FIXTURE_TIMEOUT'), { name: 'TimeoutError' }));
             return;
@@ -149,9 +177,12 @@ function browserFixture({ badIdentity = false, badRead = false, badDenial = fals
       route: async (_pattern, handler) => { routeHandler = handler; },
       routeWebSocket: async (_pattern, handler) => { websocketHandler = handler; assert.equal(typeof websocketHandler, 'function'); },
       newPage: async () => page,
-      newCDPSession: async () => ({ on: (_name, handler) => { pausedHandler = handler; }, send: async command => { if (command === 'Fetch.failRequest') observations.nativeAborts++; } }),
+      newCDPSession: async () => ({ on: (_name, handler) => { pausedHandler = handler; }, send: async command => {
+        if (command === 'Fetch.failRequest') observations.nativeAborts++;
+        if (nativeGateFailure && command === 'Fetch.continueRequest') throw Error('PRIVATE_CDP_FAILURE');
+      } }),
       storageState: async () => ({ cookies: [], origins: [{ origin, localStorage: [{ name: 'opaque-fixture', value: 'opaque-fixture-state' }] }] }),
-      close: async () => { observations.contextsClosed++; },
+      close: async () => { observations.contextsClosed++; if (failContextCleanup) throw Error('PRIVATE_CLEANUP_FAILURE'); },
     };
     return { newContext: async config => { assert.equal(config.serviceWorkers, 'block'); return context; }, close: async () => { observations.browsersClosed++; } };
   };
@@ -207,6 +238,88 @@ test('Markets fails after two read timeouts and does not retry an HTTP rejection
       { code, smokeModule: 'markets', smokeSurface: 'read' });
     assert.equal(fixture.observations.marketNavigations, navigations);
     assert.equal(fixture.observations.contextsClosed, 1);
+  }
+});
+
+test('recovers a closed Markets browser by rerunning only the interrupted role', async () => {
+  const fixture = browserFixture({ closeFirstMarketsFor: 'normal' });
+  const proof = await runStagedSmoke({ manifest: manifest({ normalRole: true }), staged, env,
+    fetchImpl: publicFetch(), browserFactory: fixture.browserFactory });
+  assert.equal(proof.normalRole, true);
+  assert.equal(proof.businessWrites, 0);
+  assert.deepEqual(proof.restrictedEvidence.modules, ['dashboard', 'markets']);
+  assert.deepEqual(proof.normalRoleEvidence.modules, ['dashboard', 'markets']);
+  assert.deepEqual(proof.browserRecovery, { module: 'markets', category: 'context_closed', role: 'normal',
+    elapsedMs: proof.browserRecovery.elapsedMs });
+  assert.equal(fixture.observations.launches.length, 3);
+  assert.equal(fixture.observations.contextsClosed, 3);
+  assert.equal(fixture.observations.browsersClosed, 3);
+});
+
+test('closed Markets browser does not retry a request gate or cleanup failure', async () => {
+  for (const [options, code] of [
+    [{ nativeGateFailure: true }, 'SMOKE_BROWSER_NETWORK_OR_RUNTIME_FAILURE'],
+    [{ failContextCleanup: true }, 'SMOKE_PRIVATE_STATE_OR_BROWSER_CLEANUP_FAILED'],
+  ]) {
+    const fixture = browserFixture({ ...options, closeFirstMarketsFor: 'restricted' });
+    await assert.rejects(runStagedSmoke({ manifest: manifest(), staged, env,
+      fetchImpl: publicFetch(), browserFactory: fixture.browserFactory }), { code });
+    assert.equal(fixture.observations.launches.length, 1);
+  }
+});
+
+test('browser diagnostic persistence rejects extra or unrecognized data', () => {
+  const valid = { kind: 'cdp_failure', role: 'restricted', phase: 'baseline' };
+  assert.equal(isSafeSmokeBrowserDiagnostic(valid), true);
+  for (const value of [null, {}, { ...valid, url: 'PRIVATE_URL' }, { ...valid, kind: 'PRIVATE_ERROR' },
+    { ...valid, role: 'PRIVATE_ROLE' }, { ...valid, phase: 'PRIVATE_PHASE' }]) {
+    assert.equal(isSafeSmokeBrowserDiagnostic(value), false);
+  }
+});
+
+test('browser failure details contain only bounded non-sensitive signals', async () => {
+  for (const [options, kind] of [
+    [{ unexpected: true }, 'gate_denial'],
+    [{ runtimeFailure: true }, 'runtime_error'],
+    [{ websocketFailure: true }, 'websocket'],
+    [{ nativeGateFailure: true }, 'cdp_failure'],
+    [{ marketNavigationError: Error('PRIVATE_URL_TOKEN') }, 'unknown'],
+  ]) {
+    const fixture = browserFixture(options);
+    await assert.rejects(runStagedSmoke({ manifest: manifest(), staged, env,
+      fetchImpl: publicFetch(), browserFactory: fixture.browserFactory }), error => {
+      assert.deepEqual(error.smokeBrowserDiagnostic, { kind, role: 'restricted',
+        phase: kind === 'unknown' ? 'baseline' : 'restricted_access' });
+      assert.ok(!JSON.stringify(error).includes('PRIVATE_'));
+      return true;
+    });
+  }
+});
+
+test('Markets reports safe categories and bounds recovery to a single closed-context retry', async () => {
+  const secret = 'PRIVATE_BROWSER_DETAIL';
+  for (const [reason, expected, marketPageClosed] of [
+    [Object.assign(Error(secret), { name: 'TimeoutError' }), 'timeout'],
+    [Error('page.goto: net::ERR_ABORTED at ' + secret), 'interrupted'],
+    [Error('page.goto: net::ERR_ABORTED at ' + secret), 'context_closed', true],
+    [Error('page.goto: Navigation to ' + secret + ' is interrupted by another navigation'), 'interrupted'],
+    [Error('page.goto: Target page, context or browser has been closed ' + secret), 'context_closed'],
+    [Error('page.goto: net::ERR_TOO_MANY_REDIRECTS at ' + secret), 'redirect_limit'],
+    [Error('page.goto: net::ERR_CONNECTION_RESET at ' + secret), 'network_error'],
+    [Error(secret), 'unclassified'],
+  ]) {
+    const fixture = browserFixture({ marketNavigationError: reason, marketPageClosed });
+    await assert.rejects(runStagedSmoke({ manifest: manifest(), staged, env, fetchImpl: publicFetch(), browserFactory: fixture.browserFactory }), error => {
+      assert.equal(error.code, 'SMOKE_BASELINE_NAVIGATION_FAILED');
+      assert.equal(error.smokeModule, 'markets');
+      assert.equal(error.smokeSurface, 'read');
+      assert.equal(error.smokeNavigationCategory, expected);
+      assert.ok(!String(error).includes(secret) && !JSON.stringify(error).includes(secret));
+      return true;
+    });
+    const expectedAttempts = expected === 'context_closed' ? 2 : 1;
+    assert.equal(fixture.observations.marketNavigations, expectedAttempts);
+    assert.equal(fixture.observations.contextsClosed, expectedAttempts);
   }
 });
 
@@ -355,6 +468,23 @@ test('five-minute live observation checks native-bound receipt, static identity 
   assert.ok(calls.every(call => call.url.startsWith(liveOrigin) && call.options.method === 'GET' && call.options.credentials === 'omit' && !call.options.headers.authorization && !call.options.headers['x-vercel-protection-bypass']));
 });
 
+test('a tenth-round identity body failure identifies the fixed probe without retaining provider text', async () => {
+  let time = 0, identityReads = 0;
+  const read = publicFetch();
+  const fetchImpl = async (url, options) => {
+    if (url.endsWith('/api/release-identity') && ++identityReads === 10) {
+      time += 20000;
+      return {status:200, url, json:async () => { throw Error('untrusted provider details'); }};
+    }
+    return read(url,options);
+  };
+  await assert.rejects(observeLive({ manifest: manifest(), staged, fetchImpl, now: () => time,
+    sleep: async ms => { time += ms; } }), {
+    code: 'SMOKE_BOUND_READ_FAILED',
+    liveObservationFailure: { probe:'runtime_identity', sample:10, completedSamples:9, elapsedMs:290000, kind:'body', httpStatus:200 },
+  });
+});
+
 test('live observation rejects shortened windows, identity drift, auth bypass and nonadvancing clocks', async () => {
   await assert.rejects(observeLive({ manifest: manifest(), staged, durationMs: 299999 }), { code: 'LIVE_OBSERVATION_DURATION_INVALID' });
   await assert.rejects(observeLive({ manifest: manifest(), staged, fetchImpl: publicFetch({ mismatch: true }) }), { code: 'SMOKE_RUNTIME_IDENTITY_MISMATCH' });
@@ -489,6 +619,7 @@ test('Cashflow Forecast replays only a fetch timeout and retains the same authen
   const attempts = reads('cashflow_forecast', transient);
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(attempts[0].timeout, 45000);
   assert.equal(proof.normalRoleEvidence.reads.find(item => item.module === 'cashflow_forecast').transportRetries, 1);
   assert.equal(proof.businessWrites, 0);
   for (const [module, options, count] of [
@@ -499,6 +630,7 @@ test('Cashflow Forecast replays only a fetch timeout and retains the same authen
     const fixture = browserFixture(options);
     await assert.rejects(run(module, fixture), { code: 'SMOKE_AUTHENTICATED_READ_FAILED', smokeModule: module, smokeSurface: 'read' });
     assert.equal(reads(module, fixture).length, count);
+    assert.ok(reads(module, fixture).every(read => read.timeout === (module === 'cashflow_forecast' ? 45000 : 20000)));
   }
 });
 
@@ -586,4 +718,59 @@ test('Trading FX verifies fixed Finance route denials and the inactive desktop p
     bootstrapFingerprint), { code: 'SMOKE_TRADING_FX_ROUTE_NOT_DENIED' });
   await assert.rejects(runStagedSmoke({ ...options, browserFactory: browserFixture({ tradingFxActionVisible: true }).browserFactory }),
     { code: 'SMOKE_TRADING_FX_DESKTOP_ACTION_VISIBLE' });
+});
+
+test('existing draft smoke requires the held desktop and denies each execution route for both roles', async () => {
+  const candidate = { ...manifest({ normalRole: true, modules: ['xero_portal'] }),
+    prerequisites: { adapter: 'existing-draft-migrations' } };
+  const fixture = browserFixture();
+  const options = { manifest: candidate, staged, env, fetchImpl: publicFetch(), browserFactory: fixture.browserFactory };
+  const result = await runStagedSmoke(options);
+  assert.deepEqual(result.existingDraft, { restrictedVerified: true, normalVerified: true, desktopHeldVerified: true });
+  assert.equal(result.businessWrites, 0);
+  const calls = fixture.observations.reads.filter(({ url }) => url.includes('/xeroExistingDraftAuthorisation'));
+  assert.equal(calls.length, 6);
+  assert.ok(calls.every(({ body, method }) => body === '{}' && method === 'POST'));
+  await assert.rejects(runStagedSmoke({ ...options, browserFactory: browserFixture({ existingDraftActionVisible: true }).browserFactory }),
+    { code: 'SMOKE_EXISTING_DRAFT_DESKTOP_ACTION_VISIBLE' });
+  await assert.rejects(runStagedSmoke({ ...options, browserFactory: browserFixture({ existingDraftRouteRegression: true }).browserFactory }),
+    { code: 'SMOKE_EXISTING_DRAFT_ROUTE_NOT_DENIED' });
+});
+
+test('Monthly Office smoke validates the downloaded workbook and reports bounded failures', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fcos-workbook-smoke-'));
+  try {
+    const file = join(dir, 'download.xlsx');
+    const download = { path: async () => file };
+    const date = '2026-12-09';
+    const cell = (ref, value, style = '') => `<c r="${ref}"${style}><v>${value}</v></c>`;
+    const monthRow = (index, office, month, open) => `<row r="${index}"${office === 'KOREA' ? ' collapsed="1"' : ''}>${cell(`A${index}`, office, open ? ' s="1"' : '')}${cell(`B${index}`, month)}</row>`;
+    const detailRow = (index, label) => `<row r="${index}" hidden="1" outlineLevel="1">${cell(`A${index}`, label)}</row>`;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const sheet = `<worksheet><outlinePr summaryBelow="0"/><sheetData>Peach marks months still open on ${date} in Hong Kong
+      ${months.map((month, i) => monthRow(5 + i, 'HK', month, i === 11)).join('')}
+      ${months.map((month, i) => {
+        const row = 17 + 3 * i;
+        return monthRow(row, 'KOREA', month, i === 11) + detailRow(row + 1, 'Delivery in Korea') + detailRow(row + 2, 'Delivery outside Korea');
+      }).join('')}</sheetData></worksheet>`;
+    const writeWorkbook = workbookSheet => writeFile(file, zipSync({
+      'xl/workbook.xml': strToU8('<workbook><sheet name="Monthly Report"/><sheet name="FCOS STEMs"/><sheet name="Method"/></workbook>'),
+      'xl/worksheets/sheet1.xml': strToU8(workbookSheet),
+      'xl/styles.xml': strToU8('<styleSheet><fills><fill></fill><fill><fgColor rgb="FFFCE4D6"/></fill></fills><cellXfs><xf fillId="0"/><xf fillId="1"><alignment/></xf></cellXfs></styleSheet>'),
+    }));
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, [date]), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_DOWNLOAD_UNREADABLE' });
+    await writeFile(file, 'not an XLSX file');
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, [date]), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_ZIP_INVALID' });
+    await writeWorkbook(sheet);
+    assert.deepEqual(await verifyMonthlyOfficeDownload(download, 2026, [date]), {
+      tabsVerified: true, monthlyRowsVerified: true, hongKongCutoffVerified: true, outlinesVerified: true, downloadVerified: true,
+    });
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, ['2026-12-10']), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_DATE_INVALID' });
+    await writeWorkbook(sheet.replace('r="A16" s="1"', 'r="A16"'));
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, [date]), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_HK_CUTOFF_INVALID' });
+    await writeWorkbook(sheet.replace('Delivery outside Korea', 'Unexpected detail'));
+    await assert.rejects(verifyMonthlyOfficeDownload(download, 2026, [date]), { code: 'SMOKE_MONTHLY_OFFICE_WORKBOOK_KOREA_OUTLINE_INVALID' });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

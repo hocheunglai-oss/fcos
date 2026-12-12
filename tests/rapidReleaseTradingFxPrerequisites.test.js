@@ -84,3 +84,116 @@ test('Trading FX requires the exact migration package and completed database rea
   await assert.rejects(adapter.applyReviewedPrerequisites(input), { code: 'TRADING_FX_DATABASE_PROOF_REQUIRED' });
   assert.deepEqual(calls, ['verify-xero', 'review-salesforce', 'apply-database']);
 });
+
+test('stopped-QAT successor retains the original Demo and database operation identities', async () => {
+  const { input } = fixture();
+  const priorPlan = { ...input.plan, xeroQualificationDeploymentId: 12 };
+  const prior = { candidate: { sha: 'c'.repeat(40), sourceDigest: 'd'.repeat(64) },
+    prerequisites: { plan: priorPlan } };
+  const recovery = { prior, database: { operationId: 'original-migrations' } };
+  const plan = { ...priorPlan, tradingFxQatRecoveryReceiptId: 20 };
+  const calls = [];
+  const adapter = createTradingFxPrerequisiteAdapter({
+    async readStoppedQatRecovery() { return recovery; },
+    async verifyXeroQualification(input) {
+      assert.equal(input.manifest, prior);
+      assert.equal(input.plan, priorPlan);
+      calls.push('demo');
+      return { verified: true, testCompany: true, candidateSha: prior.candidate.sha, sourceDigest: prior.candidate.sourceDigest,
+        migrationDigest: digest(TRADING_FX_MIGRATIONS), evidenceDigest: hash };
+    },
+    async verifyStage() { return 'verified stage'; },
+    prepareSalesforce(_input, options) {
+      assert.equal(options.tradingFxQatRecovery, recovery);
+      return async () => ({ passed: true, manifestHash: digest(input.manifest), backwardCompatible: true,
+        salesforce: { mirrorVerified: true, order: 'devee-mirror-qat-production', sourceTreeHash: hash, fingerprint: hash },
+        completedOperations: [] });
+    },
+    async applyDatabase({ originalDatabaseOperation }) {
+      assert.equal(originalDatabaseOperation, recovery.database);
+      calls.push('read original database');
+      return { passed: true, manifestHash: digest(input.manifest), backwardCompatible: true,
+        database: { readbackVerified: true, destructiveRollback: false, schemaDigest: hash }, completedOperations: [] };
+    },
+  });
+  assert.equal(await adapter.verifyPreBootstrapStage({ ...input, plan }), 'verified stage');
+  assert.equal((await adapter.applyReviewedPrerequisites({ ...input, plan })).passed, true);
+  await assert.rejects(adapter.verifyPreBootstrapStage({ ...input, plan: { ...plan, xeroQualificationDeploymentId: 13 } }),
+    { code: 'TRADING_FX_QAT_XERO_QUALIFICATION_CHANGED' });
+  await assert.rejects(adapter.verifyPreBootstrapStage({ ...input, plan: { ...plan, tradingFxRecoveryReceiptId: 21 } }),
+    { code: 'TRADING_FX_RECOVERY_LOCATOR_INVALID' });
+  assert.deepEqual(calls, ['demo', 'demo', 'read original database']);
+});
+
+test('post-QAT continuation retains the original Demo receipt and database operation', async () => {
+  const { input } = fixture();
+  const prior = { ...input.manifest, candidate: { sha: 'c'.repeat(40), sourceDigest: 'd'.repeat(64) },
+    prerequisites: { plan: input.plan } };
+  const recovered = { nested: { prior }, database: { operationId: 'original' } };
+  const calls = [];
+  const adapter = createTradingFxPrerequisiteAdapter({
+    async readStoppedPostQatRecovery() { calls.push('read stopped run'); return recovered; },
+    async verifyXeroQualification({ manifest }) {
+      assert.equal(manifest, prior);
+      calls.push('verify original demo');
+      return { verified: true, testCompany: true, candidateSha: prior.candidate.sha, sourceDigest: prior.candidate.sourceDigest,
+        migrationDigest: digest(TRADING_FX_MIGRATIONS), evidenceDigest: hash };
+    },
+    prepareSalesforce(_input, options) {
+      assert.equal(options.tradingFxPostQatRecovery, recovered);
+      assert.equal(options.tradingFxQatRecovery, undefined);
+      return async () => ({ passed: true, manifestHash: digest(input.manifest), backwardCompatible: true,
+        salesforce: { mirrorVerified: true, order: 'devee-mirror-qat-production', sourceTreeHash: hash, fingerprint: hash },
+        completedOperations: [] });
+    },
+    async applyDatabase({ originalDatabaseOperation }) {
+      assert.equal(originalDatabaseOperation, recovered.database);
+      calls.push('read original database');
+      return { passed: true, manifestHash: digest(input.manifest), backwardCompatible: true,
+        database: { readbackVerified: true, destructiveRollback: false, schemaDigest: hash }, completedOperations: [] };
+    },
+  });
+  const plan = { ...input.plan, tradingFxPostQatRecoveryReceiptId: 42 };
+  await assert.rejects(adapter.applyReviewedPrerequisites({ ...input, plan: { ...plan, tradingFxQatRecoveryReceiptId: 43 } }),
+    { code: 'TRADING_FX_RECOVERY_LOCATOR_INVALID' });
+  assert.deepEqual(calls, []);
+  assert.equal((await adapter.applyReviewedPrerequisites({ ...input, plan })).passed, true);
+  assert.deepEqual(calls, ['read stopped run', 'verify original demo', 'read original database']);
+});
+test('failed-bootstrap successor reuses original database and Demo evidence and prepares fresh Salesforce jobs', async () => {
+  const { input } = fixture();
+  const qualificationManifest = { ...input.manifest, candidate: { sha: 'c'.repeat(40), sourceDigest: 'd'.repeat(64) },
+    prerequisites: { plan: input.plan } };
+  const database = { operationId: 'original' };
+  const calls = [];
+  const adapter = createTradingFxPrerequisiteAdapter({
+    async readStoppedBootstrapRecovery() { calls.push('read closure'); return { database, qualificationManifest }; },
+    async verifyXeroQualification({ manifest }) {
+      assert.equal(manifest, qualificationManifest);
+      calls.push('verify original Demo');
+      return { verified: true, testCompany: true, candidateSha: manifest.candidate.sha, sourceDigest: manifest.candidate.sourceDigest,
+        migrationDigest: digest(TRADING_FX_MIGRATIONS), evidenceDigest: hash };
+    },
+    prepareSalesforce(_input, { tradingFxRecovery, tradingFxQatRecovery, tradingFxPostQatRecovery }) {
+      assert.deepEqual([tradingFxRecovery, tradingFxQatRecovery, tradingFxPostQatRecovery], [undefined, undefined, undefined]);
+      return async () => {
+        calls.push('apply new Salesforce tree');
+        return { passed: true, manifestHash: digest(input.manifest), backwardCompatible: true,
+          salesforce: { mirrorVerified: true, order: 'devee-mirror-qat-production', sourceTreeHash: hash, fingerprint: hash },
+          completedOperations: [] };
+      };
+    },
+    async applyDatabase({ originalDatabaseOperation }) {
+      assert.equal(originalDatabaseOperation, database);
+      calls.push('read original database');
+      return { passed: true, manifestHash: digest(input.manifest), backwardCompatible: true,
+        database: { readbackVerified: true, destructiveRollback: false, schemaDigest: hash }, completedOperations: [] };
+    },
+  });
+  const plan = { ...input.plan, tradingFxFailedBootstrapReceiptId: 42 };
+  await assert.rejects(adapter.applyReviewedPrerequisites({ ...input, plan: { ...plan, tradingFxPostQatRecoveryReceiptId: 43 } }),
+    { code: 'TRADING_FX_RECOVERY_LOCATOR_INVALID' });
+  assert.deepEqual(calls, []);
+  assert.equal((await adapter.applyReviewedPrerequisites({ ...input, plan })).passed, true);
+  assert.deepEqual(calls, ['read closure', 'verify original Demo', 'read original database', 'apply new Salesforce tree']);
+});

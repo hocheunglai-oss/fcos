@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "adapters": [
     {
+      "id": "stem-fixed-scoped-bundle",
+      "status": "qualified",
+      "sourceDigest": "2b6d53298678fa7320ce859febc9ba8569fb049070c386286f83605031967982",
+      "path": "scripts/lib/rapid-release/stem-fixed-scoped-bundle.mjs",
+      "salesforce": true,
+      "database": false
+    },
+    {
+      "id": "stem-fixed-complete-source",
+      "status": "qualified",
+      "sourceDigest": "7559a7fc9ca3ffacddc50033073d00862549b21f9b21ae2157332583d97cbc5b",
+      "path": "scripts/lib/rapid-release/stem-fixed-complete-source.mjs",
+      "salesforce": true,
+      "database": false
+    },
+    {
       "id": "remittance-cents-readback",
       "status": "qualified",
       "sourceDigest": "9ea3e206287289add2c7593a9df6735042c58b1f2370dad048e58013a9c5429f",
@@ -29,8 +45,9 @@
     {
       "id": "salesforce-reviewed-manifest",
       "status": "qualified",
-      "sourceDigest": "13ffe4306061126ab923166b2761f936f9238b68e106c014c33b4ba1dfba3354",
+      "sourceDigest": "4162a945a7452bb9c67f9153967add4d6c5075552be267ffd7961997f60691da",
       "path": "scripts/lib/rapid-release/salesforce-reviewed-adapter.mjs",
+      "deferredStageScope": "staff-payment-option1",
       "salesforce": true,
       "database": false
     },
@@ -64,12 +81,66 @@
     {
       "id": "trading-fx-prerequisites",
       "status": "qualified",
-      "sourceDigest": "0de850e2a3dbc965c630f99032c84e1d06a2e936466d050540dd56e4e0096b42",
+      "sourceDigest": "2823319f945701cdf1933aa87c6a81bc3a6cb0534a21fcbcbd784b3860aaeb96",
       "path": "scripts/lib/rapid-release/trading-fx-adapter.mjs",
       "salesforce": true,
       "database": true,
       "databaseWrite": true,
       "supportsDeferredStage": true
+    },
+    {
+      "id": "existing-draft-migrations",
+      "status": "qualified",
+      "sourceDigest": "0dbc95a8a389c92af90016a507792b888d4dfbc19195d6d64c587ee406a8288b",
+      "path": "scripts/lib/rapid-release/existing-draft-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
+    },
+    {
+      "id": "release-labels",
+      "status": "qualified",
+      "sourceDigest": "623df66a5b6ba3064b53c7d48baed9d0ebd896b878b1aa01c20b283ada1cc338",
+      "path": "scripts/lib/rapid-release/release-label-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
+    },
+    {
+      "id": "release-audit-notes",
+      "status": "qualified",
+      "sourceDigest": "66c6528c83a1e3a4b54a8ae649aa1717200aeb6f4d5a9639f3341a57c84b9b40",
+      "path": "scripts/lib/rapid-release/release-audit-notes-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
+    },
+    {
+      "id": "company-fx-rate-ranges",
+      "status": "qualified",
+      "sourceDigest": "e2ff6d08f7353f1a75598d45871bb464d11258c5a945fa9df20c6cbc6109a48c",
+      "path": "scripts/lib/rapid-release/fx-rate-ranges-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
+    },
+    {
+      "id": "nom-b-weekly-migration",
+      "status": "qualified",
+      "sourceDigest": "df0a842482d41916031afb06e625a3b426fe6b9612f7aee0c54ecc1a25567ad2",
+      "path": "scripts/lib/rapid-release/nom-b-weekly-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
+    },
+    {
+      "id": "release-list-migration",
+      "status": "qualified",
+      "sourceDigest": "709295c75a8acb9880dd5c1806bde7cd80fd1f7e0dc6575b6eb6f61ba43489c7",
+      "path": "scripts/lib/rapid-release/release-list-automation-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
     }
   ]
 }

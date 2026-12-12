@@ -1,8 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
 import { assertReviewedMirror } from '../salesforce-reviewed-release.mjs';
-import { digest, isDigest, requireCondition, targets } from './contract.mjs';
+import { assertAuthorization, digest, isDigest, requireCondition, targets } from './contract.mjs';
 import { assertPublicPayload } from './journal.mjs';
+import { assertStemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
+import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
+import { DEVEE_DESKTOP_RECEIPT_KIND, DEVEE_DESKTOP_REQUEST_KIND, requireDeveeDesktopApprovalRecord, requiresDeveeDesktopCheckpoint }
+  from './salesforce-devee-desktop-checkpoint.mjs';
 
 export const LOCAL_MIRROR_ENVIRONMENT = 'fcos-release-mirror-handoff-v1';
 export const LOCAL_MIRROR_WINDOW_MS = 5 * 60_000;
@@ -25,6 +29,11 @@ export function usesLocalCollaboratorMirror(manifest) {
 export function readLocalMirrorStage(record, { manifest, handover, workflowActorId }) {
   const result = record?.payload?.data?.result;
   const publishedByWorkflow = record?.creator?.id === workflowActorId;
+  if (isStemProductionSuccessor(manifest)) {
+    requireCondition(publishedByWorkflow && workflowActorId === stemProductionOriginal.botId && record?.payload?.event === 'stage.result'
+      && record.payload.manifestHash === digest(manifest), 'LOCAL_MIRROR_STAGE_RECEIPT_REQUIRED');
+    return assertStemProductionStageReceipt(manifest, record.payload.data);
+  }
   const qualifiedByHandover = record?.creator?.id === publication.requiredAccountId
     && handover?.candidateSha === manifest.candidate.sha
     && handover?.qualificationDeploymentId === result?.id && handover?.buildId === result?.buildId
@@ -37,17 +46,58 @@ export function readLocalMirrorStage(record, { manifest, handover, workflowActor
   return result;
 }
 
+export function readLocalMirrorApproval({ chain, manifest, staged, request, requestDeployment, jobs, workflowActorId, now = Date.now() }) {
+  const record = requiresDeveeDesktopCheckpoint(manifest)
+    ? requireDeveeDesktopApprovalRecord({ chain, request, requestDeployment, jobs })
+    : chain.find(row => row.creator?.id === workflowActorId && row.payload.event === 'approval.accepted');
+  const approval = assertAuthorization(record?.payload.data, manifest, staged, now);
+  requireCondition(approval.runId === request.runId, 'LOCAL_MIRROR_RELEASE_JOURNAL_REQUIRED');
+  return approval;
+}
+
+export function assertEditorMirrorCheckpointOrder({ checkpoints, deployment, mirror, request, plan }) {
+  const isDesktop = item => item?.stage === 'devee' && item.operation === 'native-desktop-preflight';
+  const isDesktopProof = item => isDesktop(item) && item.outcome === 'evidence' && positiveId(item.desktop?.runId)
+    && item.desktop.proofId === plan.editorPreflightReceiptId
+    && item.desktop.proofDigest === plan.editorPreflightReceiptDigest
+    && isDigest(item.desktop.finalInventoryReceiptDigest);
+  const desktopIndex = checkpoints.findLastIndex(item => isDesktop(item) && item.desktop?.runId === request.runId);
+  const deploymentIndex = checkpoints.indexOf(deployment);
+  const mirrorIndex = checkpoints.indexOf(mirror);
+  const currentProofFollowsDeployment = deploymentIndex >= 0 && deploymentIndex < desktopIndex
+    && isDesktopProof(checkpoints[desktopIndex]);
+  if (currentProofFollowsDeployment && desktopIndex < mirrorIndex) return;
+
+  // A resumed check only rereads an existing publication. Its own desktop
+  // proof follows the reread of the same DEVEE deployment. The publication
+  // must still have its own earlier proof of that deployment and source.
+  const priorDesktopIndex = checkpoints.findLastIndex((item, index) => index < mirrorIndex && isDesktopProof(item)
+    && item.desktop.runId !== request.runId);
+  const priorDeploymentIndex = checkpoints.findLastIndex((item, index) => index < priorDesktopIndex
+    && item.stage === 'devee' && item.operation === 'deployment' && item.outcome === 'resolved'
+    && item.job?.id === request.deploymentJobId && item.job?.validationId === request.validationJobId);
+  requireCondition(request.mode === 'check' && mirror?.outcome === 'resolved'
+    && currentProofFollowsDeployment && priorDeploymentIndex >= 0
+    && priorDeploymentIndex < priorDesktopIndex && priorDesktopIndex < mirrorIndex && mirrorIndex < deploymentIndex,
+  'LOCAL_MIRROR_EDITOR_PREFLIGHT_REQUIRED');
+}
+
 export function createLocalMirrorRequest({ manifest, approval, reviewed, deployment, runAttempt, intentHash, expiresAt, mode = 'publish', sequence = 1, now = Date.now() }) {
   const manifestHash = digest(manifest);
   const deadline = Date.parse(expiresAt);
   const approvedAt = Date.parse(approval?.approvedAt);
+  const plan = manifest.prerequisites?.plan;
+  const repair = plan?.paymentRepair ?? plan?.salesSupportRepair;
+  const correction = repair?.correctionFingerprint === reviewed?.fingerprint && sha(repair?.sourceCommit)
+    && repair.sourceTreeHash === reviewed.binding?.sourceTreeHash;
   requireCondition(approval?.manifestHash === manifestHash && approval.nativeReviewVerified === true
     && ['publish', 'check', 'recover'].includes(mode) && positiveId(sequence)
     && positiveId(approval.runId) && positiveId(runAttempt) && sha(manifest.controllerSha) && sha(manifest.candidate?.sha)
     && isDigest(reviewed?.fingerprint) && isDigest(reviewed.binding?.sourceTreeHash) && isDigest(intentHash)
     && deployment?.status === 'Succeeded' && deployment.fingerprint === reviewed.fingerprint
     && deployment.orgId === reviewed.binding.orgIds?.devee && salesforceJob(deployment.jobId)
-    && salesforceJob(deployment.validationJobId) && deployment.jobId !== deployment.validationJobId
+    && (correction ? deployment.validationJobId === null
+      : salesforceJob(deployment.validationJobId) && deployment.jobId !== deployment.validationJobId)
     && approvedAt <= now && deadline <= approvedAt + 86_400_000
     && deadline > now && deadline <= now + LOCAL_MIRROR_WINDOW_MS,
   'LOCAL_MIRROR_REQUEST_INVALID');
@@ -56,6 +106,7 @@ export function createLocalMirrorRequest({ manifest, approval, reviewed, deploym
     runId: approval.runId, runAttempt, mode, sequence, fingerprint: reviewed.fingerprint, sourceTreeHash: reviewed.binding.sourceTreeHash,
     deveeOrgId: deployment.orgId, deploymentJobId: deployment.jobId, validationJobId: deployment.validationJobId,
     repository: publication.repository, repositoryId: publication.repositoryId,
+    ...(correction ? { correctionSourceSha: repair.sourceCommit } : {}),
     intentHash, expiresAt: new Date(deadline).toISOString(),
   };
 }
@@ -122,7 +173,8 @@ export async function readLocalMirrorDeployments(github, candidateSha) {
 // earlier submission can only be read back until its outcome is resolved.
 export async function recordLocalMirrorDeployment({ github, candidateSha, actorId, payload, readbackOnly = false }) {
   requireCondition(sha(candidateSha) && positiveId(actorId)
-    && ['fcos_local_mirror_request', 'fcos_local_mirror_receipt'].includes(payload?.kind), 'LOCAL_MIRROR_RECORD_INVALID');
+    && ['fcos_local_mirror_request', 'fcos_local_mirror_receipt', DEVEE_DESKTOP_REQUEST_KIND, DEVEE_DESKTOP_RECEIPT_KIND]
+      .includes(payload?.kind), 'LOCAL_MIRROR_RECORD_INVALID');
   assertPublicPayload(payload);
   const lookup = async () => {
     const records = await readLocalMirrorDeployments(github, candidateSha);
@@ -151,7 +203,7 @@ export async function recordLocalMirrorDeployment({ github, candidateSha, actorI
 // The hosted job retains the production concurrency slot while the operator
 // publishes or rechecks the mirror through its isolated local GitHub session.
 export async function awaitLocalMirrorReceipt({ github, request, reviewed, workflowActorId, publisherId,
-  now = Date.now, pause = sleep }) {
+  now = Date.now, pause = sleep, includeReceipt = false }) {
   const requestDeployment = await recordLocalMirrorDeployment({
     github, candidateSha: request.candidateSha, actorId: workflowActorId, payload: request,
   });
@@ -161,9 +213,10 @@ export async function awaitLocalMirrorReceipt({ github, request, reviewed, workf
       && record.payload?.kind === 'fcos_local_mirror_receipt' && record.payload.requestId === requestDeployment.id);
     requireCondition(receipts.length <= 1, 'LOCAL_MIRROR_RECEIPT_DUPLICATE');
     if (receipts.length) {
-      return verifyLocalMirrorReceipt({
+      const proof = verifyLocalMirrorReceipt({
         request, requestDeployment, receiptDeployment: receipts[0], reviewed, workflowActorId, publisherId, now: now(),
       });
+      return includeReceipt ? { proof, requestId: requestDeployment.id, receiptId: receipts[0].id } : proof;
     }
     const remaining = Date.parse(request.expiresAt) - now();
     if (remaining > 0) await pause(Math.min(5000, remaining));

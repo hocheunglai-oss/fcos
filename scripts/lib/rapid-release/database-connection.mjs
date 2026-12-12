@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { TLSSocket } from 'node:tls';
+import { setTimeout as wait } from 'node:timers/promises';
 import { fcosConnectionIdentifier } from '../../../config/fcosConnections.js';
 import { digest, requireCondition, targets } from './contract.mjs';
 
@@ -117,6 +118,35 @@ function secretBytes(value) {
   return bytes;
 }
 
+export class SupabaseProjectIdentityUnavailable extends Error {
+  constructor(status, attempts) {
+    super('SUPABASE_PROJECT_IDENTITY_UNAVAILABLE');
+    this.code = this.message;
+    this.httpStatus = status;
+    this.attempts = attempts;
+  }
+}
+
+async function readProjectIdentity(url, token, fetchImpl, delay, now) {
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let response;
+    try {
+      response = await fetchImpl(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
+        headers: { Authorization: `Bearer ${token.toString('utf8')}`, Accept: 'application/json' } });
+    } catch { /* Only the read may be repeated. */ }
+    if (response?.status === 200) return responseJson(response, url);
+
+    const status = Number.isInteger(response?.status) ? response.status : null;
+    const retryable = status === null || [429, 500, 502, 503, 504].includes(status);
+    const retryAfter = response?.headers?.get('retry-after');
+    const providerDelay = !retryAfter ? 400 : /^\d+$/u.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - now();
+    if (attempt === 2 || !retryable || !Number.isFinite(providerDelay) || providerDelay > 2000) {
+      throw new SupabaseProjectIdentityUnavailable(status, attempt);
+    }
+    await delay(Math.max(400, providerDelay));
+  }
+}
+
 /**
  * intentStore is trusted controller code, never a manifest/provider callback.
  * begin(request) durably reserves a UNIQUE fresh intent and obtains a fresh
@@ -146,11 +176,7 @@ export async function openPinnedDatabase({ credential, caFile, intentStore, deps
   let nativeFailed = false;
   try {
     const projectUrl = `${ISSUER}/v1/projects/${projectRef}`;
-    let response;
-    try { response = await fetchImpl(projectUrl, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000), headers: { Authorization: `Bearer ${token.toString('utf8')}`, Accept: 'application/json' } }); }
-    catch { throw fail('SUPABASE_PROJECT_IDENTITY_UNAVAILABLE'); }
-    check(response.status === 200, 'SUPABASE_PROJECT_IDENTITY_UNAVAILABLE');
-    const project = await responseJson(response, projectUrl);
+    const project = await readProjectIdentity(projectUrl, token, fetchImpl, deps.wait || wait, now);
     check(project.id === projectRef && project.name === fcosConnectionIdentifier('supabase', 'Project name')
       && project.status === 'ACTIVE_HEALTHY' && typeof project.organization_id === 'string'
       && /^[a-z0-9]{20}$/.test(project.organization_id), 'SUPABASE_PROJECT_IDENTITY_MISMATCH');
@@ -169,7 +195,7 @@ export async function openPinnedDatabase({ credential, caFile, intentStore, deps
       && managedRole(intent.preflight.role), 'EXISTING_MANAGED_DATABASE_ROLE_REQUIRED');
     attemptedIntents.add(intent.intentId);
     const issuedAt = now();
-    let issuance, issuanceReceipt;
+    let response, issuance, issuanceReceipt;
     const diagnostics={httpStatus:null,responseSchema:'unobserved'};
     const uncertain = async () => {
       const receipt = Object.freeze({ intentId: intent.intentId, requestDigest, outcome: 'unknown', projectRef, code: 'SUPABASE_LOGIN_ROLE_OUTCOME_UNKNOWN', diagnostics:Object.freeze({...diagnostics}) });
@@ -256,7 +282,8 @@ export async function openPinnedDatabase({ credential, caFile, intentStore, deps
   } catch (error) {
     if (transaction) { try { await db.query('ROLLBACK'); } catch { /* No retry. */ } }
     if (db) { try { await db.end(); } catch { /* No raw provider error escapes. */ } }
-    if (error instanceof DatabaseCredentialOutcomeUnknown || error instanceof DatabaseCredentialRejected) throw error;
+    if (error instanceof DatabaseCredentialOutcomeUnknown || error instanceof DatabaseCredentialRejected
+      || error instanceof SupabaseProjectIdentityUnavailable) throw error;
     const code = OWNED_CODES.has(error?.code) ? error.code : 'PINNED_DATABASE_CONNECTION_FAILED';
     throw fail(code);
   } finally {

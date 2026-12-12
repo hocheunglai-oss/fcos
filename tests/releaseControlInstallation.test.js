@@ -17,7 +17,18 @@ test('control installation retains frozen quality history and retires the legacy
   assert.equal(block(current).split(retirement).length, 2);
   const originalConsumer = block(current).replace(retirement, "    if: ${{ github.event_name == 'pull_request' }}");
   assert.equal(releaseHash(originalConsumer), 'fbe438b2b5362c068f7db5922ff53a23f8783c2a9a958aa373d1ec4d22058e95');
-  assert.equal(current.replace(block(current), block(source)).replace('python3 -B -m unittest tests.preview_email_coordination_ledger_test tests.release_coordination_ledger_test', 'python3 -m unittest tests.preview_email_coordination_ledger_test'), source);
+  const currentSteps = load(current).jobs['code-and-database'].steps;
+  const selectPort = currentSteps.find(step => step.name === 'Select a runner-local port for the disposable database');
+  const verifyMigrations = currentSteps.find(step => step.name === 'Verify migrations on the disposable database');
+  assert.match(selectPort.run, /listener\.bind\(\("0\.0\.0\.0", 0\)\)/);
+  assert.match(selectPort.run, /SUPABASE_DB_PORT=\{listener\.getsockname/);
+  assert.match(verifyMigrations.run, /docker inspect .*supabase_db_fcos.*SUPABASE_DB_PORT/);
+  assert.match(verifyMigrations.run, /127\.0\.0\.1:\$\{SUPABASE_DB_PORT\}\/postgres" FCOS_REQUIRE_LIVE_MIGRATION_CHECK=1 npm run verify:migrations/);
+  const retainedPort = current
+    .replace(/      - name: Select a runner-local port for the disposable database\n[\s\S]*?(?=      - id: start-supabase)/, '')
+    .replace(/      - name: Verify migrations on the disposable database\n[\s\S]*?(?=      - name: Stop temporary Supabase services)/,
+      '      - run: FCOS_MIGRATION_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres FCOS_REQUIRE_LIVE_MIGRATION_CHECK=1 npm run verify:migrations\n');
+  assert.equal(retainedPort.replace(block(current), block(source)).replace('python3 -B -m unittest tests.preview_email_coordination_ledger_test tests.release_coordination_ledger_test', 'python3 -m unittest tests.preview_email_coordination_ledger_test'), source);
   assert.match(current, /python3 -B -m unittest tests\.preview_email_coordination_ledger_test tests\.release_coordination_ledger_test/);
   const workflow = load(source), steps = workflow.jobs['code-and-database'].steps;
   const checkout = steps.find(step => step.uses === 'actions/checkout@v4');

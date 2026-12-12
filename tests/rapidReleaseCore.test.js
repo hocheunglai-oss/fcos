@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createManifest, digest, selectChecks, targets, publicBuildEnvironment } from '../scripts/lib/rapid-release/contract.mjs';
 import { MemoryJournal, validateChain, assertPublicPayload, DeploymentJournal } from '../scripts/lib/rapid-release/journal.mjs';
-import { assertPreBootstrapProof, stageRelease, promoteRelease } from '../scripts/lib/rapid-release/engine.mjs';
+import { assertSmokeProof, assertPreBootstrapProof, stageRelease, promoteRelease } from '../scripts/lib/rapid-release/engine.mjs';
 import { selectedProductTests } from '../scripts/lib/rapid-release/build.mjs';
+import { editorDesktopCaseSetDigest } from '../scripts/lib/rapid-release/salesforce-devee-desktop-checkpoint.mjs';
 
 const sha = 'a'.repeat(40), h = 'b'.repeat(64);
 function fixture() {
@@ -25,8 +27,17 @@ function fixture() {
     previousDeploymentId: 'dpl_old', environment: 'fcos-production-release', reviewer: targets().account,
     nativeReviewVerified: true, runId: 123, approvedAt: new Date().toISOString() };
   const observe = async () => ({ passed: true, deploymentId: staged.id, buildId: build.buildId, observationMs: 300000 });
-  return { manifest, build, staged, journal, provider, calls, smoke, approval, observe };
+  return { manifest, build, staged, journal, provider, calls, smoke, approval, observe, verifyStageBaseline: async () => {} };
 }
+test('qualified prerequisite adapter pins match the controller source bytes', () => {
+  const root = new URL('../', import.meta.url);
+  const registry = JSON.parse(readFileSync(new URL('config/rapid-release-adapters.json', root), 'utf8'));
+  const qualified = registry.adapters.filter(adapter => adapter.status === 'qualified');
+  assert.ok(qualified.length > 0);
+  for (const adapter of qualified) {
+    assert.equal(digest(readFileSync(new URL(adapter.path, root))), adapter.sourceDigest, adapter.id);
+  }
+});
 test('frontend-only selection never enables Salesforce/mirror/schema work', () => {
   const result = selectChecks(['src/components/dashboard/Table.jsx']);
   assert.equal(result.salesforce, false); assert.equal(result.database, false); assert.deepEqual(result.modules, ['dashboard']);
@@ -65,6 +76,39 @@ test('staged artifact digest mismatch blocks smoke and approval', async () => {
   const f = fixture(); f.provider.ready = async () => ({ ...f.staged, artifactDigest: '0'.repeat(64) });
   await assert.rejects(stageRelease(f), /STAGED_BUILD_NOT_READY/); assert.equal(f.journal.records.some(r => r.payload.event === 'smoke.passed'), false);
 });
+test('stage intent, submission and final acceptance take ownership without holding it over smoke', async () => {
+  const f = fixture(), append = f.journal.append.bind(f.journal), deploy = f.provider.stage.bind(f.provider);
+  let held = false, scopes = 0;
+  f.withStageOwnership = async work => {
+    assert.equal(held, false);
+    held = true;
+    scopes++;
+    try { return await work(); } finally { held = false; }
+  };
+  f.journal.append = async (event, data) => { assert.equal(held, true, event); return append(event, data); };
+  f.provider.stage = async input => { assert.equal(held, true); return deploy(input); };
+  const smoke = f.smoke;
+  f.smoke = async () => { assert.equal(held, false); return smoke(); };
+  f.verifyStageBaseline = async () => { assert.equal(held, true); };
+  await stageRelease(f);
+  assert.equal(scopes, 2);
+  assert.equal(held, false);
+});
+
+test('staging refuses a live deployment and retains an unaliased stage when baseline readback fails', async () => {
+  const alreadyLive = fixture();
+  alreadyLive.provider.currentProduction = async () => alreadyLive.staged;
+  alreadyLive.smoke = async () => assert.fail('Smoke would reach the live alias');
+  await assert.rejects(stageRelease(alreadyLive), /PRODUCTION_BASELINE_CHANGED/);
+  const f = fixture();
+  f.verifyStageBaseline = async () => { throw Error('STAGING_BASELINE_CHANGED'); };
+  await assert.rejects(stageRelease(f), /STAGING_BASELINE_CHANGED/);
+  const recorded = f.journal.records.map(r => r.payload.event);
+  assert.ok(recorded.includes('stage.result'));
+  assert.ok(!recorded.includes('smoke.passed'));
+  await assert.rejects(stageRelease(f), /STAGING_BASELINE_CHANGED/);
+  assert.equal(f.calls.filter(call => call === 'stage').length, 1);
+});
 test('missing module/normal-role coverage is a failure, not a passing smoke', async () => {
   const f = fixture(); f.smoke = async () => ({ passed: true, deploymentId: f.staged.id, buildId: f.build.buildId, login: true, restrictedAccess: true, businessWrites: 0, modules: [] });
   await assert.rejects(stageRelease(f), /SMOKE_INCOMPLETE/);
@@ -72,6 +116,83 @@ test('missing module/normal-role coverage is a failure, not a passing smoke', as
 test('exact native approval promotes same tested deployment once', async () => {
   const f = fixture(); await stageRelease(f); assert.equal((await promoteRelease(f)).state, 'complete');
   assert.equal((await promoteRelease(f)).reused, true); assert.equal(f.calls.filter(c => c === 'promote').length, 1);
+});
+async function deveeDesktopResumeFixture() {
+  const f = fixture();
+  f.manifest = createManifest({ candidate: f.manifest.candidate, controllerSha: f.manifest.controllerSha,
+    previous: f.manifest.previous, paths: ['force-app/main/default/classes/FcosTradeCurrencyService.cls'],
+    publicEnvironment: f.manifest.build.publicEnvironment, releaseId: f.manifest.releaseId,
+    prerequisites: { adapter: 'salesforce-reviewed-manifest', adapterDigest: h,
+      plan: { mirrorPublication: 'local-collaborator', deveeDesktopCaseSetDigest: editorDesktopCaseSetDigest } } });
+  f.approval.manifestHash = digest(f.manifest);
+  const records = [], writes = [];
+  const github = { candidateSha: sha, async pages() { return records; }, async write(_path, body) {
+    writes.push(body.payload);
+    records.push({ id: records.length + 1, sha: body.ref, creator: { id: 41898282, login: 'github-actions[bot]' }, payload: body.payload });
+  } };
+  f.journal = new DeploymentJournal({ github, manifestHash: digest(f.manifest), releaseId: f.manifest.releaseId, actorIds: [41898282] });
+  const smoke = f.smoke;
+  f.smoke = async () => ({ ...await smoke(), modules: f.manifest.selection.modules, normalRole: true });
+  f.prerequisites = async () => { f.calls.push('desktop'); throw Error('desktop evidence pending'); };
+  await stageRelease(f);
+  await assert.rejects(promoteRelease(f), /desktop evidence pending/);
+  const first = structuredClone(f.approval);
+  f.approval = { ...f.approval, runId: 124, approvedAt: new Date(Date.now() - 60_000).toISOString() };
+  return { f, records, writes, github, first };
+}
+test('a verified DEVEE desktop resume persists the exact approval once and retains the first receipt', async () => {
+  const { f, writes, first } = await deveeDesktopResumeFixture();
+  const native = structuredClone(f.approval);
+  f.provider.verifyApproval = async receipt => { assert.deepEqual(receipt, native); };
+  const append = f.journal.append.bind(f.journal);
+  f.journal.append = async (event, data, options) => {
+    if (event === 'approval.reconfirmed') assert.equal(options.expectedPreviousHash, writes.at(-1).recordHash);
+    return append(event, data, options);
+  };
+  await assert.rejects(promoteRelease(f), /desktop evidence pending/);
+  await assert.rejects(promoteRelease(f), /desktop evidence pending/);
+  assert.deepEqual(writes.filter(row => row.event === 'approval.accepted').map(row => row.data), [first]);
+  assert.deepEqual(writes.filter(row => row.event === 'approval.reconfirmed').map(row => row.data), [native]);
+  assert.equal(writes.filter(row => row.event === 'prerequisites.intent').length, 1);
+  assert.equal(f.calls.includes('promote'), false);
+});
+test('rejected native review and conflicting saved approval stop DEVEE desktop before prerequisites', async () => {
+  const { f, writes } = await deveeDesktopResumeFixture();
+  f.provider.verifyApproval = async () => { throw Error('native review refused'); };
+  await assert.rejects(promoteRelease(f), /native review refused/);
+  assert.equal(writes.some(row => row.event === 'approval.reconfirmed'), false);
+  assert.equal(f.calls.filter(call => call === 'desktop').length, 1);
+  f.provider.verifyApproval = async () => {};
+  const changed = { ...f.approval, approvedAt: new Date(Date.now() - 120_000).toISOString() };
+  await f.journal.append('approval.reconfirmed', changed);
+  await assert.rejects(promoteRelease(f), /DEVEE_DESKTOP_APPROVAL_JOURNAL_CONFLICT/);
+  assert.equal(writes.filter(row => row.event === 'approval.reconfirmed').length, 1);
+  assert.equal(f.calls.filter(call => call === 'desktop').length, 1);
+});
+test('DEVEE desktop approval reads back the exact lost acknowledgement and never retries an unknown append', async () => {
+  const acknowledged = await deveeDesktopResumeFixture();
+  const nativeWrite = acknowledged.github.write;
+  acknowledged.github.write = async (path, body) => {
+    await nativeWrite(path, body);
+    if (body.payload.event === 'approval.reconfirmed') throw Error('lost journal acknowledgement');
+  };
+  await assert.rejects(promoteRelease(acknowledged.f), /desktop evidence pending/);
+  assert.equal(acknowledged.writes.filter(row => row.event === 'approval.reconfirmed').length, 1);
+  const unknown = await deveeDesktopResumeFixture();
+  let attempts = 0;
+  unknown.github.write = async () => { attempts++; throw Error('approval append outcome unknown'); };
+  await assert.rejects(promoteRelease(unknown.f), /approval append outcome unknown/);
+  assert.equal(attempts, 1);
+  assert.equal(unknown.f.calls.filter(call => call === 'desktop').length, 1);
+  const moved = await deveeDesktopResumeFixture();
+  const append = moved.f.journal.append.bind(moved.f.journal);
+  moved.f.journal.append = async (event, data, options) => {
+    if (event === 'approval.reconfirmed') await append('release.waiting', { phase: 'prerequisites' });
+    return append(event, data, options);
+  };
+  await assert.rejects(promoteRelease(moved.f), /JOURNAL_ADVANCED/);
+  assert.equal(moved.writes.filter(row => row.event === 'approval.reconfirmed').length, 0);
+  assert.equal(moved.f.calls.filter(call => call === 'desktop').length, 1);
 });
 test('changed candidate/deployment cannot reuse authorization', async () => {
   const f = fixture(); await stageRelease(f); f.approval.deploymentId = 'dpl_other';
@@ -100,8 +221,15 @@ test('failed post-prerequisite smoke resumes that check without replaying succes
   assert.equal(applied, 1); assert.equal(f.calls.filter(call => call === 'promote').length, 1);
 });
 test('failed live verification rolls back compatible previous build and verifies it', async () => {
-  const f = fixture(); await stageRelease(f); f.observe = async () => { throw Error('regression'); };
-  assert.equal((await promoteRelease(f)).state, 'rolled_back'); assert.deepEqual(f.calls.slice(-2), ['rollback', 'rollback-readback']);
+  const f = fixture(); await stageRelease(f);
+  const diagnostic = { probe:'runtime_identity', kind:'body', sample:10, completedSamples:9, elapsedMs:290000, httpStatus:200 };
+  f.observe = async () => { throw Object.assign(Error('untrusted provider details'), {
+    liveObservationFailure: { ...diagnostic, extra: 'untrusted response body' },
+  }); };
+  const result = await promoteRelease(f);
+  assert.equal(result.state, 'rolled_back');
+  assert.deepEqual(result.observationFailure, diagnostic);
+  assert.deepEqual(f.calls.slice(-2), ['rollback', 'rollback-readback']);
 });
 test('unproved rollback compatibility never mutates Production again', async () => {
   const f = fixture(); await stageRelease(f); f.observe = async () => { throw Error('regression'); };
@@ -126,6 +254,30 @@ test('journal creates persistent object payloads with no auto-merge; statuses ne
   await journal.append('release.prepared', {}); assert.equal(writes[0].body.auto_merge, false);
   assert.equal(writes[0].body.transient_environment, false); assert.equal(writes[0].body.payload.previousHash, null);
   assert.equal(writes[0].path.endsWith('/deployments'), true);
+  await assert.rejects(journal.append('release.complete', {}, { expectedPreviousHash: null }), /JOURNAL_ADVANCED/);
+  assert.equal(writes.length, 1);
+});
+
+test('new Salesforce checkpoint reads its chain once before writing and verifies the written hash', async () => {
+  const records = [], calls = [];
+  const github = { candidateSha: sha, async pages() { calls.push('read'); return records; }, async write(_path, body) {
+    calls.push('write');
+    records.push({ id: records.length + 1, creator: { id: 7 }, payload: body.payload });
+  } };
+  const journal = new DeploymentJournal({ github, releaseId: 'r', manifestHash: h, actorIds: [7] });
+  await journal.append('release.prepared', {});
+  calls.length = 0;
+  const checkpoint = { fingerprint: h, stage: 'devee', operation: 'validation', record: { status: 'submitting' } };
+  const saved = await journal.checkpoint(checkpoint);
+  assert.deepEqual(calls, ['read', 'write', 'read']);
+  assert.equal(saved.payload.sequence, 1);
+  assert.equal(saved.payload.previousHash, records[0].payload.recordHash);
+  assert.equal((await journal.checkpoint(checkpoint)).id, saved.id);
+  assert.deepEqual(calls, ['read', 'write', 'read', 'read']);
+  github.write = async () => { calls.push('write'); };
+  calls.length = 0;
+  await assert.rejects(journal.checkpoint({ ...checkpoint, record: { status: 'Succeeded' } }), /JOURNAL_WRITE_UNCERTAIN/);
+  assert.deepEqual(calls, ['read', 'write', 'read', 'read']);
 });
 
 test('Salesforce checkpoint recovers a lost journal acknowledgement without exposing the private record', async () => {
@@ -152,6 +304,16 @@ test('Salesforce checkpoint recovers a lost journal acknowledgement without expo
   assert.equal(writes, 1);
 });
 
+test('routine Production checkpoints retain only a valid protected run identifier', async () => {
+  const journal = new DeploymentJournal({});
+  journal.append = async (event, data) => ({ event, data });
+  const checkpoint = { fingerprint: h, stage: 'production', operation: 'validation', productionRunId: 23,
+    record: { status: 'submitting', jobId: null, validationJobId: null, submittedAt: '2026-11-08T12:00:00.000Z' } };
+  assert.equal((await journal.checkpoint(checkpoint)).data.productionRunId, 23);
+  for (const change of [{ productionRunId: 0 }, { productionRunId: '23' }, { stage: 'qat' }]) {
+    await assert.rejects(journal.checkpoint({ ...checkpoint, ...change }), /SALESFORCE_CHECKPOINT_RUN_INVALID/);
+  }
+});
 test('Salesforce checkpoints retain the original job locator without copying provider data', async () => {
   const records = [];
   const github = { candidateSha: sha, async pages() { return records; }, async write(_path, body) {
@@ -197,6 +359,24 @@ test('Salesforce checkpoints retain the original job locator without copying pro
     /SALESFORCE_CHECKPOINT_PREPARATION_INVALID/);
 });
 
+test('the Sales Support correction retains a verified terminal non-success separately from success', async () => {
+  const records = [];
+  const github = { candidateSha: sha, async pages() { return records; }, async write(_path, body) {
+    records.push({ id: records.length + 1, creator: { id: 7 }, payload: body.payload });
+  } };
+  const journal = new DeploymentJournal({ github, releaseId: 'salesforce', manifestHash: h, actorIds: [7] });
+  const context = { fingerprint: h, stage: 'qat', operation: 'sales-support-correction' };
+  const record = { status: 'Failed', jobId: '0AfHF00000702c50AA', validationJobId: null,
+    submittedAt: '2026-11-08T12:00:00.000Z', reportDigest: digest('original native report') };
+  await assert.rejects(journal.checkpoint({ ...context, record }), /SALESFORCE_CORRECTION_TERMINAL_INVALID/u);
+  await journal.checkpoint({ ...context, record: { ...record, terminalOutcome: 'failed_rolled_back' } });
+  const [saved] = await journal.readSalesforceCheckpoints(h);
+  assert.equal(saved.outcome, 'resolved');
+  assert.equal(saved.terminalOutcome, 'failed_rolled_back');
+  assert.equal(saved.reportDigest, record.reportDigest);
+  assert.equal(saved.job.id, record.jobId);
+});
+
 test('Salesforce journal keeps ambiguous provider operations pending across release chains', async () => {
   const records = [];
   const github = { candidateSha: sha, async pages() { return records; }, async write(_path, body) {
@@ -233,6 +413,34 @@ test('handover accepts verified historical bot chains without accepting bot writ
   records.pop();
   records.push(receipt('setup', 8));
   await assert.rejects(journal.read(), /JOURNAL_ACTOR_MISMATCH/);
+});
+
+test('repository-wide unresolved gate checks release identity before skipping the current chain', async () => {
+  const records = [], otherSha = 'b'.repeat(40), otherHash = 'c'.repeat(64);
+  const journalFor = (candidateSha, manifestHash) => new DeploymentJournal({
+    releaseId: 'shared-release-id', manifestHash, actorIds: [7], github: { candidateSha,
+      async pages(path) {
+        const requestedSha = new URL(path, 'https://api.github.test').searchParams.get('sha');
+        return requestedSha ? records.filter(record => record.sha === requestedSha) : records;
+      },
+      async write(_path, body) {
+        records.push({ id: records.length + 1, sha: body.ref, creator: { id: 7 }, payload: body.payload });
+      },
+    },
+  });
+  const current = journalFor(sha, h);
+  const prior = journalFor(otherSha, h);
+  await prior.append('stage.intent', { operationId: 'unresolved-stage' });
+  assert.deepEqual(await current.read(), []);
+  await assert.rejects(current.assertNoUnresolvedOtherRelease(), /JOURNAL_RELEASE_ID_COLLISION/);
+
+  records.length = 0;
+  await journalFor(sha, otherHash).append('stage.intent', { operationId: 'different-manifest' });
+  await assert.rejects(current.assertNoUnresolvedOtherRelease(), /JOURNAL_RELEASE_ID_COLLISION/);
+
+  records.length = 0;
+  await current.append('stage.intent', { operationId: 'current-stage' });
+  await current.assertNoUnresolvedOtherRelease();
 });
 
 test('reviewed schema bootstrap can precede dependent smoke, with one decision and no promotion until full checks pass', async () => {
@@ -332,4 +540,68 @@ test('Trading FX preserves required role and desktop evidence on the pre-bootstr
   assert.doesNotThrow(() => assertPreBootstrapProof({ ...proof, tradingFx: {
     restrictedVerified: true, normalVerified: true, desktopVerified: true,
   } }, manifest, f.staged));
+});
+
+test('existing-draft release proof must include the held desktop state', () => {
+  const { manifest, staged } = fixture();
+  manifest.prerequisites = { adapter: 'existing-draft-migrations' };
+  const proof = { passed: true, deploymentId: staged.id, buildId: manifest.build.buildId,
+    login: true, restrictedAccess: true, businessWrites: 0, modules: manifest.selection.modules };
+  assert.throws(() => assertSmokeProof(proof, manifest, staged), { code: 'SMOKE_EXISTING_DRAFT_BOUNDARY_REQUIRED' });
+  assertSmokeProof({ ...proof, existingDraft: { desktopHeldVerified: true, restrictedVerified: true, normalVerified: true } }, manifest, staged);
+});
+
+test('existing-draft resume refreshes deficient post-migration evidence without replaying the migration', async () => {
+  const f = fixture();
+  f.manifest = createManifest({ candidate: f.manifest.candidate, controllerSha: f.manifest.controllerSha,
+    previous: f.manifest.previous, paths: ['supabase/migrations/20990101000000_fixture.sql'],
+    publicEnvironment: f.manifest.build.publicEnvironment, releaseId: f.manifest.releaseId,
+    prerequisites: { adapter: 'existing-draft-migrations', adapterDigest: h, plan: {} } });
+  f.approval.manifestHash = digest(f.manifest);
+  const originalSmoke = f.smoke;
+  const proof = { ...await originalSmoke(), modules: f.manifest.selection.modules, normalRole: true,
+    existingDraft: { desktopHeldVerified: true, restrictedVerified: true, normalVerified: true } };
+  f.smoke = async () => proof;
+  await stageRelease(f);
+  const prerequisite = { passed: true, manifestHash: digest(f.manifest), backwardCompatible: true };
+  await f.journal.append('prerequisites.passed', prerequisite);
+  await f.journal.append('prerequisites.smoke_passed', { ...proof,
+    existingDraft: { ...proof.existingDraft, normalVerified: false }, prerequisiteDigest: digest(prerequisite) });
+  f.prerequisites = async () => assert.fail('Completed prerequisite must be reused');
+  let refreshes = 0;
+  f.smoke = async ({ afterPrerequisites }) => { assert.equal(afterPrerequisites, true); refreshes++; return proof; };
+  assert.equal((await promoteRelease(f)).state, 'complete');
+  assert.equal(refreshes, 1);
+});
+
+test('label uses a durable production timestamp and resumes completed publication without promotion or observation', async () => {
+  const f = fixture(); let observations = 0, publications = 0, first;
+  const observe = f.observe; f.observe = async x => { observations++; return observe(x); };
+  f.publishReleaseLabel = async input => { publications++; first ??= input; assert.deepEqual(input, first); if (publications === 1) throw Error('private provider failure'); };
+  await stageRelease(f);
+  const result = await promoteRelease(f);
+  assert.deepEqual(result.label, { status: 'pending', code: 'RELEASE_LABEL_PUBLICATION_PENDING' });
+  assert.equal(f.calls.includes('rollback'), false);
+  const resumed = await promoteRelease(f);
+  assert.equal(resumed.label.status, 'published');
+  assert.equal((await promoteRelease(f)).label.status, 'published');
+  assert.equal(publications, 2); assert.equal(observations, 1);
+  assert.equal(f.calls.filter(x => x === 'promote').length, 1);
+  const events = (await f.journal.read()).map(x => x.payload.event);
+  assert.equal(events.filter(x => x === 'production.activated').length, 1);
+  assert.ok(events.indexOf('production.activated') < events.indexOf('live.passed'));
+  assert.ok(events.indexOf('release.complete') < events.indexOf('label.published'));
+});
+
+test('label never publishes on failed observation and timestamp readback must match exact build', async () => {
+  const f = fixture(); let publications = 0;
+  f.publishReleaseLabel = async () => { publications++; };
+  f.observe = async () => ({ passed: false });
+  await stageRelease(f); assert.equal((await promoteRelease(f)).state, 'rolled_back');
+  assert.equal(publications, 0);
+  const g = fixture(); g.publishReleaseLabel = async () => { publications++; };
+  await stageRelease(g); const original = g.provider.currentProduction;
+  g.provider.currentProduction = async () => { const value = await original(); return value.id === g.staged.id ? { ...value, buildId: 'wrong' } : value; };
+  await assert.rejects(promoteRelease(g), /LABEL_PRODUCTION_READBACK_INVALID/);
+  assert.equal(publications, 0); assert.equal(g.calls.includes('rollback'), false);
 });

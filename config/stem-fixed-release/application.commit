@@ -1,0 +1,6 @@
+tree ac10fe677447e4a53a61a26fbc4fb8d066bdfae9
+parent e377f61efdbf83a911d43748cb7ccea0d6762fd4
+author hocheunglai-oss <265701760+hocheunglai-oss@users.noreply.github.com> 1796575909 +0800
+committer hocheunglai-oss <265701760+hocheunglai-oss@users.noreply.github.com> 1796575909 +0800
+
+Lock the STEM extra charge unit while Fixed is selected

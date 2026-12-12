@@ -7,9 +7,15 @@ import {
   acceptRefreshedMirrorWorkflow,
   assertFrozenSource,
   assertJobReport,
+  bindAdoptedDeveeValidation,
+  completeDeploymentCommand,
+  completeSalesforceCheckpoint,
+  completeValidationCommand,
+  main,
   parseDeploymentArguments,
   selectedMirrorProof,
 } from '../scripts/deploy-salesforce-environments.mjs';
+import { DeploymentJournal, MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
 import {
   COMPLETE_SALESFORCE_SCOPE,
   FULL_SALESFORCE_TEST_LEVEL,
@@ -27,6 +33,27 @@ import {
 
 const sourceHash = 'a'.repeat(64);
 const frozen = { sourceTreeHash: sourceHash, releaseMode: SALESFORCE_RELEASE_MODE };
+
+test('new and resumed complete-source validations enter the durable journal with a null parent job', async () => {
+  const validationId = '0Af000000000001AAA';
+  const submittedAt = '2026-12-09T01:02:03.000Z';
+  for (const stage of ['qat', 'production']) {
+    const journal = new MemoryJournal();
+    const checkpoint = (operation, record) => DeploymentJournal.prototype.checkpoint.call(journal,
+      completeSalesforceCheckpoint(sourceHash, stage, operation, record));
+    for (const [status, id, outcome] of [
+      ['submitting', null, 'pending'], ['Submitted', validationId, 'pending'], ['Succeeded', validationId, 'resolved'],
+    ]) {
+      const { payload } = await checkpoint('validation', { status, jobId: id, submittedAt });
+      assert.equal(payload.data.outcome, outcome);
+      assert.deepEqual(payload.data.job, { id, validationId: null, submittedAt });
+    }
+    const deployment = { status: 'submitting', jobId: null, submittedAt };
+    await assert.rejects(checkpoint('deployment', deployment), { code: 'SALESFORCE_CHECKPOINT_JOB_INVALID' });
+    const { payload } = await checkpoint('deployment', { ...deployment, validationJobId: validationId });
+    assert.equal(payload.data.job.validationId, validationId);
+  }
+});
 
 test('hotfix promotion defaults to the schema-free complete source and rejects schema stages', () => {
   const complete = parseDeploymentArguments([], {});
@@ -170,4 +197,63 @@ test('shared proof requires the configured repository and exact open draft head'
 test('the shared draft is reverified after QAT before Production starts', async () => {
   const source = await readFile(new URL('../scripts/deploy-salesforce-environments.mjs', import.meta.url), 'utf8');
   assert.match(source, /ensureDeployment\(qat\);[\s\S]*ensurePublication\(\);[\s\S]*ensureValidation\(production\);/u);
+});
+
+test('adopts the completed native DEVEE validation with its original timestamps and complete source binding', () => {
+  const now = new Date('2026-12-07T07:30:00Z');
+  const sourceTreeHash = 'a'.repeat(64);
+  const fingerprint = 'b'.repeat(64);
+  const environment = { key: 'devee', label: 'DEVEE', orgId: '00D1m0000008kioEAA', isSandbox: true };
+  const jobId = '0AfHF000007NIeY0AW';
+  const releasePlan = { fingerprint, binding: { sourceTreeHash } };
+  const receipt = { fingerprint, sourceTreeHash, orgId: environment.orgId, jobId, testLevel: 'RunLocalTests' };
+  const result = {
+    id: jobId, status: 'Succeeded', success: true, done: true, checkOnly: true, rollbackOnError: true,
+    numberTestsTotal: 772, numberTestsCompleted: 772,
+    createdDate: '2026-12-07T06:54:22Z', completedDate: '2026-12-07T07:03:15Z',
+  };
+  const input = { receipt, result, environment, releasePlan, now };
+  const validation = bindAdoptedDeveeValidation(input);
+  assert.equal(validation.completedAt, '2026-12-07T07:03:15.000Z');
+  assert.equal(validationResumeDisposition(validation, { sourceTreeHash, releaseMode: SALESFORCE_RELEASE_MODE }), 'reuse');
+  assert.throws(() => bindAdoptedDeveeValidation({ ...input, receipt: { ...receipt, sourceTreeHash: 'c'.repeat(64) } }), /complete release binding/);
+  assert.throws(() => bindAdoptedDeveeValidation({ ...input, result: { ...result, numberTestsCompleted: 771 } }), /RunLocalTests/);
+});
+
+test('the protected preparation entry point rejects any operation past the shared mirror', async () => {
+  for (const stop of ['qat-validation', 'qat-deployment', 'production-validation', 'production-deployment']) {
+    await assert.rejects(main(['--complete-owned-tree', '--stop-after', stop], { prepareDevee: {} }), /must stop at DEVEE/);
+  }
+  await assert.rejects(main(['--complete-owned-tree'], { prepareDevee: {} }), /must stop at DEVEE/);
+  await assert.rejects(main(['--complete-owned-tree', '--check-only'], { prepareDevee: {} }), /must stop at DEVEE/);
+});
+
+test('resumed QAT and Production validations take metadata from the exact candidate checkout', () => {
+  const candidateDirectory = path.join(tmpdir(), 'exact-candidate');
+  for (const alias of ['fcos-qat', 'source-salesforce']) {
+    const request = completeValidationCommand({ environment: { alias }, candidateDirectory });
+    assert.equal(request.cwd, candidateDirectory);
+    assert.equal(request.args[request.args.indexOf('--source-dir') + 1], COMPLETE_SALESFORCE_SCOPE);
+    assert.equal(request.args[request.args.indexOf('--target-org') + 1], alias);
+    assert.equal(request.args[request.args.indexOf('--test-level') + 1], FULL_SALESFORCE_TEST_LEVEL);
+  }
+  assert.notEqual(completeValidationCommand({ environment: { alias: 'fcos-devee' } }).cwd, candidateDirectory);
+});
+
+test('the protected replacement uses normal tested deployments only in the exact sandboxes', () => {
+  const candidateDirectory = path.join(tmpdir(), 'exact-candidate');
+  const validationJobId = '0AfHF000007NIeY0AW';
+  for (const key of ['devee', 'qat']) {
+    const environment = { key, alias: 'fcos-' + key, isSandbox: true };
+    assert.deepEqual(completeDeploymentCommand({ environment, candidateDirectory, validationJobId, testedSandbox: true }), {
+      cwd: candidateDirectory,
+      args: ['project', 'deploy', 'start', '--target-org', environment.alias, '--source-dir',
+        COMPLETE_SALESFORCE_SCOPE, '--test-level', FULL_SALESFORCE_TEST_LEVEL, '--async', '--json'],
+    });
+  }
+  const production = { key: 'production', alias: 'source-salesforce', isSandbox: false };
+  assert.throws(() => completeDeploymentCommand({ environment: production, candidateDirectory, testedSandbox: true }),
+    /requires the exact sandbox/);
+  assert.deepEqual(completeDeploymentCommand({ environment: production, candidateDirectory, validationJobId }).args,
+    ['project', 'deploy', 'quick', '--target-org', production.alias, '--job-id', validationJobId, '--async', '--json']);
 });

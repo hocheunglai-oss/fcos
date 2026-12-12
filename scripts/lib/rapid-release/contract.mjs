@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
+import { validateTradeFxRuntimeProfile, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_MODULE_INVENTORY, normalizeModuleInventory } from './modules.mjs';
 import { FCOS_CONNECTION_POLICY, fcosConnectionIdentifier } from '../../../config/fcosConnections.js';
+import { isStaffPaymentStageRecovery, staffPaymentStageRecovery, isStaffPaymentBootstrapLocator, isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
 
 export const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
@@ -55,8 +57,10 @@ const modulePaths = {
   brokers: ['src/pages/BrokerWorkspace'], buyers_administrator: ['src/pages/AccountManagers'], master_contracts: ['src/pages/MasterContracts'],
   special_terms: ['src/pages/SpecialTerms', 'src/pages/SpecialTermEditor'], hedge_desk: ['src/pages/HedgeDesk', 'src/hedge/'],
 };
-export function selectChecks(paths, moduleInventory = DEFAULT_MODULE_INVENTORY) {
-  const modules = new Set(), reasons = new Set(); let broad = false;
+export function selectChecks(paths, moduleInventory = DEFAULT_MODULE_INVENTORY, { runtimeProfile } = {}) {
+  const modules = new Set(), reasons = new Set();
+  let broad = usesTradeFxRuntimeContinuation({ runtimeProfile });
+  if (broad) reasons.add('trade_fx_runtime');
   for (const path of paths) {
     if (/^(?:force-app\/|manifest\/)/.test(path)) { reasons.add('salesforce'); broad = true; continue; }
     if (/^supabase\/migrations\//.test(path)) { reasons.add('database'); broad = true; continue; }
@@ -109,19 +113,75 @@ export function requiresGroupedPetroleumSmoke(manifest) {
   return manifest.prerequisites?.adapter === 'grouped-petroleum-migration';
 }
 
+export function requiresExistingDraftSmoke(manifest) {
+  return manifest.prerequisites?.adapter === 'existing-draft-migrations';
+}
+
 export function requiresTradingFxSmoke(manifest) {
   return manifest.prerequisites?.adapter === 'trading-fx-prerequisites';
 }
 
-export function createManifest({ candidate, controllerSha, previous, paths, publicEnvironment, releaseId, prerequisites = null, moduleInventory = DEFAULT_MODULE_INVENTORY, now = new Date().toISOString() }, { sourcePublicationOnly = false } = {}) {
+function assertStaffPaymentBootstrapManifest(manifest) {
+  const original = staffPaymentBootstrapPin;
+  if (manifest.releaseId === original.releaseId) {
+    requireCondition(digest(manifest) === original.manifestHash, 'STAFF_PAYMENT_BOOTSTRAP_ORIGINAL_MANIFEST_CHANGED');
+    return;
+  }
+  const prerequisites = manifest.prerequisites;
+  if (isStaffPaymentStageRecovery(manifest)) {
+    const pin = staffPaymentStageRecovery;
+    const { staffPaymentPrerequisitesAdoptionReceiptId: closure, staffPaymentOption1, ...plan } = prerequisites?.plan ?? {};
+    const activation = staffPaymentOption1?.activation;
+    const observed = Date.parse(manifest.previous.observedAt);
+    const created = Date.parse(manifest.createdAt);
+    requireCondition(Number.isSafeInteger(closure) && closure > 0
+      && activation?.dispatcherSha === manifest.controllerSha && manifest.controllerSha !== pin.originalController
+      && prerequisites.adapterDigest !== pin.originalAdapter && plan.deferSchemaDependentSmoke === false
+      && !Object.hasOwn(plan, 'deferredModules') && observed > Date.parse(pin.originalObservedAt) && created >= observed
+      && manifest.previous.observedAt === new Date(observed).toISOString() && manifest.createdAt === new Date(created).toISOString(),
+    'STAFF_PAYMENT_STAGE_RECOVERY_SCOPE_CHANGED');
+    const originalManifest = { ...manifest, releaseId: original.successorReleaseId, controllerSha: pin.originalController,
+      createdAt: pin.originalCreatedAt, previous: { ...manifest.previous, observedAt: pin.originalObservedAt },
+      prerequisites: { ...prerequisites, adapterDigest: pin.originalAdapter, plan: { ...plan, deferSchemaDependentSmoke: true,
+        deferredModules: ['cashflow_forecast'], staffPaymentOption1: { ...staffPaymentOption1,
+          activation: { ...activation, dispatcherSha: pin.originalController } } } } };
+    requireCondition(digest(originalManifest) === pin.originalManifest, 'STAFF_PAYMENT_STAGE_RECOVERY_SCOPE_CHANGED');
+    return;
+  }
+  if (!isStaffPaymentBootstrapSuccessor(manifest)) {
+    requireCondition(manifest.candidate.sha !== original.candidate || !prerequisites?.plan.staffPaymentOption1,
+      'STAFF_PAYMENT_BOOTSTRAP_SUCCESSOR_SCOPE_CHANGED');
+    return;
+  }
+
+  const { deveeBootstrapAdoption, staffPaymentOption1, ...plan } = prerequisites?.plan ?? {};
+  const observedAt = Date.parse(manifest.previous.observedAt);
+  const createdAt = Date.parse(manifest.createdAt);
+  const activation = staffPaymentOption1?.activation;
+  requireCondition(isStaffPaymentBootstrapLocator(deveeBootstrapAdoption)
+    && manifest.controllerSha !== original.controller && prerequisites.adapterDigest !== original.archivedAdapter
+    && isSha(activation?.dispatcherSha) && activation.dispatcherSha !== original.dispatcher
+    && observedAt > Date.parse(original.previousObservedAt) && createdAt >= observedAt
+    && manifest.previous.observedAt === new Date(observedAt).toISOString()
+    && manifest.createdAt === new Date(createdAt).toISOString(), 'STAFF_PAYMENT_BOOTSTRAP_SUCCESSOR_SCOPE_CHANGED');
+  // Reset only the successor-specific bindings before comparing all archived inputs.
+  const archived = { ...manifest, releaseId: original.releaseId, controllerSha: original.controller, createdAt: original.createdAt,
+    previous: { ...manifest.previous, observedAt: original.previousObservedAt },
+    prerequisites: { ...prerequisites, adapterDigest: original.archivedAdapter,
+      plan: { ...plan, staffPaymentOption1: { ...staffPaymentOption1, activation: { ...activation, dispatcherSha: original.dispatcher } } } } };
+  requireCondition(digest(archived) === original.manifestHash, 'STAFF_PAYMENT_BOOTSTRAP_SUCCESSOR_SCOPE_CHANGED');
+}
+
+export function createManifest({ candidate, controllerSha, previous, paths, publicEnvironment, releaseId, prerequisites = null, moduleInventory = DEFAULT_MODULE_INVENTORY, runtimeProfile, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, now = new Date().toISOString() }, { sourcePublicationOnly = false } = {}) {
   requireCondition(isSha(controllerSha) && isSha(candidate?.sha) && isDigest(candidate.sourceDigest) && isDigest(candidate.lockDigest), 'MANIFEST_SOURCE_INVALID');
   requireCondition(/^dpl_[A-Za-z0-9]+$/.test(previous?.deploymentId || '') && isSha(previous.sha)
     && isDigest(previous.configurationDigest) && isDigest(previous.schemaDigest), 'BASELINE_EVIDENCE_REQUIRED');
   requireCondition(/^[a-z0-9][a-z0-9-]{7,95}$/.test(releaseId || ''), 'RELEASE_ID_INVALID');
-  const buildEnvironment = publicBuildEnvironment(publicEnvironment), modules = normalizeModuleInventory(moduleInventory), selection = selectChecks(paths, modules);
+  const buildEnvironment = publicBuildEnvironment(publicEnvironment), modules = normalizeModuleInventory(moduleInventory), selection = selectChecks(paths, modules, { runtimeProfile });
   if (prerequisites !== null) requireCondition((selection.salesforce || selection.database)
     && /^[a-z][a-z0-9-]{3,64}$/.test(prerequisites.adapter || '') && isDigest(prerequisites.adapterDigest)
     && prerequisites.plan && Object.getPrototypeOf(prerequisites.plan) === Object.prototype, 'PREREQUISITE_DESCRIPTOR_INVALID');
+  validateTradeFxRuntimeProfile(runtimeProfile, { candidate, previous, selection, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths });
   if (requiresTradingFxSmoke({ prerequisites })) {
     const { xeroQualificationDeploymentId, xeroQualificationDigest } = prerequisites.plan;
     const pendingQualification = sourcePublicationOnly
@@ -133,17 +193,30 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
   }
   const buildId = digest({ sha: candidate.sha, sourceDigest: candidate.sourceDigest, lockDigest: candidate.lockDigest,
     node: process.version, publicEnvironment: buildEnvironment });
-  return { schemaVersion: 1, contract: 'fcos-rapid-release/v1', releaseId, createdAt: now, targets: targets(),
+  const manifest = { schemaVersion: 1, contract: 'fcos-rapid-release/v1', releaseId, createdAt: now, targets: targets(),
     candidate: { sha: candidate.sha, sourceDigest: candidate.sourceDigest, lockDigest: candidate.lockDigest }, controllerSha,
-    previous, paths, moduleInventory: modules, selection, prerequisites, build: { buildId, node: process.version, publicEnvironment: buildEnvironment },
-    authorization: { actions: ['prerequisites', 'promote', 'verify', 'compatible_rollback'], lifetimeSeconds: 86400, financialAuthority: false } };
+    previous, paths, moduleInventory: modules, selection, prerequisites,
+    ...(runtimeProfile === undefined ? {} : { runtimeProfile }),
+    ...(reportingActorHash === undefined ? {} : { reportingActorHash }),
+    ...(reporterConfigDigest === undefined ? {} : { reporterConfigDigest }),
+    ...(staffAccessDigest === undefined ? {} : { staffAccessDigest }),
+    ...(reviewedRateCases === undefined ? {} : { reviewedRateCases }), build: { buildId, node: process.version, publicEnvironment: buildEnvironment },
+    authorization: { actions: ['prerequisites', 'promote', 'verify', 'compatible_rollback',
+      ...(usesTradeFxSignedRuntime({runtimeProfile}) ? ['assign_reviewed_trade_fx_staff','enable_trade_fx_v2_entry'] : []),
+      ...(activatesStaffPaymentReporter({runtimeProfile, prerequisites}) ? ['schedule_staff_payment_reconciliation', 'enable_staff_payment_fx'] : [])], lifetimeSeconds: 86400, financialAuthority: false } };
+  assertStaffPaymentBootstrapManifest(manifest);
+  return manifest;
 }
 export function validateManifest(manifest, options) {
   requireCondition(manifest?.contract === 'fcos-rapid-release/v1' && manifest.schemaVersion === 1 && canonical(manifest.targets) === canonical(targets()), 'MANIFEST_TARGET_INVALID');
   const recreated = createManifest({ candidate: manifest.candidate, controllerSha: manifest.controllerSha, previous: manifest.previous,
-    paths: manifest.paths, publicEnvironment: manifest.build?.publicEnvironment, releaseId: manifest.releaseId, prerequisites: manifest.prerequisites, moduleInventory: manifest.moduleInventory, now: manifest.createdAt }, options);
+    paths: manifest.paths, publicEnvironment: manifest.build?.publicEnvironment, releaseId: manifest.releaseId, prerequisites: manifest.prerequisites, moduleInventory: manifest.moduleInventory, runtimeProfile: manifest.runtimeProfile, reportingActorHash: manifest.reportingActorHash, reporterConfigDigest: manifest.reporterConfigDigest, reviewedRateCases: manifest.reviewedRateCases, staffAccessDigest: manifest.staffAccessDigest, now: manifest.createdAt }, options);
   requireCondition(canonical(recreated) === canonical(manifest), 'MANIFEST_CHANGED');
   return digest(manifest);
+}
+export function approvalWindowOpen(startedAt, now = Date.now()) {
+  const time = Date.parse(startedAt);
+  return Number.isFinite(time) && time <= now && now - time <= 86400000;
 }
 export function assertAuthorization(receipt, manifest, staged, now = Date.now()) {
   const manifestHash = validateManifest(manifest);
@@ -151,7 +224,6 @@ export function assertAuthorization(receipt, manifest, staged, now = Date.now())
     && receipt.buildId === manifest.build.buildId && receipt.deploymentId === staged.id
     && receipt.previousDeploymentId === manifest.previous.deploymentId && receipt.environment === 'fcos-production-release'
     && receipt.reviewer === targets().account && receipt.nativeReviewVerified === true
-    && Number.isSafeInteger(receipt.runId) && receipt.runId > 0 && Number.isFinite(Date.parse(receipt.approvedAt))
-    && Date.parse(receipt.approvedAt) <= now && now - Date.parse(receipt.approvedAt) <= 86400000, 'EXACT_PRODUCTION_AUTHORIZATION_REQUIRED');
+    && Number.isSafeInteger(receipt.runId) && receipt.runId > 0 && approvalWindowOpen(receipt.approvedAt, now), 'EXACT_PRODUCTION_AUTHORIZATION_REQUIRED');
   return receipt;
 }

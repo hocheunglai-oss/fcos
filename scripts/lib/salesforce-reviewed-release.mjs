@@ -1,6 +1,10 @@
+import { invoiceAppPlacementDescriptors } from './salesforce-invoice-app-placement.mjs';
+import { PAYMENT_LAYOUT_PROJECTION, paymentLayoutPlacementDescriptors, reviewedInlineLayoutIds } from './salesforce-payment-layout-placement.mjs';
 import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { digest as digestCheckpoint } from './rapid-release/contract.mjs';
+import { assertEditorDesktopReview } from './rapid-release/salesforce-devee-desktop-checkpoint.mjs';
+import { matchesTradingFxProductionProjection } from './rapid-release/trading-fx-production-inventory.mjs';
 import { salesforcePromotionHash as hash, assertSuccessfulSalesforceReport } from './salesforce-promotion-journal.mjs';
 
 export const REVIEWED_SALESFORCE_MODE = 'reviewed-manifest-incremental-v1';
@@ -105,17 +109,52 @@ export function projectedNativeInventoryHash(files, projectionPaths) {
   return hash({ files, projectionPaths });
 }
 
-export function matchesProjectedNativeInventory(observed, pinned, projectionPaths) {
-  return Boolean(observed) && same(sorted(Object.keys(observed)), sorted([...Object.keys(pinned), ...projectionPaths]))
-    && Object.entries(observed).every(([name, pin]) => HASH.test(pin?.sha256 || '') && Number.isSafeInteger(pin.size) && pin.size >= 0
-      && (!Object.hasOwn(pinned, name) || same(pin, pinned[name])));
+// Salesforce QAT emitted two explicit deny entries in this profile when the
+// reviewed FX adjustment fields were deployed. Native retrieval proved that
+// deleting only those two entries restores the full pinned profile byte for byte.
+const tradingFxQatProfile = {
+  path: 'profiles/Sales Support.profile-meta.xml',
+  baseline: { sha256: 'ccb5e5df9eeabec2b76ea7627b92339199187aaf59ce5ed0c427fa10a7872ef3', size: 107617 },
+  deployed: { sha256: '0e48b7b8dcfe4b62755644f281da79809f4e29228d2612c9a99c65444245c1a0', size: 107974 },
+  fields: ['Payable', 'Receivable'].map(side => `objects/STEM__c/fields/${side}_FX_Adjustment_USD__c.field-meta.xml`),
+};
+
+function exactQatProfileDenyEntries({ name, observed, pinned, projectionPaths, environmentKey, fingerprint }) {
+  return environmentKey === 'qat'
+    && fingerprint === 'b44d06ef8630a194dbbf68005486fd2bf9263edec8d4d209843a65f4ca8b68b5'
+    && name === tradingFxQatProfile.path
+    && pinned?.sha256 === tradingFxQatProfile.baseline.sha256 && pinned.size === tradingFxQatProfile.baseline.size
+    && observed.sha256 === tradingFxQatProfile.deployed.sha256 && observed.size === tradingFxQatProfile.deployed.size
+    && tradingFxQatProfile.fields.every(field => projectionPaths.includes(field));
 }
 
-function reviewedNativeBootstrapInventories(review, policy, baselineInventory, orgBaselineInventories, finalInventory, components) {
+export function matchesProjectedNativeInventory(observed, pinned, projectionPaths, { environmentKey, fingerprint, profileRecovery } = {}) {
+  return Boolean(observed) && same(sorted(Object.keys(observed)), sorted([...Object.keys(pinned), ...projectionPaths]))
+    && Object.entries(observed).every(([name, pin]) => HASH.test(pin?.sha256 || '') && Number.isSafeInteger(pin.size) && pin.size >= 0
+      && (!Object.hasOwn(pinned, name) || same(pin, pinned[name]) || exactQatProfileDenyEntries({
+        name, observed: pin, pinned: pinned[name], projectionPaths, environmentKey, fingerprint,
+      }) || matchesTradingFxProductionProjection({
+        name, observed: pin, pinned: pinned[name], environmentKey, fingerprint, mode: profileRecovery,
+      })));
+}
+
+function reviewedBundleFileAdditions(descriptor, gitBaseline, components, key) {
+  const { bundleFileAdditions: additions = [], presentComponents } = descriptor || {};
+  if (!Array.isArray(additions) || new Set(additions).size !== additions.length
+    || additions.some(name => typeof name !== 'string' || Object.hasOwn(gitBaseline.files, name)
+      || !components.some(({ id, files }) => id.startsWith('LightningComponentBundle:')
+        && Array.isArray(presentComponents) && presentComponents.includes(id)
+        && files.includes(name) && files.some(file => Object.hasOwn(gitBaseline.files, file))))) {
+    failCoverage(`Salesforce ${key} baseline bundle file additions must name exact new files in already-owned reviewed Lightning bundles.`);
+  }
+  return new Set(additions);
+}
+
+function reviewedProjectedInventories(review, policy, baselineInventory, orgBaselineInventories, finalInventory, components) {
   const reviewed = review.nativeInventories;
   if (review.baselineMode !== INVENTORY_BASELINE_MODE
     || !reviewed || !same(sorted(Object.keys(reviewed)), sorted(ENVIRONMENTS))) {
-    failCoverage('Native bootstrap checkpoints require an exact inventory review for every org.');
+    failCoverage('Native projected checkpoints require an exact inventory review for every org.');
   }
   const context = review.nativeInventoryContext;
   if (context !== undefined && (!context || typeof context !== 'object' || Array.isArray(context)
@@ -123,14 +162,15 @@ function reviewedNativeBootstrapInventories(review, policy, baselineInventory, o
     || Object.values(context).some(paths => !Array.isArray(paths) || new Set(paths).size !== paths.length
       || paths.some(name => typeof name !== 'string' || !/^objects\/[A-Za-z0-9_.$/ -]+\.xml$/u.test(name)
         || name.split('/').some(part => !part || part === '.' || part === '..') || Object.hasOwn(finalInventory.files, name))))) {
-    failCoverage('Native bootstrap context must name exact unowned object XML paths for every org.');
+    failCoverage('Native projection context must name exact unowned object XML paths for every org.');
   }
-  const bootstrapComponents = new Set(review.bootstrap.components);
+  const inlineLayoutIds = reviewedInlineLayoutIds(review, components.map(component => component.id));
+  const bootstrapComponents = new Set(review.bootstrap?.components || []);
   const bootstrapFiles = new Set(components.filter(({ id }) => bootstrapComponents.has(id)).flatMap(({ files }) => files));
   const releaseFiles = new Set(components.flatMap(({ files }) => files));
   const validManifest = entry => typeof entry?.path === 'string' && Boolean(entry.path) && HASH.test(entry.sha256 || '');
   const manifestIdentity = entry => [entry.path, entry.sha256];
-  const checkpoint = (descriptor, expectedPaths, projectionPaths, projected = false) => {
+  const checkpoint = (descriptor, expectedPaths, projectionPaths, projected = false, missingBundleFiles = new Set()) => {
     const files = descriptor?.files;
     const paths = new Set(expectedPaths);
     const rawPaths = [...paths].filter(name => !projected || !projectionPaths.has(name));
@@ -139,21 +179,23 @@ function reviewedNativeBootstrapInventories(review, policy, baselineInventory, o
       || !same(sorted(Object.keys(files)), sorted(rawPaths))
       || Object.values(files).some(pin => !HASH.test(pin?.sha256 || '') || !Number.isSafeInteger(pin.size)
         || pin.size < 0 || !same(sorted(Object.keys(pin)), ['sha256', 'size']))) {
-      failCoverage('Native bootstrap checkpoint must pin the exact owned paths and bytes.');
+      failCoverage('Native projected checkpoint must pin the exact owned paths and bytes.');
     }
     const ordered = Object.fromEntries(Object.keys(files).sort().map(name => [name, { sha256: files[name].sha256, size: files[name].size }]));
     const inventoryHash = projected ? projectedNativeInventoryHash(ordered, projectedPaths) : hash(ordered);
     const retrieval = review.inventoryManifests?.[inventoryHash];
-    const present = components.filter(component => component.files.every(name => paths.has(name)));
+    const present = components.filter(component => component.files.every(name => paths.has(name) || missingBundleFiles.has(name)));
     if (components.some(component => component.files.some(name => paths.has(name)) && !present.includes(component))) {
-      failCoverage('Native bootstrap checkpoint contains a partially present component.');
+      failCoverage('Native projected checkpoint contains a partially present component.');
     }
     if (descriptor.inventoryHash !== inventoryHash || !validManifest(retrieval) || retrieval.apex !== undefined
-      || (present.length ? !validManifest(retrieval.metadata) : retrieval.metadata !== undefined)) {
-      failCoverage('Native bootstrap checkpoint lacks its exact split retrieval manifest.');
+      || (present.some(({ id }) => !inlineLayoutIds.has(id))
+        ? !validManifest(retrieval.metadata) : retrieval.metadata !== undefined)) {
+      failCoverage('Native projected checkpoint lacks its exact retrieval manifest.');
     }
     return { files: ordered, inventoryHash, nativeExport: true, nativeBootstrap: true,
       ...(projected ? { projectedNativeInventory: true } : {}),
+      ...(missingBundleFiles.size ? { missingBundleFiles: sorted(missingBundleFiles) } : {}),
       projectionPaths: projectedPaths, absentComponents: sorted(components.filter(component => !present.includes(component)).map(({ id }) => id)) };
   };
   const assertTransition = (before, after, allowedPaths) => {
@@ -163,18 +205,19 @@ function reviewedNativeBootstrapInventories(review, policy, baselineInventory, o
       || Object.keys(after.files).some(name => !same(before.files[name], after.files[name]) && !allowedPaths.has(name))
       || !same(manifestIdentity(review.inventoryManifests[before.inventoryHash]),
         manifestIdentity(review.inventoryManifests[after.inventoryHash]))) {
-      failCoverage('Native bootstrap checkpoints change files or retrieval scope outside the reviewed transition.');
+      failCoverage('Native projected checkpoints change files or retrieval scope outside the reviewed transition.');
     }
   };
   return Object.fromEntries(policy.environments.map(({ key, orgId }) => {
     const descriptor = reviewed[key];
-    if (descriptor?.orgId !== orgId) failCoverage(`Salesforce ${key} native bootstrap checkpoint has the wrong pinned org.`);
+    if (descriptor?.orgId !== orgId) failCoverage(`Salesforce ${key} native projected checkpoint has the wrong pinned org.`);
     const gitBaseline = orgBaselineInventories?.[key] || baselineInventory;
-    const projected = descriptor.bootstrap?.projected === true;
-    if (descriptor.baseline?.projected !== undefined
-      || (projected ? descriptor.final?.projected !== true
-        : descriptor.bootstrap?.projected !== undefined || descriptor.final?.projected !== undefined)) {
-      failCoverage('Native bootstrap projections require an exact raw baseline and matching post-write checkpoint modes.');
+    const projected = descriptor.final?.projected === true;
+    if (descriptor.baseline?.projected !== undefined || (review.bootstrap
+      ? (projected ? descriptor.bootstrap?.projected !== true
+        : descriptor.bootstrap?.projected !== undefined || descriptor.final?.projected !== undefined)
+      : descriptor.bootstrap !== undefined || !projected)) {
+      failCoverage('Native projections require an exact raw baseline and matching post-write checkpoint modes.');
     }
     const contextPaths = context?.[key] || [];
     const presentAtBaseline = descriptor.presentComponents;
@@ -184,20 +227,22 @@ function reviewedNativeBootstrapInventories(review, policy, baselineInventory, o
       || presentAtBaseline.some(id => !reviewedIds.has(id)))) {
       failCoverage(`Salesforce ${key} baseline must name exact already-present reviewed components.`);
     }
+    const missingBundleFiles = reviewedBundleFileAdditions(descriptor, gitBaseline, components, key);
     const baselinePaths = [...Object.keys(gitBaseline.files), ...contextPaths];
     if (presentAtBaseline) {
       const declared = new Set(presentAtBaseline);
       if (components.some(({ id, files }) => !declared.has(id) && files.some(name => Object.hasOwn(gitBaseline.files, name)))) {
         failCoverage(`Salesforce ${key} baseline omits an already-owned reviewed component.`);
       }
-      baselinePaths.push(...components.filter(({ id }) => declared.has(id)).flatMap(({ files }) => files));
+      baselinePaths.push(...components.filter(({ id }) => declared.has(id)).flatMap(({ files }) => files.filter(name => !missingBundleFiles.has(name))));
     }
-    const baseline = checkpoint(descriptor.baseline, baselinePaths, []);
-    const bootstrap = checkpoint(descriptor.bootstrap, [...baselinePaths, ...bootstrapFiles], bootstrapFiles, projected);
+    const baseline = checkpoint(descriptor.baseline, baselinePaths, [], false, missingBundleFiles);
+    const bootstrap = review.bootstrap
+      ? checkpoint(descriptor.bootstrap, [...baselinePaths, ...bootstrapFiles], bootstrapFiles, projected, missingBundleFiles) : null;
     const final = checkpoint(descriptor.final, [...Object.keys(finalInventory.files), ...contextPaths], releaseFiles, projected);
-    assertTransition(baseline, bootstrap, bootstrapFiles);
-    assertTransition(bootstrap, final, releaseFiles);
-    return [key, { baseline, bootstrap, final }];
+    if (bootstrap) assertTransition(baseline, bootstrap, bootstrapFiles);
+    assertTransition(bootstrap || baseline, final, releaseFiles);
+    return [key, { baseline, ...(bootstrap ? { bootstrap } : {}), final }];
   }));
 }
 
@@ -276,6 +321,7 @@ function componentFiles(id, inventory) {
   const [type, member, extra] = id.split(':');
   if (extra || !member) failCoverage('Invalid reviewed component identifier.');
   const direct = {
+    FlexiPage: [`flexipages/${member}.flexipage-meta.xml`],
     ApexClass: [`classes/${member}.cls`, `classes/${member}.cls-meta.xml`],
     ApexTrigger: [`triggers/${member}.trigger`, `triggers/${member}.trigger-meta.xml`],
     ApexPage: [`pages/${member}.page`, `pages/${member}.page-meta.xml`],
@@ -308,6 +354,24 @@ function componentFiles(id, inventory) {
   return sorted(result);
 }
 
+export function assertNativeSupplementalContext(review, manifest, components, bootstrap) {
+  const supplementalContext = review.nativeSupplementalContext;
+  if (supplementalContext === undefined) return;
+  const componentPaths = new Set(components.flatMap(component => component.files));
+  const validPath = /^objects\/STEM__c\/(?:fields\/[A-Za-z][A-Za-z0-9_]*\.field-meta\.xml|recordTypes\/[A-Za-z][A-Za-z0-9_]*\.recordType-meta\.xml|listViews\/[A-Za-z][A-Za-z0-9_]*\.listView-meta\.xml|validationRules\/[A-Za-z][A-Za-z0-9_]*\.validationRule-meta\.xml|webLinks\/[A-Za-z][A-Za-z0-9_]*\.webLink-meta\.xml)$/u;
+  if (!bootstrap || !review.nativeInventories || !manifest.includes('CustomObject:STEM__c')
+    || !bootstrap.components?.includes('CustomObject:STEM__c')
+    || !supplementalContext || typeof supplementalContext !== 'object' || Array.isArray(supplementalContext)
+    || !same(sorted(Object.keys(supplementalContext)), sorted(ENVIRONMENTS))
+    || Object.values(supplementalContext).some(entries => !entries || typeof entries !== 'object'
+      || Array.isArray(entries) || !Object.keys(entries).length
+      || Object.entries(entries).some(([name, pin]) => !validPath.test(name) || componentPaths.has(name)
+        || !pin || !same(sorted(Object.keys(pin)), ['sha256', 'size'])
+        || !HASH.test(pin.sha256 || '') || !Number.isSafeInteger(pin.size) || pin.size < 0))) {
+    throw new Error('Supplemental native STEM context must pin exact non-release children for every org of a reviewed schema bootstrap.');
+  }
+}
+
 /** Baselines bind a Git tree; native inventory or complete v2 deployment evidence establishes org state. */
 export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapBytes = null, baselineWorkflow, baselineInventory,
   orgBaselineInventories, finalInventory, policy }) {
@@ -322,6 +386,8 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
     || baselineWorkflow.sourceScope !== 'force-app/main/default' || baselineWorkflow.sourceTreeHash !== baselineInventory.sourceTreeHash)) failCoverage('Unknown or unverified complete-tree baseline.');
   if (baselineMode === INVENTORY_BASELINE_MODE && (baselineWorkflow || review.baselineWorkflowPath)) failCoverage('Read-only inventory baselines cannot claim complete-tree deployment proof.');
   const manifest = parseReviewedPackage(manifestBytes.toString('utf8'));
+  const invoiceAppPlacement = invoiceAppPlacementDescriptors(review, manifest);
+  const paymentLayoutPlacement = paymentLayoutPlacementDescriptors(review, manifest);
   const components = review.components;
   if (!Array.isArray(components) || !same(sorted(components.map(({ id }) => id)), manifest) || components.length !== manifest.length) failCoverage('Manifest component/dependency coverage is incomplete.');
   const coveredFiles = new Set();
@@ -341,7 +407,7 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
   if (catalogControls !== undefined && (baselineMode !== INVENTORY_BASELINE_MODE || !catalogControls || Array.isArray(catalogControls)
     || typeof catalogControls !== 'object' || Object.entries(catalogControls).some(([key, controls]) =>
       !ENVIRONMENTS.includes(key) || !Array.isArray(controls) || new Set(controls).size !== controls.length || controls.some(id =>
-        !/^(?:(?:ApexPage|CustomPermission):[A-Za-z][A-Za-z0-9_]*|QuickAction:[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?)$/u.test(id)
+        !/^(?:(?:ApexPage|CustomPermission|FlexiPage):[A-Za-z][A-Za-z0-9_]*|QuickAction:[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?)$/u.test(id)
         || manifest.includes(id))))) failCoverage('Inventory catalog controls must be exact independent metadata members for pinned orgs.');
   if (orgBaselines !== undefined || orgBaselineInventories !== undefined) {
     if (baselineMode !== INVENTORY_BASELINE_MODE || !orgBaselines || !orgBaselineInventories
@@ -357,7 +423,9 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
       if (Object.keys(finalInventory.files).some(name => !same(finalInventory.files[name], inventory.files[name]) && !coveredFiles.has(name))) {
         failCoverage(`Salesforce ${key} baseline differs outside reviewed manifest coverage.`);
       }
-      if (components.some(({ files }) => files.some(name => inventory.files[name]) && files.some(name => !inventory.files[name]))) {
+      const bundleFileAdditions = reviewedBundleFileAdditions(review.nativeInventories?.[key], inventory, components, key);
+      if (components.some(({ files }) => files.some(name => inventory.files[name])
+        && files.some(name => !inventory.files[name] && !bundleFileAdditions.has(name)))) {
         failCoverage(`Salesforce ${key} baseline has a partially present reviewed component.`);
       }
     }
@@ -370,6 +438,7 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
   const permissions = review.permissionSets || [];
   if (!Array.isArray(permissions) || permissions.some(name => !manifest.includes(`PermissionSet:${name}`)) || permissions.length !== new Set(permissions).size) throw new Error('Permissions must be explicitly scoped to PermissionSet components in the manifest.');
   const bootstrap = review.bootstrap || null;
+  assertNativeSupplementalContext(review, manifest, components, bootstrap);
   if (bootstrap) {
     if (!bootstrapBytes || hash(bootstrapBytes) !== bootstrap.sha256 || !same(parseReviewedPackage(bootstrapBytes.toString('utf8')), sorted(bootstrap.components || []))
       || bootstrap.components.some(id => !manifest.includes(id) || !/^(CustomObject|CustomField|PermissionSet):/u.test(id))
@@ -377,12 +446,80 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
     if (testPlan.level !== 'RunLocalTests') throw new Error('A schema bootstrap requires one complete RunLocalTests validation per environment.');
   } else if (bootstrapBytes) throw new Error('Unreviewed bootstrap bytes supplied.');
   assertNativeSerializationAllowances(review, components);
-  if (review.nativeInventoryContext !== undefined && (!review.bootstrap || review.nativeInventories === undefined)) {
-    failCoverage('Native inventory context requires reviewed bootstrap checkpoints.');
+  const nativeProjection = review.nativeProjection;
+  // The exact Editors desktop component contract is checked below after its native inventory loads.
+  const editorFixtureTrigger = review.nativeDeveeDesktop === undefined ? null : 'ApexTrigger:FcosTradeCurrencySideTrigger';
+  if (nativeProjection === 'schema-free-permission-set') {
+    if (bootstrap || !review.nativeInventories || components.some(({ id }) => !id.startsWith('PermissionSet:'))) {
+      failCoverage('A permission-set native projection requires exact native inventories and a permission-set-only package.');
+    }
+    if (permissions.length) failCoverage('A permission-set native projection does not allow permission assignments.');
+  } else if (nativeProjection === 'schema-free-layout') {
+    if (bootstrap || !review.nativeInventories || review.orgBaselines || permissions.length
+      || components.some(({ id, files }) => !id.startsWith('Layout:')
+        || files.some(name => !Object.hasOwn(baselineInventory.files, name)))) {
+      failCoverage('A layout native projection requires exact native inventories and only existing owned layouts.');
+    }
+  } else if (nativeProjection === 'schema-free-historical-stem-flexipage') {
+    const page = 'FlexiPage:STEM_Historical_RecordType';
+    const bundle = 'LightningComponentBundle:fcosHistoricalStemDisputes';
+    const pageComponent = components.find(({ id }) => id === page);
+    const bundleComponent = components.find(({ id }) => id === bundle);
+    if (bootstrap || !review.nativeInventories || review.orgBaselines || permissions.length
+      || components.length !== 2 || !pageComponent || !bundleComponent
+      || !same(pageComponent.dependsOn, [bundle]) || bundleComponent.dependsOn.length
+      || !policy.environments.every(({ key }) => same(review.nativeInventories[key]?.presentComponents, [page]))) {
+      failCoverage('The Historical STEM projection requires the exact page and display-only bundle pair with only the page present in every pinned org.');
+    }
+  } else if (nativeProjection === 'schema-free-historical-stem-buyer-brokers') {
+    const page = 'FlexiPage:STEM_Historical_RecordType';
+    const bundle = 'LightningComponentBundle:fcosHistoricalStemBuyerBrokers';
+    const pageComponent = components.find(({ id }) => id === page);
+    const bundleComponent = components.find(({ id }) => id === bundle);
+    const disputesFiles = ['html', 'js', 'js-meta.xml'].map(extension =>
+      `lwc/fcosHistoricalStemDisputes/fcosHistoricalStemDisputes.${extension}`);
+    if (bootstrap || !review.nativeInventories || review.orgBaselines || permissions.length
+      || components.length !== 2 || !pageComponent || !bundleComponent
+      || !same(pageComponent.dependsOn, [bundle]) || bundleComponent.dependsOn.length
+      || pageComponent.files.some(name => !baselineInventory.files[name])
+      || bundleComponent.files.some(name => baselineInventory.files[name])
+      || disputesFiles.some(name => !baselineInventory.files[name]
+        || !same(baselineInventory.files[name], finalInventory.files[name]))
+      || !policy.environments.every(({ key }) => same(review.nativeInventories[key]?.presentComponents, [page]))) {
+      failCoverage('The Historical STEM Buyer Brokers projection requires the exact page and new bundle pair with only the page present in every pinned org.');
+    }
+  } else if (nativeProjection === 'schema-free-korea-desk-maintenance') {
+    const field = 'CustomField:STEM__c.Account__c';
+    const trigger = 'ApexTrigger:StemTrigger';
+    const handler = 'ApexClass:StemTriggerHandler';
+    const dependencies = { [field]: [trigger], [trigger]: [handler], [handler]: [] };
+    const exactPackage = sorted(Object.keys(dependencies));
+    if (bootstrap || !review.nativeInventories || permissions.length
+      || !same(manifest, exactPackage)
+      || components.some(({ id, dependsOn }) => !same(dependsOn, dependencies[id]))
+      || !policy.environments.every(({ key }) =>
+        Array.isArray(review.nativeInventories[key]?.presentComponents)
+        && same(sorted(review.nativeInventories[key].presentComponents), exactPackage))) {
+      failCoverage('Korea Desk maintenance requires the existing Buyer lookup and both guard components in one atomic package, with no bootstrap or permission assignments.');
+    }
+  } else if (nativeProjection !== undefined && nativeProjection !== PAYMENT_LAYOUT_PROJECTION
+    && (nativeProjection !== 'schema-free-apex-lightning' || bootstrap
+    || !review.nativeInventories || components.some(({ id }) => id !== editorFixtureTrigger
+      && !(invoiceAppPlacement && id.startsWith('FlexiPage:')) && !/^(?:ApexClass|LightningComponentBundle):/u.test(id))
+    || !components.some(({ id }) => id.startsWith('LightningComponentBundle:')))) {
+    failCoverage('Schema-free native projections require an explicit Lightning package with only reviewed Apex or Lightning components.');
   }
-  const nativeInventories = review.bootstrap && review.nativeInventories !== undefined
-    ? reviewedNativeBootstrapInventories(review, policy, baselineInventory, orgBaselineInventories, finalInventory, components)
+  const usesNativeProjection = Boolean((bootstrap || nativeProjection) && review.nativeInventories !== undefined);
+  if (!usesNativeProjection && ENVIRONMENTS.some(key => review.nativeInventories?.[key]?.bundleFileAdditions !== undefined)) {
+    failCoverage('Native bundle file additions require reviewed projected checkpoints.');
+  }
+  if (review.nativeInventoryContext !== undefined && !usesNativeProjection) {
+    failCoverage('Native inventory context requires reviewed projected checkpoints.');
+  }
+  const nativeInventories = usesNativeProjection
+    ? reviewedProjectedInventories(review, policy, baselineInventory, orgBaselineInventories, finalInventory, components)
     : reviewedNativeInventories(review, policy, baselineInventory, finalInventory, components, coveredFiles);
+  assertEditorDesktopReview(review, manifest, nativeInventories);
   const baselineJobs = baselineMode === COMPLETE_DEPLOYMENT_BASELINE_MODE ? {} : null;
   for (const environment of baselineJobs ? policy.environments : []) {
     const record = baselineWorkflow.environments?.[environment.key];
@@ -407,15 +544,16 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
     ...(orgBaselines ? { orgBaselines } : {}),
   };
   return { fingerprint: hash(binding), binding, review, manifest, changedFiles: changed, finalInventory,
-    baselineInventory, orgBaselineInventories, nativeInventories, baselineWorkflow };
+    baselineInventory, orgBaselineInventories, nativeInventories, baselineWorkflow, invoiceAppPlacement, paymentLayoutPlacement };
 }
 
 export function reviewedJobExpectations(plan, environment, operation) {
   const bootstrap = operation === 'bootstrap';
+  const app = environment.key === 'devee' ? undefined : plan.invoiceAppPlacement?.[environment.key]?.app;
   return {
     validation: operation === 'validation', bootstrap,
     testPlan: bootstrap ? { level: environment.isSandbox ? 'NoTestRun' : 'RunRelevantTests', tests: [], minimumTests: 1 } : plan.binding.testPlan,
-    expectedComponents: bootstrap ? plan.review.bootstrap.components : plan.manifest,
+    expectedComponents: bootstrap ? plan.review.bootstrap.components : app ? [...plan.manifest, `CustomApplication:${app}`] : plan.manifest,
   };
 }
 
@@ -477,14 +615,15 @@ export async function verifyReviewedJobPair({ provider, environment, validationJ
   });
 }
 
-export async function verifyReviewedOrgInventory({ provider, environment, plan, expected, now = () => new Date() }) {
+export async function verifyReviewedOrgInventory({ provider, environment, plan, expected, profileRecovery, now = () => new Date() }) {
   if (typeof provider.verifyInventory !== 'function') throw new Error('Current Salesforce org inventory verification is required; a historical successful deployment is not current baseline proof.');
   const receipt = await provider.verifyInventory(environment, { plan, expectedInventory: expected.files,
     expectedSourceTreeHash: expected.sourceTreeHash || null, expectedInventoryHash: expected.inventoryHash,
     expectedAbsentComponents: expected.absentComponents || [],
     ...(expected.nativeExport ? { nativeExport: true, verifyApexProjection: expected.verifyApexProjection === true } : {}),
     ...(expected.nativeBootstrap ? { nativeBootstrap: true, projectionPaths: expected.projectionPaths,
-      ...(expected.projectedNativeInventory ? { projectedNativeInventory: true } : {}) } : {}) });
+      ...(expected.missingBundleFiles ? { expectedMissingBundleFiles: expected.missingBundleFiles } : {}),
+      ...(expected.projectedNativeInventory ? { projectedNativeInventory: true, profileRecovery } : {}) } : {}) });
   const verifiedAt = Date.parse(receipt?.verifiedAt);
   if (receipt?.orgId !== environment.orgId || receipt?.sourceTreeHash !== (expected.sourceTreeHash || null)
     || receipt?.inventoryHash !== expected.inventoryHash || !HASH.test(receipt?.evidenceSha256 || '')
@@ -499,7 +638,9 @@ export async function verifyReviewedOrgInventory({ provider, environment, plan, 
       return permission ? [permission[1]] : [];
     }).sort();
     const inventoryMatches = expected.projectedNativeInventory
-      ? matchesProjectedNativeInventory(observed, expected.files, expected.projectionPaths)
+      ? matchesProjectedNativeInventory(observed, expected.files, expected.projectionPaths, {
+        environmentKey: environment.key, fingerprint: plan.fingerprint, profileRecovery,
+      })
         && receipt.observedNativeInventoryHash === hash(observed)
       : Boolean(observed) && same(observed, expected.files) && hash(observed) === expected.inventoryHash;
     if (receipt.verificationMethod !== method || receipt.scope !== 'force-app/main/default'
@@ -569,10 +710,22 @@ export function assertReviewedMirror(result, plan, policy, deploymentJobId) {
  * An uncertain submission is reconciled by an owner-supplied job ID, never blind resubmission.
  */
 export async function runReviewedSalesforceRelease({ plan, mode, policy, journal, provider, ownership, externalJournal,
-  authorization = null, now = () => new Date(), assertUnchanged, replaceValidation = [], reconcile = {} }) {
-  if (!['prepare', 'apply'].includes(mode)) throw new Error('Choose prepare or apply.');
+  authorization = null, now = () => new Date(), assertUnchanged, retainedDeveeInventory, retainedTradingFxMirror, repairProductionSalesSupport, salesSupportViewAllFieldsCorrection, replaceValidation = [], reconcile = {},
+  verifyDeveeDesktop }) {
+  const approvedContinuation = mode === 'approved-continuation';
+  if (!['prepare', 'apply', 'approved-continuation'].includes(mode)) throw new Error('Choose prepare, apply or approved-continuation.');
+  const nativeDesktopRequired = plan.review.nativeDeveeDesktop !== undefined;
+  if (nativeDesktopRequired && (mode === 'prepare' || typeof verifyDeveeDesktop !== 'function' || retainedTradingFxMirror)) {
+    throw new Error('The reviewed DEVEE desktop checkpoint requires the protected hosted runner.');
+  }
+  if (retainedTradingFxMirror && typeof repairProductionSalesSupport !== 'function') {
+    throw new Error('A retained mirror requires the Trading FX correction promotion.');
+  }
+  if (approvedContinuation) assertProductionAuthorization(authorization, plan, now());
   if (journal.state.fingerprint !== plan.fingerprint || !same(journal.state.binding, plan.binding)) throw new Error('Reviewed workflow fingerprint changed; prepare a new release from DEVEE.');
   if (typeof ownership?.assert !== 'function' || typeof externalJournal?.checkpoint !== 'function') throw new Error('Salesforce writes require external release ownership and a durable checkpoint adapter; a local lock is not global serialization.');
+  let verifiedDeveeInventory;
+  let deveeDesktopVerified = false;
   const timestamp = () => now().toISOString();
   const checkpoint = (stage, operation, record) => externalJournal.checkpoint({ fingerprint: plan.fingerprint, stage, operation, record });
   const persist = async (stage, operation, record) => {
@@ -637,9 +790,17 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
       if (entry.stage === 'production' && entry.operation === 'preparation' && entry.outcome === 'evidence') {
         savedPreparation = entry;
       }
+      if (repairProductionSalesSupport && entry.stage === 'production' && entry.operation === 'sales-support-correction') continue;
       if (!['pending', 'resolved'].includes(entry.outcome)) continue;
       const local = get(entry.stage, entry.operation);
       if (local && digestCheckpoint(local) === entry.evidenceDigest) continue;
+      if (retainedTradingFxMirror && entry.stage === 'shared_mirror' && entry.operation === 'publication') {
+        if (entry.outcome !== 'resolved' || entry.mirror?.commit !== retainedTradingFxMirror.commit
+          || entry.mirror?.pullRequest !== retainedTradingFxMirror.pullRequest.number) {
+          throw new Error('Historical Trading FX mirror does not match the retained result.');
+        }
+        continue;
+      }
       if (!local && entry.stage === 'shared_mirror' && entry.operation === 'publication'
         && entry.outcome === 'resolved' && /^[a-f0-9]{40}$/u.test(entry.mirror?.commit || '')
         && Number.isSafeInteger(entry.mirror.pullRequest) && entry.mirror.pullRequest > 0) {
@@ -695,9 +856,9 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
       await reportJob(environment, entry.operation, record);
     }
     if (missingMirror) await mirror(missingMirror);
-    if (mode === 'apply' && !get('production', 'preparation')
+    if (mode !== 'prepare' && !get('production', 'preparation')
       && get('devee', 'deployment')?.status === 'Succeeded' && get('qat', 'deployment')?.status === 'Succeeded'
-      && get('shared_mirror', 'publication')?.status === 'Succeeded') {
+      && (retainedTradingFxMirror || get('shared_mirror', 'publication')?.status === 'Succeeded')) {
       const validationJobId = savedPreparation?.preparation?.validationJobId;
       const ready = JOB_ID.test(validationJobId || '') && get('production', 'validation')?.jobId === validationJobId
         && get('production', 'validation')?.status === 'Succeeded'
@@ -717,8 +878,28 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
       }
     }
   }
+  let profileRecovery = repairProductionSalesSupport ? 'before-correction' : undefined;
+  const verifyBeforeDeployment = async (environment, expected) => {
+    // Only the qualified recovery adapter supplies an old DEVEE inventory.
+    // After a deployment, the corrected candidate always supplies the proof.
+    if (environment.key === 'devee' && retainedDeveeInventory && !get('devee', 'deployment')) {
+      return verifyReviewedOrgInventory({ ...retainedDeveeInventory, environment, now });
+    }
+    const inventory = await verifyReviewedOrgInventory({ provider, environment, plan, expected, now,
+      profileRecovery: environment.key === 'production' ? profileRecovery : undefined });
+    if (plan.invoiceAppPlacement) {
+      const phase = get(environment.key, 'deployment')?.status === 'Succeeded' ? 'after' : 'before';
+      if (typeof provider.verifyInvoiceAppPlacement !== 'function') throw new Error('Native invoice application readback is required.');
+      const app = await provider.verifyInvoiceAppPlacement(environment, plan, phase);
+      if (app.orgId !== environment.orgId || app.phase !== phase || !HASH.test(app.evidenceSha256)) {
+        throw new Error('Native invoice application receipt does not bind the reviewed org and checkpoint.');
+      }
+      return { ...inventory, evidenceSha256: hash({ inventory: inventory.evidenceSha256, app }) };
+    }
+    return inventory;
+  };
   const preparation = get('production', 'preparation');
-  if (mode === 'apply' && (preparation?.fingerprint !== plan.fingerprint || !['ready', 'awaiting-authorized-bootstrap'].includes(preparation?.status))) {
+  if ((mode === 'apply' || approvedContinuation && preparation) && (preparation?.fingerprint !== plan.fingerprint || !['ready', 'awaiting-authorized-bootstrap'].includes(preparation?.status))) {
     throw new Error('Apply requires a successful prepare checkpoint for this exact unchanged reviewed fingerprint.');
   }
   async function job(environment, operation, submit, { validationJobId = null, prepare } = {}) {
@@ -799,6 +980,19 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
     await unchanged();
     const deployment = get('devee', 'deployment');
     if (deployment?.status !== 'Succeeded') throw new Error('Verified DEVEE deployment is required before the complete derived source mirror.');
+    if (nativeDesktopRequired && !deveeDesktopVerified) {
+      const environment = policy.environments[0];
+      const expected = reviewedCheckpointInventory(plan, { deployment }, 'devee');
+      const readInstalledInventory = () => verifyReviewedOrgInventory({ provider, environment, plan, expected, now });
+      const proof = await verifyDeveeDesktop({ deployment, inventory: verifiedDeveeInventory ?? await readInstalledInventory(), readInstalledInventory });
+      if (!HASH.test(proof?.proofDigest || '')) throw new Error('The reviewed DEVEE desktop proof is required before publishing the mirror.');
+      deveeDesktopVerified = true;
+    }
+    if (retainedTradingFxMirror) {
+      // This result is the immutable historical publication. The corrected
+      // tree must be independently published and checked by the recovery hook.
+      return assertReviewedMirror(retainedTradingFxMirror, plan, policy, deployment.jobId);
+    }
     let saved = get('shared_mirror', 'publication');
     const action = saved || original ? 'check' : 'publish';
     if (action === 'publish') {
@@ -834,7 +1028,7 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
             { validationJobId: operation === 'deployment' ? saved.validation?.jobId || null : null });
         }
         const expected = reviewedCheckpointInventory(plan, journal.state.stages[environment.key], environment.key);
-        const receipt = await verifyReviewedOrgInventory({ provider, environment, plan, expected, now });
+        const receipt = await verifyBeforeDeployment(environment, expected);
         await persist(environment.key, 'inventory-checkpoint', { baselineMode: INVENTORY_BASELINE_MODE, orgId: environment.orgId,
           inventoryHash: receipt.inventoryHash, sourceTreeHash: receipt.sourceTreeHash, verifiedAt: receipt.verifiedAt,
           evidenceSha256: receipt.evidenceSha256, ...(expected.nativeExport ? { nativeSourceTreeHash: receipt.nativeSourceTreeHash,
@@ -845,23 +1039,36 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
     }
     for (const environment of policy.environments) {
       if (environment.key !== 'devee') await mirror();
+      if (environment.key === 'production' && repairProductionSalesSupport) {
+        if (mode === 'prepare' || get('production', 'bootstrap')?.status !== 'Succeeded') {
+          throw new Error('Sales Support correction requires the authorized, verified Production bootstrap.');
+        }
+        await repairProductionSalesSupport();
+        profileRecovery = salesSupportViewAllFieldsCorrection ? 'after-view-all-fields-correction' : 'after-correction';
+      }
       const stage = journal.state.stages[environment.key] || {};
       const baseline = reviewedCheckpointInventory(plan, {}, environment.key);
       // Successful upstream jobs are reattested, preserving original completedAt and IDs.
       if (stage.deployment) {
+        if (approvedContinuation && environment.key === 'production' && !stage.preparation) {
+          throw new Error('Existing Production deployment lacks its durable preparation checkpoint.');
+        }
         if (!stage.validation) throw new Error('Deployment lacks its saved successful validation.');
         const validation = await runValidation(environment);
         await job(environment, 'deployment', () => provider.deploy(environment, validation.jobId, plan), { validationJobId: validation.jobId });
-        await verifyReviewedOrgInventory({ provider, environment, plan,
-          expected: reviewedCheckpointInventory(plan, { deployment: { status: 'Succeeded' } }, environment.key), now });
+        const final = await verifyBeforeDeployment(environment,
+          reviewedCheckpointInventory(plan, { deployment: { status: 'Succeeded' } }, environment.key));
+        if (nativeDesktopRequired && environment.key === 'devee') verifiedDeveeInventory = final;
         await permissions(environment, plan.binding.permissionSets);
         continue;
       }
-      if (environment.key === 'production' && mode === 'prepare' && plan.review.bootstrap && stage.bootstrap?.status !== 'Succeeded') {
+      const production = environment.key === 'production';
+      if (production && mode !== 'apply' && plan.review.bootstrap && stage.bootstrap?.status !== 'Succeeded'
+        && (!approvedContinuation || !get('production', 'preparation'))) {
         await verifyReviewedOrgInventory({ provider, environment, plan, expected: baseline, now });
         await persist('production', 'preparation', { status: 'awaiting-authorized-bootstrap', fingerprint: plan.fingerprint,
           bootstrapSha256: plan.binding.bootstrapSha256 });
-        return { mode: 'prepared', productionValidation: 'deferred-until-authorized-bootstrap', fingerprint: plan.fingerprint, journal: journal.file };
+        if (!approvedContinuation) return { mode: 'prepared', productionValidation: 'deferred-until-authorized-bootstrap', fingerprint: plan.fingerprint, journal: journal.file };
       }
       let predeploymentInventory = baseline;
       if (plan.review.bootstrap) {
@@ -870,19 +1077,23 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
           prepare: provider.prepareBootstrap ? () => provider.prepareBootstrap(environment, plan) : undefined,
         });
         predeploymentInventory = reviewedCheckpointInventory(plan, journal.state.stages[environment.key], environment.key);
-        await verifyReviewedOrgInventory({ provider, environment, plan, expected: predeploymentInventory, now });
+        await verifyBeforeDeployment(environment, predeploymentInventory);
         await permissions(environment, plan.review.bootstrap.permissionSets || []);
-      } else await verifyReviewedOrgInventory({ provider, environment, plan, expected: baseline, now });
+      } else await verifyBeforeDeployment(environment, baseline);
       const validation = await runValidation(environment);
-      if (environment.key === 'production' && mode === 'prepare') {
+      if (production && (mode === 'prepare' || approvedContinuation && !get('production', 'preparation'))) {
         await persist('production', 'preparation', { status: 'ready', fingerprint: plan.fingerprint, validationJobId: validation.jobId });
-        return { mode: 'prepared', productionValidation: 'Succeeded', fingerprint: plan.fingerprint, journal: journal.file };
+        if (!approvedContinuation) return { mode: 'prepared', productionValidation: 'Succeeded', fingerprint: plan.fingerprint, journal: journal.file };
+        // The split prepare/apply path observes the mirror after Production
+        // validation. Keep that read at the same boundary for a single pass.
+        if (!plan.review.bootstrap) await mirror();
       }
       // Validation may run for hours; refresh unchanged metadata before consuming its job.
-      await verifyReviewedOrgInventory({ provider, environment, plan, expected: predeploymentInventory, now });
+      await verifyBeforeDeployment(environment, predeploymentInventory);
       await job(environment, 'deployment', () => provider.deploy(environment, validation.jobId, plan), { validationJobId: validation.jobId });
-      await verifyReviewedOrgInventory({ provider, environment, plan,
-        expected: reviewedCheckpointInventory(plan, { deployment: { status: 'Succeeded' } }, environment.key), now });
+      const final = await verifyBeforeDeployment(environment,
+        reviewedCheckpointInventory(plan, { deployment: { status: 'Succeeded' } }, environment.key));
+      if (nativeDesktopRequired && environment.key === 'devee') verifiedDeveeInventory = final;
       await permissions(environment, plan.binding.permissionSets);
     }
     await mirror();

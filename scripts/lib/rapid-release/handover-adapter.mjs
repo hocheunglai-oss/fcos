@@ -27,7 +27,11 @@ export async function collectReviewedEventSubscribers({ pages, applicationInvent
 
 // Audit every durable rapid chain without completing an older staged release.
 // Only this exact setup's qualification chain may advance during the handover.
-export async function collectRapidJournalState({ pages, manifest, actorIds }) {
+export async function collectRapidJournalState({ pages, manifest, actorIds, qualification }) {
+  const ignoredQualification = manifest ? { releaseId: manifest.releaseId, manifestHash: digest(manifest) } : qualification;
+  requireCondition(Boolean(manifest) !== Boolean(qualification) && typeof ignoredQualification?.releaseId === 'string'
+    && ignoredQualification.releaseId.length > 0 && /^[a-f0-9]{64}$/u.test(ignoredQualification.manifestHash),
+  'HANDOVER_RAPID_JOURNAL_QUALIFICATION_REQUIRED');
   const records = await pages(`/repos/${handoverPins().repository}/deployments?environment=fcos-release-journal-v1`);
   const groups = new Map(), evidence = [];
   for (const record of records) {
@@ -38,13 +42,18 @@ export async function collectRapidJournalState({ pages, manifest, actorIds }) {
   let unresolvedProduction = 0;
   for (const [id, group] of groups) {
     const chain = validateChain(group, group[0].payload.manifestHash, id);
-    if (id === manifest.releaseId && group[0].payload.manifestHash === digest(manifest)) continue;
+    if (id === ignoredQualification.releaseId) {
+      const sameManifest = group[0].payload.manifestHash === ignoredQualification.manifestHash;
+      // An explicit identity is used for readback of an unstaged attempt. A
+      // live manifest must own its release ID before database preparation.
+      requireCondition(!manifest || sameManifest, 'HANDOVER_QUALIFICATION_RELEASE_ID_ALREADY_BOUND');
+      if (sameManifest) continue;
+    }
     unresolvedProduction += pendingOperations(chain).length;
     evidence.push(...chain.map(row => row.payload));
   }
   evidence.sort((a,b) => a.releaseId.localeCompare(b.releaseId) || a.sequence - b.sequence);
-  return { digest: handoverDigest(evidence), unresolvedProduction,
-    ignoredQualification: { releaseId: manifest.releaseId, manifestHash: digest(manifest) } };
+  return { digest: handoverDigest(evidence), unresolvedProduction, ignoredQualification };
 }
 
 export async function readActiveHandover({ get, pendingPlan }) {
@@ -93,6 +102,35 @@ export async function readHandoverArtifactArchive({ path, token, fetchImpl = fet
   } catch { throw Error('HANDOVER_ARTIFACT_DOWNLOAD_REFUSED'); }
 }
 
+// Retry only a timed-out or interrupted read. A transport failure on a write
+// preserves its uncertain outcome for the operation's original readback.
+export function createHandoverGitHubRequest({ token, fetchImpl = fetch }) {
+  const base = `/repos/${handoverPins().repository}`;
+  return async function request(path, method = 'GET', body) {
+    requireCondition(path === '/user' || path === '/users/github-actions%5Bbot%5D' || path.startsWith(`${base}/`) || path === base, 'HANDOVER_GITHUB_TARGET_MISMATCH');
+    const attempts = method === 'GET' ? 2 : 1;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      let response;
+      try {
+        response = await fetchImpl(`https://api.github.com${path}`, { method, redirect: 'error',
+          headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20000) });
+      } catch (error) {
+        if (attempt < attempts && ['TimeoutError', 'TypeError'].includes(error.name)) continue;
+        throw Error(method === 'GET' ? 'HANDOVER_GITHUB_READ_TRANSPORT_FAILED' : 'HANDOVER_GITHUB_WRITE_OUTCOME_UNKNOWN');
+      }
+      if (method === 'GET' && response.status === 404 && /\/actions\/(variables|workflows)\//.test(path)) return null;
+      requireCondition(response.ok, 'HANDOVER_GITHUB_REQUEST_REFUSED');
+      if (response.status === 204) return null;
+      try { return await response.json(); }
+      catch (error) {
+        if (attempt < attempts && ['TimeoutError', 'TypeError'].includes(error.name)) continue;
+        throw Error(method === 'GET' ? 'HANDOVER_GITHUB_READ_RESPONSE_FAILED' : 'HANDOVER_GITHUB_WRITE_OUTCOME_UNKNOWN');
+      }
+    }
+  };
+}
+
 /** bootstrapContext={bootstrapPlan,authenticationRunId} is input, never authority.
  * Every admission re-reads native providers/artifact and the real read-only pg transaction.
  * A persisted handover plan's bootstrap reference overrides only the input context.
@@ -104,15 +142,7 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
   const appReport = validateAdministratorApplicationInventory(plan?.applicationInventoryReport || applicationInventoryReport
     || (env.FCOS_HANDOVER_APP_INVENTORY_REPORT ? JSON.parse(readFileSync(resolve(env.FCOS_HANDOVER_APP_INVENTORY_REPORT), 'utf8')) : null));
   requireCondition(token && env.GITHUB_REPOSITORY === pins.repository, 'HANDOVER_GITHUB_CREDENTIAL_REQUIRED');
-  async function request(path, method = 'GET', body) {
-    requireCondition(path === '/user' || path === '/users/github-actions%5Bbot%5D' || path.startsWith(`${base}/`) || path === base, 'HANDOVER_GITHUB_TARGET_MISMATCH');
-    const response = await fetchImpl(`https://api.github.com${path}`, { method, redirect: 'error',
-      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20000) });
-    if (method === 'GET' && response.status === 404 && /\/actions\/(variables|workflows)\//.test(path)) return null;
-    requireCondition(response.ok, 'HANDOVER_GITHUB_REQUEST_REFUSED');
-    return response.status === 204 ? null : response.json();
-  }
+  const request = createHandoverGitHubRequest({ token, fetchImpl });
   const pages = async path => {
     const all = [];
     for (let page = 1; page <= 100; page++) {
@@ -181,8 +211,17 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
   };
   const provider = providerFactory({ manifest, github: client, env, outputDirectory: resolve(env.FCOS_HANDOVER_ARTIFACT_DIRECTORY || 'artifact', 'candidate') });
   // Read-only native methods exposed to the handover audit. No setup callback can promote a domain.
+  const readVercel = async (read, code) => {
+    try { return await read(); }
+    catch (error) {
+      if (/^[A-Z][A-Z_]+$/.test(error.code || error.message)) throw error;
+      throw Error(code);
+    }
+  };
   const nativeVercel = {
-    project: () => provider.project(), currentProduction: async () => ({ id: (await provider.currentProduction()).id,
+    project: () => readVercel(() => provider.project(), 'HANDOVER_VERCEL_PROJECT_READ_FAILED'),
+    currentProduction: async () => ({
+      id: (await readVercel(() => provider.currentProduction(), 'HANDOVER_VERCEL_PRODUCTION_READ_FAILED')).id,
       alias: new URL(targets().origin).hostname, projectId: pins.projectId, teamId: pins.teamId }),
     deployment: id => provider.rawDeployment(id),
     configuration: async branch => {
@@ -203,7 +242,15 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
         ownershipVerifier, handoverPlanHash: planHash });
       const journal = new DeploymentJournal({ github: client, releaseId: manifest.releaseId, manifestHash: digest(manifest),
         actorIds: [operator.id], otherReleaseActorIds: [operator.id, bot.id] });
-      await stageRelease({ manifest, journal, provider: stagedProvider, build, smoke: values => runStagedSmoke({ ...values, env, requireNormalRole: true }) });
+      const verifyStageBaseline = async () => {
+        await journal.assertNoUnresolvedOtherRelease();
+        await stagedProvider.assertOwnership({ phase: 'stage' });
+        const current = await stagedProvider.currentProduction();
+        requireCondition(current.id === p.previousProductionId && current.sha === manifest.previous.sha,
+          'HANDOVER_PRODUCTION_BASELINE_CHANGED');
+      };
+      await stageRelease({ manifest, journal, provider: stagedProvider, build, verifyStageBaseline, handoverQualification: true,
+        smoke: values => runStagedSmoke({ ...values, env, requireNormalRole: true }) });
       const events = (await journal.read()).map(row => row.payload), browser = events.filter(row => row.event === 'smoke.passed').at(-1)?.data;
       requireCondition(browser?.normalRole === true, 'HANDOVER_NORMAL_ROLE_QUALIFICATION_REQUIRED');
       stagedQualification = { runId: nativeReview.runId, planHash, controllerSha: p.controllerSha, candidateSha: p.candidateSha,

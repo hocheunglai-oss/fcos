@@ -3,16 +3,131 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { assertInvoiceAppPlacementReadback, readInvoiceAppPlacement } from './lib/salesforce-invoice-app-placement.mjs';
+import { PAYMENT_LAYOUT_PATH, readPaymentLayoutPlacement, reviewedInlineLayoutIds } from './lib/salesforce-payment-layout-placement.mjs';
 import { parseDocument } from 'htmlparser2';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { openSalesforcePromotionJournal, salesforcePromotionHash } from './lib/salesforce-promotion-journal.mjs';
 import { INVENTORY_BASELINE_MODE, NATIVE_CUSTOM_OBJECT_DEFAULTS, createReviewedSalesforcePlan, inventoryFromFiles, matchesProjectedNativeInventory, parseReviewedPackage, projectedNativeInventoryHash, readReviewedInventory, runReviewedSalesforceRelease, safeProjectFile } from './lib/salesforce-reviewed-release.mjs';
 import { proveSalesforceInventoryAbsence } from './lib/salesforce-inventory-absence.mjs';
+import { assertLegacySalesforceDocumentAdmission } from './lib/salesforce-legacy-document-admission.mjs';
 import { comparePermissionSetDefinition, verifyPermissionSetCatalog } from './lib/salesforce-permission-projection.mjs';
+import { normalizeTradingFxDeniedProfile, tradingFxProductionInventoryScope, tradingFxSalesSupportPath } from './lib/rapid-release/trading-fx-production-inventory.mjs';
 import { supportsTradingFxFormulaWitness, verifyTradingFxFormulaWitnesses } from './lib/salesforce-trading-fx-formula-evidence.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const POLICY = FCOS_CONNECTION_POLICY.providers.find(({ id }) => id === 'salesforce');
+const invoiceTestProfileFingerprints = new Set([
+  '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa',
+  '82c1f8002d39c35a9af353b0e79318bfbd17ea91d772e38c7d65a5574f1195d8',
+]);
+// Native Metadata API materializes disabled tracking flags and orders CustomField
+// elements differently for these four reviewed bootstrap fields.
+const invoiceBootstrapFieldSerializations = new Map([
+  ['objects/Fcos_Trade_Invoice_Draft__c/fields/Payload__c.field-meta.xml', [
+    'c181dd5ba774cc43dbbb2a8265425ba8dddc33fcdc2b93d203833526b0b16a9d',
+    'a5d75709926c18fe0cd05f13a5a8a37e97637d0776d5228ee40380a03dcb5269',
+  ]],
+  ['objects/Fcos_Trading_FX_Setting__c/fields/Valuation_V2_Enabled__c.field-meta.xml', [
+    '753023f005237a8731890cd3e639bd49fc43fb1a76f101ced73428a40ddb57a2',
+    'f297cdfe4455a0aae961a996ddde84c2c68aa17b6c0c7375de62c19cbdd46af7',
+  ]],
+  ['objects/Trade_Cash_Valuation__c/fields/Cash_Event__c.field-meta.xml', [
+    '8b8ab789707339301a5f0e1a1af688dc84006e0824e157196281b2d81c975fee',
+    '4f205b4ef39d5804d46d743696bdbfe1611b14177a5990fb50dd8b7c26660799',
+  ]],
+  ['objects/Trade_Cash_Valuation__c/fields/Event_Key__c.field-meta.xml', [
+    '2df804673e7b0c1fca09f89968d611237e11c3c31b821cf59640014c2957255b',
+    '919df0b1d7cc250eb540536e53df37cf6b05b0aa13e8bd18b7c23a589e3e0db4',
+  ]],
+]);
+export function equivalentInvoiceBootstrapField(fingerprint, name, source, native) {
+  const pin = invoiceBootstrapFieldSerializations.get(name);
+  return invoiceTestProfileFingerprints.has(fingerprint) && !!pin
+    && salesforcePromotionHash(source) === pin[0] && salesforcePromotionHash(native) === pin[1];
+}
+
+// DEVEE bootstrap readback: check-only job 0AfHF000007NAnR0AW exercised
+// five synthetic status cases without payment DML. These pins admit only the
+// exact reviewed source and exact native exports, not arbitrary XML changes.
+const staffPaymentBootstrapFingerprint = '78f342612c60278290572b211811f0e7820e3c75059c15db8284656c4639f372';
+const staffPaymentBootstrapSerializations = new Map([
+  ['objects/Fcos_Trading_FX_Setting__c/fields/Staff_Payment_FX_Enabled__c.field-meta.xml',
+    ['692e5a3ec08babd8a46d4687acf7dc7ad77cd67ed1d16639da8f59e9f04d5b46', '8837d9bcd4247b57e45143145522841216904ab15679ab8287300a06788cfeca']],
+  ['objects/Payment__c/fields/Cash_Valuation_Status__c.field-meta.xml',
+    ['c81521e0d961b4ea7a6e8691a5283457066eac68975b80cb1d9b0a28afee4ceb', '9f491c913539578a9b0c493c71e34ad90aa23fc5c2cbcb5cfa0e789316014ee6']],
+]);
+export function equivalentStaffPaymentBootstrapField(fingerprint, name, source, native) {
+  const pin = staffPaymentBootstrapSerializations.get(name);
+  return fingerprint === staffPaymentBootstrapFingerprint && !!pin
+    && salesforcePromotionHash(source) === pin[0] && salesforcePromotionHash(native) === pin[1];
+}
+const invoiceTestClass = 'FcosNativeInvoiceControllerTest';
+const disabledInvoiceTestAccess = '    <classAccesses>\n        <apexClass>FcosNativeInvoiceControllerTest</apexClass>\n        <enabled>false</enabled>\n    </classAccesses>\n';
+
+export function reconstructInvoiceTestProfile(bytes, expected, projectionPaths = []) {
+  const previousEntry = '    <classAccesses>\n        <apexClass>FcosNativeEntryIntegrationTest</apexClass>\n        <enabled>false</enabled>\n    </classAccesses>\n';
+  const xml = bytes.toString('utf8');
+  if (!xml.includes(previousEntry) || xml.includes(`<apexClass>${invoiceTestClass}</apexClass>`)) return null;
+  const restoreClassDenial = profile => Buffer.from(profile.replace(previousEntry, previousEntry + disabledInvoiceTestAccess));
+  const matches = profile => profile.length === expected?.size && salesforcePromotionHash(profile) === expected.sha256;
+  const reconstructed = restoreClassDenial(xml);
+  if (matches(reconstructed)) return reconstructed;
+
+  // Bootstrap adds explicit denials for newly projected fields to native Profile output.
+  // Keep out-of-scope entries and positive grants so exact byte comparison rejects them.
+  const projectedFields = new Set(projectionPaths.flatMap(name => {
+    const field = /^objects\/([A-Za-z0-9_]+)\/fields\/([A-Za-z0-9_]+)\.field-meta\.xml$/u.exec(name);
+    return field ? [field[1] + '.' + field[2]] : [];
+  }));
+  const seen = new Set();
+  const withoutProjectedDenials = xml.replace(
+    /^    <fieldPermissions>\n        <editable>false<\/editable>\n        <field>([A-Za-z0-9_]+\.[A-Za-z0-9_]+)<\/field>\n        <readable>false<\/readable>\n    <\/fieldPermissions>\n/gmu,
+    (entry, field) => {
+      // This projected field already has a denial in all three pinned profiles.
+      if (field === 'Trade_Cash_Event__c.Currency__c' || !projectedFields.has(field) || seen.has(field)) return entry;
+      seen.add(field);
+      return '';
+    },
+  );
+  const normalized = restoreClassDenial(withoutProjectedDenials);
+  return matches(normalized) ? normalized : null;
+}
+
+const stemChargeBootstrapFingerprint = '09eeca8710e38d3faac199f919412853e99f1be6bbc0010727cae353cd89be5c';
+const salesSupportProfilePath = 'profiles/Sales Support.profile-meta.xml';
+const stemChargeImplicitDenials = new Map([
+  ['STEM_Extra_Cost__c.Buy_Charge_Pricing__c', 'objects/STEM_Extra_Cost__c/fields/Buy_Charge_Pricing__c.field-meta.xml'],
+  ['STEM_Extra_Cost__c.Sell_Charge_Pricing__c', 'objects/STEM_Extra_Cost__c/fields/Sell_Charge_Pricing__c.field-meta.xml'],
+  ['Trade_Document_Line__c.Charge_Conversion__c', 'objects/Trade_Document_Line__c/fields/Charge_Conversion__c.field-meta.xml'],
+]);
+
+export function normalizeStemChargeDeniedProfile(bytes, expected, projectionPaths, fingerprint) {
+  if (fingerprint !== stemChargeBootstrapFingerprint || !expected
+    || ![...stemChargeImplicitDenials.values()].every(name => projectionPaths.includes(name))) return null;
+  const xml = bytes.toString('utf8');
+  if (!Buffer.from(xml).equals(bytes)) return null;
+  const seen = new Set();
+  const normalized = Buffer.from(xml.replace(
+    /^    <fieldPermissions>\n        <editable>false<\/editable>\n        <field>([A-Za-z0-9_]+\.[A-Za-z0-9_]+)<\/field>\n        <readable>false<\/readable>\n    <\/fieldPermissions>\n/gmu,
+    (entry, field) => {
+      if (!stemChargeImplicitDenials.has(field) || seen.has(field)) return entry;
+      seen.add(field);
+      return '';
+    },
+  ));
+  // Match the complete pinned baseline after removing only the three witnessed
+  // default denials. Additional entries and any positive grant remain visible.
+  return seen.size > 0 && normalized.length === expected.size
+    && salesforcePromotionHash(normalized) === expected.sha256 ? normalized : null;
+}
+
+export function hasDisabledInvoiceTestProfileWitness(bytes) {
+  const entries = [...bytes.toString('utf8').matchAll(
+    /<classAccesses>\s*<apexClass>FcosNativeInvoiceControllerTest<\/apexClass>\s*<enabled>(true|false)<\/enabled>\s*<\/classAccesses>/gu,
+  )];
+  return entries.length === 1 && entries[0][1] === 'false';
+}
 
 export function reviewedSalesforceOptions(argv) {
   const [mode, ...args] = argv;
@@ -31,11 +146,18 @@ export function reviewedSalesforceOptions(argv) {
   return { ...options, replaceValidation: replacements };
 }
 
-function localCommand(program, args, cwd, { json = true, env = process.env, binary = false, input } = {}) {
+function localCommand(program, args, cwd, { json = true, env = process.env, binary = false, input, allowTerminalValidation = false } = {}) {
   const result = spawnSync(program, args, { cwd, env, encoding: binary ? undefined : 'utf8', input, maxBuffer: 64 * 1024 * 1024, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
   let parsed;
   if (json) try { parsed = JSON.parse(result.stdout); } catch { throw new Error(`${program} returned invalid JSON; reconcile any saved submission before retry.`); }
-  if (result.status !== 0 || (program === 'sf' && parsed?.status !== 0)) throw new Error(`${program} failed; saved work must be read back before retry.`);
+  const allowedTerminal = allowTerminalValidation && program === 'sf' && Array.isArray(args)
+    && args[0] === 'project' && args[1] === 'deploy' && args[2] === 'report'
+    && [0, 1].includes(result.status) && [0, 1].includes(parsed?.status)
+    && parsed.result?.done === true && parsed.result?.checkOnly === true
+    && ['Failed', 'Canceled', 'Expired'].includes(parsed.result?.status);
+  if (!allowedTerminal && (result.status !== 0 || (program === 'sf' && parsed?.status !== 0))) {
+    throw new Error(`${program} failed; saved work must be read back before retry.`);
+  }
   return json ? (program === 'sf' ? parsed.result : parsed) : result.stdout;
 }
 
@@ -65,6 +187,27 @@ export function baselineGitInventory(cwd, commit, run = localCommand) {
   return inventoryFromFiles(files);
 }
 
+// An unmanaged protected setting is rejected by the pinned Production org.
+export function assertSalesforceProductionSettingCompatibility(cwd, plan, policy = POLICY) {
+  const root = path.join(cwd, policy.publication.sourceRoot);
+  for (const { id, files } of plan.review.components) {
+    if (!id.startsWith('CustomObject:')) continue;
+    const descriptor = files.find(file => file.endsWith('.object-meta.xml'));
+    if (!descriptor) continue;
+    const xml = readFileSync(safeProjectFile(root, descriptor), 'utf8');
+    const object = parseDocument(xml, { xmlMode: true, decodeEntities: true }).children
+      .find(node => node.type === 'tag' && node.name === 'CustomObject');
+    const elements = object?.children.filter(node => node.type === 'tag') || [];
+    const isSetting = elements.some(node => node.name === 'customSettingsType');
+    const isProtected = elements.some(node => ['visibility', 'customSettingsVisibility'].includes(node.name)
+      && node.children.map(child => child.data).join('').trim() === 'Protected');
+    if (isSetting && isProtected) {
+      throw Object.assign(new Error(`Salesforce Production cannot deploy unmanaged Protected custom setting ${id}.`),
+        { code: 'SALESFORCE_PRODUCTION_PROTECTED_CUSTOM_SETTING' });
+    }
+  }
+}
+
 export function loadReviewedSalesforcePlan({ cwd = ROOT, manifestPath, reviewPath, policy = POLICY }) {
   const reviewAbsolute = safeProjectFile(cwd, reviewPath), manifestAbsolute = safeProjectFile(cwd, manifestPath);
   const review = JSON.parse(readFileSync(reviewAbsolute, 'utf8'));
@@ -84,11 +227,27 @@ export function loadReviewedSalesforcePlan({ cwd = ROOT, manifestPath, reviewPat
   const inputs = { review, manifestBytes: readFileSync(manifestAbsolute), bootstrapBytes: bootstrapAbsolute ? readFileSync(bootstrapAbsolute) : null,
     baselineWorkflow, baselineInventory, orgBaselineInventories, finalInventory: readReviewedInventory(sourceRoot), policy };
   const plan = createReviewedSalesforcePlan(inputs);
+  assertLegacySalesforceDocumentAdmission(cwd, plan, policy.publication.sourceRoot);
+  for (const [key, descriptor] of Object.entries(plan.paymentLayoutPlacement || {})) {
+    const { after } = readPaymentLayoutPlacement(descriptor, relative => safeProjectFile(cwd, relative));
+    if (key === 'devee' && salesforcePromotionHash(after) !== plan.finalInventory.files[PAYMENT_LAYOUT_PATH]?.sha256) {
+      throw new Error('The canonical Payment layout must be the exact reviewed DEVEE postimage.');
+    }
+  }
+  for (const [key, descriptor] of Object.entries(plan.invoiceAppPlacement || {})) {
+    readInvoiceAppPlacement(descriptor, key, relative => safeProjectFile(cwd, relative));
+  }
   return { ...plan, manifestPath, reviewPath, manifestAbsolute, reviewAbsolute, baselineWorkflowAbsolute, bootstrapAbsolute,
     inputDigests: { review: salesforcePromotionHash(readFileSync(reviewAbsolute)), baseline: baselineWorkflowAbsolute ? salesforcePromotionHash(readFileSync(baselineWorkflowAbsolute)) : null } };
 }
 
 export function assertReviewedInputsUnchanged(plan, { cwd = ROOT, policy = POLICY } = {}) {
+  for (const descriptor of Object.values(plan.paymentLayoutPlacement || {})) {
+    readPaymentLayoutPlacement(descriptor, relative => safeProjectFile(cwd, relative));
+  }
+  for (const [key, descriptor] of Object.entries(plan.invoiceAppPlacement || {})) {
+    readInvoiceAppPlacement(descriptor, key, relative => safeProjectFile(cwd, relative));
+  }
   if (readReviewedInventory(path.join(cwd, policy.publication.sourceRoot)).sourceTreeHash !== plan.binding.sourceTreeHash
     || salesforcePromotionHash(readFileSync(plan.manifestAbsolute)) !== plan.binding.manifestSha256
     || salesforcePromotionHash(readFileSync(plan.reviewAbsolute)) !== plan.inputDigests.review
@@ -191,15 +350,23 @@ export function equivalentNativeSerialization(source, native, type, defaults) {
     === JSON.stringify(normalizedMetadataDefinition(native, nativeDocument));
 }
 
-function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPaths, query }) {
+export function equivalentNativeApexApiVersion(source, native) {
+  // Salesforce exports an integer Apex API version with a trailing decimal zero.
+  const normalize = xml => xml.replace(/<apiVersion>([1-9][0-9]*)\.0<\/apiVersion>/gu, '<apiVersion>$1</apiVersion>');
+  return equivalentNativeSerialization(normalize(source), normalize(native), 'ApexClass', []);
+}
+
+function verifyNativeMetadataProjection({ root, inlineRoot, inlineLayoutPaths, paymentLayoutPostimage, sourceRoot, plan, projectionPaths, query }) {
   const permissionSets = [];
   const formulaWitnesses = [];
+  const koreaDeskHistory = isKoreaDeskHistoryCheckpoint(plan, projectionPaths);
   for (const name of projectionPaths) {
-    const source = readFileSync(safeProjectFile(sourceRoot, name));
-    const native = readFileSync(safeProjectFile(root, name));
-    if (salesforcePromotionHash(source) !== plan.finalInventory.files[name]?.sha256) {
+    const canonicalSource = readFileSync(safeProjectFile(sourceRoot, name));
+    const native = readFileSync(safeProjectFile(inlineLayoutPaths.has(name) ? inlineRoot : root, name));
+    if (salesforcePromotionHash(canonicalSource) !== plan.finalInventory.files[name]?.sha256) {
       throw new Error(`Reviewed Salesforce source changed before native comparison: ${name}`);
     }
+    const source = name === PAYMENT_LAYOUT_PATH && paymentLayoutPostimage ? paymentLayoutPostimage : canonicalSource;
     const normalizeLineEndings = bytes => bytes.toString('utf8').replace(/\r\n/gu, '\n');
     const local = normalizeLineEndings(source);
     const observed = normalizeLineEndings(native);
@@ -213,11 +380,32 @@ function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPath
       throw new Error(`Native metadata projection differs from the exact reviewed source: ${name}`);
     }
     if (permission) {
-      permissionSets.push(comparePermissionSetDefinition({ name: permission[1], source: local, native: observed, normalize: normalizedMetadataDefinition }));
+      const invoiceReportingExport = invoiceTestProfileFingerprints.has(plan.fingerprint)
+        && permission[1] === 'Fcos_Trading_FX_Reporting_Read'
+        && salesforcePromotionHash(source) === '257bcd9199ff9a692acdbeafd24c213dbf5ee6b083082847bd889340d981d20d'
+        && salesforcePromotionHash(native) === '5d3a93b8053dd992921c447c9d7307eb1349b451ab0ad5cceda6dd0ff84074c5';
+      // The native export adds six explicit View All Fields denials; catalog grants still must match.
+      const definition = invoiceReportingExport ? observed
+        .replace('<?xml version="1.0" encoding="UTF-8"?>', "<?xml version='1.0' encoding='utf-8'?>")
+        .replace(/^        <viewAllFields>false<\/viewAllFields>\n/gmu, '') : observed;
+      permissionSets.push(comparePermissionSetDefinition({ name: permission[1], source: local, native: definition, normalize: normalizedMetadataDefinition }));
       continue;
     }
     const field = /^objects\/(\w+)\/fields\/(\w+)\.field-meta\.xml$/u.exec(name);
     const formulaName = field && field[1] + '.' + field[2];
+    if (koreaDeskHistory && name === koreaDeskHistoryPaths.member
+      && !observed.includes('formulaTreatBlanksAs')) {
+      // This exact checkbox takes only text and picklist operands. Salesforce
+      // omits the numeric blank-handling mode when retrieving it.
+      const withoutNumericMode = local.replace(/^[ \t]*<formulaTreatBlanksAs>BlankAsBlank<\/formulaTreatBlanksAs>\n/mu, '');
+      if (withoutNumericMode !== local && equivalentNativeSerialization(withoutNumericMode, observed, 'CustomField',
+        (falseFlags || []).map(flag => [flag, 'false']))) continue;
+    }
+    if (koreaDeskHistory && name === koreaDeskHistoryPaths.object
+      && equivalentNativeSerialization(local, observed, 'CustomObject',
+        [['nameField.trackHistory', 'false'], ['recordTypeTrackHistory', 'false']])) continue;
+    if (koreaDeskHistory && /^classes\/(?:Enquiry|Quote)ProgressBarController\.cls-meta\.xml$/u.test(name)
+      && equivalentNativeApexApiVersion(local, observed)) continue;
     if (formulaName && supportsTradingFxFormulaWitness(formulaName, salesforcePromotionHash(source))
       && !observed.includes('formulaTreatBlanksAs')
       && local.includes('<formulaTreatBlanksAs>BlankAsBlank</formulaTreatBlanksAs>')) {
@@ -228,6 +416,8 @@ function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPath
         continue;
       }
     }
+    if (equivalentInvoiceBootstrapField(plan.fingerprint, name, source, native)
+      || equivalentStaffPaymentBootstrapField(plan.fingerprint, name, source, native)) continue;
     if (falseFlags) {
       if (equivalentNativeSerialization(local, observed, 'CustomField', falseFlags.map(flag => [flag, 'false']))) continue;
       throw new Error(`Native CustomField serialization differs from the exact reviewed source: ${name}`);
@@ -238,8 +428,24 @@ function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPath
       throw new Error(`Native CustomObject serialization differs from the exact reviewed source: ${name}`);
     }
     if (local === observed) continue;
+    if (plan.invoiceAppPlacement && /^flexipages\/FCOS_DEVEE_Invoice_Launcher_(?:Buyer|Supplier)\.flexipage-meta\.xml$/u.test(name)) {
+      // Salesforce exports the same UTF-8 declaration using double quotes.
+      const normalizeLauncher = xml => normalizedMetadataDefinition(xml
+        .replace(/^<\?xml version='1\.0' encoding='UTF-8'\?>/u, '<?xml version="1.0" encoding="UTF-8"?>')
+        .replace(/<componentName>c:fcosTradeInvoiceActions<\/componentName>/gu,
+          '<componentName>fcosTradeInvoiceActions</componentName>'));
+      if (JSON.stringify(normalizeLauncher(local)) === JSON.stringify(normalizeLauncher(observed))) continue;
+    }
     if (/^layouts\/[^/]+\.layout-meta\.xml$/u.test(name)
       && equivalentNativeSerialization(local, observed, 'Layout', [['platformActionList', 'empty-record-action-list']])) continue;
+    if (invoiceTestProfileFingerprints.has(plan.fingerprint)) {
+      // The Metadata API's final readback serializes Apex API versions as decimals.
+      if (/^classes\/[^/]+\.cls-meta\.xml$/u.test(name) && equivalentNativeApexApiVersion(local, observed)) continue;
+      // The exact reviewed binder template has a terminal blank line in source.
+      if (name === 'lwc/fcbFileUploadBinder/fcbFileUploadBinder.html'
+        && salesforcePromotionHash(source) === '9d784616fff4abdafbd65fa34c8bc630648f8f927ac647dbdb3a49d06bedcf78'
+        && local.endsWith('\n\n') && local.slice(0,-2) === observed) continue;
+    }
     if (name.endsWith('.xml') && JSON.stringify(normalizedMetadataDefinition(local)) === JSON.stringify(normalizedMetadataDefinition(observed))) continue;
     // Metadata API retrieval can omit one terminal newline from source files.
     const nativeSourceFile = name.endsWith('.cls') || name.endsWith('.trigger') || /^pages\/[^/]+\.page$/u.test(name) || /^lwc\/[^/]+\/[^/]+\.(?:js|html|css)$/u.test(name);
@@ -252,7 +458,7 @@ function verifyNativeMetadataProjection({ root, sourceRoot, plan, projectionPath
   };
 }
 
-function assertConvertedPackage(converted, roundTrip, members, files, sourceRoot, apiVersion, operation) {
+export function assertConvertedPackage(converted, roundTrip, members, files, sourceRoot, apiVersion, operation) {
   const packageBytes = readFileSync(safeProjectFile(converted, 'package.xml'), 'utf8');
   const actualMembers = parseReviewedPackage(packageBytes);
   const versions = [...packageBytes.matchAll(/<version>\s*(\d+\.0)\s*<\/version>/gu)];
@@ -268,7 +474,7 @@ function assertConvertedPackage(converted, roundTrip, members, files, sourceRoot
       expectedPackageFiles.add(`objects/${object}.object`);
       if (!members.has(`CustomObject:${object}`)) allowedShells.add(`objects/${object}/${object}.object-meta.xml`);
     } else {
-      const mdapiSuffix = ['customPermissions', 'layouts', 'permissionsets', 'quickActions'].includes(directory);
+      const mdapiSuffix = ['applications', 'customPermissions', 'flexipages', 'layouts', 'permissionsets', 'quickActions'].includes(directory);
       expectedPackageFiles.add(mdapiSuffix ? file.replace(/-meta\.xml$/u, '') : file);
     }
   }
@@ -316,10 +522,98 @@ function assertConvertedPackage(converted, roundTrip, members, files, sourceRoot
   }
 }
 
-function inspectNativeSupplementalFiles(root, reviewed, { allowObjectShells = false } = {}) {
+const EMPTY_NATIVE_OBJECT = /^\s*(?:<\?xml version="1\.0" encoding="UTF-8"\?>\s*)?<CustomObject xmlns="http:\/\/soap\.sforce\.com\/2006\/04\/metadata"\s*(?:\/>|>\s*<\/CustomObject>)\s*$/u;
+
+const koreaDeskHistoryPaths = Object.freeze({
+  object: 'objects/STEM__c/STEM__c.object-meta.xml',
+  member: 'objects/STEM__c/fields/Korea_Desk_Member__c.field-meta.xml',
+  decision: 'objects/STEM__c/fields/Korea_Desk__c.field-meta.xml',
+});
+const koreaDeskHistorySource = Object.freeze({
+  object: '96448ae17f4ce7422ef8c81b7ee14469c5a071a58b793401a3ee93a3c89362d4',
+  member: '9a0e9eacdc2a51643f3c664204e3ee49aecdb92094f830808a8f56ae391c1b9e',
+  decision: 'b9e1189e36ba2ea8f74a2a8de9a37d6f69cea30ed9f218cab9fbeeb3d76b2f73',
+});
+const installedKoreaDeskChoices = Object.freeze({
+  member: '26ff7ceba47e4a4a3b7fbeffe6e5d5189b24ebfcb569827548bac95fa604d1b3',
+  decision: '1d83d7598172afcbf2918e767e1a9c3397df80148d662d5e6fd9891a34141ef9',
+});
+export function isKoreaDeskHistoryCheckpoint(plan, projectionPaths, expectedInventory = {}) {
+  return Boolean(plan.review.nativeSupplementalContext && plan.review.bootstrap
+    && Object.entries(koreaDeskHistoryPaths).every(([kind, name]) => plan.finalInventory.files[name]?.sha256 === koreaDeskHistorySource[kind])
+    && (Object.values(koreaDeskHistoryPaths).every(name => projectionPaths.includes(name))
+      // A successor can start with the exact previously installed fields.
+      || Object.entries(installedKoreaDeskChoices).every(([kind, hash]) => expectedInventory[koreaDeskHistoryPaths[kind]]?.sha256 === hash)));
+}
+
+const nativeKoreaDeskRecordTypeValues = `    <picklistValues>
+        <picklist>Korea_Desk__c</picklist>
+        <values>
+            <fullName>No</fullName>
+            <default>false</default>
+        </values>
+        <values>
+            <fullName>Yes</fullName>
+            <default>false</default>
+        </values>
+    </picklistValues>
+`;
+
+// Apply only to retrieved copies. Every pre-existing definition must recover the
+// exact reviewed bytes after removing Salesforce's generated history defaults.
+export function normalizeKoreaDeskHistoryReadback(root, pinned) {
+  const effects = {};
+  for (const [name, pin] of Object.entries(pinned)) {
+    const field = /^objects\/STEM__c\/fields\/[A-Za-z][A-Za-z0-9_]*\.field-meta\.xml$/u.test(name);
+    const recordType = /^objects\/STEM__c\/recordTypes\/(Historical|Originated)\.recordType-meta\.xml$/u.test(name);
+    if ((!field && !recordType) || !existsSync(path.join(root, name))) continue;
+    const file = safeProjectFile(root, name);
+    const original = readFileSync(file);
+    const originalHash = salesforcePromotionHash(original);
+    if (originalHash === pin.sha256 && original.length === pin.size) {
+      if (recordType) throw new Error(`Native STEM record type lacks the reviewed Korea Desk choices: ${name}`);
+      continue;
+    }
+    const xml = original.toString('utf8');
+    if (!original.equals(Buffer.from(xml))) continue;
+    const generated = field ? '    <trackHistory>false</trackHistory>\n' : nativeKoreaDeskRecordTypeValues;
+    const offset = xml.indexOf(generated);
+    if (offset === -1 || xml.indexOf(generated, offset + 1) !== -1) continue;
+    const normalized = Buffer.from(xml.slice(0, offset) + xml.slice(offset + generated.length));
+    if (normalized.length !== pin.size || salesforcePromotionHash(normalized) !== pin.sha256) continue;
+    writeFileSync(file, normalized);
+    effects[name] = { sha256: originalHash, size: original.length };
+  }
+  return effects;
+}
+
+// A reviewed STEM object header retrieval includes every installed child. Verify
+// those bytes independently, then remove only the pinned context from this
+// temporary readback. The primary owned inventory and deployed package stay intact.
+export function removeVerifiedStemSupplementalContext(root, reviewed, context) {
+  if (context === undefined) return;
+  if (!reviewed.some(({ id }) => id === 'CustomObject:STEM__c')) return;
+  const expected = new Set(reviewed.flatMap(({ files }) => files));
+  const observed = readReviewedInventory(root, { nativeExport: true }).files;
+  const stemChildren = Object.keys(observed).filter(name => name.startsWith('objects/STEM__c/')
+    && name !== 'objects/STEM__c/STEM__c.object-meta.xml' && !expected.has(name)).sort();
+  const pins = Object.keys(context).sort();
+  if (JSON.stringify(stemChildren) !== JSON.stringify(pins)) {
+    throw new Error('Native STEM supplemental context has unexpected or missing children.');
+  }
+  for (const name of pins) {
+    const actual = observed[name], pinned = context[name];
+    if (!actual || actual.sha256 !== pinned.sha256 || actual.size !== pinned.size) {
+      throw new Error(`Native STEM supplemental context differs from its pinned bytes: ${name}`);
+    }
+  }
+  for (const name of pins) rmSync(safeProjectFile(root, name));
+}
+
+function inspectNativeSupplementalFiles(root, reviewed, { allowObjectShells = false, retainedFields = new Set() } = {}) {
   const expected = new Set(reviewed.flatMap(({ files }) => files));
   const observed = readReviewedInventory(root, { nativeExport: true });
-  const extra = Object.keys(observed.files).filter(name => !expected.has(name));
+  const extra = Object.keys(observed.files).filter(name => !expected.has(name) && !retainedFields.has(name));
   const possibleShells = new Set(allowObjectShells ? reviewed.flatMap(({ id }) => {
     const child = /^(?:CustomField|ValidationRule):([A-Za-z][A-Za-z0-9_]*)\.[A-Za-z][A-Za-z0-9_]*$/u.exec(id);
     return child ? [`objects/${child[1]}/${child[1]}.object-meta.xml`] : [];
@@ -332,8 +626,7 @@ function inspectNativeSupplementalFiles(root, reviewed, { allowObjectShells = fa
   for (const name of extra) {
     const file = safeProjectFile(root, name);
     const source = readFileSync(file, 'utf8');
-    const valid = /^\s*(?:<\?xml version="1\.0" encoding="UTF-8"\?>\s*)?<CustomObject xmlns="http:\/\/soap\.sforce\.com\/2006\/04\/metadata"\s*(?:\/>|>\s*<\/CustomObject>)\s*$/u;
-    if (!valid.test(source)) throw new Error(`Native metadata retrieval returned an unexpected nonempty object descriptor: ${name}`);
+    if (!EMPTY_NATIVE_OBJECT.test(source)) throw new Error(`Native metadata retrieval returned an unexpected nonempty object descriptor: ${name}`);
     shells[name] = observed.files[name];
     rmSync(file);
   }
@@ -341,21 +634,31 @@ function inspectNativeSupplementalFiles(root, reviewed, { allowObjectShells = fa
 }
 
 export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = localCommand, adapter = {}, adapterPath, commandEnvironment } = {}) {
-  const sf = (args, directory = cwd) => run('sf', args, directory, { env: commandEnvironment });
-  function preparePackage(plan, { operation, manifestPath, manifestSha256, components, command }) {
+  const sf = (args, directory = cwd, options) => run('sf', args, directory, { env: commandEnvironment, ...options });
+  function validationCommand(environment, plan) {
+    const command = ['project', 'deploy', 'validate', '--target-org', environment.alias, '--test-level', plan.binding.testPlan.level];
+    if (plan.binding.testPlan.level === 'RunSpecifiedTests') for (const name of plan.binding.testPlan.tests) command.push('--tests', name);
+    return command;
+  }
+  function preparePackage(plan, { operation, manifestPath, manifestSha256, components, command, invoiceApplication, paymentLayoutPostimage }) {
     const manifest = readFileSync(safeProjectFile(cwd, manifestPath));
     if (salesforcePromotionHash(manifest) !== manifestSha256) throw new Error(`Salesforce ${operation} manifest changed.`);
     const versions = [...manifest.toString('utf8').matchAll(/<version>\s*(\d+\.0)\s*<\/version>/gu)];
     if (versions.length !== 1) throw new Error(`Salesforce ${operation} requires one explicit metadata API version.`);
     const members = new Set(components);
     const files = new Set(plan.review.components.filter(({ id }) => members.has(id)).flatMap(({ files }) => files));
+    const appFile = invoiceApplication && `applications/${invoiceApplication.app}.app-meta.xml`;
+    const manifestForDeployment = invoiceApplication
+      ? manifest.toString('utf8').replace('</Package>', `<types><members>${invoiceApplication.app}</members><name>CustomApplication</name></types>\n</Package>`)
+      : manifest;
+    if (invoiceApplication) members.add(`CustomApplication:${invoiceApplication.app}`);
     const project = mkdtempSync(path.join(tmpdir(), `fcos-salesforce-${operation}-`));
     const cleanup = () => rmSync(project, { recursive: true, force: true });
     try {
       writeFileSync(path.join(project, 'sfdx-project.json'), JSON.stringify({
         packageDirectories: [{ path: 'force-app', default: true }], namespace: '', sourceApiVersion: versions[0][1],
       }));
-      writeFileSync(path.join(project, `${operation}.xml`), manifest, { mode: 0o600 });
+      writeFileSync(path.join(project, `${operation}.xml`), manifestForDeployment, { mode: 0o600 });
       // A source-format manifest can otherwise pull in unreviewed parent and child metadata.
       for (const name of files) {
         const relative = `${policy.publication.sourceRoot}/${name}`;
@@ -365,7 +668,13 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         }
         const destination = path.join(project, relative);
         mkdirSync(path.dirname(destination), { recursive: true });
-        writeFileSync(destination, bytes, { mode: 0o600 });
+        writeFileSync(destination, name === PAYMENT_LAYOUT_PATH && paymentLayoutPostimage ? paymentLayoutPostimage : bytes, { mode: 0o600 });
+      }
+      if (invoiceApplication) {
+        const destination = path.join(project, policy.publication.sourceRoot, appFile);
+        mkdirSync(path.dirname(destination), { recursive: true });
+        writeFileSync(destination, invoiceApplication.bytes, { mode: 0o600 });
+        files.add(appFile);
       }
       const converted = path.join(project, 'converted');
       const roundTrip = path.join(project, 'round-trip');
@@ -378,13 +687,13 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
       const packageSha256 = readReviewedInventory(converted).sourceTreeHash;
       return {
         packageSha256,
-        submit() {
+        submit(targetCommand) {
           if (readReviewedInventory(converted).sourceTreeHash !== packageSha256) {
             throw new Error(`Verified Salesforce ${operation} package changed before submission.`);
           }
           // The pinned CLI wraps metadata directories in zip/. Salesforce expects
           // a root package.xml only when the caller requests single-package mode.
-          return sf([...command, '--metadata-dir', converted, '--api-version', apiVersion, '--async', '--json'], project);
+          return sf([...(command ?? targetCommand), '--metadata-dir', converted, '--api-version', apiVersion, '--async', '--json'], project);
         },
         cleanup,
       };
@@ -401,17 +710,84 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         || org?.Id !== environment.orgId || org?.IsSandbox !== environment.isSandbox) throw new Error(`${environment.label} Salesforce identity mismatch.`);
       return display;
     },
-    report(environment, jobId) { return sf(['project', 'deploy', 'report', '--target-org', environment.alias, '--job-id', jobId, '--wait', '60', '--json']); },
+    readKoreaDeskBuyerAccountXml(environment) {
+      this.verifyIdentity(environment);
+      const project = mkdtempSync(path.join(tmpdir(), 'fcos-buyer-history-readback-'));
+      try {
+        copyFileSync(safeProjectFile(cwd, 'sfdx-project.json'), path.join(project, 'sfdx-project.json'));
+        mkdirSync(path.join(project, 'force-app'));
+        const result = sf(['project', 'retrieve', 'start', '--target-org', environment.alias,
+          '--metadata', 'CustomField:STEM__c.Account__c', '--output-dir', 'readback', '--wait', '3', '--json'], project);
+        if (result.success !== true || result.status !== 'Succeeded' || result.done !== true || result.messages?.length) {
+          throw new Error('Korea Desk Buyer field metadata retrieval did not complete successfully.');
+        }
+        return readFileSync(safeProjectFile(path.join(project, 'readback'), 'objects/STEM__c/fields/Account__c.field-meta.xml'));
+      } finally {
+        rmSync(project, { recursive: true, force: true });
+      }
+    },
+    report(environment, jobId, options) {
+      return sf(['project', 'deploy', 'report', '--target-org', environment.alias, '--job-id', jobId, '--wait', '60', '--json'], cwd, options);
+    },
+    // One private package per verified routine plan. Keep org selection out of the reusable bytes.
+    routineValidationPackage(plan, expectedHash) {
+      if (plan.review.bootstrap || plan.paymentLayoutPlacement || plan.invoiceAppPlacement
+        || plan.binding.permissionSets?.length || plan.binding.testPlan.level !== 'RunSpecifiedTests') {
+        throw new Error('Routine Salesforce validation requires a uniform package.');
+      }
+      const prepared = preparePackage(plan, { operation: 'validation', manifestPath: plan.manifestPath,
+        manifestSha256: plan.binding.manifestSha256, components: plan.manifest });
+      if (expectedHash !== prepared.packageSha256) {
+        prepared.cleanup();
+        throw new Error('Converted Salesforce validation package changed.');
+      }
+      return {
+        forTarget(environment, reviewed) {
+          if (reviewed !== plan) throw new Error('Salesforce reviewed plan changed.');
+          const command = validationCommand(environment, plan);
+          return { packageSha256: expectedHash, submit: () => prepared.submit(command) };
+        },
+        cleanup: prepared.cleanup,
+      };
+    },
     prepareValidation(environment, plan) {
-      const command = ['project', 'deploy', 'validate', '--target-org', environment.alias, '--test-level', plan.binding.testPlan.level];
-      if (plan.binding.testPlan.level === 'RunSpecifiedTests') for (const name of plan.binding.testPlan.tests) command.push('--tests', name);
-      return preparePackage(plan, { operation: 'validation', manifestPath: plan.manifestPath,
+      const command = validationCommand(environment, plan);
+      const descriptor = environment.key === 'devee' ? undefined : plan.invoiceAppPlacement?.[environment.key];
+      const invoiceApplication = descriptor && { app: descriptor.app,
+        bytes: readInvoiceAppPlacement(descriptor, environment.key, relative => safeProjectFile(cwd, relative)).after };
+      const layout = plan.paymentLayoutPlacement?.[environment.key];
+      const paymentLayoutPostimage = layout && readPaymentLayoutPlacement(layout, relative => safeProjectFile(cwd, relative)).after;
+      return preparePackage(plan, { operation: 'validation', manifestPath: plan.manifestPath, invoiceApplication, paymentLayoutPostimage,
         manifestSha256: plan.binding.manifestSha256, components: plan.manifest, command });
     },
     validate(environment, plan) {
       const prepared = this.prepareValidation(environment, plan);
       try { return prepared.submit(); }
       finally { prepared.cleanup(); }
+    },
+    verifyInvoiceAppPlacement(environment, plan, phase) {
+      const descriptor = plan.invoiceAppPlacement?.[environment.key];
+      if (!descriptor || !['before', 'after'].includes(phase)) throw new Error('Invalid invoice application checkpoint.');
+      const expected = readInvoiceAppPlacement(descriptor, environment.key, relative => safeProjectFile(cwd, relative))[phase];
+      this.verifyIdentity(environment);
+      const project = mkdtempSync(path.join(tmpdir(), 'fcos-salesforce-invoice-placement-'));
+      try {
+        mkdirSync(path.join(project, 'force-app'));
+        copyFileSync(safeProjectFile(cwd, 'sfdx-project.json'), path.join(project, 'sfdx-project.json'));
+        const result = sf(['project', 'retrieve', 'start', '--target-org', environment.alias,
+          '--metadata', `CustomApplication:${descriptor.app}`, '--wait', '5', '--json'], project);
+        if (!/^09S[A-Za-z0-9]{15}$/u.test(result?.id || '') || result.status !== 'Succeeded'
+          || result.success !== true || result.done !== true || result.messages?.length) {
+          throw new Error('Invoice application readback did not complete without warnings.');
+        }
+        const actual = readFileSync(safeProjectFile(project,
+          `force-app/main/default/applications/${descriptor.app}.app-meta.xml`));
+        assertInvoiceAppPlacementReadback(expected, actual);
+        return { orgId: environment.orgId, phase,
+          evidenceSha256: salesforcePromotionHash({ jobId: result.id, contentSha256: salesforcePromotionHash(actual) }) };
+      } finally {
+        rmSync(project, { recursive: true, force: true });
+      }
     },
     deploy(environment, validationJobId) { return sf(['project', 'deploy', 'quick', '--target-org', environment.alias, '--job-id', validationJobId, '--async', '--json']); },
     prepareBootstrap(environment, plan) {
@@ -438,26 +814,38 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
     reconcile: adapter.reconcileSalesforceJob,
     verifyInventory: adapter.verifySalesforceInventory || function (environment, { plan, expectedInventory, expectedInventoryHash, expectedSourceTreeHash,
       expectedAbsentComponents = [], nativeExport = false, verifyApexProjection = false,
-      nativeBootstrap = false, projectionPaths = [], projectedNativeInventory = false }) {
+      nativeBootstrap = false, projectionPaths = [], projectedNativeInventory = false, profileRecovery, expectedMissingBundleFiles = [] }) {
       const manifest = plan.review.inventoryManifests?.[expectedInventoryHash];
       if (!manifest) throw new Error('Current Salesforce inventory requires an exact reviewed retrieval manifest.');
       const bytes = readFileSync(safeProjectFile(cwd, manifest.path));
       if (salesforcePromotionHash(bytes) !== manifest.sha256) throw new Error('Salesforce inventory retrieval manifest digest mismatch.');
       const presentComponents = parseReviewedPackage(bytes.toString('utf8'), { inventory: true });
+      const stableMembers = new Set(presentComponents);
+      const reviewedComponents = plan.review.components || [];
+      const inlineLayoutIds = reviewedInlineLayoutIds(plan.review, reviewedComponents.map(({ id }) => id));
+      const inlineLayoutPaths = new Set(reviewedComponents.filter(({ id }) => inlineLayoutIds.has(id)).flatMap(({ files }) => files));
       const supplementalManifest = nativeBootstrap ? manifest.metadata : manifest.apex;
       const presentReviewed = nativeExport
         ? plan.review.components.filter(({ id }) => !expectedAbsentComponents.includes(id)) : [];
+      const missingBundleFiles = new Set(expectedMissingBundleFiles);
+      const supplementalReviewed = presentReviewed.filter(({ id }) => !inlineLayoutIds.has(id));
+      const supplementalFiles = supplementalReviewed.map(component => ({ ...component,
+        files: component.files.filter(name => !missingBundleFiles.has(name)) }));
       let supplementalBytes;
       if (nativeExport) {
         const supplementalLabel = nativeBootstrap ? 'metadata' : 'Apex';
-        if (plan.review.components.some(({ id }) => presentComponents.includes(id)) || Boolean(supplementalManifest) !== Boolean(presentReviewed.length)) {
+        if (presentReviewed.some(({ id }) => inlineLayoutIds.has(id) && !stableMembers.has(id))) {
+          throw new Error('Layout inventory must retrieve every reviewed layout together with its profile assignments.');
+        }
+        if (plan.review.components.some(({ id }) => !inlineLayoutIds.has(id) && stableMembers.has(id))
+            || Boolean(supplementalManifest) !== Boolean(supplementalReviewed.length)) {
           throw new Error(`Stable native retrieval must keep the reviewed ${supplementalLabel} package separate.`);
         }
         if (supplementalManifest) {
           supplementalBytes = readFileSync(safeProjectFile(cwd, supplementalManifest.path));
           const members = parseReviewedPackage(supplementalBytes.toString('utf8'));
           if (salesforcePromotionHash(supplementalBytes) !== supplementalManifest.sha256
-            || JSON.stringify(members) !== JSON.stringify(presentReviewed.map(({ id }) => id).sort())) {
+            || JSON.stringify(members) !== JSON.stringify(supplementalReviewed.map(({ id }) => id).sort())) {
             throw new Error(`Native ${supplementalLabel} retrieval manifest does not match the reviewed checkpoint.`);
           }
           presentComponents.push(...members);
@@ -486,23 +874,120 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         const supplementalJobId = supplementalBytes ? retrieve(supplementalBytes, `${supplementalName}.xml`, supplementalName) : null;
         const root = path.join(project, 'retrieved');
         const supplementalRoot = supplementalJobId ? path.join(project, supplementalName) : null;
+        const historyReadback = nativeBootstrap && isKoreaDeskHistoryCheckpoint(plan, projectionPaths, expectedInventory)
+          ? {
+            stable: normalizeKoreaDeskHistoryReadback(root, expectedInventory),
+            supplemental: normalizeKoreaDeskHistoryReadback(supplementalRoot, plan.review.nativeSupplementalContext[environment.key]),
+          } : null;
+        if (supplementalRoot && nativeBootstrap && plan.review.nativeSupplementalContext !== undefined) {
+          removeVerifiedStemSupplementalContext(supplementalRoot, presentReviewed,
+            plan.review.nativeSupplementalContext[environment.key]);
+        }
+        // A reviewed Custom Setting retrieval can also export installed fields
+        // excluded from the package. Keep them only as exact stable inventory context.
+        const reviewedObjects = new Set(presentReviewed.filter(({ id }) => id.startsWith('CustomObject:')).map(({ id }) => id));
+        const retainedFields = new Set(nativeBootstrap ? (plan.review.nativeInventoryContext?.[environment.key] || []).filter(name => {
+          const field = /^objects\/([A-Za-z][A-Za-z0-9_]*)\/fields\/([A-Za-z][A-Za-z0-9_]*)\.field-meta\.xml$/u.exec(name);
+          return field && reviewedObjects.has('CustomObject:' + field[1])
+            && stableMembers.has('CustomField:' + field[1] + '.' + field[2])
+            && Object.hasOwn(expectedInventory || {}, name) && existsSync(path.join(root, name));
+        }) : []);
         const supplementalObjectShells = supplementalRoot
-          ? inspectNativeSupplementalFiles(supplementalRoot, presentReviewed, { allowObjectShells: nativeBootstrap }) : {};
+          ? inspectNativeSupplementalFiles(supplementalRoot, supplementalFiles, { allowObjectShells: nativeBootstrap, retainedFields }) : {};
+        const stableObjectShells = {};
+        for (const { id, files } of presentReviewed) {
+          if (!nativeBootstrap || !id.startsWith('CustomObject:')) continue;
+          const object = files.find(name => name.endsWith('.object-meta.xml'));
+          const folder = object && path.posix.dirname(object) + '/fields/';
+          const pinnedStemContext = id === 'CustomObject:STEM__c'
+            && plan.review.nativeSupplementalContext?.[environment.key] !== undefined;
+          if (!folder || (!pinnedStemContext && ![...retainedFields].some(name => name.startsWith(folder)))
+            || !existsSync(path.join(root, object))) continue;
+          const file = safeProjectFile(root, object);
+          const bytes = readFileSync(file);
+          if (!EMPTY_NATIVE_OBJECT.test(bytes.toString('utf8'))) throw new Error('Stable Salesforce field retrieval returned a nonempty reviewed object descriptor.');
+          stableObjectShells[object] = { sha256: salesforcePromotionHash(bytes), size: bytes.length };
+          rmSync(file);
+        }
         const matchingSupplementalPaths = nativeBootstrap
-          ? new Set(presentReviewed.filter(({ id }) => id.startsWith('CustomField:')).flatMap(({ files }) => files)) : null;
+          ? new Set([...presentReviewed.filter(({ id }) => id.startsWith('CustomField:')).flatMap(({ files }) => files),
+            ...retainedFields]) : null;
         const observed = readReviewedInventory(root, { nativeExport, supplementalRoot, matchingSupplementalPaths });
+        let inventoryFiles = observed.files;
+        let rawProfileEvidence;
+        if (nativeExport && nativeBootstrap && !expectedSourceTreeHash && invoiceTestProfileFingerprints.has(plan.fingerprint)
+          && presentComponents.includes(`ApexClass:${invoiceTestClass}`) && observed.files[tradingFxSalesSupportPath]) {
+          const found = observed.files[tradingFxSalesSupportPath];
+          const known = expectedInventory[tradingFxSalesSupportPath];
+          const restored = found.sha256 !== known?.sha256
+            && reconstructInvoiceTestProfile(readFileSync(safeProjectFile(root, tradingFxSalesSupportPath)), known, projectionPaths);
+          if (restored) {
+            // The profile and reviewed Apex are retrieved separately. Confirm the omitted denial in a joint retrieve.
+            const version = bytes.toString('utf8').match(/<version>\s*(\d+\.0)\s*<\/version>/u)?.[1];
+            if (!version) throw new Error('Invoice profile witness requires the reviewed metadata API version.');
+            const witnessManifest = Buffer.from(
+              '<?xml version="1.0" encoding="UTF-8"?>\n'
+              + '<Package xmlns="http://soap.sforce.com/2006/04/metadata">'
+              + `<types><members>${invoiceTestClass}</members><name>ApexClass</name></types>`
+              + '<types><members>Sales Support</members><name>Profile</name></types>'
+              + `<version>${version}</version></Package>\n`,
+            );
+            const witnessJobId = retrieve(witnessManifest, 'invoice-test-profile.xml', 'invoice-test-profile');
+            const witness = readFileSync(safeProjectFile(path.join(project, 'invoice-test-profile'), tradingFxSalesSupportPath));
+            if (!hasDisabledInvoiceTestProfileWitness(witness)) {
+              throw new Error('Invoice test class access is not explicitly denied in its native profile witness.');
+            }
+            rawProfileEvidence = { rawProfileDigest: found.sha256, rawInventoryDigest: observed.inventoryHash,
+              profileWitness: { jobId: witnessJobId, manifestSha256: salesforcePromotionHash(witnessManifest),
+                profileSha256: salesforcePromotionHash(witness) } };
+            inventoryFiles = { ...observed.files, [tradingFxSalesSupportPath]: known };
+          }
+        }
+        if (!rawProfileEvidence && projectedNativeInventory && tradingFxProductionInventoryScope(environment.key, plan.fingerprint, profileRecovery)) {
+          const known = expectedInventory[tradingFxSalesSupportPath];
+          const found = observed.files[tradingFxSalesSupportPath];
+          if (known && found && found.sha256 !== known.sha256) {
+            const normalized = normalizeTradingFxDeniedProfile(readFileSync(safeProjectFile(root, tradingFxSalesSupportPath)), known, profileRecovery);
+            if (normalized) {
+              rawProfileEvidence = { rawProfileDigest: found.sha256, rawInventoryDigest: observed.inventoryHash };
+              inventoryFiles = { ...observed.files, [tradingFxSalesSupportPath]: normalized };
+            }
+          }
+        }
+        if (!rawProfileEvidence && projectedNativeInventory && plan.fingerprint === stemChargeBootstrapFingerprint) {
+          const known = expectedInventory[salesSupportProfilePath];
+          const found = observed.files[salesSupportProfilePath];
+          if (known && found && found.sha256 !== known.sha256) {
+            const bytes = readFileSync(safeProjectFile(root, salesSupportProfilePath));
+            const normalized = normalizeStemChargeDeniedProfile(bytes, known, projectionPaths, plan.fingerprint);
+            if (normalized) {
+              rawProfileEvidence = { rawProfileDigest: found.sha256, rawInventoryDigest: observed.inventoryHash };
+              inventoryFiles = { ...observed.files, [salesSupportProfilePath]: known };
+            }
+          }
+        }
+        const observedNativeInventoryHash = rawProfileEvidence ? salesforcePromotionHash(inventoryFiles) : observed.inventoryHash;
         const inventoryMatches = projectedNativeInventory
           ? nativeBootstrap && projectionPaths.length > 0
-            && matchesProjectedNativeInventory(observed.files, expectedInventory, projectionPaths)
+            && matchesProjectedNativeInventory(inventoryFiles, expectedInventory, projectionPaths, {
+              environmentKey: environment.key, fingerprint: plan.fingerprint, profileRecovery,
+            })
             && projectedNativeInventoryHash(expectedInventory, projectionPaths) === expectedInventoryHash
-          : observed.inventoryHash === expectedInventoryHash;
+          : observedNativeInventoryHash === expectedInventoryHash;
         if (!inventoryMatches || (expectedSourceTreeHash && observed.sourceTreeHash !== expectedSourceTreeHash)) {
-          throw new Error('Native Salesforce retrieval differs from the exact reviewed inventory.');
+          const error = new Error('Native Salesforce retrieval differs from the exact reviewed inventory.');
+          if (tradingFxProductionInventoryScope(environment.key, plan.fingerprint, profileRecovery)) {
+            error.code = 'TRADING_FX_FINAL_NATIVE_INVENTORY_CHANGED';
+          }
+          throw error;
         }
         if (verifyApexProjection) verifyNativeApexProjection({ root: supplementalRoot, sourceRoot: path.join(cwd, policy.publication.sourceRoot), plan });
+        const layout = plan.paymentLayoutPlacement?.[environment.key];
+        const paymentLayoutPostimage = layout && projectionPaths.includes(PAYMENT_LAYOUT_PATH)
+          ? readPaymentLayoutPlacement(layout, relative => safeProjectFile(cwd, relative)).after : undefined;
         const metadataEvidence = nativeBootstrap && projectionPaths.length
-          ? verifyNativeMetadataProjection({ root: supplementalRoot, sourceRoot: path.join(cwd, policy.publication.sourceRoot),
-            plan, projectionPaths, query: soql => sf(['data', 'query', '--target-org', environment.alias, '--api-version', '67.0',
+          ? verifyNativeMetadataProjection({ root: supplementalRoot, inlineRoot: root, inlineLayoutPaths, paymentLayoutPostimage,
+            sourceRoot: path.join(cwd, policy.publication.sourceRoot), plan, projectionPaths, query: soql => sf(['data', 'query', '--target-org', environment.alias, '--api-version', '67.0',
               '--query', soql, '--json'], project) }) : null;
         const absence = expectedAbsentComponents.length ? proveSalesforceInventoryAbsence({ expectedAbsentComponents,
           presentComponents: [...presentComponents, ...(plan.review.inventoryCatalogControls?.[environment.key] || [])],
@@ -517,17 +1002,18 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         const sourceTreeHash = expectedSourceTreeHash ? observed.sourceTreeHash : null;
         const evidenceSha256 = salesforcePromotionHash({ jobId, manifestSha256: manifest.sha256,
           identity, verifiedAt, inventoryHash: expectedInventoryHash, sourceTreeHash,
-          ...(projectedNativeInventory ? { observedNativeInventoryHash: observed.inventoryHash } : {}),
+          ...(projectedNativeInventory ? { observedNativeInventoryHash } : {}), ...rawProfileEvidence,
           ...(supplementalJobId ? (nativeBootstrap ? { metadataJobId: supplementalJobId, metadataManifestSha256: supplementalManifest.sha256 }
             : { apexJobId: supplementalJobId, apexManifestSha256: supplementalManifest.sha256 }) : {}),
-          ...(nativeBootstrap ? { verifiedProjectionPaths: projectionPaths, supplementalObjectShells, supplementalDuplicates: observed.supplementalDuplicates } : {}),
+          ...(nativeBootstrap ? { verifiedProjectionPaths: projectionPaths, supplementalObjectShells, ...(Object.keys(stableObjectShells).length ? { stableObjectShells } : {}), supplementalDuplicates: observed.supplementalDuplicates } : {}),
+          ...(historyReadback ? { historyReadback } : {}),
           ...metadataEvidence,
           ...(nativeExport ? { nativeSourceTreeHash: observed.sourceTreeHash, apexProjectionVerified: verifyApexProjection } : {}), ...absence });
         return { orgId: identity.orgId, identity, verifiedAt, sourceTreeHash, inventoryHash: expectedInventoryHash,
-          ...(projectedNativeInventory ? { observedNativeInventoryHash: observed.inventoryHash } : {}),
-          evidenceSha256, observedInventory: observed.files,
+          ...(projectedNativeInventory ? { observedNativeInventoryHash } : {}), ...rawProfileEvidence,
+          evidenceSha256, observedInventory: inventoryFiles,
           ...(nativeExport ? { nativeSourceTreeHash: observed.sourceTreeHash, apexProjectionVerified: verifyApexProjection } : {}),
-          ...(nativeBootstrap ? { verifiedProjectionPaths: projectionPaths, supplementalObjectShells, supplementalDuplicates: observed.supplementalDuplicates } : {}),
+          ...(nativeBootstrap ? { verifiedProjectionPaths: projectionPaths, supplementalObjectShells, ...(Object.keys(stableObjectShells).length ? { stableObjectShells } : {}), supplementalDuplicates: observed.supplementalDuplicates } : {}),
           ...metadataEvidence,
           verificationMethod: nativeExport ? 'metadata-api-reviewed-native-byte-inventory' : 'metadata-api-owned-tree-inventory',
           scope: 'force-app/main/default', ...absence };
@@ -541,6 +1027,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
 export async function main(argv = process.argv.slice(2), { cwd = ROOT, policy = POLICY } = {}) {
   const options = reviewedSalesforceOptions(argv);
   const plan = loadReviewedSalesforcePlan({ cwd, policy, manifestPath: options['--manifest'], reviewPath: options['--review'] });
+  assertSalesforceProductionSettingCompatibility(cwd, plan, policy);
   const module = await import(pathToFileURL(safeProjectFile(cwd, options['--adapter'])).href);
   if (typeof module.createSalesforceAdapter !== 'function') throw new Error('The release adapter must export createSalesforceAdapter({cwd,plan,policy}).');
   const adapter = await module.createSalesforceAdapter({ cwd, plan, policy });

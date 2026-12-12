@@ -87,6 +87,34 @@ test('read-only audit pins target and preserves actual non-Production unknowns',
   } finally { await f.db.close(); }
 });
 
+test('handover requires all six retired recovery workflows to be disabled and idle', async () => {
+  const names = [
+    'fcos-rapid-invoice-reminders-qat-closure.yml',
+    'fcos-rapid-editors-production-validation-closure.yml',
+    'fcos-rapid-trading-fx-final-posteffect.yml',
+    'fcos-rapid-trading-fx-signing-setup.yml',
+    'fcos-rapid-trading-fx-signing-closure.yml',
+    'fcos-rapid-trading-fx-signing-recovery.yml',
+  ];
+  const f = await fixture();
+  try {
+    const get = f.github.get;
+    const pages = f.github.pages;
+    for (const name of names) {
+      assert.equal(f.audit.providers.workflows[name]?.state, 'disabled_manually');
+      const id = f.audit.providers.workflows[name].id;
+      f.github.get = async path => path.endsWith('/workflows/' + name)
+        ? { id, state: 'active' } : get(path);
+      f.github.pages = async path => path.endsWith('/workflows/' + id + '/runs?per_page=100')
+        ? [{ id: 123, status: 'waiting' }] : pages(path);
+      const { providers } = await auditHandover(f);
+      assert.equal(providers.retired, false);
+      assert.equal(providers.noRunning, false);
+      assert.deepEqual(providers.workflows[name].running, [123]);
+    }
+  } finally { await f.db.close(); }
+});
+
 test('handover admits only factory-proven native delegation and preserves real CLI session identity', async () => {
   const f = await fixture();
   let delegated;
@@ -352,5 +380,48 @@ test('partial activation is typed recovery input only for the exact native plan;
     await assert.rejects(readActiveHandover({ get, pendingPlan: { ...f.plan, buildId: '0'.repeat(64) } }), /ACTIVE_POINTER_UNCERTAIN/);
     f.github.activeHandover = ({ pendingPlan } = {}) => readActiveHandover({ get, pendingPlan });
     assert.equal((await readFinalizedHandover(f)).deploymentId, native.id);
+  } finally { await f.db.close(); }
+});
+
+test('handover audits concurrent provider reads and rejects an old workflow still running', async () => {
+  const f = await fixture();
+  try {
+    const read = f.github.get;
+    let inFlight = 0, peak = 0;
+    f.github.get = async path => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      try {
+        await new Promise(resolve => setImmediate(resolve));
+        return await read(path);
+      } finally { inFlight--; }
+    };
+    assert.deepEqual((await auditHandover(f)).providers, f.audit.providers);
+    assert.ok(peak > 1 && peak <= 4);
+    f.github.pages = async path => path.includes('/workflows/1/runs') ? [{ id: 123, status: 'in_progress' }] : [];
+    await assert.rejects(preflightHandoverProviders(f), /OLD_WRITER_RUNNING_OR_PRODUCTION_MOVED/);
+    assert.equal(inFlight, 0);
+  } finally { await f.db.close(); }
+});
+
+test('a transport failure in either native preflight stops before opening the database', async () => {
+  const f = await fixture();
+  let opens = 0;
+  const withCoordinator = createHandoverCoordinator({ plan: f.plan,
+    openDatabase: async () => { opens++; throw Error('must not issue'); },
+    createAdapter: async () => ({}) });
+  const execute = async providers => {
+    await preflightHandoverProviders(providers);
+    return withCoordinator('prepare', () => { throw Error('must not execute'); });
+  };
+  try {
+    await assert.rejects(execute({ ...f, github: { ...f.github, identity: async () => {
+      throw Error('HANDOVER_GITHUB_READ_TRANSPORT_FAILED');
+    } } }), { message: 'HANDOVER_GITHUB_READ_TRANSPORT_FAILED' });
+    await assert.rejects(execute({ ...f, vercel: { ...f.vercel, project: async () => {
+      throw Error('HANDOVER_VERCEL_PROJECT_READ_FAILED');
+    } } }), { message: 'HANDOVER_VERCEL_PROJECT_READ_FAILED' });
+    assert.equal(opens, 0);
+    assert.equal(f.creates, 0);
   } finally { await f.db.close(); }
 });

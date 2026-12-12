@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { handoverPins, handoverDigest, validateAdministratorApplicationInventory, createHandoverPlan, applyHandover } from '../scripts/lib/rapid-release/handover.mjs';
-import { collectReviewedEventSubscribers, createHandoverAdapter } from '../scripts/lib/rapid-release/handover-adapter.mjs';
+import { collectReviewedEventSubscribers, createHandoverAdapter, createHandoverGitHubRequest } from '../scripts/lib/rapid-release/handover-adapter.mjs';
 const pins = handoverPins(), now = Date.parse('2026-11-06T12:00:00.000Z');
 // These fixtures substitute administrator observations and protected native review;
 // no fixture is actual installation/subscription evidence or authority to activate.
@@ -109,7 +109,10 @@ test('handover audits pending rapid chains, preserves staged decisions, and igno
   records = [...records,...chain('other-release', 'b'.repeat(64), [['promote.intent',{operationId:'uncertain'}]])];
   const pending = await collectRapidJournalState(input); assert.equal(pending.unresolvedProduction, 1); assert.notEqual(pending.digest, first.digest);
   records = chain(manifest.releaseId, 'c'.repeat(64), [['stage.intent',{operationId:'different-manifest'}]]);
-  assert.equal((await collectRapidJournalState(input)).unresolvedProduction, 1);
+  await assert.rejects(collectRapidJournalState(input), { code: 'HANDOVER_QUALIFICATION_RELEASE_ID_ALREADY_BOUND' });
+  const historical = await collectRapidJournalState({ actorIds: input.actorIds, pages: input.pages,
+    qualification: { releaseId: manifest.releaseId, manifestHash: digest(manifest) } });
+  assert.equal(historical.unresolvedProduction, 1);
   records[0].creator.id = 2;
   await assert.rejects(collectRapidJournalState(input), /ACTOR_OR_RECORD_INVALID/);
 });
@@ -125,4 +128,28 @@ test('native active handover requires complete pinned receipt and unambiguous ac
   enabled = 'false'; await assert.rejects(readActiveHandover({get}), /ACTIVE_POINTER_UNCERTAIN/);
   pointer = null; assert.equal(await readActiveHandover({get}), null);
   enabled = 'true'; await assert.rejects(readActiveHandover({get}), /ACTIVE_POINTER_UNCERTAIN/);
+});
+
+test('handover read transport retries once while writes preserve uncertain outcomes without resubmitting', async () => {
+  const requestPath = `/repos/${pins.repository}/deployments`;
+  const methods = [];
+  const request = createHandoverGitHubRequest({ token: 'fixture', fetchImpl: async (_url, options) => {
+    methods.push(options.method);
+    if (methods.length === 2) return Response.json({ id: 32 });
+    throw new DOMException('private provider error', 'TimeoutError');
+  } });
+  assert.deepEqual(await request(requestPath), { id: 32 });
+  await assert.rejects(request(requestPath, 'POST', {}), { message: 'HANDOVER_GITHUB_WRITE_OUTCOME_UNKNOWN' });
+  await assert.rejects(request(requestPath), { message: 'HANDOVER_GITHUB_READ_TRANSPORT_FAILED' });
+  assert.deepEqual(methods, ['GET', 'GET', 'POST', 'GET', 'GET']);
+});
+
+test('handover read transport does not retry an HTTP authentication refusal', async () => {
+  let calls = 0;
+  const request = createHandoverGitHubRequest({ token: 'fixture', fetchImpl: async () => {
+    calls++;
+    return Response.json({ private: 'provider failure detail' }, { status: 401 });
+  } });
+  await assert.rejects(request('/user'), { message: 'HANDOVER_GITHUB_REQUEST_REFUSED' });
+  assert.equal(calls, 1);
 });

@@ -1,14 +1,22 @@
+import { releaseListDesktopRoute, releaseListReadPath, verifyReleaseListDesktop } from './release-list-smoke.mjs';
+import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.mjs';
+import { requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
+import { unzipSync, strFromU8 } from 'fflate';
+import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
+import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
 import { isReadOnlyHedgeDeskAction } from '../../../api/_deploymentReadActions.js';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FCOS_CONNECTION_POLICY, fcosConnectionIdentifier } from '../../../config/fcosConnections.js';
 import { FCOS_READ_ONLY_CI } from '../../../config/fcosCiIdentity.js';
-import { READ_ONLY_CI_HANDLERS, isReadOnlyMarketAction, CI_DENIAL_PROBES } from './smoke-policy.mjs';
+import { BASELINE_NAVIGATION_CATEGORIES, READ_ONLY_CI_HANDLERS, isReadOnlyMarketAction, CI_DENIAL_PROBES } from './smoke-policy.mjs';
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { candidateAuthenticationState, writePrivateE2eState, removePrivateE2eState } from '../../e2e-private-state.mjs';
 import { candidateProtectionState } from '../../e2e-protection-state.mjs';
-import { digest, requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke } from './contract.mjs';
+import { digest, requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke,
+  requiresTradingFxSmoke, requiresExistingDraftSmoke } from './contract.mjs';
+import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
 import { MODULE_READERS as moduleReaders, MODULE_SURFACES, NORMAL_NAVIGATION_READS, moduleReadBody, moduleReaderPayloadVerified as modulePayloadVerified } from './normal-role-readers.mjs';
 
 const issuer = new URL(FCOS_CONNECTION_POLICY.integrations.fcunoIdentityFederation.issuer).origin;
@@ -36,19 +44,45 @@ function binding(manifest, staged) {
   return canonicalFcosE2eCandidateUrl(staged.url);
 }
 
+// A correctly bound request without an assertion reaches the handler's JSON
+// authentication denial. A missing runtime manifest binding returns 404.
+export async function checkStaffPaymentStageBinding({ manifest, staged, fetchImpl, bypass }) {
+  const origin = binding(manifest, staged);
+  const manifestHash = digest(manifest);
+  requireFact(requiresStaffPaymentStageBinding(manifest) && staged.manifestHash === manifestHash
+    && (!bypass || /^[a-zA-Z0-9]{32}$/u.test(bypass)), 'STAFF_PAYMENT_STAGE_BINDING_INVALID');
+  const response = await fetchImpl(new URL('/api/internal/staff-payment-readiness', origin), {
+    method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20000),
+    headers: { 'content-type': 'application/json', ...(bypass ? { 'x-vercel-protection-bypass': bypass } : {}) },
+    body: JSON.stringify({ version: 1, purpose: 'staff-payment-readiness', deploymentId: staged.id,
+      buildId: staged.buildId, manifestHash }),
+  });
+  requireFact(response.status === 401 && response.headers.get('content-type')?.includes('application/json'),
+    'STAFF_PAYMENT_STAGE_BINDING_UNVERIFIED');
+  const body = await response.json();
+  requireFact(exactKeys(body, ['ok']) && body.ok === false, 'STAFF_PAYMENT_STAGE_BINDING_UNVERIFIED');
+  return { deploymentId: staged.id, manifestHash, httpStatus: 401 };
+}
+
 async function publicJson(url, { fetchImpl, bypass, expectedStatus = 200 }) {
   let response;
   try {
     response = await fetchImpl(url, { method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit',
       headers: { accept: 'application/json', ...(bypass ? { 'x-vercel-protection-bypass': bypass } : {}) }, signal: AbortSignal.timeout(20000) });
-    requireFact(response.status === expectedStatus && !response.redirected && (!response.url || response.url === url), 'SMOKE_READ_RESPONSE_INVALID');
-    return await response.json();
-  } catch { throw fail('SMOKE_BOUND_READ_FAILED'); }
+  } catch { throw Object.assign(fail('SMOKE_BOUND_READ_FAILED'), { readKind: 'transport' }); }
+  const status = Number.isInteger(response?.status) && response.status >= 100 && response.status <= 599 ? response.status : undefined;
+  if (status !== expectedStatus || response.redirected || (response.url && response.url !== url)) {
+    throw Object.assign(fail('SMOKE_BOUND_READ_FAILED'), { readKind: 'response', httpStatus: status });
+  }
+  try { return await response.json(); }
+  catch { throw Object.assign(fail('SMOKE_BOUND_READ_FAILED'), { readKind: 'body', httpStatus: status }); }
 }
-async function verifyIdentity(origin, manifest, fetchImpl, bypass) {
+async function verifyIdentity(origin, manifest, fetchImpl, bypass, setProbe = () => {}) {
+  setProbe('runtime_identity');
   const receipt = await publicJson(`${origin}/api/release-identity`, { fetchImpl, bypass });
   requireFact(receipt?.schemaVersion === 1 && receipt.buildId === manifest.build.buildId && receipt.commit === manifest.candidate.sha
     && receipt.sourceDigest === manifest.candidate.sourceDigest, 'SMOKE_RUNTIME_IDENTITY_MISMATCH');
+  setProbe('static_identity');
   const version = await publicJson(`${origin}/app-version.json`, { fetchImpl, bypass });
   requireFact(version?.buildId === receipt.buildId && version.commit === receipt.commit
     && (version.sourceDigest || version.provenance?.sourceDigest) === receipt.sourceDigest, 'SMOKE_STATIC_RUNTIME_IDENTITY_MISMATCH');
@@ -84,14 +118,25 @@ function optionalReadExclusion(url, request) {
 }
 // Protected harness policy is independent of candidate dispatch metadata. The
 // two issuer auth routes are the pinned FCUNO source's existing login contract.
-export function stagedBrowserRequestAllowed(request, { origin, credentials, normal = false }) {
+export function stagedBrowserRequestAllowed(request, { origin, credentials, normal = false, monthlyOfficeYear, manifest, releaseListRequired = false }) {
   try {
     const url = new URL(request.url()), method = request.method(), type = request.resourceType();
     if (url.protocol !== 'https:' || url.username || url.password || url.pathname.includes('%')) return false;
     const staticResource = ['script', 'stylesheet', 'image', 'font'].includes(type);
     if (url.origin === origin) {
+      if (url.pathname === releaseListReadPath) {
+        const headers = request.headers();
+        const body = bodyOf(request);
+        return releaseListRequired && normal && method === 'POST' && !url.search && ['fetch','xhr'].includes(type)
+          && headers['x-fcos-function-name'] === 'releaseList' && exactKeys(body,['action']) && body.action === 'list';
+      }
+      if (url.pathname + url.search === releaseListDesktopRoute) return releaseListRequired && normal
+        && method === 'GET' && type === 'document';
       if (url.pathname.startsWith('/api/functions/')) {
         const name = url.pathname.split('/').pop(), body = bodyOf(request);
+        if (name === 'dashboardMonthlyOfficeReportExport') return normal && method === 'POST' && !url.search
+          && ['fetch', 'xhr'].includes(type) && requiresMonthlyOfficeWorkbookSmoke(manifest) && Number.isInteger(monthlyOfficeYear)
+          && exactKeys(body, ['year']) && body.year === monthlyOfficeYear;
         if (name === 'hedgeDeskEntity') return normal && method === 'POST' && !url.search && isReadOnlyHedgeDeskAction(body) && (body.action === 'snapshot'
             || body.action === 'list' && body.entity === 'AppConfig' && body.sort === '-created_date' && body.limit === 1000);
         if (name === 'masterContractDetail') return normal && method === 'POST' && !url.search
@@ -110,6 +155,7 @@ export function stagedBrowserRequestAllowed(request, { origin, credentials, norm
           && exactKeys(body, ['limit', 'state', 'source']) && Number.isSafeInteger(body.limit) && body.limit >= 10 && body.limit <= 100
           && body.state === 'active' && body.source === 'all';
       }
+      if (['/api/release-label', '/api/app-version-history'].includes(url.pathname)) return method === 'GET' && !url.search && ['fetch', 'xhr'].includes(type) && !request.postData();
       if (url.pathname.startsWith('/api/')) return method === 'GET' && url.pathname === '/api/release-identity' && !url.search;
       if (url.pathname === '/app-version.json' && ['fetch', 'xhr'].includes(type)
         && /^\?t=\d{13}$/.test(url.search)) return method === 'GET';
@@ -173,7 +219,88 @@ function assertIdentity(auth, credentials, normal, modules) {
 const cleanLaunchEnvironment = env => Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'TZ', 'DISPLAY', 'XAUTHORITY', 'PLAYWRIGHT_BROWSERS_PATH']
   .filter(key => typeof env[key] === 'string').map(key => [key, env[key]]));
 
-async function installGate(context, policy, onAuthRequest) {
+const hongKongDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+
+// Inspect only fixed presentation metadata; workbook data never leaves this process.
+export function verifyMonthlyOfficeWorkbook(bytes, year, dates) {
+  let zip;
+  try {
+    zip = unzipSync(bytes, { filter: entry => ['xl/workbook.xml', 'xl/worksheets/sheet1.xml', 'xl/styles.xml'].includes(entry.name) });
+  } catch {
+    throw fail('SMOKE_MONTHLY_OFFICE_WORKBOOK_ZIP_INVALID');
+  }
+  const xml = path => {
+    requireFact(zip[path]?.length, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_PACKAGE_INCOMPLETE');
+    return strFromU8(zip[path]);
+  };
+  const book = xml('xl/workbook.xml'), sheet = xml('xl/worksheets/sheet1.xml'), styles = xml('xl/styles.xml');
+  const names = [...book.matchAll(/<sheet\b[^>]*\bname="([^"]+)"/g)].map(m => m[1]);
+  requireFact(JSON.stringify(names) === JSON.stringify(['Monthly Report', 'FCOS STEMs', 'Method']), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_TABS_INVALID');
+  const date = /Peach marks months still open on (\d{4}-\d{2}-\d{2}) in Hong Kong/.exec(sheet)?.[1];
+  requireFact(dates.includes(date) && Number(date.slice(0, 4)) === year, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_DATE_INVALID');
+  const fillSection = /<fills\b[^>]*>([\s\S]*?)<\/fills>/.exec(styles)?.[1] || '';
+  const fills = [...fillSection.matchAll(/<fill>([\s\S]*?)<\/fill>/g)].map(m => m[1]);
+  const peach = fills.findIndex(v => /fgColor rgb="FFFCE4D6"/.test(v));
+  const styleSection = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] || '';
+  const xfs = [...styleSection.matchAll(/<xf\b([^>]*?)(?:\/>|>[\s\S]*?<\/xf>)/g)].map(m => m[1]);
+  requireFact(peach >= 0 && xfs.length > 0, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_STYLES_INVALID');
+  requireFact(/<outlinePr\b[^>]*summaryBelow="0"/.test(sheet), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_KOREA_OUTLINE_INVALID');
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const row = n => new RegExp(`<row r="${n}"([^>]*)>([\\s\\S]*?)</row>`).exec(sheet);
+  const cell = (r, col) => new RegExp(`<c r="${col}${r}"([^>]*)>([\\s\\S]*?)</c>`).exec(row(r)?.[2] || '');
+  for (let i = 0; i < 12; i++) {
+    for (const [n, office] of [[5 + i, 'HK'], [17 + 3 * i, 'KOREA']]) {
+      const a = cell(n, 'A'), b = cell(n, 'B');
+      requireFact(a && b && a[2].includes(`>${office}<`) && b[2].includes(`>${months[i]}<`), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_MONTH_ROWS_INVALID');
+      const style = Number(/\bs="(\d+)"/.exec(a[1])?.[1] || 0);
+      requireFact(style < xfs.length, 'SMOKE_MONTHLY_OFFICE_WORKBOOK_STYLES_INVALID');
+      const fill = Number(/\bfillId="(\d+)"/.exec(xfs[style])?.[1] || 0);
+      const nextMonth = `${i === 11 ? year + 1 : year}-${String(i === 11 ? 1 : i + 2).padStart(2, '0')}-01`;
+      requireFact((fill === peach) === (nextMonth > date), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_HK_CUTOFF_INVALID');
+    }
+    const n = 17 + 3 * i;
+    const details = [[n + 1, 'Delivery in Korea'], [n + 2, 'Delivery outside Korea']];
+    requireFact(/\bcollapsed="1"/.test(row(n)?.[1] || '') && details.every(([index, label]) =>
+      /\bhidden="1"/.test(row(index)?.[1] || '') && /\boutlineLevel="1"/.test(row(index)?.[1] || '')
+      && cell(index, 'A')?.[2].includes(`>${label}<`)), 'SMOKE_MONTHLY_OFFICE_WORKBOOK_KOREA_OUTLINE_INVALID');
+  }
+  return { tabsVerified: true, monthlyRowsVerified: true, hongKongCutoffVerified: true, outlinesVerified: true };
+}
+
+export async function verifyMonthlyOfficeDownload(download, year, dates) {
+  let bytes;
+  try {
+    bytes = await readFile(await download.path());
+  } catch {
+    throw fail('SMOKE_MONTHLY_OFFICE_WORKBOOK_DOWNLOAD_UNREADABLE');
+  }
+  return { ...verifyMonthlyOfficeWorkbook(bytes, year, dates), downloadVerified: true };
+}
+
+async function verifyMonthlyOfficeExport(page, origin, year) {
+  await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.getByRole('tab', { name: 'STEMs', exact: true }).click();
+  await page.getByRole('button', { name: 'Export Monthly Office Report', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Export Monthly Office Report' });
+  await dialog.getByLabel('Reporting year').selectOption(String(year));
+  const before = hongKongDate();
+  const [response, download] = await Promise.all([
+    page.waitForResponse(value => value.url() === `${origin}/api/functions/dashboardMonthlyOfficeReportExport` && value.request().method() === 'POST', { timeout: 120000 }),
+    page.waitForEvent('download', { timeout: 120000 }),
+    dialog.getByRole('button', { name: 'Download XLSX', exact: true }).click(),
+  ]);
+  try {
+    requireFact(download.suggestedFilename() === `FCOS_Monthly_Office_Report_${year}.xlsx` && await download.failure() === null
+      && response.status() === 200 && await response.finished() === null
+      && (response.headers()['content-type'] || '').includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), 'SMOKE_MONTHLY_OFFICE_EXPORT_FAILED');
+    // Chromium may expose a different body over CDP after the browser saves the Blob.
+    return await verifyMonthlyOfficeDownload(download, year, [before, hongKongDate()]);
+  } finally {
+    await download.delete();
+  }
+}
+
+async function installGate(context, policy, onAuthRequest, signals) {
   let page, gateFailed = false, blocked = 0, excludedTelemetry = 0, excludedBackgroundSync = 0, excludedAutoReconciliation = 0, excludedExternalMappings = 0;
   const excludedOptionalReads = new Set();
   const allowed = request => {
@@ -197,7 +324,7 @@ async function installGate(context, policy, onAuthRequest) {
       if (exclusion) { excludedOptionalReads.add(exclusion); return false; }
       if (stagedBrowserRequestAllowed(request, policy)) return true;
     } catch { /* Only fixed failure labels leave the harness. */ }
-    blocked++; return false;
+    blocked++; signals.gate_denial = true; return false;
   };
   await context.route('**/*', async route => {
     let ownPage = false;
@@ -206,25 +333,31 @@ async function installGate(context, policy, onAuthRequest) {
     if (route.request().url() === `${policy.origin}/api/functions/authContext` && route.request().method() === 'POST' && await onAuthRequest(route)) return;
     return route.continue();
   });
-  await context.routeWebSocket('**/*', socket => { blocked++; socket.close({ code: 1008, reason: 'Read-only release verification' }); });
+  await context.routeWebSocket('**/*', socket => { blocked++; signals.websocket = true; socket.close({ code: 1008, reason: 'Read-only release verification' }); });
   page = await context.newPage();
-  page.on('pageerror', () => { gateFailed = true; });
-  const native = await context.newCDPSession(page);
+  page.on('pageerror', () => { gateFailed = true; signals.runtime_error = true; });
+  let native;
+  try { native = await context.newCDPSession(page); }
+  catch (error) { signals.cdp_failure = true; throw error; }
   native.on('Fetch.requestPaused', async event => {
     const request = { url: () => event.request.url, method: () => event.request.method, headers: () => event.request.headers,
       postData: () => event.request.postData, resourceType: () => String(event.resourceType).toLowerCase() };
     const permitted = allowed(request);
     try { await native.send(permitted ? 'Fetch.continueRequest' : 'Fetch.failRequest', permitted ? { requestId: event.requestId } : { requestId: event.requestId, errorReason: 'BlockedByClient' }); }
-    catch { gateFailed = true; await context.close().catch(() => {}); }
+    catch { gateFailed = true; signals.cdp_failure = true; await context.close().catch(() => {}); }
   });
-  await native.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+  try { await native.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }); }
+  catch (error) { signals.cdp_failure = true; throw error; }
   return { page, assertHealthy: () => requireFact(!gateFailed && blocked === 0, 'SMOKE_BROWSER_NETWORK_OR_RUNTIME_FAILURE'),
     summary: () => ({ blockedRequests: blocked, excludedTelemetry, excludedBackgroundSync, excludedAutoReconciliation, excludedExternalMappings,
       excludedFeatures: ['speed_insights', ...(excludedBackgroundSync ? ['automatic_mailbox_sync'] : []), ...(excludedAutoReconciliation ? ['automatic_payment_reconciliation'] : []), ...(excludedExternalMappings ? ['external_xero_mapping_options'] : []), ...[...excludedOptionalReads].sort()] }) };
 }
 async function routeRead(route, origin, path, body, expectedStatus = 200) {
   const url = `${origin}${path}`;
-  const options = { url, method: 'POST', postData: JSON.stringify(body), maxRedirects: 0, maxRetries: 0, timeout: 20000 };
+  const cashflow = path === moduleReaders.cashflow_forecast.path;
+  // The complete one-day forecast can reach the normal 20s staging deadline.
+  // Give only this reviewed read a larger window, with no added attempts.
+  const options = { url, method: 'POST', postData: JSON.stringify(body), maxRedirects: 0, maxRetries: 0, timeout: cashflow ? 45000 : 20000 };
   for (let attempt = 0; attempt < 2; attempt++) {
     let response;
     try {
@@ -237,7 +370,7 @@ async function routeRead(route, origin, path, body, expectedStatus = 200) {
     } catch (error) {
       // The bounded Cashflow read is safe to repeat once after a fetch timeout.
       // Once a response arrives, status, body and identity failures stay terminal.
-      if (response || error?.name !== 'TimeoutError' || path !== moduleReaders.cashflow_forecast.path || attempt !== 0) {
+      if (response || error?.name !== 'TimeoutError' || !cashflow || attempt !== 0) {
         throw fail('SMOKE_AUTHENTICATED_READ_FAILED');
       }
     } finally { await response?.dispose(); }
@@ -259,7 +392,14 @@ async function denialProbes(route, origin) {
   return receipts;
 }
 
-async function verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired }) {
+async function verifyExistingDraftHeldDesktop(page) {
+  const panel = page.getByRole('region', { name: 'Existing draft status authorisation', exact: true });
+  await panel.getByRole('status').filter({ hasText: /^Draft authorisation is disabled on this deployment\.$/u })
+    .waitFor({ state: 'visible', timeout: 15000 });
+  requireFact(await panel.getByRole('button').count() === 0, 'SMOKE_EXISTING_DRAFT_DESKTOP_ACTION_VISIBLE');
+}
+
+async function verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }) {
   const spec = MODULE_SURFACES[module];
   requireFact(spec, 'MODULE_DESKTOP_COVERAGE_MISSING');
   await page.goto(`${origin}${spec.route}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -289,6 +429,10 @@ async function verifyModuleDesktop({ page, origin, module, groupedPetroleumRequi
         await panel.waitFor({ state: 'visible', timeout: 15000 });
         requireFact(await panel.getByRole('button').count() === 0, 'SMOKE_TRADING_FX_DESKTOP_ACTION_VISIBLE');
       }
+      if (existingDraftRequired) {
+        if (!tradingFxRequired) await page.getByRole('tab', { name: 'Accounting', exact: true }).click();
+        await verifyExistingDraftHeldDesktop(page);
+      }
       await page.getByRole('tab', { name: 'Receipts', exact: true }).click();
       await page.locator('[aria-label="Receipt audit"] tbody tr').first().waitFor({ state: 'visible', timeout: 30000 });
     }
@@ -308,6 +452,7 @@ async function verifyModuleDesktop({ page, origin, module, groupedPetroleumRequi
     }
   } catch (error) {
     if (module === 'xero_portal' && tradingFxRequired && error?.code === 'SMOKE_TRADING_FX_DESKTOP_ACTION_VISIBLE') throw error;
+    if (error?.code === 'SMOKE_EXISTING_DRAFT_DESKTOP_ACTION_VISIBLE') throw error;
     throw fail('SMOKE_MODULE_DESKTOP_CONTENT_MISSING');
   }
   const body = await page.locator('body').innerText();
@@ -315,6 +460,7 @@ async function verifyModuleDesktop({ page, origin, module, groupedPetroleumRequi
   return { module, route: spec.route, rendered: true, dataSource: moduleReaders[module].path, businessSurface: true,
     ...(module === 'xero_portal' && groupedPetroleumRequired ? { groupedPetroleumControl: true } : {}),
     ...(module === 'xero_portal' && tradingFxRequired ? { tradingFxPanel: true } : {}),
+    ...(module === 'xero_portal' && existingDraftRequired ? { existingDraftHeld: true } : {}),
     ...(spec.readControl ? { readControl: spec.readControl } : {}) };
 }
 
@@ -334,6 +480,20 @@ async function verifyCompanyFxHistory(route, origin) {
       && (await denial.json()).code === 'FCOS_DEPLOYMENT_READ_ONLY', 'SMOKE_COMPANY_FX_HISTORY_WRITE_NOT_DENIED');
   } finally { await denial?.dispose(); }
   return { readVerified: true, writeDenied: true };
+}
+
+export function tradingFxCurrentRateDigest(settings, history) {
+  const { revision, usdHkdRate, updatedAt } = settings ?? {};
+  requireFact(settings?.canSave === true && history?.canSave === true
+    && Number.isSafeInteger(revision) && revision > 0 && Number.isFinite(usdHkdRate) && usdHkdRate > 0 && usdHkdRate <= 100
+    && Array.isArray(history.rows) && history.rows.length <= 100, 'SMOKE_TRADING_FX_CURRENT_RATE_UNVERIFIED');
+  const rows = history.rows.filter(row => row.revision === revision);
+  const [rate] = rows;
+  requireFact(rows.length === 1 && typeof rate.rateId === 'string' && /^[A-Za-z0-9-]+$/u.test(rate.rateId)
+    && rate.usdHkdRate === usdHkdRate && typeof updatedAt === 'string' && typeof rate.effectiveAt === 'string'
+    && Number.isFinite(Date.parse(updatedAt)) && Date.parse(rate.effectiveAt) === Date.parse(updatedAt),
+  'SMOKE_TRADING_FX_CURRENT_RATE_UNVERIFIED');
+  return digest(`${rate.rateId}|${revision}|${usdHkdRate.toFixed(6)}|${new Date(rate.effectiveAt).toISOString()}`);
 }
 
 async function verifySupplierBucketRoutes(route, origin, normal) {
@@ -370,6 +530,17 @@ async function verifyGroupedPetroleumRoutes(route, origin, normal) {
   return true;
 }
 
+function baselineNavigationCategory(reason, pageClosed) {
+  if (pageClosed) return 'context_closed';
+  if (reason?.name === 'TimeoutError') return 'timeout';
+  const message = typeof reason?.message === 'string' ? reason.message : '';
+  if (/^page\.goto: (?:net::ERR_ABORTED\b|Navigation [^\r\n]+ is interrupted by another navigation\b)/u.test(message)) return 'interrupted';
+  if (/^page\.goto: Target page, context or browser has been closed\b/u.test(message)) return 'context_closed';
+  if (/^page\.goto: net::ERR_TOO_MANY_REDIRECTS\b/u.test(message)) return 'redirect_limit';
+  if (/^page\.goto: net::ERR_[A-Z_]+\b/u.test(message)) return 'network_error';
+  return 'unclassified';
+}
+
 async function browserBaselineResponse(page, origin, module, reader) {
   const reject = code => Object.assign(fail(code), { smokeModule: module, smokeSurface: 'read' });
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -377,7 +548,11 @@ async function browserBaselineResponse(page, origin, module, reader) {
       page.waitForResponse(response => response.url() === `${origin}${reader.path}` && response.request().method() === 'POST', { timeout: 45000 }),
       page.goto(`${origin}${reader.route}`, { waitUntil: 'domcontentloaded', timeout: 45000 }),
     ]);
-    if (navigation.status === 'rejected') throw reject('SMOKE_BASELINE_NAVIGATION_FAILED');
+    if (navigation.status === 'rejected') {
+      throw Object.assign(reject('SMOKE_BASELINE_NAVIGATION_FAILED'), {
+        smokeNavigationCategory: baselineNavigationCategory(navigation.reason, page.isClosed()),
+      });
+    }
     if (new URL(page.url()).origin !== origin) throw reject('SMOKE_CANDIDATE_NAVIGATION_CHANGED');
     if (read.status === 'fulfilled') return read.value;
     if (read.reason?.name !== 'TimeoutError') throw reject('SMOKE_BASELINE_RESPONSE_FAILED');
@@ -394,22 +569,27 @@ export const TRADING_FX_STAGED_DENIAL_HANDLERS = Object.freeze([
   'xeroCreditAllocationPreview', 'xeroCreditAllocationApply', 'xeroCreditAllocationReconcile', 'xeroCreditAllocationRecoveryQueue',
 ]);
 
-async function verifyTradingFxRoutes(route, origin, normal) {
-  const results = await Promise.allSettled(TRADING_FX_STAGED_DENIAL_HANDLERS.map(async handler => {
+const EXISTING_DRAFT_STAGED_DENIAL_HANDLERS = Object.freeze([
+  'xeroExistingDraftAuthorisationPreview', 'xeroExistingDraftAuthorisationApply', 'xeroExistingDraftAuthorisationRecover',
+]);
+
+async function verifyWriteDenials(route, origin, normal, handlers, failureCode) {
+  const results = await Promise.allSettled(handlers.map(async handler => {
     const url = `${origin}/api/functions/${handler}`;
     let response;
     try {
       response = await route.fetch({ url, method: 'POST', postData: '{}', maxRedirects: 0, maxRetries: 0, timeout: 10000 });
       const { code } = await response.json();
       requireFact(response.url() === url && response.status() === 403
-        && (code === 'FCOS_DEPLOYMENT_READ_ONLY' || !normal && code === 'FCOS_CI_READ_ONLY'), 'SMOKE_TRADING_FX_ROUTE_NOT_DENIED');
+        && (code === 'FCOS_DEPLOYMENT_READ_ONLY' || !normal && code === 'FCOS_CI_READ_ONLY'), failureCode);
     } finally { await response?.dispose(); }
   }));
-  requireFact(results.every(result => result.status === 'fulfilled'), 'SMOKE_TRADING_FX_ROUTE_NOT_DENIED');
+  requireFact(results.every(result => result.status === 'fulfilled'), failureCode);
   return true;
 }
 
-async function browserRun({ origin, manifest, credentials, normal, modules, env, browserFactory, diagnostic, historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired }) {
+async function browserRun({ origin, manifest, credentials, normal, modules, env, browserFactory, diagnostic,
+  historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired, releaseListRequired }) {
   async function checkModule(module, surface, check) {
     const start = performance.now();
     let receipt, code;
@@ -422,8 +602,12 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
     return receipt;
   }
   let phase = 'SETUP';
-  let browser, context, privateEnv, readNormalModules, companyFxHistory, supplierBucketVerified, groupedPetroleumVerified, tradingFxVerified, cleanupFailed = false;
-  let denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
+  const signals = { gate_denial: false, runtime_error: false, websocket: false, cdp_failure: false };
+  let browser, context, gate, privateEnv, readNormalModules, companyFxHistory, supplierBucketVerified, groupedPetroleumVerified;
+  let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
+  const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
+  const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
+  let releaseList, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
   probeFailure.catch(() => {});
   const probeSettled = new Promise(resolve => { resolveProbe = resolve; });
@@ -440,7 +624,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
         state: candidateProtectionState(await context.storageState(), origin) });
       await response.dispose();
     }
-    const gate = await installGate(context, { origin, credentials, normal }, async route => {
+    gate = await installGate(context, { origin, credentials, normal, monthlyOfficeYear, manifest, releaseListRequired }, async route => {
       if (authProbed) return false;
       authProbed = true;
       let actual;
@@ -452,7 +636,10 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
         requireFact(!normal || authorization.workspacePreferences?.initialized !== false, 'NORMAL_ROLE_PREFERENCES_REQUIRE_INITIALIZATION');
         if (supplierBucketRequired) supplierBucketVerified = await verifySupplierBucketRoutes(route, origin, normal);
         if (groupedPetroleumRequired) groupedPetroleumVerified = await verifyGroupedPetroleumRoutes(route, origin, normal);
-        if (tradingFxRequired) tradingFxVerified = await verifyTradingFxRoutes(route, origin, normal);
+        if (tradingFxRequired) tradingFxVerified = await verifyWriteDenials(route, origin, normal,
+          TRADING_FX_STAGED_DENIAL_HANDLERS, 'SMOKE_TRADING_FX_ROUTE_NOT_DENIED');
+        if (existingDraftRequired) existingDraftDenialsVerified = await verifyWriteDenials(route, origin, normal,
+          EXISTING_DRAFT_STAGED_DENIAL_HANDLERS, 'SMOKE_EXISTING_DRAFT_ROUTE_NOT_DENIED');
         if (!normal) denialReceipts = await denialProbes(route, origin);
         else {
           // No bearer extraction: all reads inherit this app-owned request in
@@ -466,6 +653,13 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
           } finally { await denial?.dispose(); }
           readNormalModules = async () => {
             if (historyRequired) companyFxHistory = await verifyCompanyFxHistory(route, origin);
+            if (signingRateRequired) {
+              const [settings, history] = await Promise.all([
+                routeRead(route, origin, '/api/functions/variableChargesSettingsGet', {}),
+                routeRead(route, origin, '/api/functions/companyFxHistoryGet', {}),
+              ]);
+              signingRateDigest = tradingFxCurrentRateDigest(settings.response.data ?? settings.response, history.response.data ?? history.response);
+            }
             for (const module of modules.filter(value => !baselineModules.includes(value))) {
               const reader = moduleReaders[module];
               const receipt = await checkModule(module, 'read', async () => {
@@ -485,7 +679,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
         finally { resolveProbe(); }
       }
       return true;
-    });
+    }, signals);
     const page = gate.page;
     phase = 'ISSUER_NAVIGATION';
     await page.goto(`${origin}/login`, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -517,7 +711,8 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       await readNormalModules();
     }
     const reads = [...extraReads];
-    for (const module of baselineModules) {
+    const browserBaseline = isFxBuildAdoption(manifest) ? ['markets', 'dashboard'] : baselineModules;
+    for (const module of browserBaseline) {
       phase = `BASELINE_${module.toUpperCase()}`;
       const reader = moduleReaders[module];
       const response = await browserBaselineResponse(page, origin, module, reader);
@@ -542,8 +737,38 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
     if (normal && diagnostic?.desktop !== false) for (const module of modules.filter(value => !baselineModules.includes(value)
       && (!diagnostic?.desktopModules || diagnostic.desktopModules.includes(value)))) {
       phase = `DESKTOP_${module.toUpperCase()}`;
-      const receipt = await checkModule(module, 'desktop', () => verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired }));
+      const receipt = await checkModule(module, 'desktop', () => verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }));
       if (receipt) desktopChecks.push(receipt);
+    }
+    if (normal && isDashboardReporterContinuation(manifest)) {
+      phase = 'DESKTOP_DASHBOARD';
+      dashboardGrossProfit = await checkModule('dashboard', 'desktop', () =>
+        verifyDashboardGrossProfitChart({ page, origin, role: credentials.role }));
+    }
+    if (monthlyOfficeRequired) {
+      phase = 'DESKTOP_DASHBOARD';
+      monthlyOfficeVerified = await checkModule('dashboard', 'desktop', () => verifyMonthlyOfficeExport(page, origin, monthlyOfficeYear));
+    }
+    if (releaseListRequired) {
+      phase = 'DESKTOP_RELEASE_LIST';
+      releaseList = await checkModule('settings','desktop', () => verifyReleaseListDesktop({ page, origin }));
+    }
+    if (manifest.paths?.includes('api/release-label.js')) {
+      phase = 'BASELINE_RELEASE_LABEL';
+      const releaseButton = page.getByRole('button', { name: 'Protected staging', exact: true }).first();
+      await releaseButton.waitFor({ state: 'visible', timeout: 20000 });
+      if (manifest.prerequisites?.adapter === 'release-audit-notes') {
+        await releaseButton.click();
+        const audit = page.getByRole('dialog', { name: 'Version Audit Trail' });
+        await audit.getByText('Protected staging', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+        await audit.getByText('29 Nov 2026 · 10:05 HKT', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+        await audit.getByText('30 Nov 2026 · 00:16 HKT', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+        await audit.getByText('Version 2.0.288', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+        requireFact(await audit.getByText(/^Version \d+(?:\.\d+){2,3}$/).count() === 342, 'SMOKE_AUDIT_ARCHIVE_COUNT_MISMATCH');
+        requireFact(await audit.getByText('Automatic release history', { exact: true }).count() === 0,
+          'SMOKE_AUDIT_UNPUBLISHED_NOTE_VISIBLE');
+        await page.keyboard.press('Escape');
+      }
     }
     if (!normal) {
       phase = 'RESTRICTED_ACCESS';
@@ -555,14 +780,28 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
     }
     gate.assertHealthy();
     return { role: credentials.role, requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
-      ...gate.summary(), candidateSha: manifest.candidate.sha, ...(companyFxHistory ? { companyFxHistory } : {}),
+      ...gate.summary(), candidateSha: manifest.candidate.sha, ...(manifest.paths?.includes('api/release-label.js') ? { releaseLabelStagingVerified: true } : {}), ...(companyFxHistory ? { companyFxHistory } : {}),
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
-      ...(tradingFxVerified ? { tradingFxVerified } : {}) };
+      ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
+      ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
+      ...(releaseList ? { releaseList } : {}), ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
   } catch (error) {
     const cause = probeError || error;
-    const failure = fail(/^(?:SMOKE_|NORMAL_ROLE_)[A-Z0-9_]+$/.test(cause?.code || '') ? cause.code : `SMOKE_BROWSER_${phase}_FAILED`);
+    // A context deliberately closed by the request gate is a hard failure.
+    // Keep it distinct from an interruption of a healthy, read-only browser.
+    let effectiveCause = cause;
+    if (isClosedMarketsNavigation(cause)) {
+      try { gate.assertHealthy(); } catch (gateError) { effectiveCause = gateError; }
+    }
+    const failure = fail(/^(?:SMOKE_|NORMAL_ROLE_)[A-Z0-9_]+$/.test(effectiveCause?.code || '') ? effectiveCause.code : `SMOKE_BROWSER_${phase}_FAILED`);
+    const kind = ['cdp_failure', 'runtime_error', 'websocket', 'gate_denial'].find(value => signals[value]) || 'unknown';
+    const diagnosticPhase = phase.startsWith('BASELINE_') ? 'baseline' : phase.startsWith('DESKTOP_') ? 'desktop' : phase.toLowerCase();
+    failure.smokeBrowserDiagnostic = { kind, role: normal ? 'normal' : 'restricted', phase: diagnosticPhase };
     if (Object.hasOwn(moduleReaders, cause?.smokeModule) && ['read', 'desktop'].includes(cause.smokeSurface)) {
       Object.assign(failure, { smokeModule: cause.smokeModule, smokeSurface: cause.smokeSurface });
+      if (failure.code === 'SMOKE_BASELINE_NAVIGATION_FAILED' && BASELINE_NAVIGATION_CATEGORIES.includes(cause.smokeNavigationCategory)) {
+        failure.smokeNavigationCategory = cause.smokeNavigationCategory;
+      }
     }
     throw failure;
   } finally {
@@ -594,7 +833,8 @@ export async function runPreBootstrapSmoke(options, verifiedBootstrapFingerprint
     manifestHash: digest(manifest), bootstrapFingerprint: verifiedBootstrapFingerprint, isolationVerified: true, businessWrites: proof.businessWrites,
     completedChecks: ['runtime_identity', 'authenticated_login', 'authentication_denials', 'request_isolation'],
     completedModules, deferredChecks: deferred, ...(proof.normalRole === true ? { normalRole: true } : {}),
-    ...(proof.tradingFx ? { tradingFx: proof.tradingFx } : {}) };
+    ...(proof.tradingFx ? { tradingFx: proof.tradingFx } : {}),
+    ...(proof.tradeFxStagedDenials ? { tradeFxStagedDenials: proof.tradeFxStagedDenials } : {}) };
 }
 
 // Diagnostics share the request guard and identity checks, but never produce
@@ -612,6 +852,11 @@ export async function diagnoseStagedSmoke(options, { desktop = true, desktopModu
     code = /^(?:SMOKE_|NORMAL_ROLE_|MODULE_)[A-Z0-9_]+$/.test(error?.code || '') ? error.code : 'SMOKE_DIAGNOSTIC_FAILED';
   }
   return { passed: false, outcomes, ...(code ? { code } : {}) };
+}
+
+function isClosedMarketsNavigation(error) {
+  return error?.code === 'SMOKE_BASELINE_NAVIGATION_FAILED' && error.smokeModule === 'markets'
+    && error.smokeSurface === 'read' && error.smokeNavigationCategory === 'context_closed';
 }
 
 async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fetch, browserFactory, afterPrerequisites = false, requireNormalRole = false } = {}, diagnostic, deferredModules = []) {
@@ -633,29 +878,59 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
     }
   }
 
+  const monthlyOfficeRequired = requiresMonthlyOfficeWorkbookSmoke(manifest);
   const normalRoleRequired = requireNormalRole || manifest.selection?.normalRole === true;
+  requireFact(!monthlyOfficeRequired || normalRoleRequired, 'SMOKE_MONTHLY_OFFICE_NORMAL_ROLE_REQUIRED');
   requireFact([...selected, ...expanded].every(module => baselineModules.includes(module)) || normalRoleRequired, 'NORMAL_ROLE_COVERAGE_MISSING');
   const ci = credentialsFor(env, false);
   const normal = normalRoleRequired ? credentialsFor(env, true) : null;
+  const dashboardRequired = isDashboardReporterContinuation(manifest);
+  requireFact(!dashboardRequired || normal?.role === 'general_manager', 'SMOKE_DASHBOARD_GROSS_PROFIT_ROLE_REQUIRED');
+  const releaseListRequired = requiresReleaseListSmoke(manifest, afterPrerequisites);
+  requireFact(!releaseListRequired || normal?.role === 'general_manager', 'SMOKE_RELEASE_LIST_ADMIN_REQUIRED');
   const historyRequired = afterPrerequisites && requiresCompanyFxHistorySmoke(manifest);
+  const signingRateRequired = afterPrerequisites && hasTradingFxSigningLocator(manifest.prerequisites?.plan);
   const supplierBucketRequired = requiresSupplierBucketSmoke(manifest);
   const groupedPetroleumRequired = requiresGroupedPetroleumSmoke(manifest);
   const tradingFxRequired = requiresTradingFxSmoke(manifest);
-  requireFact(!historyRequired || normal?.role === 'general_manager', 'SMOKE_COMPANY_FX_HISTORY_GM_REQUIRED');
+  const existingDraftRequired = requiresExistingDraftSmoke(manifest);
+  requireFact(!existingDraftRequired || normal && normalModules.includes('xero_portal'), 'SMOKE_EXISTING_DRAFT_NORMAL_ROLE_REQUIRED');
+  requireFact(!(historyRequired || signingRateRequired) || normal?.role === 'general_manager', 'SMOKE_COMPANY_FX_HISTORY_GM_REQUIRED');
   requireFact(!supplierBucketRequired || normal && normalModules.includes('xero_portal'), 'SMOKE_SUPPLIER_BUCKET_NORMAL_ROLE_REQUIRED');
   requireFact(!groupedPetroleumRequired || normal && normalModules.includes('xero_portal'), 'SMOKE_GROUPED_PETROLEUM_NORMAL_ROLE_REQUIRED');
   requireFact(!tradingFxRequired || normal && normalModules.includes('xero_portal'), 'SMOKE_TRADING_FX_NORMAL_ROLE_REQUIRED');
   requireFact(!normalModules.includes('admin') || normal?.role === 'general_manager', 'NORMAL_ROLE_ADMIN_REQUIRES_APPROVED_GM');
   requireFact(!env.FCOS_E2E_VERCEL_BYPASS || /^[a-zA-Z0-9]{32}$/.test(env.FCOS_E2E_VERCEL_BYPASS), 'SMOKE_PROTECTION_CREDENTIAL_INVALID');
   await verifyIdentity(origin, manifest, fetchImpl, env.FCOS_E2E_VERCEL_BYPASS);
+  const staffPaymentBinding = requiresStaffPaymentStageBinding(manifest)
+    ? await checkStaffPaymentStageBinding({ manifest, staged, fetchImpl, bypass: env.FCOS_E2E_VERCEL_BYPASS }) : undefined;
   const launch = browserFactory || (async options => (await import('@playwright/test')).chromium.launch(options));
-  const restricted = await browserRun({ origin, manifest, credentials: ci, normal: false, modules: baselineModules, env, browserFactory: launch,
-    supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired });
-  const ordinary = normal ? await browserRun({ origin, manifest, credentials: normal, normal: true, modules: normalModules, env, browserFactory: launch,
-    diagnostic, historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired }) : null;
+  let browserRecovery;
+  async function runRole(options) {
+    try {
+      return await browserRun(options);
+    } catch (error) {
+      if (diagnostic || browserRecovery || !isClosedMarketsNavigation(error)) throw error;
+      // A fresh gated browser reruns the interrupted role in full. The other
+      // role and the staged deployment are untouched. Cleanup failure cannot retry.
+      const started = performance.now();
+      browserRecovery = { module: 'markets', category: 'context_closed', role: options.normal ? 'normal' : 'restricted' };
+      const evidence = await browserRun(options);
+      browserRecovery.elapsedMs = Math.round(performance.now() - started);
+      return evidence;
+    }
+  }
+  const restricted = await runRole({ origin, manifest, credentials: ci, normal: false, modules: baselineModules, env, browserFactory: launch,
+    supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired });
+  const ordinary = normal ? await runRole({ origin, manifest, credentials: normal, normal: true, modules: normalModules, env, browserFactory: launch,
+    diagnostic, historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired, releaseListRequired }) : null;
+  const tradeFxStagedDenials = await collectTradeFxStagedDenials({ manifest, staged, fetchImpl, bypass:env.FCOS_E2E_VERCEL_BYPASS });
   return { passed: true, deploymentId: staged.id, buildId: staged.buildId, login: true, restrictedAccess: true, businessWrites: 0,
     modules: unique([...restricted.modules, ...(ordinary?.modules || [])]), restrictedEvidence: restricted,
+    ...(staffPaymentBinding ? { staffPaymentBinding } : {}),
     ...(ordinary ? { normalRole: true, normalRoleEvidence: ordinary } : {}),
+    ...(browserRecovery ? { browserRecovery } : {}),
+    ...(tradeFxStagedDenials ? { tradeFxStagedDenials } : {}),
     ...(supplierBucketRequired ? { supplierBucket: { restrictedVerified: restricted.supplierBucketVerified === true,
       normalVerified: ordinary?.supplierBucketVerified === true } } : {}),
     ...(groupedPetroleumRequired ? { groupedPetroleum: { restrictedVerified: restricted.groupedPetroleumVerified === true,
@@ -664,7 +939,16 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
     ...(tradingFxRequired ? { tradingFx: { restrictedVerified: restricted.tradingFxVerified === true,
       normalVerified: ordinary?.tradingFxVerified === true,
       desktopVerified: ordinary?.desktopChecks.some(check => check.tradingFxPanel === true) === true } } : {}),
-    ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}) };
+    ...(existingDraftRequired ? { existingDraft: {
+      restrictedVerified: restricted.existingDraftDenialsVerified === true,
+      normalVerified: ordinary?.existingDraftDenialsVerified === true,
+      desktopHeldVerified: ordinary?.desktopChecks.some(check => check.existingDraftHeld === true) === true,
+    } } : {}),
+    ...(releaseListRequired ? { releaseList: ordinary?.releaseList } : {}),
+    ...(monthlyOfficeRequired ? { monthlyOffice: ordinary?.monthlyOfficeVerified } : {}),
+    ...(dashboardRequired ? { dashboardGrossProfit: ordinary?.dashboardGrossProfit } : {}),
+    ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}),
+    ...(ordinary?.signingRateDigest ? { signingRateDigest: ordinary.signingRateDigest } : {}) };
 }
 
 export async function observeLive({ manifest, staged, durationMs = 300000, fetchImpl = fetch, now = Date.now,
@@ -678,13 +962,28 @@ export async function observeLive({ manifest, staged, durationMs = 300000, fetch
   const probes = [];
   while (true) {
     requireFact(samples <= Math.ceil(durationMs / 30000) + 1, 'LIVE_OBSERVATION_CLOCK_NOT_ADVANCING');
-    await verifyIdentity(canonicalOrigin, manifest, fetchImpl);
-    for (const module of modules) {
-      const path = moduleReaders[module].path;
-      // Anonymous GETs exercise only the read route's authentication boundary;
-      // no session, new private data, Xero admission or credential refresh occurs.
-      await publicJson(`${canonicalOrigin}${path}`, { fetchImpl, expectedStatus: 401 });
-      if (!samples) probes.push({ module, path, status: 401, authenticationRequired: true });
+    let probe = 'runtime_identity', moduleId;
+    try {
+      await verifyIdentity(canonicalOrigin, manifest, fetchImpl, undefined, step => { probe = step; });
+      for (const module of modules) {
+        probe = 'module_auth_boundary';
+        moduleId = module;
+        const path = moduleReaders[module].path;
+        // Anonymous GETs exercise only the read route's authentication boundary;
+        // no session, new private data, Xero admission or credential refresh occurs.
+        await publicJson(`${canonicalOrigin}${path}`, { fetchImpl, expectedStatus: 401 });
+        if (!samples) probes.push({ module, path, status: 401, authenticationRequired: true });
+      }
+    } catch (error) {
+      const elapsed = now() - started;
+      const elapsedMs = Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed) : 0;
+      const kind = ['transport', 'response', 'body'].includes(error?.readKind) ? error.readKind : 'identity';
+      const code = ['SMOKE_RUNTIME_IDENTITY_MISMATCH', 'SMOKE_STATIC_RUNTIME_IDENTITY_MISMATCH'].includes(error?.code)
+        ? error.code : 'SMOKE_BOUND_READ_FAILED';
+      throw Object.assign(fail(code), { liveObservationFailure: {
+        probe, sample: samples + 1, completedSamples: samples, elapsedMs, kind,
+        ...(moduleId ? { module: moduleId } : {}), ...(error?.httpStatus ? { httpStatus: error.httpStatus } : {}),
+      } });
     }
     samples++;
     const observed = now();

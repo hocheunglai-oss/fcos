@@ -1,15 +1,20 @@
 import { execFileSync } from 'node:child_process';
+import { assertTradeFxRuntimeDeployment, tradeFxRuntimeProfileArgs } from './trade-fx-runtime-profile.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { handoverDigest } from './handover.mjs';
 import { nativeCompatibilityReader, assertNativeHandoverState } from './compatibility.mjs';
 import { DeploymentJournal } from './journal.mjs';
 import { assertAuthorization, digest, isSha, requireCondition, targets } from './contract.mjs';
+import { hasTradingFxSigningLocator, verifyTradingFxReleaseSigningConfig } from './trading-fx-signing-config.mjs';
+import { requiresDeveeDesktopCheckpoint } from './salesforce-devee-desktop-checkpoint.mjs';
+
+export const RAPID_VERCEL_CLI_VERSION = '68.2.0';
 
 export const nativeWorkflowPath = run => String(run?.path || '').split('@')[0];
 export async function assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path = '.github/workflows/fcos-rapid-release.yml' }) {
-  requireCondition(isSha(controllerSha) && isSha(dispatcherSha) && ['.github/workflows/fcos-rapid-release.yml','.github/workflows/fcos-rapid-handover.yml'].includes(path), 'FROZEN_WORKFLOW_IDENTITY_REQUIRED');
-  const lookup = ref => github.read(`/repos/${targets().repository}/contents/${path}?ref=${ref}`);
+  requireCondition(isSha(controllerSha) && isSha(dispatcherSha) && ['.github/workflows/fcos-rapid-release.yml','.github/workflows/fcos-rapid-handover.yml','.github/workflows/fcos-rapid-trading-fx-signing-setup.yml', '.github/workflows/fcos-salesforce-metadata-release.yml'].includes(path), 'FROZEN_WORKFLOW_IDENTITY_REQUIRED');
+  const lookup = async ref => github.read(`/repos/${targets().repository}/contents/${path}?ref=${ref}`);
   const [frozen,current] = controllerSha === dispatcherSha ? await lookup(controllerSha).then(value => [value,value]) : await Promise.all([lookup(controllerSha),lookup(dispatcherSha)]);
   requireCondition(frozen.type === 'file' && current.type === 'file' && isSha(frozen.sha) && frozen.sha === current.sha, 'DISPATCHER_WORKFLOW_CHANGED');
   return { kind: 'native_workflow_blob_match', controllerSha, dispatcherSha, path, blobSha: frozen.sha };
@@ -83,7 +88,7 @@ export async function verifyExecution({ github, manifest, env = process.env, pha
     && run.status === 'in_progress' && run.head_branch === repo.default_branch && run.actor?.login === targets().account
     && Number.isSafeInteger(run.run_attempt) && run.run_attempt >= 1
     && new RegExp(`^FCOS rapid (release|resume) ${digest(manifest)} ${manifest.candidate.sha}$`).test(run.display_title || ''), 'WORKFLOW_IDENTITY_MISMATCH');
-  await assertFrozenWorkflow({ github, controllerSha: manifest.controllerSha, dispatcherSha: run.head_sha });
+  const workflowProof = await assertFrozenWorkflow({ github, controllerSha: manifest.controllerSha, dispatcherSha: run.head_sha });
   requireCondition(env.FCOS_RAPID_RELEASE_ENABLED === 'true', 'RAPID_RELEASE_NOT_ACTIVATED');
   const handoverId = env.FCOS_RAPID_RELEASE_HANDOVER_ID;
   requireCondition(/^[1-9][0-9]*$/.test(handoverId || '') && Number.isSafeInteger(Number(handoverId)), 'RAPID_RELEASE_HANDOVER_POINTER_REQUIRED');
@@ -92,10 +97,17 @@ export async function verifyExecution({ github, manifest, env = process.env, pha
   const p = assertPermanentHandover(handover, manifest, run.actor.id);
   const frozenSetup = await github.read(`/repos/${targets().repository}/contents/${p.nativeReview.workflowPath}?ref=${manifest.controllerSha}`);
   requireCondition(frozenSetup.type === 'file' && frozenSetup.sha === p.nativeReview.workflowBlobSha, 'NATIVE_HANDOVER_SOURCE_MISMATCH');
-  return { user, repo, run, phase, handover: p, handoverDeploymentId: handover.id };
+  return { user, repo, run, phase, handover: p, handoverDeploymentId: handover.id, workflowProof };
+}
+export function freshApprovalDisposition({ run, manifest, saved }) {
+  if (run.run_attempt === 1) return saved?.runId === run.id ? 'reuse_original_approval' : 'fresh';
+  if (!requiresDeveeDesktopCheckpoint(manifest) && saved?.runId === run.id) return 'reuse_original_approval';
+  return 'fresh_attempt_one_required';
 }
 export async function nativeApproval({ github, manifest, staged, env = process.env }) {
   const { run } = await verifyExecution({ github, manifest, env, phase: 'promote' });
+  const deveeDesktop = requiresDeveeDesktopCheckpoint(manifest);
+  if (deveeDesktop) requireCondition(env.GITHUB_RUN_ATTEMPT === '1' && run.run_attempt === 1, 'FRESH_NATIVE_APPROVAL_REQUIRED');
   const environment = await github.read(`/repos/${targets().repository}/environments/fcos-production-release`);
   const rule = environment.protection_rules?.find(item => item.type === 'required_reviewers');
   requireCondition(rule?.reviewers?.some(item => item.reviewer?.login === targets().account) && environment.can_admins_bypass === false, 'PRODUCTION_REVIEW_PROTECTION_REQUIRED');
@@ -105,12 +117,13 @@ export async function nativeApproval({ github, manifest, staged, env = process.e
   requireCondition(matches.length >= 1, 'NATIVE_PRODUCTION_REVIEW_REQUIRED');
   const jobs = await github.read(`/repos/${targets().repository}/actions/runs/${env.GITHUB_RUN_ID}/jobs?per_page=100`);
   const job = jobs.jobs?.find(item => item.name === 'go-live' && item.status === 'in_progress');
-  requireCondition(job?.started_at, 'APPROVED_EXECUTION_JOB_REQUIRED');
+  requireCondition(job?.started_at && (!deveeDesktop || job.run_id === run.id && job.run_attempt === 1), 'APPROVED_EXECUTION_JOB_REQUIRED');
   const identity = await github.identity();
   const journal = new DeploymentJournal({ github, actorIds: [identity.user.id, run.actor.id], releaseId: manifest.releaseId, manifestHash: digest(manifest) });
   const saved = (await journal.read()).find(record => record.payload.event === 'approval.accepted')?.payload.data;
-  if (saved?.runId === run.id) return assertAuthorization(saved, manifest, staged);
-  requireCondition(run.run_attempt === 1, 'FRESH_NATIVE_APPROVAL_REQUIRED');
+  const disposition = freshApprovalDisposition({ run, manifest, saved });
+  if (disposition === 'reuse_original_approval') return assertAuthorization(saved, manifest, staged);
+  requireCondition(disposition === 'fresh', 'FRESH_NATIVE_APPROVAL_REQUIRED');
   const receipt = { manifestHash: digest(manifest), candidateSha: manifest.candidate.sha, buildId: manifest.build.buildId,
     deploymentId: staged.id, previousDeploymentId: manifest.previous.deploymentId, environment: environment.name,
     reviewer: targets().account, nativeReviewVerified: true, runId: Number(env.GITHUB_RUN_ID), approvedAt: run.created_at };
@@ -137,10 +150,12 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     requireCondition(d.projectId === pins.projectId && d.ownerId === pins.teamId && d.target === 'production', 'DEPLOYMENT_TARGET_MISMATCH');
     return { id: d.id, url: `https://${d.url}`, state: d.readyState, target: d.target,
       sha: d.meta?.githubCommitSha, buildId: d.meta?.fcosRapidBuildId, artifactDigest: d.meta?.fcosRapidArtifactDigest,
-      operationId: d.meta?.fcosRapidOperationId, manifestHash: d.meta?.fcosRapidManifestHash };
+      operationId: d.meta?.fcosRapidOperationId, manifestHash: d.meta?.fcosRapidManifestHash,
+      ...(d.meta?.fcosRapidTradeFxRuntimeDigest === undefined ? {} : { tradeFxRuntimeDigest: d.meta.fcosRapidTradeFxRuntimeDigest }),
+      ...(d.meta?.fcosRapidTradeFxReporterDigest === undefined ? {} : { tradeFxReporterDigest: d.meta.fcosRapidTradeFxReporterDigest }) };
   };
   async function identity() {
-    requireCondition(run(['--version']).replace(/^Vercel CLI /, '') === '54.20.1' && run(['whoami']) === pins.vercelAccount, 'VERCEL_ACCOUNT_OR_VERSION_MISMATCH');
+    requireCondition(run(['--version']).replace(/^Vercel CLI /, '') === RAPID_VERCEL_CLI_VERSION && run(['whoami']) === pins.vercelAccount, 'VERCEL_ACCOUNT_OR_VERSION_MISMATCH');
     const p = get(`/v9/projects/${pins.projectId}`);
     requireCondition(p.id === pins.projectId && p.accountId === pins.teamId && p.autoAssignCustomDomains === false, 'VERCEL_PROJECT_OR_AUTO_ASSIGNMENT_MISMATCH');
     return p;
@@ -163,6 +178,43 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
         installCommand: project.installCommand, outputDirectory: project.outputDirectory,
         environment: rows.filter(row => row.target?.includes('production')).map(row => ({ id: row.id, key: row.key,
           updatedAt: row.updatedAt, type: row.type, target: row.target.slice().sort() })).sort((a,b) => a.id.localeCompare(b.id)) };
+    },
+    async dedicatedTradeFxReporterConfiguration() {
+      await identity();
+      const keys = ['FCOS_TRADE_FX_REPORTER_CLIENT_ID', 'FCOS_TRADE_FX_REPORTER_PRIVATE_KEY', 'FCOS_TRADE_FX_REPORTER_USERNAME'];
+      const catalog = get(`/v10/projects/${pins.projectId}/env?decrypt=false`);
+      const shared = get(`/v1/env?projectId=${pins.projectId}`);
+      requireCondition(Array.isArray(catalog.envs) && catalog.pagination?.next == null
+        && Array.isArray(shared.data) && shared.data.length === 0 && shared.pagination?.next == null,
+      'TRADE_FX_DEDICATED_REPORTER_CONFIG_UNVERIFIED');
+      const selected = catalog.envs.filter(row => keys.includes(row.key));
+      requireCondition(selected.length === keys.length
+        && selected.every(row => !row.gitBranch && !row.customEnvironmentIds?.length),
+      'TRADE_FX_DEDICATED_REPORTER_CONFIG_UNVERIFIED');
+      return { environment: selected.map(({ id, key, updatedAt, type, target }) => ({ id, key, updatedAt, type, target })) };
+    },
+    async tradingFxSigningEnvironment({ rows, keys }) {
+      await identity();
+      const catalog = get(`/v10/projects/${pins.projectId}/env?decrypt=false`);
+      const shared = get(`/v1/env?projectId=${pins.projectId}`);
+      // FCOS has no linked shared variables. Do not treat incomplete inventories as absence.
+      requireCondition(Array.isArray(catalog.envs) && catalog.pagination?.next == null
+        && Array.isArray(shared.data) && shared.data.length === 0 && shared.pagination?.next == null,
+      'TRADING_FX_SIGNING_EFFECTIVE_INVENTORY_CHANGED');
+      const matches = catalog.envs.filter(variable => keys.includes(variable.key));
+      requireCondition(matches.length === rows.length && rows.every(row => matches.some(variable => variable.id === row.id
+        && variable.key === row.key && variable.type === row.type && variable.updatedAt === row.updatedAt
+        && variable.target?.length === 1 && variable.target[0] === 'production'
+        && !variable.gitBranch && !variable.customEnvironmentIds?.length)),
+      'TRADING_FX_SIGNING_EFFECTIVE_INVENTORY_CHANGED');
+      return Object.fromEntries(rows.map(row => {
+        const value = get(`/v1/projects/${pins.projectId}/env/${row.id}`);
+        requireCondition(value.id === row.id && value.key === row.key
+          && value.updatedAt === row.updatedAt && value.type === row.type && typeof value.value === 'string'
+          && value.target?.length === 1 && value.target[0] === 'production',
+        'TRADING_FX_SIGNING_EFFECTIVE_VALUE_CHANGED');
+        return [row.key, value.value];
+      }));
     },
     async previewConfiguration(branch) {
       requireCondition(typeof branch === 'string' && /^codex\/[A-Za-z0-9][A-Za-z0-9._/-]{0,190}$/.test(branch)
@@ -191,6 +243,9 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       else {
         const execution = await verifyExecution({ github, manifest, env, phase });
         await assertNativeHandoverState({ handover: execution.handover, env });
+        if (['stage', 'promote'].includes(phase) && hasTradingFxSigningLocator(manifest.prerequisites?.plan)) {
+          await verifyTradingFxReleaseSigningConfig({ manifest, github, ownerId: execution.run.actor.id, provider });
+        }
       }
       await identity(); admitted = { phase, manifestHash: digest(manifest), observedAt: Date.now() };
     },
@@ -202,11 +257,22 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       const url = run(['deploy', '--prebuilt', '--prod', '--skip-domain', '--yes', '--no-wait', '--cwd', outputDirectory,
         '--meta', `githubCommitSha=${manifest.candidate.sha}`, '--meta', `fcosRapidBuildId=${build.buildId}`,
         '--meta', `fcosRapidArtifactDigest=${build.artifactDigest}`, '--meta', `fcosRapidOperationId=${operationId}`, '--meta', `fcosRapidManifestHash=${manifestHash}`,
-        ...(handoverPlanHash ? ['--meta', `fcosHandoverPlanHash=${handoverPlanHash}`] : [])]);
+        ...(handoverPlanHash ? ['--meta', `fcosHandoverPlanHash=${handoverPlanHash}`] : []), ...tradeFxRuntimeProfileArgs(manifest, manifestHash)]);
       requireCondition(/^https:\/\/[a-z0-9.-]+\.vercel\.app$/.test(url), 'DEPLOYMENT_ACK_UNCERTAIN');
       const list = get(`/v6/deployments?projectId=${pins.projectId}&limit=100`);
       const matches = list.deployments?.filter(d => d.meta?.fcosRapidOperationId === operationId && d.meta?.fcosRapidManifestHash === manifestHash) || [];
-      requireCondition(matches.length === 1, 'DEPLOYMENT_ACK_UNCERTAIN'); return inspect(matches[0].uid || matches[0].id);
+      requireCondition(matches.length === 1, 'DEPLOYMENT_ACK_UNCERTAIN');
+      const result = inspect(matches[0].uid || matches[0].id);
+      assertTradeFxRuntimeDeployment(manifest, result);
+      return result;
+    },
+    async assertStageOperationAbsent(operationId) {
+      assertAdmitted('stage');
+      const query = new URLSearchParams({ projectId: pins.projectId, includeIncomplete: 'true', limit: '100',
+        'meta-fcosRapidOperationId': operationId });
+      const list = get('/v6/deployments?' + query);
+      requireCondition(Array.isArray(list.deployments) && list.deployments.length === 0 && list.pagination?.next === null,
+        'REPLACEMENT_STAGE_OPERATION_ABSENCE_NOT_VERIFIED');
     },
     async discover({ phase, operationId, manifestHash, request, requireAbsentHandoverPlanHash }) {
       if (phase !== 'stage') {
@@ -215,10 +281,16 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       }
       const matches = []; let until;
       for (let page = 0; page < 20; page += 1) {
-        const list = get(`/v6/deployments?projectId=${pins.projectId}&limit=100${until ? `&until=${until}` : ''}`);
+        const includeIncomplete = requireAbsentHandoverPlanHash ? '&includeIncomplete=true' : '';
+        const list = get(`/v6/deployments?projectId=${pins.projectId}&limit=100${includeIncomplete}${until ? `&until=${until}` : ''}`);
         requireCondition(Array.isArray(list.deployments), 'DEPLOYMENT_LIST_INVALID');
         matches.push(...list.deployments.filter(d => d.meta?.fcosRapidOperationId === operationId && d.meta?.fcosRapidManifestHash === manifestHash
           || requireAbsentHandoverPlanHash && d.meta?.fcosHandoverPlanHash === requireAbsentHandoverPlanHash));
+        if (requireAbsentHandoverPlanHash) {
+          const next = list.pagination?.next;
+          requireCondition(next === null || Number.isSafeInteger(next) && next > 0 && (!until || next < until),
+            'HANDOVER_RECOVERY_STAGE_PAGINATION_INCOMPLETE');
+        }
         if (!list.pagination?.next) break; until = list.pagination.next;
         requireCondition(page < 19, 'DEPLOYMENT_DISCOVERY_INCOMPLETE');
       }
@@ -228,7 +300,9 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       }
       if (matches.length !== 1) return { outcome: 'unknown' };
       const d = inspect(matches[0].uid || matches[0].id);
-      requireCondition(d.buildId === request.buildId && d.sha === request.candidateSha, 'DISCOVERED_BUILD_MISMATCH'); return { outcome: 'applied', result: d };
+      requireCondition(d.buildId === request.buildId && d.sha === request.candidateSha, 'DISCOVERED_BUILD_MISMATCH');
+      assertTradeFxRuntimeDeployment(manifest, d);
+      return { outcome: 'applied', result: d };
     },
     async ready(id) {
       for (let attempt = 0; attempt < 120; attempt += 1) {
@@ -244,10 +318,12 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     },
     async verifyApproval(receipt, context) {
       const actual = await nativeApproval({ github, manifest, staged: context.staged, env });
-      requireCondition(actual.runId === receipt.runId && actual.manifestHash === receipt.manifestHash, 'APPROVAL_CHANGED');
+      requireCondition(actual.runId === receipt.runId && actual.manifestHash === receipt.manifestHash
+        && (!requiresDeveeDesktopCheckpoint(manifest) || digest(actual) === digest(receipt)), 'APPROVAL_CHANGED');
     },
     async promote({ staged }) {
       assertAdmitted('promote'); requireCondition(staged.sha === manifest.candidate.sha && staged.buildId === manifest.build.buildId, 'PROMOTION_SOURCE_MISMATCH');
+      if (manifest.runtimeProfile !== undefined) assertTradeFxRuntimeDeployment(manifest, inspect(staged.id));
       run(['promote', staged.id, '--yes']);
       const result = await provider.currentProduction(); requireCondition(result.id === staged.id, 'PROMOTION_ACK_UNCERTAIN'); return result;
     },

@@ -194,6 +194,14 @@ test('mirror command refetches and validates the PR before verifying immutable r
   assert.ok(validate > refetch);
   assert.ok(verifyRemote > validate);
   assert.ok(report > verifyRemote);
+  const fetchStart = source.indexOf('function verifyImmutableRemoteHead(');
+  const fetchEnd = source.indexOf('const fetchedHead =', fetchStart);
+  assert.ok(fetchStart >= 0 && fetchEnd > fetchStart);
+  assert.match(
+    source.slice(fetchStart, fetchEnd),
+    /run\('git',\s*\[\s*'fetch',[^;]*?\],\s*\{\s*cwd: checkout,\s*env: ghEnvironment\s*\}\)/,
+    'The mirror fetch must use the isolated GitHub identity even during a nested FCOS push.',
+  );
   assert.match(source, /checkout', '--detach', pullRequest\.headRefOid/);
 });
 
@@ -261,7 +269,8 @@ test('hosted Salesforce checks mirror access and draft state before granting its
   assert.match(branchLookup, /throw error;/);
   assert.match(branchLookup, /result\?\.ref !== `refs\/heads\//);
   const adapter = await readFile(new URL('../scripts/lib/rapid-release/salesforce-reviewed-adapter.mjs', import.meta.url), 'utf8');
-  assert.match(adapter, /if \(!mirrorPreflightPassed\) \{\s*preflightSharedMirrorPublication\(\);\s*mirrorPreflightPassed = true;\s*\}\s*return salesforce\.ownership\.assert\(binding\)/);
+  assert.match(adapter, /if \(!mirrorPreflightPassed\) \{\s*preflightSharedMirrorPublication\(\);\s*mirrorPreflightPassed = true;\s*\}\s*const receipt = await salesforce\.ownership\.assert\(binding\)/);
+  assert.match(adapter, /const receipt = await salesforce\.ownership\.assert\(binding\)[\s\S]*?return receipt;/);
   assert.match(adapter, /runReviewedSalesforceRelease\(\{[\s\S]*?\n\s*ownership, externalJournal:/);
 });
 

@@ -1,0 +1,48 @@
+name: FCOS staff payment log readback
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  verify-original-staff-payment-log:
+    name: Verify original staff payment log
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos'
+      && github.actor == 'hocheunglai-oss'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.head.ref == 'codex/fx-staff-payment-log-readback'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check the pinned Actions log digest
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          FCOS_CLOSURE_LOG_READ_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { readFailedTerminalClosureLogDigest } from './scripts/lib/rapid-release/staff-payment-terminal-closure.mjs';
+
+          const candidateSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+          if (candidateSha !== process.env.CANDIDATE_SHA) throw new Error('Log readback checkout does not match the pull request head.');
+          const jobId = 146121713954;
+          const sha256 = await readFailedTerminalClosureLogDigest(jobId);
+          if (sha256 !== 'b4b81ad9a9593aa7f1114bac8f85f00d0db7c78b9d295fa2e29c0c42340f949e') {
+            throw new Error('Pinned Actions job log digest changed.');
+          }
+          console.log(JSON.stringify({ candidateSha, jobId, sha256, verified: true }));
+          NODE

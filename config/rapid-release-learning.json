@@ -4,6 +4,71 @@
   "recipes": [],
   "observations": [
     {
+      "id": "trading-fx-xero-general-gate-inheritance",
+      "cause": "The existing Production-wide financial switch is enabled, and new Trading FX native draft and HKD payment writers otherwise inherited it.",
+      "correction": "Require a separate default-off switch before new native drafts or HKD payments can claim evidence or send. Keep existing USD and original-operation readback behavior.",
+      "verification": {
+        "candidate": "90cbbf0f1786f539037851760b40421ce0fc85d9",
+        "productionSwitchConfigured": true,
+        "focusedTests": 112,
+        "previewAndSubmissionTests": 13,
+        "stagingIsolationTests": 23,
+        "providerWrites": 0,
+        "regressionDigest": "b1c3f2aa276392ab691b2dc17b7e0e21b17e97cb81a15d01f958a71897936a61"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Test general-switch-only refusal before any provider connection, claim or request, and keep exact native proof for the explicitly enabled path."
+    },
+    {
+      "id": "trading-fx-managed-document-permission",
+      "cause": "Existing ordinary Salesforce Apex class grants expose managed document writers. Review fingerprints did not enforce the Trading FX permission, and PDF issuance accepted another STEM’s line.",
+      "correction": "Check existing entry permission and feature state in each managed writer. Claim PDF lines only within the invoice STEM and reserve the proforma renderer for its own document type.",
+      "verification": {
+        "candidate": "3fc09bb1ed04eb1abcf001bf7436e8f351c7b182",
+        "deveeCheckOnly": "0AfHF000007Gix70AC",
+        "testsPassed": 523,
+        "components": 10,
+        "metadataWrites": 0,
+        "regressionDigest": "8fb03dbf2b718096931f7a2cb65866f123664f90a17dcdb8a1192169069fc50c"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Keep cross-actor, cross-STEM, authorized native and legacy USD native regression fixtures."
+    },
+    {
+      "id": "trading-fx-signing-runtime-config-drift",
+      "cause": "A required Production callback setting changes the protected baseline digest. Historical recovery rejected any new configuration, even while original accounting evidence remained valid.",
+      "correction": "Verify just the documented additive runtime delta under an owner-recorded receipt and fresh native readbacks. Keep the generic baseline check, original recovery evidence and exact staged artifact.",
+      "verification": {
+        "offlineDeltaFixtures": 16,
+        "elapsedMs": 7,
+        "providerCalls": 0,
+        "regressionDigest": "204fcf8d2b09c128d71aa18d45a6e5fe8b585e277971bca1e11e20a95b15c9f2"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Reject alias movement, unrelated configuration changes, linked variables and wrong public-key material before staging or promotion."
+    },
+    {
+      "id": "salesforce-legacy-document-apex-admission",
+      "cause": "Four legacy USD forms imported reads from an Apex class granted only by the separately administered Trading FX access set.",
+      "correction": "Use the existing legacy Apex entrypoints and narrowly projected reads. Keep the new native write behind the existing Trading FX permission.",
+      "verification": {
+        "oldCandidate": "5e223d917bcbbb065faf7f523556a868694e08bc",
+        "repairedCandidate": "d89595a87dd96667e1f2ae56a2730bd25aa77d65",
+        "deveeCheckOnlyId": "0AfHF000007GhGH0A0",
+        "deveeTestsPassed": 521,
+        "componentErrors": 0,
+        "oldReviewedPlanRejectedMs": 168.975,
+        "repairedReviewedPlanAdmittedMs": 129.208,
+        "preflightProviderCalls": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Reject recurrence of the four exact direct-read imports in native package preflight, and retain the Sales Support success and managed-evidence denial regressions."
+    },
+    {
       "id": "staging-browser-package-mirror-dns",
       "cause": "FCOS run 43031230905 spent 424 seconds in Playwright system dependency installation and failed to resolve the Ubuntu archive before any stage provider operation.",
       "correction": "Install the pinned Chromium build and verify a headless desktop render with the runner libraries. Install system dependencies once only when readiness fails. Qualify the same installer on the hosted runner before activation.",
@@ -443,6 +508,231 @@
       "measuredTimeSavedMs": null,
       "measuredCallsSaved": null,
       "prevention": "Regression tests refuse changed formula behavior, grant drift, replay of a closed release and successor writes for already committed migrations."
+    },
+    {
+      "id": "trading-fx-qat-deny-profile-readback",
+      "cause": "QAT exported two explicit deny entries for the reviewed FX adjustment fields after deployment. The unchanged-profile byte check correctly held Production.",
+      "correction": "Accept the exact QAT profile hash pair only for the original final projection and Salesforce review. Carry the six original sandbox jobs, the strict mirror and the committed database operation into a separately authorized successor.",
+      "verification": {
+        "originalRunId": 43560418480,
+        "closureReceiptId": 7783739041,
+        "mirrorReceiptId": 7783497034,
+        "sandboxJobsReverified": 6,
+        "readbackProviderWrites": 0,
+        "controllerTestsPassed": 333
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Check both exact profile digests, org and release fingerprint. Reject changed paths, baseline-phase drift and incomplete or mismatched historical receipts."
+    },
+    {
+      "id": "salesforce-retained-setting-field-native-readback",
+      "cause": "Salesforce returned installed fields alongside the reviewed setting and an empty object descriptor alongside the stable field retrieval.",
+      "correction": "Require an exact stable manifest entry, pinned inventory bytes and identical duplicate field bytes. Remove only the verified empty stable descriptor and retain its digest.",
+      "verification": {
+        "controllerTestsPassed": 59,
+        "deveeRetrievalIds": [
+          "09SHF000002hOvZ2AU",
+          "09SHF000002hOp82AE"
+        ],
+        "qatRetrievalIds": [
+          "09SBh000003KWzhMAG",
+          "09SBh000003KWjaMAG"
+        ],
+        "rehearsalMs": 9354,
+        "providerWrites": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": 4,
+      "prevention": "Replay the original native responses and reject an absent stable field, changed bytes, unlisted fields and nonempty overlapping descriptors."
+    },
+    {
+      "id": "trading-fx-production-bootstrap-profile-deny",
+      "cause": "After the Trading FX Production bootstrap, Salesforce exported four record types with the intended currency choices and a Sales Support profile with 23 unexpected direct read grants. The FieldPermissions catalog confirmed those grants in Production and their absence in both sandboxes.",
+      "correction": "Keep the reviewed inventory guard. Qualify an explicit profile overlay for those 23 fields, and require zero direct read and edit grants plus unchanged unrelated entries. Retain the original terminal provider operations for a reviewed successor.",
+      "verification": {
+        "originalRunId": 43623944312,
+        "originalAttempt": 2,
+        "productionBootstrapId": "0Affu000001AFzhCAG",
+        "productionBootstrapReceiptId": 7800775625,
+        "deveeCheckOnlyJobId": "0AfHF000007GzzZ0AS",
+        "invalidFieldRejectedJobId": "0AfHF000007H0E50AK",
+        "reviewedDenials": 23,
+        "unchangedDeveeFieldPermissions": 1152,
+        "qualifiedTransportEvidenceSha256": "fdad2efcb92c8b760cc9b9c6f5015671222d1edce70de56adaa17e3c944e136b",
+        "providerWritesDuringQualification": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Compare native profile field grants before and after bootstrap separately from exact record-type projections. The check-only package does not attest effective Production revocation."
+    },
+    {
+      "id": "trading-fx-profile-only-succeeded-with-grants-retained",
+      "cause": "The native Production report accepted the Sales Support profile-only package while the catalog still recorded all 23 direct reads.",
+      "correction": "Bind the same explicit denials and all 23 unchanged field definitions in the package. Stop on missing, extra, created or deleted fields and verify effective field permissions before resuming Production validation.",
+      "verification": {
+        "originalRunId": 43717634836,
+        "profileOnlyProductionJob": "0Affu000001AGpJCAW",
+        "observedReadsAfterReport": 23,
+        "unrelatedFieldRows": 1363,
+        "fieldBoundDeveeCheckOnlyJob": "0AfHF000007H5ld0AC",
+        "fieldBoundPackageComponents": 24,
+        "fieldBoundCheckOnlyElapsedMs": 11532,
+        "offlineConverterElapsedMs": 1007
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Require exact field definitions at package construction and preserve the catalog postcondition. The DEVEE check-only job confirms acceptance of package scope. Actual removal needs a verified applied result."
+    },
+    {
+      "id": "trading-fx-sales-support-view-all-fields-override",
+      "cause": "Production Sales Support had View All Fields on STEM and STEM Extra Cost. DEVEE and QAT did not have those overrides, so the original dry runs could not demonstrate Production revocation.",
+      "correction": "Pin the object permission rows and the field catalog before applying the profile overlay. Clear only those two overrides, require all 23 direct denials and verify the unrelated catalog again before promoting the application.",
+      "verification": {
+        "originalRunId": 43736325989,
+        "ineffectiveProductionJobId": "0Affu000001AH8fCAG",
+        "deveePositiveControlJobId": "0AfHF000007H7kD0AS",
+        "deveePositiveControlElapsedMs": 14807,
+        "unchangedFixtureFieldRows": 206,
+        "deveeExactCheckOnlyJobId": "0AfHF000007H7KR0A0",
+        "deveeExactCheckOnlyElapsedMs": 7766
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Model object permission overrides in the DEVEE positive control before approval. Preserve separate permission-set assignments and refuse an unexpected preimage or postimage."
+    },
+    {
+      "id": "trading-fx-final-package-sales-support-payment-grant",
+      "cause": "The final Trading FX package installed two STEM formula fields whose expected denials were newly serialized in the Sales Support Profile retrieval. Separately, the Production Payment object had View All Fields enabled and Salesforce added a direct read for Carrying Adjustment USD.",
+      "correction": "Verify the final inventory with exact typed formula-denial normalization and a separate native permission check. Close the original stopped prerequisite with the single remaining grant recorded and preserve its successful validation and deployment IDs. Qualify a separate Payment Profile overlay with the six retained object flags.",
+      "verification": {
+        "originalRunId": 43747330923,
+        "productionValidationJobId": "0Affu000001AHobCAG",
+        "productionDeploymentJobId": "0Affu000001AHqDCAW",
+        "productionNativeInventoryReadElapsedMs": 39509,
+        "productionNativeInventoryReadCalls": 14,
+        "paymentDirectGrantDelta": 1,
+        "paymentPositiveControlJobId": "0AfHF000007HA5N0AW",
+        "paymentCheckOnlyJobId": "0AfHF000007H9Vu0AK",
+        "unchangedFixtureFieldRows": 28
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Before allowing application promotion, compare the full catalog after the final package as well as after the individual Profile correction. A normalized metadata export never substitutes for native access proof. A typed final inventory failure is diagnosed separately from native permission drift."
+    },
+    {
+      "id": "artifact-verification-repeats-inventory",
+      "cause": "Artifact verification hashed the entire tree again when returning the inventory it had already checked.",
+      "correction": "Return the inventory that passed digest, reference and build identity checks.",
+      "verification": {
+        "candidate": "b495d1bde6d06834c32212982c4597e20e6c7fe0",
+        "artifactDigest": "c51ad1e162d7d83317d665998f844be1640ac5031533c9880548dd4eeba93a00",
+        "platform": "darwin",
+        "node": "v24.18.0",
+        "verifiedFiles": 3604,
+        "iterationsPerVariant": 11,
+        "baselineMedianMs": 199.776,
+        "newMedianMs": 103.206,
+        "duplicateFileHashesAvoided": 3604,
+        "wrongDigestRefused": true,
+        "providerWrites": 0
+      },
+      "measuredTimeSavedMs": 96.57,
+      "measuredCallsSaved": 0,
+      "prevention": "Use the verified inventory for the return value and retain digest, external reference and build identity regression checks."
+    },
+    {
+      "id": "trading-fx-local-postgresql-locale-and-concurrency",
+      "cause": "Native PostgreSQL 17 on the local macOS host stopped during startup under the stripped test locale, while the candidate passed hosted Linux quality.",
+      "correction": "Use LC_ALL=C for local disposable PostgreSQL timing and keep the exact candidate, assertions and skip conditions unchanged.",
+      "verification": {
+        "candidate": "b495d1bde6d06834c32212982c4597e20e6c7fe0",
+        "platform": "darwin",
+        "node": "v24.18.0",
+        "resolvedNativePostgresStartup": true,
+        "files": 445,
+        "passed": 5661,
+        "failed": 0,
+        "skipped": 48,
+        "baselineConcurrency": 4,
+        "newConcurrency": 8,
+        "baselineMs": 66698,
+        "newMs": 45312,
+        "providerWrites": 0,
+        "regressionDigest": "045f96af3ee7289a1a40c2917eb0c4343f194096935f409e81b82defdda56d0d"
+      },
+      "measuredTimeSavedMs": 21386,
+      "measuredCallsSaved": 0,
+      "prevention": "Match the local fixture environment before measuring. Retain hosted runner defaults until the same workload proves a safe improvement there."
+    },
+    {
+      "id": "stage-queue-blocked-by-go-live-review",
+      "cause": "Native GitHub concurrency grouped an unaliased manual stage behind an unrelated Trading FX job awaiting reviewer authorization.",
+      "correction": "Serialize unaliased staging separately from live writes, keep one workflow per release ID, and use transaction advisory exclusion for stage submissions and handover. Recheck baseline before stage acceptance.",
+      "verification": {
+        "observedWaitingRun": 43581828763,
+        "observedBlockedStageRun": 43582562872,
+        "localRapidReleaseTestsPassed": 283,
+        "postgresAdvisoryContentionVerified": true,
+        "providerWritesDuringLocalVerification": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Workflow group separation, stale-baseline and same-deployment recovery fixtures, separate protected controller qualification before activation."
+    },
+    {
+      "id": "salesforce-signing-cli-package-export-preflight",
+      "cause": "The pinned Salesforce CLI package does not export package.json. The local copy reproduced Node package export rejection on this resolution path. The original hosted preflight reported only a generic failure code.",
+      "correction": "Validate the installed package name and version and resolve its JSforce driver from the verified absolute metadata path before the protected step gets provider credentials. Close the original fenced intent only after independent native readback proves no provider submission or effect.",
+      "verification": {
+        "cliVersion": "2.145.6",
+        "originalRunId": 43614240379,
+        "sourceQualityRunId": 43618457425,
+        "frozenRepair": "d7e269328d399967aaa09be51406c9b7cc4a43d6",
+        "combinedControllerChecksPassed": 309,
+        "reconciliationSha256": "a0c660c01acc5eefeec7e68934fee12b303581d0ca8710d2c4058d6804acea0e",
+        "regressionSha256": "fd8d442718affc4505efe72124270b7969daf2c0ca5ad4572c691bd855b67014"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Exercise the pinned module loader on the hosted runner before credentials are passed. Preserve original journal evidence and require exact new authorization for a replacement signing run."
+    },
+    {
+      "id": "fcuno-pinned-public-inputs-in-build-quality",
+      "cause": "Trading FX quality run 43772303818 first stopped at FCUNO contract verification without a nested cause. The exact older verifier took an anonymous GitHub API path for four already-pinned public files. An unchanged native retry passed.",
+      "correction": "Use reviewed, byte-identical Git blobs for the pinned FCUNO provider commit. Compare the candidate source pin with the controller pin, then pass the trusted directory to the existing isolated aggregate and per-file verifier.",
+      "verification": {
+        "originalQualityRunId": 43772303818,
+        "failedAttemptMs": 349950,
+        "sameRunAttemptPassing": 2,
+        "providerCommit": "9d8e05cd338e6105b6a495d68512f63692d3a48c",
+        "providerContractDigest": "7fc54e7c3bd79fb014ad81dc6d9190d021549d9428486ef85ed78fdff95d7cc2",
+        "pairedExactCandidateLocalRuns": 7,
+        "localMockedGitHubFetchesBeforePerRun": 4,
+        "localGitHubFetchesAfterPerRun": 0,
+        "focusedChecksPassed": 27
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": 4,
+      "prevention": "Verify the unchanged pinned contract during quality with the local reviewed inputs. Refuse missing or drifting files and candidate changes to the provider pin. The measured call difference was reproduced locally using mocked fetches, and original hosted cause and latency savings remain unconfirmed."
+    },
+    {
+      "id": "invoice-reminders-qat-accounts-read-fixture",
+      "cause": "QAT Sales Support lacks the two Cancellation field reads available to the comparable DEVEE and Production role. Apex API 67 applies field permissions to this readiness query.",
+      "correction": "Assert the unaugmented test role remains blocked. Grant only the two established read permissions to the synthetic test user inside the rolled-back test transaction, then verify exact no-mail capture and idempotence.",
+      "verification": {
+        "originalRunId": 44908835387,
+        "originalQatCheckOnly": "0AfBh000006lnBVKAY",
+        "correctedCandidate": "175c055a03d37beac22de940224899c7dbc876b8",
+        "deveeCheckOnly": "0AfHF000007JHE10AO",
+        "qatCheckOnly": "0AfBh000006lnEjKAI",
+        "testsPassedPerOrg": 101,
+        "providerWrites": 0,
+        "failureToVerifiedCorrectionMs": 961192
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Verify exact role-specific read dependencies for sensitive validations in DEVEE and QAT before opening Production promotion. Preserve independently verified Production role permissions and run runtime checks in user mode."
     }
   ]
 }

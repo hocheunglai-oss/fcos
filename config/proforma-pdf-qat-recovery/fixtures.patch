@@ -1,0 +1,60 @@
+diff --git a/force-app/main/default/classes/FcosBuyerInvoiceForeignV2Fixtures.cls b/force-app/main/default/classes/FcosBuyerInvoiceForeignV2Fixtures.cls
+index 8ff393b8f1e5d76d79d83388a4c4283256b74f02..3285ebeecc3ab3058471a4c0e3eed32e21d13f4b 100644
+--- a/force-app/main/default/classes/FcosBuyerInvoiceForeignV2Fixtures.cls
++++ b/force-app/main/default/classes/FcosBuyerInvoiceForeignV2Fixtures.cls
+@@ -13,0 +14,34 @@ public class FcosBuyerInvoiceForeignV2Fixtures {
++        closeInvoiceQuote(offer);
++    }
++
++    public static void prepareNominationConfirmationStem() {
++        Pricebook2 pricebook = TestDataFactory.insertPricebook('Standard Price Book', true);
++        Product2 product = TestDataFactory.insertTestProduct('DMA ISO2017 S0.1%', pricebook.Id, 'PETROLEUM', true);
++        Account supplier = TestDataFactory.createTestAccount('Test Supplier', 'SUPPLIER', true);
++        Account buyer = TestDataFactory.createTestAccount('Test Buyer', 'BUYER', true);
++        Payment_Term__c supplierTerm = TestDataFactory.createTestPaymentTerm('2 P', 'Supplier', true);
++        Payment_Term__c buyerTerm = TestDataFactory.createTestPaymentTerm('7', 'Buyer', true);
++        Vessel__c vessel = TestDataFactory.createTestVessel('TEST', '1234567', null, true);
++        Opportunity enquiry = TestDataFactory.createTestEnquiry('Test Enquiry', buyer.Id, vessel.Id,
++            'Offer Sent & Negotiation', Date.today(), true, Time.newInstance(1, 2, 3, 4), 10000);
++        Port__c port = TestDataFactory.createTestPort('Test port', 'CHINA', true);
++        Broker_Enquiry__c broker = TestDataFactory.createTestBrokerEnquiry(null, enquiry.Id, true, false);
++        broker.Buyer__c = enquiry.AccountId;
++        insert broker;
++        Quote offer = [SELECT Id, Status FROM Quote WHERE OpportunityId = :enquiry.Id LIMIT 1];
++        QuoteLineItem line = TestDataFactory.createTestQuoteLineItem(offer.Id, port.Id, product.Id, 100, 600,
++            supplier.Id, Date.today(), pricebook.Id, supplierTerm.Id, buyerTerm.Id, true, true);
++        Special_Term__c specialTerm = TestDataFactory.createTestSpecialTerm('Test special term 1', 'Test text 1', false);
++        insert specialTerm;
++        TestDataFactory.createTestEnquirySpecialTerm(enquiry.Id, specialTerm.Id, 'Test reason1', new List<String>{line.Id}, true);
++
++        Boolean originalLocker = ContextManager.avoidLockerRecursion;
++        try {
++            ContextManager.avoidLockerRecursion = false;
++            closeInvoiceQuote(offer);
++        } finally {
++            ContextManager.avoidLockerRecursion = originalLocker;
++        }
++    }
++
++    private static void closeInvoiceQuote(Quote offer) {
+diff --git a/force-app/main/default/classes/FcosTradeProformaServiceTest.cls b/force-app/main/default/classes/FcosTradeProformaServiceTest.cls
+index ffb92e756adc4c55a7a023e01ddf20beee7a329d..407ef14244ea37906d1e050d0777c7d0398af202 100644
+--- a/force-app/main/default/classes/FcosTradeProformaServiceTest.cls
++++ b/force-app/main/default/classes/FcosTradeProformaServiceTest.cls
+@@ -27 +27 @@ private class FcosTradeProformaServiceTest {
+-            TestDataFactory.prepareDataForNominationConfirmationFlow();
++            FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
+diff --git a/force-app/main/default/classes/InvoiceControllerTest.cls b/force-app/main/default/classes/InvoiceControllerTest.cls
+index c20ee34481cf59b3089cfe622efdb7b2f198c490..3d5c599d35daaa08dc7d2bde7527210d3003b3b7 100644
+--- a/force-app/main/default/classes/InvoiceControllerTest.cls
++++ b/force-app/main/default/classes/InvoiceControllerTest.cls
+@@ -5 +5 @@ public class InvoiceControllerTest {
+-		TestDataFactory.prepareDataForNominationConfirmationFlow();
++		FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
+diff --git a/force-app/main/default/classes/InvoiceReplacementTest.cls b/force-app/main/default/classes/InvoiceReplacementTest.cls
+index 696fa13350dbf885abea5314f1bb39d09a28ecd1..467f1df70e8a997cbe6eb065b6f967637c65351a 100644
+--- a/force-app/main/default/classes/InvoiceReplacementTest.cls
++++ b/force-app/main/default/classes/InvoiceReplacementTest.cls
+@@ -5 +5 @@ private class InvoiceReplacementTest {
+-        TestDataFactory.prepareDataForNominationConfirmationFlow();
++        FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();

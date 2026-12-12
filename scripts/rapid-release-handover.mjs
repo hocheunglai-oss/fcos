@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { auditHandover, preflightHandoverProviders, applyHandover, performHandover, assertHandoverConnection } from './lib/rapid-release/handover.mjs';
 import { createDatabaseCredentialIntentStore } from './lib/rapid-release/database-intent.mjs';
-import { DatabaseCredentialOutcomeUnknown, openPinnedDatabase } from './lib/rapid-release/database-connection.mjs';
+import { DatabaseCredentialOutcomeUnknown, openPinnedDatabase, SupabaseProjectIdentityUnavailable } from './lib/rapid-release/database-connection.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** A lease belongs only to one awaited phase; it never spans a provider/build/
@@ -85,6 +85,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 }).catch(error => {
   const code = /^[A-Z][A-Z0-9_]+$/.test(error.code || error.message) ? error.code || error.message : 'HANDOVER_FAILED_CHECKPOINT_PRESERVED';
   console.error(code);
+  if (error instanceof SupabaseProjectIdentityUnavailable) {
+    console.error(JSON.stringify({ phase: 'supabase_project_identity_read', httpStatus: error.httpStatus, attempts: error.attempts }));
+  }
   if (error instanceof DatabaseCredentialOutcomeUnknown && /^fcos-db-auth-[a-f0-9-]{36}$/.test(error.intentId)) {
     const { httpStatus, responseSchema } = error.diagnostics || {};
     const schemas = ['unobserved', 'issuer_mismatch', 'invalid_json', 'unexpected_keys', 'role_mismatch', 'password_invalid', 'ttl_invalid', 'valid'];

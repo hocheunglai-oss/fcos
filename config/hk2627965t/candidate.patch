@@ -1,0 +1,25 @@
+diff --git a/force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js b/force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js
+index 139ff36c2..12fef877f 100644
+--- a/force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js
++++ b/force-app/main/default/lwc/fcbInvoiceForm/fcbInvoiceForm.js
+@@ -391,7 +391,7 @@ export default class FcbInvoiceForm extends LightningElement {
+         this.actionExecuted = false;
+         try {
+             if (!this.buyerV2Pending) {
+-                const pending = { ...this.buyerV2Dates, operationId: globalThis.crypto.randomUUID(),
++                const pending = { ...this.buyerV2Dates, operationId: crypto.randomUUID(),
+                     reviewedFx: this.buyerV2Review.fxFingerprint, reviewedIntent: this.buyerV2Review.intentFingerprint };
+                 if (this.buyerV2Proforma) Object.assign(pending, { ...this.buyerV2Deposit, proforma: true });
+                 // Record intent before making either request so a reload can recover an uncertain result.
+diff --git a/tests/salesforceBuyerInvoiceV2Desktop.test.js b/tests/salesforceBuyerInvoiceV2Desktop.test.js
+index d0768fc31..d3735d30b 100644
+--- a/tests/salesforceBuyerInvoiceV2Desktop.test.js
++++ b/tests/salesforceBuyerInvoiceV2Desktop.test.js
+@@ -13,6 +13,7 @@ function fixture({ storage = new Map(), record, attach, review, loadDraft, saveD
+         sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
+             removeItem: key => storage.delete(key) },
+         userId: 'actor',
++        globalThis: undefined,
+         crypto: { randomUUID: () => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+         reviewBuyerInvoiceV2: review || (async () => ({ fxFingerprint: 'a'.repeat(64), intentFingerprint: 'b'.repeat(64),
+             currencyCode: 'EUR', nativeAmount: 80, accountingUsd: 100 })),

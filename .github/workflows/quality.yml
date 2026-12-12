@@ -44,9 +44,20 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 2.113.0
+      - name: Select a runner-local port for the disposable database
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_ENV"
+          import socket
+          with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+              listener.bind(("0.0.0.0", 0))
+              print(f"SUPABASE_DB_PORT={listener.getsockname()[1]}")
+          PYTHON
       - id: start-supabase
         run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
-      - run: FCOS_MIGRATION_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres FCOS_REQUIRE_LIVE_MIGRATION_CHECK=1 npm run verify:migrations
+      - name: Verify migrations on the disposable database
+        run: |
+          test "$(docker inspect --format '{{(index (index .NetworkSettings.Ports "5432/tcp") 0).HostPort}}' supabase_db_fcos)" = "$SUPABASE_DB_PORT"
+          FCOS_MIGRATION_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:${SUPABASE_DB_PORT}/postgres" FCOS_REQUIRE_LIVE_MIGRATION_CHECK=1 npm run verify:migrations
       - name: Stop temporary Supabase services
         if: ${{ always() && steps.start-supabase.outcome != 'skipped' && steps.start-supabase.outcome != '' }}
         run: supabase stop --no-backup
