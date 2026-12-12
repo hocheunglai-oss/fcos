@@ -1,0 +1,22 @@
+{
+  "candidateSha": "073cc918d1a5e30849779fbd71e7c274cb425689",
+  "devEEOrg": "00D1m0000008kioEAA",
+  "role": "Sales Support",
+  "metadataValidationJob": "0AfHF000007Mn7h0AC",
+  "fixtureInstallJob": "0AfHF000007Mnin0AC",
+  "fixtureRetirementJob": "0AfHF000007MnsT0AS",
+  "nativeSave": {
+    "supplierBargeLumpSumUSD": "125.50",
+    "buyerTruckUnitChargeUSD": "8.50",
+    "buyerTruckMinimumUSD": "91.00",
+    "independentReopen": true
+  },
+  "teardown": {
+    "verified": true,
+    "temporaryGrants": 0,
+    "remainingSyntheticRows": 0,
+    "originalSeatRestored": true
+  },
+  "ordinaryFormCovered": false,
+  "privateProofSha256": "97eafd30bf78e140869af57e573ffdead3b99fcfdf7ac0e0bea4396a58cb0399"
+}

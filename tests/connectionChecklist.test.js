@@ -17,6 +17,8 @@ import {
   sanitizeConnectionAttestation,
 } from '../src/lib/connectionChecklist.js';
 import { resolveSalesforceBrowserAuthentication } from '../scripts/fcos-connections.mjs';
+import { parseDeploymentArguments } from '../scripts/deploy-salesforce-environments.mjs';
+import { reviewedSalesforceOptions } from '../scripts/deploy-salesforce-reviewed-manifest.mjs';
 
 const VERIFIED_AT = '2026-08-09T08:00:00.000Z';
 const EXPIRES_AT = '2026-08-10T08:00:00.000Z';
@@ -64,7 +66,7 @@ test('one schema-validated policy owns the approved targets and API-first order'
     'cli_fallback',
     'browser_fallback',
   ]);
-  assert.equal(CONNECTION_POLICY_VERSION, 11);
+  assert.equal(CONNECTION_POLICY_VERSION, 12);
   assert.equal(APPROVED_CONNECTION_BROWSER_PROFILE, 'Otto');
   assert.equal(CONNECTION_PROFILE_NAME, 'fcos-production');
   assert.equal(CONNECTION_LOCAL_STATE_DIRECTORY, '.fcos-cli');
@@ -110,9 +112,9 @@ test('one schema-validated policy owns the approved targets and API-first order'
   assert.equal(targets.salesforce['DEVEE browser authentication profile'], 'Otto');
   assert.equal(targets.salesforce['QAT browser authentication profile'], 'Otto');
   assert.equal(targets.salesforce['Production browser authentication profile'], 'Vincent');
-  assert.equal(targets.salesforce['Shared GitHub account'], 'vincelessxai');
+  assert.equal(targets.salesforce['Shared GitHub account'], 'hocheunglai-oss');
   assert.equal(targets.salesforce['Shared Salesforce repository'], 'ivanyk20/fcbhk');
-  assert.equal(targets.salesforce['Shared browser fallback profile'], 'vincexai');
+  assert.equal(targets.salesforce['Shared browser fallback profile'], 'Otto');
   assert.equal(targets.salesforce['Development source'], 'DEVEE only');
   assert.equal(targets.salesforce['Promotion order'], 'DEVEE → GitHub → QAT → Production');
   const salesforce = CONNECTION_TARGETS.find(({ id }) => id === 'salesforce');
@@ -121,7 +123,7 @@ test('one schema-validated policy owns the approved targets and API-first order'
   assert.equal(salesforce.environments.find(({ key }) => key === 'production').username, 'vincent@cosulich.com.hk');
   assert.equal(salesforce.environments.find(({ key }) => key === 'production').instanceUrl, 'https://fratellicosulich.my.salesforce.com');
   assert.equal(salesforce.profileName, 'fcos-devee');
-  assert.equal(salesforce.publication.browserProfile, 'vincexai');
+  assert.equal(salesforce.publication.browserProfile, 'Otto');
   assert.equal(salesforce.publication.sourceEnvironmentKey, 'devee');
   assert.deepEqual(CONNECTION_TARGETS.map(({ id, credentialStorage }) => [id, credentialStorage]), [
     ['github', 'provider_secure_store'],
@@ -219,30 +221,34 @@ test('Salesforce promotions fail closed and enforce DEVEE, GitHub, QAT, Producti
   assert.match(source, /display\?\.connectedStatus !== 'Connected'/);
   assert.match(source, /organization\?\.IsSandbox !== environment\.isSandbox/);
   assert.match(source, /sync-salesforce-shared-repository\.mjs/);
-  assert.match(source, /promotion requires an explicit reviewed manifest/);
-  assert.match(source, /manifestTestClasses/);
-  assert.match(source, /Apex promotion manifest must include at least one \*Test Apex class/);
+  const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(scripts['salesforce:deploy:all'], 'node scripts/deploy-salesforce-reviewed-manifest.mjs');
+  assert.equal(scripts['salesforce:complete:deploy'], 'node scripts/deploy-salesforce-environments.mjs');
+  assert.throws(() => reviewedSalesforceOptions(['apply', '--manifest', 'manifest/focused.xml', '--review', 'review.json']), /--adapter is required/);
+  assert.equal(parseDeploymentArguments([], {}).completeOwnedTree, true);
+  assert.throws(() => parseDeploymentArguments(['--manifest', 'manifest/focused.xml'], {}), /validation-only/);
+  assert.throws(() => parseDeploymentArguments(['--schema-cutover'], {}), /schema-free/);
   assert.match(source, /EXPECTED_ORDER = \['devee', 'qat', 'production'\]/);
   assert.match(source, /writeDeveeSourceState/);
-  assert.match(source, /FCOS_SALESFORCE_TEST_LEVEL/);
-  assert.match(source, /manifestHasApex \? 'RunLocalTests' : 'RunRelevantTests'/);
-  assert.match(source, /\['RunLocalTests', 'RunSpecifiedTests', 'RunRelevantTests'\]\.includes\(TEST_LEVEL\)/);
-  assert.match(source, /deploymentMode: !manifestHasApex && MANIFEST \? 'all-or-none-metadata' : 'validated-quick-deploy'/);
+  assert.match(source, /FULL_SALESFORCE_TEST_LEVEL/);
+  assert.match(source, /--source-dir', COMPLETE_SALESFORCE_SCOPE/);
+  assert.match(source, /'project', 'deploy', 'validate'/);
+  assert.match(source, /'project', 'deploy', 'quick'/);
+  assert.match(source, /'project', 'deploy', 'report', '--target-org', environment\.alias/);
+  assert.match(source, /--async/);
+  assert.match(source, /validationResumeDisposition/);
+  assert.match(source, /deploymentResumeDisposition/);
+  assert.match(source, /assertProductionAuthorization/);
   assert.match(source, /--schema-cutover/);
   assert.match(source, /--schema-bootstrap/);
-  assert.match(source, /all-or-none-schema-bootstrap/);
-  assert.match(source, /'project', 'deploy', 'start'/);
-  assert.match(source, /FCOS_Variable_Charges_Integration/);
-  assert.match(source, /FCOS_Variable_Charges_API/);
-  assert.match(source, /assignPermission\(environment, VARIABLE_CHARGE_DATA_PERMISSION\)/);
-  assert.match(source, /environment\.isSandbox \? 'NoTestRun' : 'RunRelevantTests'/);
+  assert.doesNotMatch(source, /all-or-none-schema-bootstrap|org', 'assign', 'permset|ensureDataPermission/);
   assert.match(source, /Salesforce source must use LF line endings/);
   assert.ok(
-    source.indexOf('const deveeDeployment = deploy(deveeValidation)') < source.indexOf("['scripts/sync-salesforce-shared-repository.mjs', '--publish']"),
+    source.indexOf('ensureDeployment(devee)') < source.indexOf('ensurePublication()'),
     'DEVEE must be deployed successfully before shared publication.',
   );
   assert.ok(
-    source.indexOf("['scripts/sync-salesforce-shared-repository.mjs', '--publish']") < source.indexOf('salesforce.environments.slice(1)'),
+    source.indexOf('ensurePublication()') < source.indexOf('ensureValidation(qat)'),
     'Shared publication must succeed before QAT and Production promotion.',
   );
 });

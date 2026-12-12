@@ -1,0 +1,738 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Only reproduced, verified, version-bound operational repairs belong here. No credentials, business records, commands from provider logs, or grants of authority.",
+  "recipes": [],
+  "observations": [
+    {
+      "id": "trading-fx-xero-general-gate-inheritance",
+      "cause": "The existing Production-wide financial switch is enabled, and new Trading FX native draft and HKD payment writers otherwise inherited it.",
+      "correction": "Require a separate default-off switch before new native drafts or HKD payments can claim evidence or send. Keep existing USD and original-operation readback behavior.",
+      "verification": {
+        "candidate": "90cbbf0f1786f539037851760b40421ce0fc85d9",
+        "productionSwitchConfigured": true,
+        "focusedTests": 112,
+        "previewAndSubmissionTests": 13,
+        "stagingIsolationTests": 23,
+        "providerWrites": 0,
+        "regressionDigest": "b1c3f2aa276392ab691b2dc17b7e0e21b17e97cb81a15d01f958a71897936a61"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Test general-switch-only refusal before any provider connection, claim or request, and keep exact native proof for the explicitly enabled path."
+    },
+    {
+      "id": "trading-fx-managed-document-permission",
+      "cause": "Existing ordinary Salesforce Apex class grants expose managed document writers. Review fingerprints did not enforce the Trading FX permission, and PDF issuance accepted another STEM’s line.",
+      "correction": "Check existing entry permission and feature state in each managed writer. Claim PDF lines only within the invoice STEM and reserve the proforma renderer for its own document type.",
+      "verification": {
+        "candidate": "3fc09bb1ed04eb1abcf001bf7436e8f351c7b182",
+        "deveeCheckOnly": "0AfHF000007Gix70AC",
+        "testsPassed": 523,
+        "components": 10,
+        "metadataWrites": 0,
+        "regressionDigest": "8fb03dbf2b718096931f7a2cb65866f123664f90a17dcdb8a1192169069fc50c"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Keep cross-actor, cross-STEM, authorized native and legacy USD native regression fixtures."
+    },
+    {
+      "id": "trading-fx-signing-runtime-config-drift",
+      "cause": "A required Production callback setting changes the protected baseline digest. Historical recovery rejected any new configuration, even while original accounting evidence remained valid.",
+      "correction": "Verify just the documented additive runtime delta under an owner-recorded receipt and fresh native readbacks. Keep the generic baseline check, original recovery evidence and exact staged artifact.",
+      "verification": {
+        "offlineDeltaFixtures": 16,
+        "elapsedMs": 7,
+        "providerCalls": 0,
+        "regressionDigest": "204fcf8d2b09c128d71aa18d45a6e5fe8b585e277971bca1e11e20a95b15c9f2"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Reject alias movement, unrelated configuration changes, linked variables and wrong public-key material before staging or promotion."
+    },
+    {
+      "id": "salesforce-legacy-document-apex-admission",
+      "cause": "Four legacy USD forms imported reads from an Apex class granted only by the separately administered Trading FX access set.",
+      "correction": "Use the existing legacy Apex entrypoints and narrowly projected reads. Keep the new native write behind the existing Trading FX permission.",
+      "verification": {
+        "oldCandidate": "5e223d917bcbbb065faf7f523556a868694e08bc",
+        "repairedCandidate": "d89595a87dd96667e1f2ae56a2730bd25aa77d65",
+        "deveeCheckOnlyId": "0AfHF000007GhGH0A0",
+        "deveeTestsPassed": 521,
+        "componentErrors": 0,
+        "oldReviewedPlanRejectedMs": 168.975,
+        "repairedReviewedPlanAdmittedMs": 129.208,
+        "preflightProviderCalls": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Reject recurrence of the four exact direct-read imports in native package preflight, and retain the Sales Support success and managed-evidence denial regressions."
+    },
+    {
+      "id": "staging-browser-package-mirror-dns",
+      "cause": "FCOS run 43031230905 spent 424 seconds in Playwright system dependency installation and failed to resolve the Ubuntu archive before any stage provider operation.",
+      "correction": "Install the pinned Chromium build and verify a headless desktop render with the runner libraries. Install system dependencies once only when readiness fails. Qualify the same installer on the hosted runner before activation.",
+      "verification": {
+        "controllerTestsPassed": 224,
+        "localBrowserRender": "passed",
+        "localInstallerDecisionPathsPassed": 3,
+        "providerWrites": 0,
+        "regressionDigest": "63e8f63a49f8b1a0d528ee28d24093bc8d05dba42b9cf71cabb6ee2185c962cd"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Bound the credential-free readiness step, reuse the original quality artifact for a failed pre-deployment staging job and keep authenticated smoke mandatory."
+    },
+    {
+      "id": "canonical-cron-fixture-scope",
+      "cause": "Direct reminder fixtures omitted the request scope now required on hosted workers.",
+      "correction": "Model canonical cron request in fixtures; retain fail-closed unscoped worker.",
+      "verification": {
+        "command": "node --test tests/missingNomBBackend.test.js tests/rapidReleaseCore.test.js tests/rapidReleaseLearning.test.js",
+        "passed": 71,
+        "elapsedMs": 155.793,
+        "providerCalls": 0,
+        "regressionDigest": "a2911e7c1ac9584d7150a79261acb715e4a9235e0fc7d07ba9d890bcb4bc29d4"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Request-scope regression fixtures"
+    },
+    {
+      "id": "prebuilt-standalone-references",
+      "cause": "Pinned Vercel adapter default output references source files outside uploaded output.",
+      "correction": "Build standalone and reject external or traversal filePathMap references before credentials.",
+      "verification": {
+        "command": "npm run release:qualify",
+        "passed": 49,
+        "elapsedMs": 2439.688,
+        "providerCalls": 0,
+        "regressionDigest": "a2911e7c1ac9584d7150a79261acb715e4a9235e0fc7d07ba9d890bcb4bc29d4"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Artifact confinement regression test"
+    },
+    {
+      "id": "resume-post-prerequisite-smoke",
+      "cause": "A failed post-prerequisite smoke could be skipped when prerequisite success was reused.",
+      "correction": "Persist prerequisite and affected smoke checkpoints independently.",
+      "verification": {
+        "command": "node --test tests/rapidReleaseCore.test.js",
+        "passed": 17,
+        "providerCalls": 0,
+        "regressionDigest": "a2911e7c1ac9584d7150a79261acb715e4a9235e0fc7d07ba9d890bcb4bc29d4"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Resume test checks exactly one prerequisite write and one promotion"
+    },
+    {
+      "id": "published-history-preflight",
+      "cause": "A new application branch was compared to old main and inherited already-published Salesforce history.",
+      "correction": "Check unpublished commits against fresh exact-remote heads, preserving conservative mirror gates for real or uncertain Salesforce changes.",
+      "verification": {
+        "command": "node --test tests/fcosPushPublication.test.js tests/prePushHook.test.js tests/fcosConnections.test.js",
+        "passed": 36,
+        "representativeFixtureMs": 359,
+        "gitCliCalls": 7,
+        "githubIdentityCalls": 1,
+        "remoteAdvertisements": 1,
+        "mirrorCalls": 0,
+        "regressionDigest": "3d953e47c38d1185357152571777931fa3a1daae5bda0b7faed20673a8257174"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Fresh-remote/reversion/merge/spoofed-ref regression cases"
+    },
+    {
+      "id": "runtime-settings-unit-isolation",
+      "cause": "Public build settings initialized runtime clients in SSR unit fixtures and retained open work.",
+      "correction": "Provide public runtime settings only to the build and pinned contract check; keep unit commands isolated.",
+      "verification": {
+        "passed": 4585,
+        "skipped": 41,
+        "fullSuiteMs": 39218.862,
+        "preparationMs": 73648,
+        "credentialedProviderWrites": 0,
+        "knownPublicGitHubReads": 4,
+        "regressionDigest": "b61a995e94541c5c6241938f2536ffb2ce2ae7fa18295c355a44a94609a1da13"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Credential-free command environment and full clean-build qualification"
+    },
+    {
+      "id": "complete-module-source-binding",
+      "cause": "Broad changes selected normal-role checks but could leave only two baseline modules selected.",
+      "correction": "Bind actual literal candidate module inventory, broaden all affected modules, and require real read/desktop/path evidence.",
+      "verification": {
+        "moduleCount": 18,
+        "regressionDigest": "44332583dc0d3a5614d589df7e7058f73566a7685be44304e3b26833ea23452b",
+        "privateOrLiveWrites": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Unknown modules and moved paths fail closed"
+    },
+    {
+      "id": "stable-controller-source-pin",
+      "cause": "Binding the controller to current main HEAD forced unrelated application commits to requalify it.",
+      "correction": "Use the qualified frozen checkout and hash-bound complete handover plan, with native workflow-blob admission before credentials.",
+      "verification": {
+        "regressionDigest": "69d6fc537e3d3c71860e07f5bd234bee33b1597bf77e803c43b9f12394d0c3e7",
+        "nativeProviderWrites": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Forged source under old plan, changed workflow and failed qualification tests"
+    },
+    {
+      "id": "durable-controller-qualification",
+      "cause": "Continuing controller admission depended on old Actions run and review histories that can expire.",
+      "correction": "Retain the observed review in an owner-created Deployment and finalized private receipt; recheck the current private fence before provider writes.",
+      "verification": {
+        "command": "node --test tests/rapidReleaseBuildProvider.test.js tests/rapidReleaseWorkflow.test.js tests/rapidReleaseHandover.test.js",
+        "passed": 25,
+        "durationMs": 3988.213708,
+        "expiredHistoryReads": 0,
+        "nativeProviderWrites": 0,
+        "regressionDigest": "6e8ebb776ffa5e7ef6b9038d04e813b49ab926f50440a6e02f5000ed137d8e8f"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Expired-history, bot-copy, latest-receipt, unknown-write and disabled-guard regression cases"
+    },
+    {
+      "id": "offline-private-archive-contract",
+      "cause": "The offline historical wrapper denied reviewed local archive creation and extraction while preserving provider refusal.",
+      "correction": "Derive the complete bounded zip create and unzip list/extract contract from the unchanged archive validator; allow only exact private fixture paths and expected JSON member.",
+      "verification": {
+        "command": "node --import tests/helpers/runtimeCompatibilityHistoricalNoProviders.mjs --test-reporter=tap --test-name-pattern=\"real GitHub seconds timestamps\" tests/runtimeCompatibilitySuccessorLive.historical.mjs (exact retained offline harness)",
+        "passed": 1,
+        "total": 1,
+        "durationMs": 13259.879042,
+        "localGitCalls": 2132,
+        "providerTransportAttempts": 0,
+        "nativeProviderWrites": 0,
+        "regressionDigest": "f8685acb77e78ded62e6e06aae036ee34f6d66af5203cb03714ecae3cca832f4",
+        "fullSuiteVerified": false
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Source-derived local archive regression plus unchanged actual case13; no executable automatic repair recipe."
+    },
+    {
+      "id": "staged-durable-oauth-refresh",
+      "cause": "Staging request restrictions did not guard Salesforce and Google refresh-token grants.",
+      "correction": "Reject both durable refresh grants inside the provider helpers before their first provider call.",
+      "verification": {
+        "command": "node --test tests/stagedCredentialRefresh.test.js",
+        "passed": 2,
+        "providerCalls": 0,
+        "regressionDigest": "4eec77e8f6b049769684155b8a41ac64f5385b18fa0262751559620818fd8a40"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Focused zero-call regression for each provider; nonrotating Salesforce JWT authentication stays separately governed."
+    },
+    {
+      "id": "handover-precredential-source-admission",
+      "cause": "Initial handover workflow selected the credentialed controller checkout directly from plan input.",
+      "correction": "Verify installed protected-main ancestry, exact plan hash, native source quality and both frozen workflow blobs before checkout.",
+      "verification": {
+        "command": "node --test tests/rapidReleaseHandoverWorkflow.test.js tests/rapidReleaseWorkflow.test.js",
+        "passed": 4,
+        "providerCalls": 0,
+        "regressionDigest": "8450dac13d2c558fbda3e6030134d86695dae0b82e82e0385b71f18a512ca687"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Changed workflow, failed quality and divergent source cannot emit an admitted checkout SHA."
+    },
+    {
+      "id": "portable-controller-fixture-current-source",
+      "cause": "Native Linux quality exposed a Mac checkout-name assertion and a v2 fixture that assumed executing configuration could never advance.",
+      "correction": "Compare the real module-derived controller root; retain the exact v2 current config in a one-object non-thin carrier while verifying the actual v3 current source separately.",
+      "verification": {
+        "nativeFailedRunId": 42268734335,
+        "nativePassed": 2405,
+        "nativeFailed": 2,
+        "focusedCommand": "node --test tests/rapidReleaseCompatibility.test.js tests/runtimeCompatibilityInstallationControlsV2.test.js tests/runtimeCompatibilityInstallationReadonly.test.js",
+        "passed": 10,
+        "durationMs": 1778.536667,
+        "providerCalls": 0,
+        "regressionDigest": "229c16ed54293c104cb3ee5d25a894ccafdd3cc10684b67afc0bf696580f62da"
+      },
+      "repairTime": {
+        "measurement": "Wall elapsed since local native-failure log capture, through focused verification",
+        "elapsedMs": 249990
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Run the cheap fixture preflight before publishing another controller; all historical manifests, source bindings and original complete case body remain unchanged."
+    },
+    {
+      "id": "bootstrap-public-federation-preflight",
+      "cause": "A new controller Preview branch lacked the three canonical public FCUNO federation build settings. The original build terminated before browser verification.",
+      "correction": "Verify source-derived branch-only plain Preview values before one separately journaled replacement of the known terminal failed build. Preserve both deployment identities and the original frozen controller.",
+      "preconditions": {
+        "controllerSha": "9022a87ff7830caaf82426441c72d49f26bee018",
+        "vercelCli": "54.20.1",
+        "scope": "Initial controller Preview setup only"
+      },
+      "verification": {
+        "publicConfigurationReceiptDeploymentId": 7610508525,
+        "replacementPermitDeploymentId": 7610516063,
+        "failedDeploymentId": "dpl_G5ePLcCGwhkdbJJ12sURecpvHMzo",
+        "replacementDeploymentId": "dpl_5x9fCidbBJwtyMR1ZoVk46dhK1NH",
+        "genuinePreviewSuccessStatusId": 21613743672,
+        "bootstrapQualificationReceiptId": 4,
+        "publicConfigTestsPassed": 7,
+        "replacementTestsPassed": 5,
+        "replacementSubmissionMs": 130710,
+        "postgresQueries": 242,
+        "hostedAuthenticationVerified": false
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Exact public configuration preflight; no private Production configuration copying, discarded failures, or blind provider retries."
+    },
+    {
+      "id": "github-variable-page-limit-before-lease",
+      "cause": "GitHub variable inventory returned only30 of32 rows even with per_page=100. An initial-only completeness check correctly stopped but ran after expensive native bootstrap readback.",
+      "correction": "Read complete30-item pages with stable total, unique names and exact full count; perform that preflight before opening the five-minute database lease. Keep original setup and uncertainty fences.",
+      "preconditions": {
+        "controllerSha": "9022a87ff7830caaf82426441c72d49f26bee018",
+        "scope": "Initial metadata-reader setup; GitHub repository and environment variable inventories"
+      },
+      "verification": {
+        "paginationTestsPassed": 5,
+        "credentialConfigurationTestsPassed": 8,
+        "inventoryRows": 32,
+        "correctedInventoryGitHubReads": 2,
+        "correctedInventoryPostgresQueries": 0,
+        "failedAttemptMs": 111620,
+        "failedAttemptPostgresQueries": 124,
+        "qualifiedReaderDeploymentId": 7610909400,
+        "successfulProvisionMs": 186507,
+        "successfulProvisionPostgresQueries": 254,
+        "credentialConfigurationReceiptDeploymentId": 7611117164,
+        "credentialSlotsAcknowledged": 12,
+        "publicVariablesVerified": 4,
+        "opaqueCredentialValuesIndependentlyVerified": false,
+        "normalRoleBrowserSmokeStillRequired": true
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Pagination regressions cover truncated, duplicate, changing-total and activation-present inventories; configuration metadata preflights precede private reads and writes."
+    },
+    {
+      "id": "readonly-salesforce-preview-slot-isolation",
+      "cause": "The prior controller Preview token returned INVALID_SESSION_ID; an earlier legacy-slot update had an unknown acknowledgement.",
+      "correction": "Preserve the unknown legacy request and use a distinct branch-scoped sensitive token key, preferred only inside governed read-only requests.",
+      "preconditions": {
+        "controllerSha": "42375e42e009b91cc455e6a9d3fd307db76d9610",
+        "scope": "Initial controller Preview qualification only"
+      },
+      "verification": {
+        "nativeAuthenticationRunId": 42315766759,
+        "nativeAuthenticationConclusion": "success",
+        "previewDeploymentId": "dpl_9iLm6Z3U5i8tXumWjdrej83Aikc6",
+        "credentialReceiptDeploymentId": 7613403402,
+        "focusedAuthTestsPassed": 26,
+        "credentialSlotTestsPassed": 7,
+        "legacyUnknownPreserved": true,
+        "productionEnvironmentWrites": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Dedicated read-only preference tests preserve JWT-first canonical behavior and durable refresh refusal; sanitized native HTTP observations precede acknowledgements."
+    },
+    {
+      "id": "stale-unstarted-legacy-auth-gate",
+      "cause": "The handover quiescence check found an authenticated-release run waiting since 23 October, after costly bootstrap admission.",
+      "correction": "Verify the exact old restricted job has no executed steps, journal its cancellation intent, cancel only that stale waiting run, and read back its terminal state.",
+      "preconditions": {
+        "repository": "hocheunglai-oss/fcos",
+        "runId": 40012985920,
+        "credentialedJobId": 120617856601,
+        "originalStatus": "waiting",
+        "credentialedStepsExecuted": 0
+      },
+      "verification": {
+        "originalFailureCode": "HANDOVER_QUIESCENT_QUALIFICATION_REQUIRED",
+        "nativeIntentDeploymentId": 7614160257,
+        "nativeReadbackStatus": "completed",
+        "nativeReadbackConclusion": "cancelled",
+        "productionMutations": 0,
+        "diagnosticProviderTextStored": false
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Check exact overlapping workflow liveness before private setup and preserve active-write/unknown-operation fences; cancellation is not an automatic repair recipe."
+    },
+    {
+      "id": "native-handover-plan-hash-domain",
+      "cause": "An external plan helper used locale-ordered release canonicalization for the native handover plan; nested controlPreimage/controllerSha keys produce a different digest.",
+      "correction": "Use the source-owned handoverDigest for handover plans and keep existing manifest/bootstrap/successor digest domains unchanged.",
+      "verification": {
+        "command": "node --test outputs/rapid-release-implementation-20261106-01a1b035/dispatch-initial-handover-20261107.test.mjs",
+        "passed": 11,
+        "skipped": 0,
+        "durationMs": 230.070875,
+        "providerCalls": 0,
+        "nativeDispatches": 0,
+        "reproducedHashMismatch": true
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Cross-domain regression rejects a locale digest while accepting the actual source-owned native handover digest before dispatch."
+    },
+    {
+      "id": "handover-scoped-lease-finalized-recovery",
+      "cause": "The original setup held one five-minute managed database lease across staging waits and lacked recovery from final receipt success before activation. A merged installation also needed a separately bound replacement PR.",
+      "correction": "Close source-owned database contexts before waits, open a fresh native context at each checkpoint, recover activation only from the exact locked private and owner GitHub final receipts, and bind replacement PR identity without changing old plan bytes.",
+      "verification": {
+        "rootIntegratedTestsPassed": 182,
+        "skipped": 0,
+        "firstGroupMs": 13188.474958,
+        "remainingGroupMs": 9303.757125,
+        "changedSourceLintPassed": true,
+        "typecheckPassed": true,
+        "simulatedStageWaitMs": 600000,
+        "stageWritesAcrossResume": 1,
+        "smokeRunsAcrossResume": 1,
+        "finalReceiptWritesAcrossResume": 1,
+        "regressionDigest": "60553683d8a2390fe9db42715759870a123072203a5d9a600d35f7ff7a26f486",
+        "nativeProviderCalls": 0,
+        "liveActivationVerified": false
+      },
+      "repairTime": {
+        "measurement": "Wall elapsed from sanitized exact handover refusal capture through integrated affected tests",
+        "startedAt": "2026-11-07T00:42:19.440Z",
+        "completedAt": "2026-11-07T00:54:38.970102+00:00",
+        "elapsedMs": 739530
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Real native-role lifecycle fixtures, actual bootstrap guard plus final receipt recovery, strict unknown acknowledgement tests, precredential stale workflow gate, and unchanged historical PR plan golden hashes."
+    },
+    {
+      "id": "bounded-cashflow-staging-read-timeout",
+      "cause": "Protected Cashflow Forecast reads repeatedly stopped staging. A prior governed run reproduced a 20.004-second transport timeout. The Nomination native failure code did not expose the transport subtype, and the same staged read later returned valid rows in 16.905 seconds.",
+      "correction": "Permit one identical bounded Cashflow Forecast read only if the first request times out before a response. Retain the original deadline per request, both authenticated roles, payload validation and mutation denial.",
+      "preconditions": {
+        "controllerBase": "2ab9590ee926da9811f74b4bfb93a249ce3641e3",
+        "nominationRunId": 43212522620,
+        "stageReceiptId": 7736585694,
+        "module": "cashflow_forecast",
+        "surface": "read"
+      },
+      "verification": {
+        "baselineRegressionReproduced": true,
+        "releaseTestsPassed": 239,
+        "skipped": 0,
+        "matchingReadAttempts": 2,
+        "invalidResponseRetried": false,
+        "otherModuleTimeoutRetried": false,
+        "fixtureBusinessWrites": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "The native runner can recover a matching fetch timeout in the same job. The second timeout and any received HTTP or payload failure remain terminal. The new controller must qualify before activation."
+    },
+    {
+      "id": "salesforce-metadata-directory-archive-root",
+      "cause": "Salesforce CLI 2.145.6 places metadata directory contents under zip/. The original command declared single-package mode, and Salesforce rejected the bootstrap because package.xml was outside the expected root.",
+      "correction": "Use directory package mode for the verified metadata directory. Keep exact manifest coverage, converted-byte verification, test levels and provider identity checks.",
+      "verification": {
+        "cliVersion": "2.145.6",
+        "failedBootstrapJob": "0AfHF000007G7az0AC",
+        "verifiedBootstrapCheckOnlyJob": "0AfHF000007G7fp0AC",
+        "verifiedValidationCheckOnlyJob": "0AfHF000007G7vx0AC",
+        "validatedComponents": 8,
+        "apexTestsPassed": 451,
+        "originalOperationClosed": true,
+        "regressionDigest": "cab2edc10cea22a639994d7713165deb22228a9a898dce4635e617b3572ee239"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Check both generated command modes in release qualification and exercise the exact native package transport with check-only DEVEE validation when the transport changes."
+    },
+    {
+      "id": "salesforce-bootstrap-descriptor-readback",
+      "cause": "A successful Salesforce schema bootstrap reported its package.xml descriptor with a blank component type. The readback also rejected an exact native field because the false-default allowance assumed the reviewed source omitted that value.",
+      "correction": "Recognize only the native successful package.xml descriptor and accept exact field bytes before checking serialization allowances. Recover the original DEVEE bootstrap through linked native receipts, exact converted package, terminal provider report, and current inventory.",
+      "verification": {
+        "originalBootstrapJob": "0AfHF000007G94v0AC",
+        "originalClosureReceipt": 7747218667,
+        "providerWrites": 0,
+        "readbackMs": 32616,
+        "regressionDigest": "3e86bbce6859a942124c977707a83002fac3dcf574819914dfedf847ec7df8cf"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Rehearse exact provider result formats and test retained original job adoption with failed receipt, package, and inventory bindings."
+    },
+    {
+      "id": "salesforce-mirror-handover-stage-provenance",
+      "cause": "The local mirror worker rejected the owner-created staging receipt from a protected handover before claiming publication. DEVEE had already completed all three reviewed jobs.",
+      "correction": "Accept the owner-created staging receipt only when it matches the verified permanent handover and exact artifact. Carry forward the three terminal DEVEE jobs through their native checkpoints and fresh inventory.",
+      "verification": {
+        "originalRunId": 43293839283,
+        "mirrorRequestId": 7748308097,
+        "originalClosureReceipt": 7748479028,
+        "exactStageReceipt": 7747767813,
+        "deveeJobsRetained": 3,
+        "readbackMs": 38893,
+        "providerWrites": 0,
+        "releaseTestsPassed": 263
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Exercise both protected staging receipt producers and refuse altered job lineage, package hashes or current DEVEE inventory before downstream promotion."
+    },
+    {
+      "id": "trading-fx-native-inventory-and-prerequisite-recovery",
+      "cause": "Salesforce returned the installed DEVEE package with empty layout action lists, omitted source newlines, reordered PermissionSet entries and omitted formula blank modes. The combined run stopped after Supabase committed and DEVEE deployed.",
+      "correction": "Compare only proven serialization differences, verify omitted formula modes through bounded org reads, and adopt the original exact database and DEVEE operations under a qualified successor.",
+      "verification": {
+        "controllerTestsPassed": 324,
+        "nativeFormulaFieldsVerified": 13,
+        "verifiedMigrationVersions": 7,
+        "originalDeveeJobCount": 3,
+        "providerWritesDuringReadback": 0,
+        "nativeInventoryEvidenceDigest": "28d6c260a08ad130be1136a069a665a977233c57f51450873b5008625ad9a18f"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Regression tests refuse changed formula behavior, grant drift, replay of a closed release and successor writes for already committed migrations."
+    },
+    {
+      "id": "trading-fx-qat-deny-profile-readback",
+      "cause": "QAT exported two explicit deny entries for the reviewed FX adjustment fields after deployment. The unchanged-profile byte check correctly held Production.",
+      "correction": "Accept the exact QAT profile hash pair only for the original final projection and Salesforce review. Carry the six original sandbox jobs, the strict mirror and the committed database operation into a separately authorized successor.",
+      "verification": {
+        "originalRunId": 43560418480,
+        "closureReceiptId": 7783739041,
+        "mirrorReceiptId": 7783497034,
+        "sandboxJobsReverified": 6,
+        "readbackProviderWrites": 0,
+        "controllerTestsPassed": 333
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Check both exact profile digests, org and release fingerprint. Reject changed paths, baseline-phase drift and incomplete or mismatched historical receipts."
+    },
+    {
+      "id": "salesforce-retained-setting-field-native-readback",
+      "cause": "Salesforce returned installed fields alongside the reviewed setting and an empty object descriptor alongside the stable field retrieval.",
+      "correction": "Require an exact stable manifest entry, pinned inventory bytes and identical duplicate field bytes. Remove only the verified empty stable descriptor and retain its digest.",
+      "verification": {
+        "controllerTestsPassed": 59,
+        "deveeRetrievalIds": [
+          "09SHF000002hOvZ2AU",
+          "09SHF000002hOp82AE"
+        ],
+        "qatRetrievalIds": [
+          "09SBh000003KWzhMAG",
+          "09SBh000003KWjaMAG"
+        ],
+        "rehearsalMs": 9354,
+        "providerWrites": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": 4,
+      "prevention": "Replay the original native responses and reject an absent stable field, changed bytes, unlisted fields and nonempty overlapping descriptors."
+    },
+    {
+      "id": "trading-fx-production-bootstrap-profile-deny",
+      "cause": "After the Trading FX Production bootstrap, Salesforce exported four record types with the intended currency choices and a Sales Support profile with 23 unexpected direct read grants. The FieldPermissions catalog confirmed those grants in Production and their absence in both sandboxes.",
+      "correction": "Keep the reviewed inventory guard. Qualify an explicit profile overlay for those 23 fields, and require zero direct read and edit grants plus unchanged unrelated entries. Retain the original terminal provider operations for a reviewed successor.",
+      "verification": {
+        "originalRunId": 43623944312,
+        "originalAttempt": 2,
+        "productionBootstrapId": "0Affu000001AFzhCAG",
+        "productionBootstrapReceiptId": 7800775625,
+        "deveeCheckOnlyJobId": "0AfHF000007GzzZ0AS",
+        "invalidFieldRejectedJobId": "0AfHF000007H0E50AK",
+        "reviewedDenials": 23,
+        "unchangedDeveeFieldPermissions": 1152,
+        "qualifiedTransportEvidenceSha256": "fdad2efcb92c8b760cc9b9c6f5015671222d1edce70de56adaa17e3c944e136b",
+        "providerWritesDuringQualification": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Compare native profile field grants before and after bootstrap separately from exact record-type projections. The check-only package does not attest effective Production revocation."
+    },
+    {
+      "id": "trading-fx-profile-only-succeeded-with-grants-retained",
+      "cause": "The native Production report accepted the Sales Support profile-only package while the catalog still recorded all 23 direct reads.",
+      "correction": "Bind the same explicit denials and all 23 unchanged field definitions in the package. Stop on missing, extra, created or deleted fields and verify effective field permissions before resuming Production validation.",
+      "verification": {
+        "originalRunId": 43717634836,
+        "profileOnlyProductionJob": "0Affu000001AGpJCAW",
+        "observedReadsAfterReport": 23,
+        "unrelatedFieldRows": 1363,
+        "fieldBoundDeveeCheckOnlyJob": "0AfHF000007H5ld0AC",
+        "fieldBoundPackageComponents": 24,
+        "fieldBoundCheckOnlyElapsedMs": 11532,
+        "offlineConverterElapsedMs": 1007
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Require exact field definitions at package construction and preserve the catalog postcondition. The DEVEE check-only job confirms acceptance of package scope. Actual removal needs a verified applied result."
+    },
+    {
+      "id": "trading-fx-sales-support-view-all-fields-override",
+      "cause": "Production Sales Support had View All Fields on STEM and STEM Extra Cost. DEVEE and QAT did not have those overrides, so the original dry runs could not demonstrate Production revocation.",
+      "correction": "Pin the object permission rows and the field catalog before applying the profile overlay. Clear only those two overrides, require all 23 direct denials and verify the unrelated catalog again before promoting the application.",
+      "verification": {
+        "originalRunId": 43736325989,
+        "ineffectiveProductionJobId": "0Affu000001AH8fCAG",
+        "deveePositiveControlJobId": "0AfHF000007H7kD0AS",
+        "deveePositiveControlElapsedMs": 14807,
+        "unchangedFixtureFieldRows": 206,
+        "deveeExactCheckOnlyJobId": "0AfHF000007H7KR0A0",
+        "deveeExactCheckOnlyElapsedMs": 7766
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Model object permission overrides in the DEVEE positive control before approval. Preserve separate permission-set assignments and refuse an unexpected preimage or postimage."
+    },
+    {
+      "id": "trading-fx-final-package-sales-support-payment-grant",
+      "cause": "The final Trading FX package installed two STEM formula fields whose expected denials were newly serialized in the Sales Support Profile retrieval. Separately, the Production Payment object had View All Fields enabled and Salesforce added a direct read for Carrying Adjustment USD.",
+      "correction": "Verify the final inventory with exact typed formula-denial normalization and a separate native permission check. Close the original stopped prerequisite with the single remaining grant recorded and preserve its successful validation and deployment IDs. Qualify a separate Payment Profile overlay with the six retained object flags.",
+      "verification": {
+        "originalRunId": 43747330923,
+        "productionValidationJobId": "0Affu000001AHobCAG",
+        "productionDeploymentJobId": "0Affu000001AHqDCAW",
+        "productionNativeInventoryReadElapsedMs": 39509,
+        "productionNativeInventoryReadCalls": 14,
+        "paymentDirectGrantDelta": 1,
+        "paymentPositiveControlJobId": "0AfHF000007HA5N0AW",
+        "paymentCheckOnlyJobId": "0AfHF000007H9Vu0AK",
+        "unchangedFixtureFieldRows": 28
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Before allowing application promotion, compare the full catalog after the final package as well as after the individual Profile correction. A normalized metadata export never substitutes for native access proof. A typed final inventory failure is diagnosed separately from native permission drift."
+    },
+    {
+      "id": "artifact-verification-repeats-inventory",
+      "cause": "Artifact verification hashed the entire tree again when returning the inventory it had already checked.",
+      "correction": "Return the inventory that passed digest, reference and build identity checks.",
+      "verification": {
+        "candidate": "b495d1bde6d06834c32212982c4597e20e6c7fe0",
+        "artifactDigest": "c51ad1e162d7d83317d665998f844be1640ac5031533c9880548dd4eeba93a00",
+        "platform": "darwin",
+        "node": "v24.18.0",
+        "verifiedFiles": 3604,
+        "iterationsPerVariant": 11,
+        "baselineMedianMs": 199.776,
+        "newMedianMs": 103.206,
+        "duplicateFileHashesAvoided": 3604,
+        "wrongDigestRefused": true,
+        "providerWrites": 0
+      },
+      "measuredTimeSavedMs": 96.57,
+      "measuredCallsSaved": 0,
+      "prevention": "Use the verified inventory for the return value and retain digest, external reference and build identity regression checks."
+    },
+    {
+      "id": "trading-fx-local-postgresql-locale-and-concurrency",
+      "cause": "Native PostgreSQL 17 on the local macOS host stopped during startup under the stripped test locale, while the candidate passed hosted Linux quality.",
+      "correction": "Use LC_ALL=C for local disposable PostgreSQL timing and keep the exact candidate, assertions and skip conditions unchanged.",
+      "verification": {
+        "candidate": "b495d1bde6d06834c32212982c4597e20e6c7fe0",
+        "platform": "darwin",
+        "node": "v24.18.0",
+        "resolvedNativePostgresStartup": true,
+        "files": 445,
+        "passed": 5661,
+        "failed": 0,
+        "skipped": 48,
+        "baselineConcurrency": 4,
+        "newConcurrency": 8,
+        "baselineMs": 66698,
+        "newMs": 45312,
+        "providerWrites": 0,
+        "regressionDigest": "045f96af3ee7289a1a40c2917eb0c4343f194096935f409e81b82defdda56d0d"
+      },
+      "measuredTimeSavedMs": 21386,
+      "measuredCallsSaved": 0,
+      "prevention": "Match the local fixture environment before measuring. Retain hosted runner defaults until the same workload proves a safe improvement there."
+    },
+    {
+      "id": "stage-queue-blocked-by-go-live-review",
+      "cause": "Native GitHub concurrency grouped an unaliased manual stage behind an unrelated Trading FX job awaiting reviewer authorization.",
+      "correction": "Serialize unaliased staging separately from live writes, keep one workflow per release ID, and use transaction advisory exclusion for stage submissions and handover. Recheck baseline before stage acceptance.",
+      "verification": {
+        "observedWaitingRun": 43581828763,
+        "observedBlockedStageRun": 43582562872,
+        "localRapidReleaseTestsPassed": 283,
+        "postgresAdvisoryContentionVerified": true,
+        "providerWritesDuringLocalVerification": 0
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Workflow group separation, stale-baseline and same-deployment recovery fixtures, separate protected controller qualification before activation."
+    },
+    {
+      "id": "salesforce-signing-cli-package-export-preflight",
+      "cause": "The pinned Salesforce CLI package does not export package.json. The local copy reproduced Node package export rejection on this resolution path. The original hosted preflight reported only a generic failure code.",
+      "correction": "Validate the installed package name and version and resolve its JSforce driver from the verified absolute metadata path before the protected step gets provider credentials. Close the original fenced intent only after independent native readback proves no provider submission or effect.",
+      "verification": {
+        "cliVersion": "2.145.6",
+        "originalRunId": 43614240379,
+        "sourceQualityRunId": 43618457425,
+        "frozenRepair": "d7e269328d399967aaa09be51406c9b7cc4a43d6",
+        "combinedControllerChecksPassed": 309,
+        "reconciliationSha256": "a0c660c01acc5eefeec7e68934fee12b303581d0ca8710d2c4058d6804acea0e",
+        "regressionSha256": "fd8d442718affc4505efe72124270b7969daf2c0ca5ad4572c691bd855b67014"
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Exercise the pinned module loader on the hosted runner before credentials are passed. Preserve original journal evidence and require exact new authorization for a replacement signing run."
+    },
+    {
+      "id": "fcuno-pinned-public-inputs-in-build-quality",
+      "cause": "Trading FX quality run 43772303818 first stopped at FCUNO contract verification without a nested cause. The exact older verifier took an anonymous GitHub API path for four already-pinned public files. An unchanged native retry passed.",
+      "correction": "Use reviewed, byte-identical Git blobs for the pinned FCUNO provider commit. Compare the candidate source pin with the controller pin, then pass the trusted directory to the existing isolated aggregate and per-file verifier.",
+      "verification": {
+        "originalQualityRunId": 43772303818,
+        "failedAttemptMs": 349950,
+        "sameRunAttemptPassing": 2,
+        "providerCommit": "9d8e05cd338e6105b6a495d68512f63692d3a48c",
+        "providerContractDigest": "7fc54e7c3bd79fb014ad81dc6d9190d021549d9428486ef85ed78fdff95d7cc2",
+        "pairedExactCandidateLocalRuns": 7,
+        "localMockedGitHubFetchesBeforePerRun": 4,
+        "localGitHubFetchesAfterPerRun": 0,
+        "focusedChecksPassed": 27
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": 4,
+      "prevention": "Verify the unchanged pinned contract during quality with the local reviewed inputs. Refuse missing or drifting files and candidate changes to the provider pin. The measured call difference was reproduced locally using mocked fetches, and original hosted cause and latency savings remain unconfirmed."
+    },
+    {
+      "id": "invoice-reminders-qat-accounts-read-fixture",
+      "cause": "QAT Sales Support lacks the two Cancellation field reads available to the comparable DEVEE and Production role. Apex API 67 applies field permissions to this readiness query.",
+      "correction": "Assert the unaugmented test role remains blocked. Grant only the two established read permissions to the synthetic test user inside the rolled-back test transaction, then verify exact no-mail capture and idempotence.",
+      "verification": {
+        "originalRunId": 44908835387,
+        "originalQatCheckOnly": "0AfBh000006lnBVKAY",
+        "correctedCandidate": "175c055a03d37beac22de940224899c7dbc876b8",
+        "deveeCheckOnly": "0AfHF000007JHE10AO",
+        "qatCheckOnly": "0AfBh000006lnEjKAI",
+        "testsPassedPerOrg": 101,
+        "providerWrites": 0,
+        "failureToVerifiedCorrectionMs": 961192
+      },
+      "measuredTimeSavedMs": null,
+      "measuredCallsSaved": null,
+      "prevention": "Verify exact role-specific read dependencies for sensitive validations in DEVEE and QAT before opening Production promotion. Preserve independently verified Production role permissions and run runtime checks in user mode."
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+tree bfd12ee18daab5532f90c9c46041fe6db4905033
+parent 28799a4e687bd1b2360646981349dfbcb45edb27
+author hocheunglai-oss <265701760+hocheunglai-oss@users.noreply.github.com> 1796823892 +0800
+committer hocheunglai-oss <265701760+hocheunglai-oss@users.noreply.github.com> 1796823892 +0800
+
+Isolate buyer invoice fixture from vessel report uploads

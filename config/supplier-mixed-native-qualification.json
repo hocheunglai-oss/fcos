@@ -1,0 +1,13 @@
+{
+  "candidateSha": "863d27470b6965f3a97dc0cae7d75d7564aec5b0",
+  "deveeValidationJob": "0AfHF000007MpuI0AS",
+  "checkOnly": true,
+  "passedTests": 11,
+  "productionReproduction": {
+    "readOnly": true,
+    "originalSupplierInvoices": 0,
+    "privateEvidenceSha256": "7bbd6661a787c607c8b6f7c9cd2be6f63b2e8f4971cd6b89a15a95587bd852ea"
+  },
+  "validationEvidenceSha256": "e18fb6993eb7a5f0eecba9e914520041d228b653f68ac9aa60224a1fc5fecbeb",
+  "validationPackageSha256": "18780c41b41fc48aa3ba7795c01d784bf6522dd4c7b93ad7fab61504631b091c"
+}

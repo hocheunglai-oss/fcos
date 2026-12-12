@@ -1,0 +1,897 @@
+import { createHash } from 'node:crypto';
+import { isStaffPaymentStageRecovery, exactStaffPaymentActivation, isStaffPaymentBootstrapLocator, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
+import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
+import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
+import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
+import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
+
+export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
+export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
+export const TRADE_FX_CONTINUATION_RUNTIME_PROFILE = 'eur-hkd-signed-continuation-v1';
+export const TRADE_FX_DEDICATED_REPORTER_PROFILE = 'eur-hkd-dedicated-reporter-v1';
+const continuationCandidate = '61b883c04f0e7699fb9f9eb4109e6fc30d3a1ead';
+const continuationDeployment = 'dpl_6rNAoPh7S6VpdUobRYgvpy2A8nxG';
+const foundationSha = 'bd667b5bedad905101f31a7e2152ee15d1dd26a8';
+export const STAFF_PAYMENT_REPORTER_PREDECESSOR = Object.freeze({
+  sha: '36a13b88687d6308d607ba8d29ddb597b2489990',
+  deploymentId: 'dpl_6LuBZVCMTCxB2CgpibgTqj1K7LNB',
+  buildId: 'a767cee6aabb7c868e761601b80a27897189cc9a888b18ea19d28e554c5554a0',
+  releaseId: 'rapid-36a13b88687d-fx-dedicated-reporter',
+  manifestHash: 'd755ebc1db1af5a4684a2025e1228189a4484f6bfe04d65141d1649092465075',
+  reportingActorHash: '6336db0227a6d7366a2e51387ba63d55d16374610c36045e39edc842180eebd5',
+  reporterConfigDigest: 'a7955f547531688982d328e2afc47ed9e2038736cbc2dbaecce5e240dcb94c14',
+  permissionScopeDigest: 'fafa39b53ec2a9d40f6a15633a59fd78368f74a81723e66e48001b17593dc291',
+});
+const stemFixedReporterDeployment = Object.freeze({
+  sha: '958a485315cc24d7f056462eac659ebb4825e06e',
+  deploymentId: 'dpl_2hGRw12HCb4tHM9yDjzrMSYZ7sWy',
+  configurationDigest: 'dfe8ea3c308ccced1235f4eb9ab42513c13b55fc3bd42342f461df4d274c070c',
+  schemaDigest: '17a6164170f3933514ed0f7683d3e69e3463edf710730390b6a7a5a96d928ed2',
+});
+export const MONTHLY_OFFICE_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-b70e9e4d0d22-monthly-office-reporter',
+  candidate: Object.freeze({
+    sha: 'b70e9e4d0d220805a9f8c3e7c7c3b6744c25f358',
+    sourceDigest: '0d37a11b4cb7a3b6476d525eb4ccade3cfda70ff98f46cbbd9c46bd18f94ff90',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: stemFixedReporterDeployment,
+  paths: Object.freeze([
+    'api/_handlerPolicyRegistry.js',
+    'api/_monthlyOfficeReport.js',
+    'api/_monthlyOfficeReportExport.js',
+    'api/_monthlyOfficeReportWorkbook.js',
+    'api/functions/[name].js',
+    'e2e/dashboard-monthly-office-report.spec.js',
+    'e2e/fixtures/dashboard-preview.jsx',
+    'package-lock.json',
+    'package.json',
+    'src/api/appClient.js',
+    'src/components/dashboard/DashboardStemTable.jsx',
+    'src/components/dashboard/MonthlyOfficeReportExport.jsx',
+    'src/pages/DashboardSettings.jsx',
+    'tests/monthlyOfficeReport.test.js',
+    'tests/monthlyOfficeReportExport.test.js',
+    'tests/monthlyOfficeReportWorkbook.test.js',
+  ]),
+});
+export const DOLPHIN_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-31f03e526b02-dolphin-variable-charge',
+  candidate: Object.freeze({
+    sha: '31f03e526b020510dfd4a69ce2c330e42b50a1ef',
+    sourceDigest: 'b1bcd9743fb84c0601596ef699ddad1762832461f75e627fa7ac347a123744c6',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: Object.freeze({
+    ...stemFixedReporterDeployment,
+    sha: MONTHLY_OFFICE_REPORTER_RELEASE.candidate.sha,
+    deploymentId: 'dpl_DvBUrTPHUKy3ufkv6BehJHYZMdXz',
+  }),
+  paths: Object.freeze([
+    'e2e/fixtures/variable-charge-review.jsx',
+    'e2e/variable-charge-review.spec.js',
+    'src/components/payments/VariableCharges.jsx',
+    'src/lib/variableChargeRules.js',
+    'tests/variableChargeRules.test.js',
+  ]),
+});
+export const DOLPHIN_CONTROLLER_QUALIFICATION_ID = 'rapid-b70e9e4d0d22-dolphin-controller-qualification';
+export const DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-31f03e526b02-dashboard-controller-qualification';
+export const DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID = 'rapid-31f03e526b02-dashboard-recovery-controller-qualification';
+export const DASHBOARD_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-23185d61bbd4-dashboard-reporting',
+  candidate: Object.freeze({
+    sha: '23185d61bbd425e06d35e0a0e294ce1fa2da15a4',
+    sourceDigest: '338729d0a5dad0dfa61ba43aad2865f9943b06ce18710472117e9b5c8e2e9887',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: Object.freeze({
+    ...DOLPHIN_REPORTER_RELEASE.previous,
+    sha: DOLPHIN_REPORTER_RELEASE.candidate.sha,
+    deploymentId: 'dpl_3SBuGDCdebziu72woHjfQvgxAKEy',
+  }),
+  paths: Object.freeze([
+    '.github/workflows/quality.yml',
+    'api/_dashboardDateScope.js',
+    'api/_decisionDashboard.js',
+    'api/functions/[name].js',
+    'e2e/fixtures/dashboard-recovery.jsx',
+    'scripts/fixtures/release-audit-migration-replay.mjs',
+    'scripts/fixtures/release-audit-migration-replay.sql',
+    'scripts/prepare-ci-supabase-replay.mjs',
+    'scripts/verify-migrations.mjs',
+    'src/components/Layout.jsx',
+    'src/components/dashboard/DashboardAnalytics.jsx',
+    'tests/buildProvenance.test.js',
+    'tests/dashboardDateScope.test.js',
+    'tests/decisionDashboard.test.js',
+    'tests/releaseAuditMigrationReplay.test.js',
+  ]),
+});
+export const NOM_B_CONTROLLER_QUALIFICATION_ID = 'rapid-23185d61bbd4-nom-b-controller-qualification';
+export const NOM_B_WEEKLY_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-aa715cdab5fe-nom-b-weekly',
+  candidate: Object.freeze({
+    sha: 'aa715cdab5fedd6d9db501d2b0f00b8ca9dca393',
+    sourceDigest: 'ed2e70e5025ce130e277578bcdd7d30215df2a087f1d3b0660dae1bcf86f9628',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: Object.freeze({
+    ...DASHBOARD_REPORTER_RELEASE.previous,
+    sha: DASHBOARD_REPORTER_RELEASE.candidate.sha,
+    deploymentId: 'dpl_Cy8NrzXescJBwpdBZBVXnUaubbSY',
+  }),
+  paths: Object.freeze([
+    'api/_graphEmail.js',
+    'api/_handlerPolicyRegistry.js',
+    'api/_marketCronIngress.js',
+    'api/_missingNomBWeekly.js',
+    'api/functions/[name].js',
+    'docs/missing-nom-b-weekly.md',
+    'e2e/fixtures/missing-nom-b-weekly.html',
+    'e2e/fixtures/missing-nom-b-weekly.jsx',
+    'e2e/missing-nom-b-weekly.spec.js',
+    'playwright.missing-nom-b-weekly.config.js',
+    'shared/functionContracts.js',
+    'src/App.jsx',
+    'src/pages/MissingNomBWeekly.jsx',
+    'src/pages/MyCommitments.jsx',
+    'supabase/migrations/20261201090000_missing_nom_b_weekly.sql',
+    'supabase/tests/missing_nom_b_weekly_fixture.sql',
+    'tests/externalActionGates.test.js',
+    'tests/functionContracts.test.js',
+    'tests/missingNomBWeekly.test.js',
+    'vercel.json',
+  ]),
+});
+const nomBWeeklyAdapterPin = Object.freeze({
+  adapter: 'nom-b-weekly-migration',
+  adapterDigest: 'df0a842482d41916031afb06e625a3b426fe6b9612f7aee0c54ecc1a25567ad2',
+  migrationPath: 'supabase/migrations/20261201090000_missing_nom_b_weekly.sql',
+  migrationDigest: 'a6930edeb46e3b721adeff1866f80d2317ca2c5c0b381c3c75c75bb4c4cfbd2b',
+});
+
+function exactSingleMigrationPrerequisites(prerequisites, pin) {
+  const plan = prerequisites?.plan;
+  const migration = plan?.migrations?.[0];
+  return prerequisites?.adapter === pin.adapter
+    && prerequisites.adapterDigest === pin.adapterDigest
+    && plan && Object.keys(plan).length === 1 && Array.isArray(plan.migrations) && plan.migrations.length === 1
+    && migration && Object.keys(migration).length === 2
+    && migration.path === pin.migrationPath && migration.digest === pin.migrationDigest;
+}
+export const PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-date-controller-qualification';
+export const PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-pdf-qat-controller-qualification';
+export const PROFORMA_PDF_PRODUCTION_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-pdf-production-controller-qualification';
+export const PROFORMA_PDF_FIXTURE_RECOVERY_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-pdf-fixture-recovery-qualification';
+export const SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cda-reusable-salesforce-metadata-qualification';
+export const SALESFORCE_METADATA_REPORT_RECOVERY_QUALIFICATION_ID = 'rapid-aa715cda-salesforce-metadata-report-recovery-qualification';
+export const SALESFORCE_METADATA_EVIDENCE_QUALIFICATION_ID = 'rapid-aa715cda-salesforce-metadata-evidence-qualification';
+export const SALESFORCE_ROUTINE_DEFAULT_QUALIFICATION_ID = 'rapid-aa715cda-salesforce-routine-default-qualification';
+export const MAYSHEN_PERMISSION_READBACK_QUALIFICATION_ID = 'rapid-aa715cda-mayshen-permission-readback-qualification';
+export const CORRECTED_PDF_PRODUCTION_QUALIFICATION_ID = 'rapid-aa715cda-corrected-pdf-production-qualification';
+export const PROFORMA_LIFECYCLE_DEVEE_QUALIFICATION_ID = 'rapid-aa715cda-proforma-lifecycle-devee-qualification';
+export const PROFORMA_LIFECYCLE_PROMOTION_QUALIFICATION_ID = 'rapid-aa715cda-proforma-lifecycle-promotion-qualification';
+export const PROFORMA_LIFECYCLE_QAT_RECOVERY_QUALIFICATION_ID = 'rapid-aa715cda-proforma-lifecycle-qat-recovery-qualification';
+export const PROFORMA_DATE_CONTROLLER_LIVE = Object.freeze({
+  sha: NOM_B_WEEKLY_REPORTER_RELEASE.candidate.sha,
+  deploymentId: 'dpl_DZXsQ17knYL3pmKrrcvSBKmmELgM',
+  configurationDigest: NOM_B_WEEKLY_REPORTER_RELEASE.previous.configurationDigest,
+  schemaDigest: 'db4bbe707b45ca8ffa1c7c206d326b93eb54f67e6e0251a043ba95a000499e42',
+});
+
+export const CIA_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-c0b8f513a35c-cia-proforma-reminder',
+  candidate: Object.freeze({
+    sha: 'c0b8f513a35c4079523cc8542ea5a332503c6078',
+    sourceDigest: '0bf94b4e4b4990fe24572529181c0c303278de6d0212c87c1ad759577486a7db',
+    lockDigest: '06bec454c45f3b97cc1e7067b11370a7bcb24fe1f7b9cb85ddb7265ed48ac642',
+  }),
+  previous: PROFORMA_DATE_CONTROLLER_LIVE,
+  paths: Object.freeze([
+    'api/_paymentReminderCurrency.js',
+    'api/_paymentReminderPresentation.js',
+    'api/functions/[name].js',
+    'tests/paymentReminderCurrency.test.js',
+    'tests/paymentReminderReviewScope.test.js',
+  ]),
+});
+export const CIA_REPORTER_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cda-cia-reporter-controller-qualification';
+
+export const RELEASE_LIST_CONTROLLER_QUALIFICATION_ID = 'rapid-c0b8f513a35c-release-list-controller-qualification';
+export const RELEASE_LIST_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-cc713f3aadd2-release-list',
+  candidate: Object.freeze({
+    sha: 'cc713f3aadd29cb6d275d3afbb6259d057d12fd7',
+    sourceDigest: '7de4bf0f14be66c20b32618e9ec5d8604f14144d49c63ee4c40c10af934bdce8',
+    lockDigest: CIA_REPORTER_RELEASE.candidate.lockDigest,
+  }),
+  previous: Object.freeze({
+    ...CIA_REPORTER_RELEASE.previous,
+    sha: CIA_REPORTER_RELEASE.candidate.sha,
+    deploymentId: 'dpl_4hDMzRfisz7xUMttokHsSqsjWnZ9',
+  }),
+  paths: Object.freeze([
+    '.github/workflows/quality.yml',
+    'api/_releaseList.js',
+    'api/_releaseListEvidence.js',
+    'api/_releaseListStore.js',
+    'api/functions/[name].js',
+    'api/release-list.js',
+    'docs/release-list.md',
+    'scripts/deploy-salesforce-reviewed-manifest.mjs',
+    'scripts/lib/salesforce-release-list-evidence.mjs',
+    'scripts/lib/salesforce-reviewed-release.mjs',
+    'src/api/appClient.js',
+    'src/components/admin/ReleaseListPanel.jsx',
+    'src/lib/authModules.js',
+    'src/pages/SettingsWorkspace.jsx',
+    'supabase/migrations/20261211090000_release_list.sql',
+    'tests/releaseAuditMigrationReplay.test.js',
+    'tests/releaseList.test.js',
+  ]),
+});
+export const RELEASE_LIST_MIGRATION_PIN = Object.freeze({
+  adapter: 'release-list-migration',
+  adapterDigest: 'b174d3fc5331b3f06a5405b8b1f28ef2a17227a78dfb87011972522f2ab42302',
+  migrationPath: 'supabase/migrations/20261211090000_release_list.sql',
+  migrationDigest: 'e4e9096e193529b4e9da1b162055cf1fbed8979b6cf100ea0f293b08cc5bdab9',
+});
+
+export const ROUTINE_SPEED_QUALIFICATION_ID = 'rapid-cc713f3aadd2-salesforce-routine-speed-qualification-v2';
+export const ROUTINE_SPEED_LIVE = Object.freeze({
+  ...RELEASE_LIST_REPORTER_RELEASE.previous,
+  sha: RELEASE_LIST_REPORTER_RELEASE.candidate.sha,
+  deploymentId: 'dpl_FWnVJu4dZoqUnbX6tz35DWsU97R9',
+  schemaDigest: '66826dd0d7ccba04549c86bbe53e5ebaaed61036f059d00da9b45c98f8b67968',
+});
+
+export const AUTOMATION_QUALIFICATION_ID = 'rapid-d8f80cc21fac-release-list-automation-qualification';
+export const AUTOMATION_LIVE_SOURCE = Object.freeze({
+  sha: 'd8f80cc21fac9d7dd12ce92a3e8676ff91ea1a69',
+  sourceDigest: '3032d4a4398866e251c837546494e35c992583d0bdfe3ece342331f53bbfde6a',
+  lockDigest: RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest,
+});
+export const AUTOMATION_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-8de43093dec0-release-list-automation',
+  candidate: Object.freeze({
+    sha: '8de43093dec0e90f9293e8ea431124897349b812',
+    sourceDigest: '1d7913cc60c3888a74f68a4b899536a40833dda376d4ea076ed72d398d2aae4f',
+    lockDigest: AUTOMATION_LIVE_SOURCE.lockDigest,
+  }),
+  previous: Object.freeze({
+    ...ROUTINE_SPEED_LIVE,
+    sha: AUTOMATION_LIVE_SOURCE.sha,
+    deploymentId: 'dpl_4XV1jhSLPdkUNMprLh7tzuf91oGY',
+  }),
+  paths: Object.freeze([
+    'api/_handlerPolicyRegistry.js',
+    'api/_marketCronIngress.js',
+    'api/_releaseList.js',
+    'api/_releaseListEvidence.js',
+    'api/_releaseListStore.js',
+    'api/_releaseListSync.js',
+    'api/functions/[name].js',
+    'docs/release-list.md',
+    'src/components/admin/ReleaseListPanel.jsx',
+    'supabase/migrations/20261212160000_release_list_automation.sql',
+    'tests/externalActionGates.test.js',
+    'tests/marketCronIngress.test.js',
+    'tests/releaseList.test.js',
+    'vercel.json',
+  ]),
+});
+export const AUTOMATION_MIGRATION_PIN = Object.freeze({
+  adapter: RELEASE_LIST_MIGRATION_PIN.adapter,
+  adapterDigest: '709295c75a8acb9880dd5c1806bde7cd80fd1f7e0dc6575b6eb6f61ba43489c7',
+  migrationPath: 'supabase/migrations/20261212160000_release_list_automation.sql',
+  migrationDigest: '95248aa2b7843010bbf6a0c20d3ee5d598d26af7058eb3562b6f09dc107b1308',
+});
+
+export const ROUTINE_CLEANUP_QUALIFICATION_ID = 'rapid-8de43093dec0-routine-cleanup-qualification';
+export const INVOICE_ACCEPTANCE_QUALIFICATION_ID = 'rapid-8de43093dec0-invoice-acceptance-qualification';
+export const INVOICE_ACCEPTANCE_LIVE = Object.freeze({
+  ...AUTOMATION_REPORTER_RELEASE.previous,
+  sha: AUTOMATION_REPORTER_RELEASE.candidate.sha,
+  deploymentId: 'dpl_BWjP6sef6vmqLtC9s2wZHw4LwiFG',
+  schemaDigest: 'a90ffc4971a015a8f6c0ccce5635d532f553b6ca977acfd3f9e6b28866ab66b3',
+});
+
+// A lockfile transition requires an exact source pin. Keep the ordinary path lock unchanged.
+export const BACKLOG_APP_QUALIFICATION_ID = 'rapid-8de43093dec0-backlog-app-qualification';
+export const BACKLOG_APP_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-27447937d5e6-backlog-app',
+  candidate: Object.freeze({
+    sha: '27447937d5e6ce1dc3e47c7b070970682791d4cf',
+    sourceDigest: 'f21627e7e0651c97f3d1d36a2f69a09c145c6d3fbf554fc82529a7e69f48d238',
+    lockDigest: 'dd8072b0044661e9b7024e5dd09bbf9090246f7d0f2045ba878dc530082a813b',
+  }),
+  previous: INVOICE_ACCEPTANCE_LIVE,
+  paths: Object.freeze(['api/_releaseListEvidence.js', 'package-lock.json', 'package.json', 'tests/releaseList.test.js']),
+});
+const backlogModules = Object.freeze([
+  'admin', 'brokers', 'buyer_invoices', 'buyers_administrator', 'cashflow_forecast', 'dashboard',
+  'disputes', 'email_router', 'hedge_desk', 'incoming_payments', 'markets', 'master_contracts',
+  'pnl', 'review', 'settings', 'special_terms', 'unofficial_compensation',
+]);
+
+export const ORDINARY_REPORTER_QUALIFICATION_ID = 'rapid-cc713f3aadd2-ordinary-reporter-qualification';
+
+export const ordinaryAppReporterPaths = Object.freeze([
+  'api/_marketIntelligenceTrading.js',
+  'tests/marketFallbackCalendarParity.test.js',
+  'tests/marketYearBoundaryFallback.test.js',
+]);
+
+export function ordinaryAppReporterReleaseId(sha) {
+  return `rapid-${sha.slice(0, 12)}-ordinary-app`;
+}
+
+export function isOrdinaryAppReporterContinuation(manifest) {
+  const sha = manifest?.candidate?.sha;
+  return usesTradeFxDedicatedReporter(manifest) && /^[a-f0-9]{40}$/u.test(sha || '')
+    && manifest.releaseId === ordinaryAppReporterReleaseId(sha);
+}
+
+const reporterHandoverAnchors = new Map([
+  [BACKLOG_APP_QUALIFICATION_ID, [AUTOMATION_REPORTER_RELEASE.candidate, INVOICE_ACCEPTANCE_LIVE, 'BACKLOG_APP']],
+  [ROUTINE_CLEANUP_QUALIFICATION_ID, [AUTOMATION_REPORTER_RELEASE.candidate, INVOICE_ACCEPTANCE_LIVE, 'ROUTINE_CLEANUP']],
+  [INVOICE_ACCEPTANCE_QUALIFICATION_ID, [AUTOMATION_REPORTER_RELEASE.candidate, INVOICE_ACCEPTANCE_LIVE, 'INVOICE_ACCEPTANCE']],
+  [AUTOMATION_QUALIFICATION_ID, [AUTOMATION_LIVE_SOURCE, AUTOMATION_REPORTER_RELEASE.previous, 'AUTOMATION']],
+  [ORDINARY_REPORTER_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ORDINARY_REPORTER']],
+  [ROUTINE_SPEED_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ROUTINE_SPEED']],
+  [RELEASE_LIST_CONTROLLER_QUALIFICATION_ID, [CIA_REPORTER_RELEASE.candidate, RELEASE_LIST_REPORTER_RELEASE.previous, 'RELEASE_LIST']],
+  [CIA_REPORTER_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'CIA_REPORTER']],
+  [CORRECTED_PDF_PRODUCTION_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'CORRECTED_PDF_PRODUCTION']],
+  [PROFORMA_LIFECYCLE_DEVEE_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_LIFECYCLE_DEVEE']],
+  [PROFORMA_LIFECYCLE_PROMOTION_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_LIFECYCLE_PROMOTION']],
+  [PROFORMA_LIFECYCLE_QAT_RECOVERY_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_LIFECYCLE_QAT_RECOVERY']],
+  [SALESFORCE_METADATA_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'SALESFORCE_METADATA']],
+  [SALESFORCE_METADATA_REPORT_RECOVERY_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'SALESFORCE_METADATA_REPORT_RECOVERY']],
+  [SALESFORCE_METADATA_EVIDENCE_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'SALESFORCE_METADATA_EVIDENCE']],
+  [SALESFORCE_ROUTINE_DEFAULT_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'SALESFORCE_ROUTINE_DEFAULT']],
+  [MAYSHEN_PERMISSION_READBACK_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'MAYSHEN_PERMISSION_READBACK']],
+  [DOLPHIN_CONTROLLER_QUALIFICATION_ID, [MONTHLY_OFFICE_REPORTER_RELEASE.candidate, DOLPHIN_REPORTER_RELEASE.previous, 'DOLPHIN']],
+  [DASHBOARD_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD']],
+  [DASHBOARD_RECOVERY_CONTROLLER_QUALIFICATION_ID, [DOLPHIN_REPORTER_RELEASE.candidate, DASHBOARD_REPORTER_RELEASE.previous, 'DASHBOARD_RECOVERY']],
+  [NOM_B_CONTROLLER_QUALIFICATION_ID, [DASHBOARD_REPORTER_RELEASE.candidate, NOM_B_WEEKLY_REPORTER_RELEASE.previous, 'NOM_B']],
+  [PROFORMA_PDF_PRODUCTION_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_PDF_PRODUCTION']],
+  [PROFORMA_PDF_FIXTURE_RECOVERY_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_PDF_FIXTURE_RECOVERY']],
+  [PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_PDF_QAT']],
+  [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
+]);
+
+const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE];
+
+export function appReporterReleaseForCandidate(sha) {
+  return appReporterReleases.find(pin => pin.candidate.sha === sha);
+}
+
+export const STEM_FIXED_STAFF_PAYMENT_BASELINE = Object.freeze({
+  candidateSha: '958a485315cc24d7f056462eac659ebb4825e06e',
+  sha: 'e377f61efdbf83a911d43748cb7ccea0d6762fd4',
+  deploymentId: 'dpl_GxBm3Ab3eTwHGFnLkDPHVTKWdrwk',
+  releaseId: 'rapid-958a485315cc-stem-fixed-unit',
+  manifestHash: 'e3bd709b80af2e4463b69268c609078e98f86aceeffea2ea20c9ce7720a440d4',
+});
+export const stemFixedUnitSuccessorId = STEM_FIXED_STAFF_PAYMENT_BASELINE.releaseId + '-checkpoint-recovery';
+export const stemFixedPaymentLayoutReleaseId = 'rapid-958a485315cc-stem-fixed-payment-layout-preservation';
+export const STEM_FIXED_PAYMENT_LAYOUT_SOURCE = Object.freeze({
+  sourceCommit: STEM_FIXED_STAFF_PAYMENT_BASELINE.candidateSha,
+  sourceTreeHash: '689d922f7c21b9f60cf9551f897b2158b65172723a691b4ba27ad2f00c883e82',
+  fingerprint: 'df791c4f4c141c1718abe921f46db6f035a0e123724ec9d15df4035ab71a6533',
+  mirrorReceiptId: 8398624458,
+});
+const stemFixedPaths = [
+  'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.html',
+  'force-app/main/default/lwc/fcbStemExtraCosts/fcbStemExtraCosts.js',
+  'tests/stemExtraChargeFixedUnit.test.js',
+];
+export const staffPaymentReleaseSuffix = '-fx-staff-payment';
+const staffPaymentPaths = [
+  'api/_tradeCashValuationReportService.js',
+  'api/_tradeFxReportingSalesforce.js',
+  'force-app/main/default/classes/FcosStaffPaymentReportRest.cls',
+  'force-app/main/default/layouts/Payment__c-Payment Layout.layout-meta.xml',
+  'force-app/main/default/triggers/PaymentTrigger.trigger',
+];
+
+const staffPaymentActivationPaths = [
+  'api/internal/staff-payment-readiness.js',
+  'force-app/main/default/classes/FcosStaffPaymentRateReconciliation.cls',
+  'force-app/main/default/objects/Fcos_Trading_FX_Setting__c/fields/Staff_Payment_FX_Enabled__c.field-meta.xml',
+];
+
+const nativePdfSuccessor = Object.freeze({
+  sha: '20e5035ca645e20eeffb08614baa32de7c004aaf',
+  salesforceFingerprint: '48e3ca4e239df286ed2745775f698f44beb5e3d857fae5b1e1c0ce9353fac8fa',
+  salesforceSourceTreeHash: '21a28e107a473a4ea6d0ef6e3deb01c12011127aeeea5a8d879ed2c7793ae11e',
+});
+const qatFixtureSuccessor = Object.freeze({
+  sha: '16c0857eef558febed8b5db9b8b6dfb121e30cb2',
+  salesforceFingerprint: '82c1f8002d39c35a9af353b0e79318bfbd17ea91d772e38c7d65a5574f1195d8',
+  salesforceSourceTreeHash: '9f9bae5b0a61da268f2f5cd8b5d111873a5877c2b67ae4858823be1dca73028f',
+});
+const candidateShas = Object.freeze({
+  [TRADE_FX_RUNTIME_PROFILE]: Object.freeze(['8fc6311930ecab74dd700fe11055a808901cdf7c']),
+  [TRADE_FX_SIGNED_RUNTIME_PROFILE]: Object.freeze([
+    '4648286713f1b5fa1631dfe8c53ba73766737372',
+    nativePdfSuccessor.sha,
+    qatFixtureSuccessor.sha,
+  ]),
+});
+const adapter = 'salesforce-reviewed-manifest';
+const runtimeEnvironment = Object.freeze({
+  FCOS_ENABLE_TRADE_CASH_COMPLETION_READ: 'true',
+  FCOS_ENABLE_TRADE_FX_RANGES: 'true',
+});
+const runtimeProfiles = Object.freeze({
+  [TRADE_FX_RUNTIME_PROFILE]:runtimeEnvironment,
+  [TRADE_FX_SIGNED_RUNTIME_PROFILE]:Object.freeze({ ...runtimeEnvironment, FCOS_ENABLE_TRADE_FX_RUNTIME_PROOF:'true' }),
+});
+
+export function usesTradeFxSignedRuntime(manifest) {
+  return manifest.runtimeProfile === TRADE_FX_SIGNED_RUNTIME_PROFILE;
+}
+
+export function usesTradeFxRuntimeContinuation(manifest) {
+  return manifest.runtimeProfile === TRADE_FX_CONTINUATION_RUNTIME_PROFILE;
+}
+
+export function usesTradeFxDedicatedReporter(manifest) {
+  return manifest.runtimeProfile === TRADE_FX_DEDICATED_REPORTER_PROFILE;
+}
+
+export function usesStaffPaymentReporterSuccessor(manifest) {
+  return usesTradeFxDedicatedReporter(manifest) && Boolean(manifest.prerequisites?.plan?.staffPaymentOption1);
+}
+
+export function activatesStaffPaymentReporter(manifest) {
+  return usesStaffPaymentReporterSuccessor(manifest) && Boolean(manifest.prerequisites.plan.staffPaymentOption1.activation);
+}
+
+export function retainsStaffPaymentReporter(manifest) {
+  return usesTradeFxDedicatedReporter(manifest) && manifest.prerequisites?.plan?.staffPaymentCarryForward === true;
+}
+
+export const monthlyOfficeWorkbookRecoveryReleaseId = MONTHLY_OFFICE_REPORTER_RELEASE.releaseId + '-workbook-recovery';
+export const dashboardObservationRecoveryReleaseId = DASHBOARD_REPORTER_RELEASE.releaseId + '-observation-recovery';
+
+function matchesReporterReleaseId(pin, releaseId) {
+  return pin.releaseId === releaseId
+    || pin === MONTHLY_OFFICE_REPORTER_RELEASE && releaseId === monthlyOfficeWorkbookRecoveryReleaseId
+    || pin === DASHBOARD_REPORTER_RELEASE && releaseId === dashboardObservationRecoveryReleaseId;
+}
+
+function matchesReporterContinuation(manifest, pin) {
+  return usesTradeFxDedicatedReporter(manifest) && matchesReporterReleaseId(pin, manifest.releaseId)
+    && Object.entries(pin.candidate).every(([key, value]) => manifest.candidate?.[key] === value)
+    && Object.entries(pin.previous).every(([key, value]) => manifest.previous?.[key] === value);
+}
+
+export function isMonthlyOfficeReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, MONTHLY_OFFICE_REPORTER_RELEASE);
+}
+
+export function isDashboardReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, DASHBOARD_REPORTER_RELEASE);
+}
+
+export function isNomBWeeklyReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, NOM_B_WEEKLY_REPORTER_RELEASE);
+}
+
+export function isCiaReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, CIA_REPORTER_RELEASE);
+}
+
+export function isBacklogAppReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, BACKLOG_APP_REPORTER_RELEASE);
+}
+
+export function requiresReleaseListSmoke(manifest, afterPrerequisites) {
+  return isBacklogAppReporterContinuation(manifest) || (afterPrerequisites && isReleaseListReporterContinuation(manifest));
+}
+
+export function isReleaseListAutomation(manifest) {
+  return matchesReporterContinuation(manifest, AUTOMATION_REPORTER_RELEASE);
+}
+
+export function isReleaseListReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, RELEASE_LIST_REPORTER_RELEASE) || isReleaseListAutomation(manifest);
+}
+
+export function isReleaseListControllerQualification(manifest) {
+  return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
+    || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
+    || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
+    || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID
+    || manifest?.releaseId === BACKLOG_APP_QUALIFICATION_ID
+    || manifest?.releaseId === ROUTINE_CLEANUP_QUALIFICATION_ID
+    || manifest?.releaseId === INVOICE_ACCEPTANCE_QUALIFICATION_ID;
+}
+
+export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
+  return isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
+    || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
+    || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
+    || isBacklogAppReporterContinuation(manifest);
+}
+
+export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
+  const baseline = manifest.previous.schemaDigest;
+  const releaseList = isReleaseListReporterContinuation(manifest);
+  if ((!releaseList && !isNomBWeeklyReporterContinuation(manifest)) || phase === 'stage') return baseline;
+  if (prerequisite === undefined && (releaseList ? phase === 'pre-prerequisites' : phase === 'promote')) return baseline;
+  const { database } = prerequisite?.result ?? {};
+  enforce(prerequisite?.outcome === 'applied' && prerequisite.operationId === `${manifest.releaseId}-prerequisites`
+    && prerequisite.result.manifestHash === manifestHash && prerequisite.result.passed === true
+    && prerequisite.result.backwardCompatible === true && database?.readbackVerified === true
+    && database.destructiveRollback === false && /^[a-f0-9]{64}$/u.test(database.schemaDigest || '')
+    && database.schemaDigest !== baseline, releaseList ? 'RELEASE_LIST_REPORTER_SCHEMA_READBACK_REQUIRED'
+      : 'NOM_B_WEEKLY_REPORTER_SCHEMA_READBACK_REQUIRED');
+  return database.schemaDigest;
+}
+
+export function inheritsStemFixedReporter(manifest) {
+  return isOrdinaryAppReporterContinuation(manifest) || appReporterReleases.some(pin => matchesReporterContinuation(manifest, pin));
+}
+
+export function requiresStaffPaymentStageBinding(manifest) {
+  return isStaffPaymentStageRecovery(manifest) || retainsStaffPaymentReporter(manifest) || inheritsStemFixedReporter(manifest);
+}
+
+function reporterDigest(manifest) {
+  return createHash('sha256').update(JSON.stringify({ profile: TRADE_FX_DEDICATED_REPORTER_PROFILE,
+    enabled: true, actorHash: manifest.reportingActorHash, configDigest: manifest.reporterConfigDigest })).digest('hex');
+}
+
+function runtimeIdentity(manifest) {
+  validateTradeFxRuntimeProfile(manifest.runtimeProfile, manifest);
+  // Continuation carries the exact previously signed runtime configuration.
+  const profile = (usesTradeFxRuntimeContinuation(manifest) || usesTradeFxDedicatedReporter(manifest)) ? TRADE_FX_SIGNED_RUNTIME_PROFILE : manifest.runtimeProfile;
+  const environment = runtimeProfiles[profile];
+  const runtimeDigest = createHash('sha256').update(JSON.stringify({ profile, environment })).digest('hex');
+  return { environment, runtimeDigest };
+}
+
+function enforce(proof, code) {
+  if (!proof) throw Object.assign(new Error(code), { code });
+}
+
+function exactStemFixedPaymentLayoutPlan(plan) {
+  const source = STEM_FIXED_PAYMENT_LAYOUT_SOURCE;
+  const expectedKeys = ['backwardCompatible', 'salesforceFingerprint', 'salesforceSourceTreeHash', 'staffPaymentCarryForward',
+    'stemFixedMirrorReceiptId', 'stemFixedPaymentLayoutClosureId'];
+  return Object.keys(plan).sort().join(',') === expectedKeys.join(',')
+    && plan.salesforceSourceTreeHash === source.sourceTreeHash && plan.salesforceFingerprint === source.fingerprint
+    && plan.stemFixedMirrorReceiptId === source.mirrorReceiptId
+    && Number.isSafeInteger(plan.stemFixedPaymentLayoutClosureId) && plan.stemFixedPaymentLayoutClosureId > 0;
+}
+
+export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths }) {
+  enforce((profile === TRADE_FX_SIGNED_RUNTIME_PROFILE || profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) ? /^[a-f0-9]{64}$/u.test(reportingActorHash) : reportingActorHash === undefined,
+    'TRADE_FX_REPORTING_ACTOR_BINDING_INVALID');
+  enforce(profile === TRADE_FX_SIGNED_RUNTIME_PROFILE ? /^[a-f0-9]{64}$/u.test(staffAccessDigest) : staffAccessDigest === undefined,
+    'TRADE_FX_STAFF_ACCESS_BINDING_INVALID');
+  if (profile === TRADE_FX_SIGNED_RUNTIME_PROFILE) validateReviewedTradeFxRateDigests(reviewedRateCases);
+  else enforce(reviewedRateCases === undefined,'TRADE_FX_REVIEWED_RATE_CASES_OUT_OF_SCOPE');
+  enforce(profile === TRADE_FX_DEDICATED_REPORTER_PROFILE ? /^[a-f0-9]{64}$/u.test(reporterConfigDigest) : reporterConfigDigest === undefined,
+    'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
+  // The independently protected handover qualifies an unchanged application.
+  // Ordinary release admission still requires the live Trading FX binding.
+  const qualification = reporterHandoverAnchors.get(releaseId);
+  if (qualification) {
+    const [liveSource, liveDeployment, name] = qualification;
+    enforce(profile === undefined && prerequisites === null && Array.isArray(paths) && paths.length === 0
+      && Object.entries(liveSource).every(([key, value]) => candidate?.[key] === value)
+      && Object.entries(liveDeployment).every(([key, value]) => previous?.[key] === value)
+      && selection?.salesforce === false && selection.database === false && selection.broad === false,
+    `${name}_CONTROLLER_QUALIFICATION_SCOPE_INVALID`);
+    return;
+  }
+  if (/^rapid-[a-f0-9]{12}-ordinary-app$/u.test(releaseId || '')) {
+    const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
+    enforce(isOrdinaryAppReporterContinuation({ runtimeProfile: profile, releaseId, candidate })
+      && /^[a-f0-9]{40}$/u.test(previous?.sha || '') && previous.sha !== candidate.sha
+      && /^dpl_[A-Za-z0-9]+$/u.test(previous.deploymentId || '')
+      && previous.schemaDigest === ROUTINE_SPEED_LIVE.schemaDigest
+      && previous.configurationDigest === ROUTINE_SPEED_LIVE.configurationDigest
+      && candidate.lockDigest === RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest
+      && prerequisites === null && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === false && selection.broad === true && selection.normalRole === true
+      && Array.isArray(selection.modules) && needed.every(id => selection.modules.includes(id))
+      && Array.isArray(paths) && paths.includes(ordinaryAppReporterPaths[0]) && new Set(paths).size === paths.length
+      && paths.every(path => ordinaryAppReporterPaths.includes(path)),
+    'ORDINARY_APP_REPORTER_SCOPE_INVALID');
+    return;
+  }
+  const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));
+  if (pin) {
+    const monthly = pin === MONTHLY_OFFICE_REPORTER_RELEASE;
+    const dashboard = pin === DASHBOARD_REPORTER_RELEASE;
+    const nomB = pin === NOM_B_WEEKLY_REPORTER_RELEASE;
+    const cia = pin === CIA_REPORTER_RELEASE;
+    const backlog = pin === BACKLOG_APP_REPORTER_RELEASE;
+    const automation = pin === AUTOMATION_REPORTER_RELEASE;
+    const releaseList = automation || pin === RELEASE_LIST_REPORTER_RELEASE;
+    const migrationPin = nomB ? nomBWeeklyAdapterPin : automation ? AUTOMATION_MIGRATION_PIN : releaseList ? RELEASE_LIST_MIGRATION_PIN : null;
+    const requiredModules = backlog ? backlogModules : cia || releaseList ? ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices']
+      : monthly || dashboard || nomB ? ['cashflow_forecast', 'dashboard', 'markets', 'settings']
+      : ['cashflow_forecast', 'buyer_invoices', 'incoming_payments'];
+    enforce(matchesReporterContinuation({ runtimeProfile: profile, releaseId, candidate, previous }, pin)
+      && (migrationPin ? exactSingleMigrationPrerequisites(prerequisites, migrationPin) : prerequisites === null)
+      && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === Boolean(migrationPin) && selection.broad === true && selection.normalRole === true
+      && Array.isArray(selection.modules) && (!backlog || selection.modules.length === backlogModules.length)
+      && requiredModules.every(id => selection.modules.includes(id))
+      && Array.isArray(paths) && paths.length === pin.paths.length && pin.paths.every(path => paths.includes(path)),
+    backlog ? 'BACKLOG_APP_REPORTER_CONTINUITY_SCOPE_INVALID'
+      : monthly ? 'MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID'
+      : dashboard ? 'DASHBOARD_REPORTER_CONTINUITY_SCOPE_INVALID' : nomB ? 'NOM_B_WEEKLY_REPORTER_CONTINUITY_SCOPE_INVALID'
+      : cia ? 'CIA_REPORTER_CONTINUITY_SCOPE_INVALID' : releaseList ? 'RELEASE_LIST_REPORTER_CONTINUITY_SCOPE_INVALID'
+      : 'DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID');
+    return;
+  }
+  if (profile === undefined) return;
+  if (profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) {
+    const plan = prerequisites?.plan;
+    if (plan?.staffPaymentCarryForward !== undefined) {
+      const baseline = STEM_FIXED_STAFF_PAYMENT_BASELINE;
+      const layoutPreservation = releaseId === stemFixedPaymentLayoutReleaseId;
+      enforce(plan.staffPaymentCarryForward === true && plan.staffPaymentOption1 === undefined
+        && plan.deferSchemaDependentSmoke !== true && plan.deferredModules === undefined
+        && plan.backwardCompatible === true
+        && prerequisites.adapter === (layoutPreservation ? 'stem-fixed-scoped-bundle' : 'stem-fixed-complete-source')
+        && candidate?.sha === baseline.candidateSha && previous?.sha === baseline.sha
+        && previous.deploymentId === baseline.deploymentId
+        && (releaseId === baseline.releaseId && plan.stemFixedPreQatClosureId === undefined
+          || releaseId === stemFixedUnitSuccessorId && Number.isSafeInteger(plan.stemFixedPreQatClosureId)
+            && plan.stemFixedPreQatClosureId > 0
+          || layoutPreservation && exactStemFixedPaymentLayoutPlan(plan))
+        && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+        && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+        && selection?.salesforce === true && selection.database === false && selection.normalRole === true
+        && selection.modules.includes('cashflow_forecast')
+        && Array.isArray(paths) && paths.length === stemFixedPaths.length
+        && stemFixedPaths.every(path => paths.includes(path)), 'STEM_FIXED_STAFF_PAYMENT_CONTINUITY_SCOPE_INVALID');
+      return;
+    }
+    if (plan?.staffPaymentOption1 !== undefined) {
+      const predecessor = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+      const scope = plan.staffPaymentOption1;
+      const hash = value => /^[a-f0-9]{64}$/u.test(value || '');
+      const activation = scope?.activation;
+      const bootstrapSuccessor = releaseId === staffPaymentBootstrapPin.successorReleaseId;
+      const stageRecovery = isStaffPaymentStageRecovery({ releaseId });
+      const adoption = plan.deveeBootstrapAdoption;
+      const exactMode = activation === undefined
+        ? Object.keys(scope || {}).sort().join(',') === 'candidateSha,sourceDigest'
+          && plan.deferSchemaDependentSmoke === false && plan.deferredModules === undefined
+        : Object.keys(scope || {}).sort().join(',') === 'activation,candidateSha,sourceDigest'
+          && exactStaffPaymentActivation(activation) && (stageRecovery
+            ? plan.deferSchemaDependentSmoke === false && plan.deferredModules === undefined
+            : plan.deferSchemaDependentSmoke === true
+          && Array.isArray(plan.deferredModules) && plan.deferredModules.length === 1
+          && plan.deferredModules[0] === 'cashflow_forecast');
+      enforce(exactMode
+        && /^[a-f0-9]{40}$/u.test(candidate?.sha || '') && candidate.sha !== predecessor.sha
+        && scope.candidateSha === candidate.sha && hash(candidate.sourceDigest) && scope.sourceDigest === candidate.sourceDigest
+        && previous?.sha === predecessor.sha && previous.deploymentId === predecessor.deploymentId
+        && reportingActorHash === predecessor.reportingActorHash && reporterConfigDigest === predecessor.reporterConfigDigest
+        && (bootstrapSuccessor || stageRecovery ? candidate.sha === staffPaymentBootstrapPin.candidate && activation !== undefined
+          && isStaffPaymentBootstrapLocator(adoption)
+          : releaseId === 'rapid-' + candidate.sha.slice(0,12) + staffPaymentReleaseSuffix && adoption === undefined)
+        && prerequisites.adapter === adapter && plan.backwardCompatible === true
+        && hash(plan.salesforceFingerprint) && hash(plan.salesforceSourceTreeHash)
+        && hash(plan.bootstrapFingerprint) && selection?.salesforce === true && selection.database === false
+        && selection.normalRole === true && selection.modules.includes('markets')
+        && Array.isArray(paths) && staffPaymentPaths.every(path => paths.includes(path))
+        && (activation === undefined || staffPaymentActivationPaths.every(path => paths.includes(path))),
+      'TRADE_FX_STAFF_PAYMENT_SUCCESSOR_SCOPE_INVALID');
+      return;
+    }
+    enforce(candidate?.sha === '36a13b88687d6308d607ba8d29ddb597b2489990'
+      && previous?.sha === continuationCandidate && previous.deploymentId === 'dpl_CkxdTEzypv6R7L7HumJW6YvLrrAE'
+      && releaseId === 'rapid-36a13b88687d-fx-dedicated-reporter'
+      && Array.isArray(paths) && prerequisites === null && !selection?.salesforce && !selection?.database
+      && selection?.normalRole && selection.modules.includes('markets'), 'TRADE_FX_DEDICATED_REPORTER_SCOPE_INVALID');
+    return;
+  }
+  if (profile === TRADE_FX_CONTINUATION_RUNTIME_PROFILE) {
+    enforce(candidate.sha === continuationCandidate && previous.sha === continuationCandidate
+      && previous.deploymentId === continuationDeployment && releaseId === 'rapid-61b883c04f0e-fx-runtime-continuation'
+      && Array.isArray(paths) && paths.length === 0 && prerequisites === null
+      && !selection.salesforce && !selection.database && selection.normalRole && selection.modules.includes('markets'),
+    'TRADE_FX_RUNTIME_CONTINUATION_SCOPE_INVALID');
+    return;
+  }
+  enforce(Object.hasOwn(candidateShas,profile) && candidateShas[profile].includes(candidate.sha) && previous.sha === foundationSha
+    && selection.salesforce && !selection.database && selection.normalRole && selection.modules.includes('markets')
+    && prerequisites?.adapter === adapter, 'TRADE_FX_RUNTIME_PROFILE_SCOPE_INVALID');
+  const exact = [nativePdfSuccessor, qatFixtureSuccessor].find(pin => pin.sha === candidate.sha);
+  if (exact) {
+    enforce(prerequisites.plan?.salesforceFingerprint === exact.salesforceFingerprint
+      && prerequisites.plan?.salesforceSourceTreeHash === exact.salesforceSourceTreeHash
+      && (exact !== qatFixtureSuccessor || Number.isSafeInteger(prerequisites.plan.invoiceQatFixtureRecoveryReceiptId)
+        && prerequisites.plan.invoiceQatFixtureRecoveryReceiptId > 0),
+    'TRADE_FX_RUNTIME_PROFILE_SCOPE_INVALID');
+  }
+}
+
+/** These values belong to the staged deployment. No project environment write is required. */
+export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
+  if (manifest.runtimeProfile === undefined) return [];
+  const { environment, runtimeDigest } = runtimeIdentity(manifest);
+  const staffPaymentActivation = activatesStaffPaymentReporter(manifest);
+  const staffPaymentContinuity = retainsStaffPaymentReporter(manifest) || inheritsStemFixedReporter(manifest);
+  if (staffPaymentActivation || staffPaymentContinuity) {
+    enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
+  }
+  return [
+    ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
+    '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,
+    ...(usesTradeFxDedicatedReporter(manifest) ? [
+      '--env', 'FCOS_TRADE_FX_DEDICATED_REPORTER=true',
+      '--env', 'FCOS_TRADE_FX_REPORTER_ACTOR_HASH=' + manifest.reportingActorHash,
+      '--meta', 'fcosRapidTradeFxReporterDigest=' + reporterDigest(manifest),
+    ] : []),
+    ...(staffPaymentActivation || staffPaymentContinuity ? [
+      '--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true',
+      '--env', 'FCOS_STAFF_PAYMENT_MANIFEST_HASH=' + manifestHash,
+      '--env', 'FCOS_STAFF_PAYMENT_WORKFLOW_SHA=' + (staffPaymentContinuity
+        ? manifest.controllerSha : manifest.prerequisites.plan.staffPaymentOption1.activation.dispatcherSha),
+    ] : usesStaffPaymentReporterSuccessor(manifest) ? ['--env', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=false'] : []),
+  ];
+}
+
+export function tradeFxRuntimeProfileBinding(manifest) {
+  if (manifest.runtimeProfile === undefined) return {};
+  return { tradeFxRuntimeDigest:runtimeIdentity(manifest).runtimeDigest,
+    ...(usesTradeFxDedicatedReporter(manifest) ? { tradeFxReporterDigest:reporterDigest(manifest) } : {}) };
+}
+
+export function assertTradeFxRuntimeDeployment(manifest, observed) {
+  if (manifest.runtimeProfile === undefined) return;
+  const { tradeFxRuntimeDigest, tradeFxReporterDigest } = tradeFxRuntimeProfileBinding(manifest);
+  enforce(observed?.tradeFxRuntimeDigest === tradeFxRuntimeDigest
+    && (tradeFxReporterDigest === undefined || observed?.tradeFxReporterDigest === tradeFxReporterDigest), 'TRADE_FX_RUNTIME_DEPLOYMENT_BINDING_MISMATCH');
+}
+
+export function assertTradeFxRuntimeContinuity(manifest, current) {
+  const binding = tradeFxRuntimeProfileBinding(manifest);
+  if (current.tradeFxRuntimeDigest !== undefined)
+    enforce(binding.tradeFxRuntimeDigest === current.tradeFxRuntimeDigest, 'TRADE_FX_ACTIVE_RUNTIME_WOULD_BE_LOST');
+  if (current.tradeFxReporterDigest !== undefined)
+    enforce(binding.tradeFxReporterDigest === current.tradeFxReporterDigest, 'TRADE_FX_ACTIVE_REPORTER_WOULD_BE_LOST');
+}
+
+export async function requireTradeFxRuntimeAdmission({ manifest, manifestHash, phase, verify, staged }) {
+  if (isReleaseListControllerQualification(manifest)) {
+    enforce(phase === 'handover-qualification' && manifest.runtimeProfile === undefined,
+      'RELEASE_LIST_CONTROLLER_QUALIFICATION_ONLY');
+    return;
+  }
+  if (manifest.runtimeProfile === undefined) return;
+  enforce(typeof verify === 'function', 'TRADE_FX_RUNTIME_ACTIVATION_NOT_ADMITTED');
+  const proof = await verify({ manifest, manifestHash, phase, ...(staged ? { staged } : {}) });
+  const { tradeFxRuntimeDigest, tradeFxReporterDigest } = tradeFxRuntimeProfileBinding(manifest);
+  const observedAt = Date.parse(proof?.observedAt);
+  const age = Date.now() - observedAt;
+  enforce(manifestHash && proof?.manifestHash === manifestHash
+    && Number.isFinite(observedAt) && age >= 0 && age <= 60_000
+    && proof.phase === phase && proof.profile === manifest.runtimeProfile && proof.tradeFxRuntimeDigest === tradeFxRuntimeDigest
+    && proof.candidateSha === manifest.candidate.sha && proof.buildId === manifest.build.buildId
+    && proof.previousDeploymentId === manifest.previous.deploymentId && proof.businessWrites === 0
+    && (tradeFxReporterDigest === undefined || proof.tradeFxReporterDigest === tradeFxReporterDigest),
+  'TRADE_FX_RUNTIME_ACTIVATION_NOT_ADMITTED');
+  if (phase !== 'reporting-readiness') return;
+  const { query, settings } = proof;
+  const orgId = fcosSalesforceEnvironment('production').orgId;
+  const signed = usesTradeFxSignedRuntime(manifest);
+  const reviewedActorHash = signed && typeof proof.runtimeActorId === 'string'
+    ? createHash('sha256').update(proof.runtimeActorId.slice(0,15)).digest('hex') : null;
+  const queryable = query?.orgId === orgId && query.actorId === proof.runtimeActorId
+    && query.completeEmptyProjection === true && query.businessWrites === 0;
+  enforce(staged?.id && proof.deploymentId === staged.id && /^005[a-zA-Z0-9]{15}$/u.test(proof.runtimeActorId)
+    && (signed ? reviewedActorHash === manifest.reportingActorHash : queryable) && settings?.orgId === orgId && settings.valuationEnabled === false && settings.valuationEntryEnabled === false
+    && settings.reportingGrantVerified === true && settings.reportingActorId === proof.runtimeActorId
+    && settings.businessWrites === 0, 'TRADE_FX_REPORTING_READINESS_UNVERIFIED');
+  return { deploymentId:staged.id, buildId:manifest.build.buildId, manifestHash, observedAt:proof.observedAt,
+    ...(signed ? { reportingActorHash:reviewedActorHash } : { queryable:true }), businessEntryClosed:true, reportingGrantVerified:true, businessWrites:0 };
+}
+
+export async function requireSignedTradeFxLiveReadiness({ manifest, staged, manifestHash, reportingActorHash, collect }) {
+  if (!usesTradeFxSignedRuntime(manifest)) return undefined;
+  enforce(typeof collect === 'function', 'TRADE_FX_SIGNED_RUNTIME_READINESS_UNVERIFIED');
+  enforce(reportingActorHash === manifest.reportingActorHash && /^[a-f0-9]{64}$/u.test(reportingActorHash), 'TRADE_FX_SIGNED_RUNTIME_READINESS_UNVERIFIED');
+  const proof = await collect({ manifest, staged, reportingActorHash });
+  enforce(proof?.actorHash === reportingActorHash && proof.deploymentId === staged.id && proof.buildId === manifest.build.buildId
+    && proof.manifestHash === manifestHash && proof.completeEmptyProjection === true
+    && proof.entryClosedDuringProbe === true && typeof proof.cashWitnessAbsent === 'boolean' && proof.businessWrites === 0,
+  'TRADE_FX_SIGNED_RUNTIME_READINESS_UNVERIFIED');
+  return { completeEmptyProjection:true, entryClosedDuringProbe:true, cashWitnessAbsent:proof.cashWitnessAbsent, businessWrites:0 };
+}
+
+export async function collectTradeFxStagedDenials({ manifest, staged, fetchImpl = fetch, bypass }) {
+  if (manifest.runtimeProfile === undefined) return undefined;
+  assertTradeFxRuntimeDeployment(manifest, staged);
+  const origin = canonicalFcosE2eCandidateUrl(staged.url);
+  enforce(new URL(origin).origin !== manifest.targets.origin && (!bypass || /^[a-zA-Z0-9]{32}$/.test(bypass)),
+    'TRADE_FX_STAGE_DENIALS_UNVERIFIED');
+  try {
+    const probe = async (path, payload) => {
+      const response = await fetchImpl(new URL(path, origin), {
+        method:'POST', redirect:'error', cache:'no-store', credentials:'omit', signal:AbortSignal.timeout(12_000),
+        headers:{ 'content-type':'application/json', ...(bypass ? { 'x-vercel-protection-bypass':bypass } : {}) },
+        body:JSON.stringify(payload),
+      });
+      return { status:response.status, code:(await response.json())?.code };
+    };
+    const callbackRequest = usesTradeFxSignedRuntime(manifest) || usesTradeFxRuntimeContinuation(manifest) || usesTradeFxDedicatedReporter(manifest)
+      ? { version:3, purpose:'reporting-readiness', deploymentId:staged.id, buildId:manifest.build.buildId, actorHash:'0'.repeat(64) }
+      : { purpose:'preview' };
+    const [callback, cashReport] = await Promise.all([
+      probe('/api/salesforce/company-fx', callbackRequest),
+      probe('/api/functions/tradeCashValuationReport', {}),
+    ]);
+    const denials = { callback, cashReport };
+    assertTradeFxStagedDenials(denials);
+    return denials;
+  } catch {
+    throw new Error('TRADE_FX_STAGE_DENIALS_UNVERIFIED');
+  }
+}
+
+export function requireTradeFxStageDenials(manifest, proof) {
+  if (manifest.runtimeProfile === undefined) return;
+  try {
+    assertTradeFxStagedDenials(proof?.tradeFxStagedDenials);
+  } catch {
+    throw new Error('TRADE_FX_STAGE_DENIALS_UNVERIFIED');
+  }
+}
+
+export function verifyTradeFxCanonicalActivation(manifest, live, staged, manifestHash, stagedDenials) {
+  if (manifest.runtimeProfile === undefined) return live;
+  if (usesTradeFxDedicatedReporter(manifest)) {
+    const proof = live.tradeFxDedicatedReporter;
+    enforce(proof?.manifestHash === manifestHash && proof.deploymentId === staged.id
+      && proof.buildId === staged.buildId && proof.actorHash === manifest.reportingActorHash
+      && proof.signedReadVerified === true && proof.businessWrites === 0,
+    'TRADE_FX_DEDICATED_REPORTER_LIVE_UNVERIFIED');
+    return live;
+  }
+  if (usesTradeFxRuntimeContinuation(manifest)) {
+    const proof = live.tradeFxRuntimeContinuation;
+    enforce(proof?.manifestHash === manifestHash && proof.deploymentId === staged.id
+      && proof.buildId === staged.buildId && proof.signedReadVerified === true
+      && proof.businessWrites === 0, 'TRADE_FX_RUNTIME_CONTINUATION_LIVE_UNVERIFIED');
+    return live;
+  }
+  const { tradeFxCanonicalReadback, ...publicObservation } = live;
+  const { tradeFxRuntimeDigest } = tradeFxRuntimeProfileBinding(manifest);
+  const { evidence, binding } = tradeFxCanonicalReadback ?? {};
+  const validBinding = binding?.manifestHash === manifestHash && binding?.tradeFxRuntimeDigest === tradeFxRuntimeDigest
+    && evidence?.expected?.candidateSha === manifest.candidate.sha
+    && evidence?.expected?.deploymentId === staged.id && evidence?.expected?.buildId === manifest.build.buildId;
+  enforce(validBinding, 'TRADE_FX_CANONICAL_ACTIVATION_UNVERIFIED');
+  let result;
+  try {
+    result = verifyActivationReadback({ ...evidence, stagedDenials });
+  } catch {
+    throw Object.assign(new Error('TRADE_FX_CANONICAL_ACTIVATION_UNVERIFIED'), { code:'TRADE_FX_CANONICAL_ACTIVATION_UNVERIFIED' });
+  }
+  return {
+    ...publicObservation,
+    tradeFxCanonical: {
+      tradeFxRuntimeDigest,
+      canonicalValuationCases:result.canonicalValuationCases,
+      crossOwnerReportCases:result.crossOwnerReportCases,
+      observedBeforeBusinessEntry:result.observedBeforeBusinessEntry,
+      writesAuthorized:result.writesAuthorized,
+    },
+  };
+}

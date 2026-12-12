@@ -1,0 +1,79 @@
+{
+  "deveeBaselineJob": "0AfHF000007NnnB0AS",
+  "deveePostimage": {
+    "classes/FcosBuyerInvoiceForeignV2Fixtures.cls": "b4f8cc3721e091b6d2d6c3db1df30b3f09bc62280c24fa1e933c950802438cdd",
+    "classes/FcosBuyerInvoiceForeignV2Fixtures.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosBuyerInvoicePdfV2.cls": "0a0ddf4112a1ef1d599fe7ff70e747e5e074098a20c73850634ced3430b8a4ad",
+    "classes/FcosBuyerInvoicePdfV2.cls-meta.xml": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
+    "classes/FcosBuyerInvoiceValuationV2.cls": "227a6b167fa4a7c8410ed1aee0b340225d7181841e33d528594965364b941b7e",
+    "classes/FcosBuyerInvoiceValuationV2.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosBuyerInvoiceValuationV2Test.cls": "4107257453a10ea71c98be9f6605c6074669f84963b66a47520689e9828d4a7b",
+    "classes/FcosBuyerInvoiceValuationV2Test.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosNativeEntryIntegrationTest.cls": "3a4d0316aca3fd5b973a6e01313aa336ad5180c0cf819038521434e5baffaee7",
+    "classes/FcosNativeEntryIntegrationTest.cls-meta.xml": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
+    "classes/FcosNativeInvoiceController.cls": "a91a2741497fa78fcbd24aee9a6bb02d06330cf816a38b97c642e00bc8ae1569",
+    "classes/FcosNativeInvoiceController.cls-meta.xml": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
+    "classes/FcosNativeInvoiceControllerTest.cls": "0f120e1f64351f2c1594ff7eaf9856b21e519a972efe99556251afe14d85b4af",
+    "classes/FcosNativeInvoiceControllerTest.cls-meta.xml": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
+    "classes/FcosSupplierInvoiceValuationV2Test.cls": "0e0b656c0f7cb36fea4ab2e40ecc6b59faf9aa25d087a0a676a35ce5636df79b",
+    "classes/FcosSupplierInvoiceValuationV2Test.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosTradeDocumentValuationV2.cls": "25a1c1730c80026d3d07dc75c70a33e10ca9106ad0562f9c1ba97315ea79ed3a",
+    "classes/FcosTradeDocumentValuationV2.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosTradeProformaService.cls": "668f6d3fb4f488d16593985f231e0b471b5a7bf633ae2f12c8e1bd5c0d941423",
+    "classes/FcosTradeProformaService.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/InvoiceController.cls": "941564b83727712d9d5056d17d700d77355661f95c5f8396b97838ccf829e9d7",
+    "classes/InvoiceController.cls-meta.xml": "93c98277e0edc72d11074aef3a175769c93fa2ea22e2753be76ac5746c951512",
+    "lwc/fcbInvoiceForm/fcbInvoiceForm.html": "5b3ae4bd6bc44b3531b3d485935ed349dd504a8e5ae0ab5420b9ba407b59e0a5",
+    "lwc/fcbInvoiceForm/fcbInvoiceForm.js": "6b719e82dc38bbb71460a2810f8fe9ed0d110498162ca9b53f2423d0f4da6a00",
+    "lwc/fcbInvoiceForm/fcbInvoiceForm.js-meta.xml": "5b0642735826002bc0c0309154622d3b16108678798c8d432ff61570bc04ee75",
+    "lwc/fcbInvoiceForm/invoicePaymentTerms.js": "a7b7c4efd7da3c27f35a4f1dcc0a5fb51ef74d4fc4bd43594e8d00205895d8b2",
+    "lwc/fcbInvoiceForm/invoiceVesselText.js": "5dbb24562915013a793b45a64fbc979c9db45f587b0357a1ea70c22e13fd05e2",
+    "pages/FcosBuyerProforma.page": "eb8b4f1b38877288843286a9ab22399a3059f628d6a85e0ceee723882dfdada9",
+    "pages/FcosBuyerProforma.page-meta.xml": "e03d28c06abf92170bfaa6abd7567c65695f8be2b7946e5dce04f7e8cddf8cc5",
+    "permissionsets/Fcos_Trading_FX_Access.permissionset": "e2b880b1727d4a84abc7c45714f9fceb0ea6d29372c78602adb9b41c62b1b6e3"
+  },
+  "deveeScopedJobs": {
+    "0AfHF000007Nw480AC": [
+      "LightningComponentBundle:fcbInvoiceForm"
+    ],
+    "0AfHF000007O0m10AC": [
+      "ApexClass:FcosBuyerInvoiceValuationV2Test"
+    ],
+    "0AfHF000007O91K0AS": "originalPdf",
+    "0AfHF000007O9nh0AC": "originalPdf",
+    "0AfHF000007OCoq0AG": [
+      "LightningComponentBundle:fcbInvoiceForm"
+    ]
+  },
+  "qatMissingApexPage": "FcosBuyerProforma",
+  "qatPreimage": {
+    "classes/FcosBuyerInvoiceForeignV2Fixtures.cls": "b85950e91b2d9712cafdd2d735c5066d6d4bbaa16696b2afe160a54341f73387",
+    "classes/FcosBuyerInvoiceForeignV2Fixtures.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosBuyerInvoicePdfV2.cls": "3ed780476deca226c68cf1e7c6d2cf62da1991cff267b6fd6da15b78374eb2da",
+    "classes/FcosBuyerInvoicePdfV2.cls-meta.xml": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
+    "classes/FcosBuyerInvoiceValuationV2.cls": "3e92f36c2d5c950a3fd887e21edf96467ca41ecf531a7ee37823eb9c44acbf8b",
+    "classes/FcosBuyerInvoiceValuationV2.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosBuyerInvoiceValuationV2Test.cls": "891c84364026bac4896e406d1830e3e5086173fd6e90668de7d4d1017aa3f78e",
+    "classes/FcosBuyerInvoiceValuationV2Test.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosNativeEntryIntegrationTest.cls": "3a02641393f6e5728c5e8fdcc60110870e090029279127bae498138d8d77cd29",
+    "classes/FcosNativeEntryIntegrationTest.cls-meta.xml": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
+    "classes/FcosNativeInvoiceController.cls": "c5beb3e4ef846366df3be064974808107379463a2999856376cb85ce702058a6",
+    "classes/FcosNativeInvoiceController.cls-meta.xml": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
+    "classes/FcosNativeInvoiceControllerTest.cls": "f4068d22af3173564a4dea8cad13dea96925c0ad7e08f41583558f67e7f49caa",
+    "classes/FcosNativeInvoiceControllerTest.cls-meta.xml": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
+    "classes/FcosSupplierInvoiceValuationV2Test.cls": "cfe0bb227cf4cfc8929479f7bd1f395951ea531663aebef72ee121aa102ff231",
+    "classes/FcosSupplierInvoiceValuationV2Test.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosTradeDocumentValuationV2.cls": "bc5fc0b9be3ba995330b6b538d597b9b8e01a81a0a655c35d79bfdc5957cb6b9",
+    "classes/FcosTradeDocumentValuationV2.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/FcosTradeProformaService.cls": "fafda25acafc1a6513f946e0458befa0548445d93756815462bfd6ada832f346",
+    "classes/FcosTradeProformaService.cls-meta.xml": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
+    "classes/InvoiceController.cls": "1fefafe34770affa459ae50bf35cac4d3a0425ad197a5dc1f5a11eca009b6a6b",
+    "classes/InvoiceController.cls-meta.xml": "93c98277e0edc72d11074aef3a175769c93fa2ea22e2753be76ac5746c951512",
+    "lwc/fcbInvoiceForm/fcbInvoiceForm.html": "5b3ae4bd6bc44b3531b3d485935ed349dd504a8e5ae0ab5420b9ba407b59e0a5",
+    "lwc/fcbInvoiceForm/fcbInvoiceForm.js": "8308a62756a6f3dc3458279fd9d874d44a32899c353cf457c9c95a93611afe30",
+    "lwc/fcbInvoiceForm/fcbInvoiceForm.js-meta.xml": "5b0642735826002bc0c0309154622d3b16108678798c8d432ff61570bc04ee75",
+    "lwc/fcbInvoiceForm/invoicePaymentTerms.js": "a7b7c4efd7da3c27f35a4f1dcc0a5fb51ef74d4fc4bd43594e8d00205895d8b2",
+    "lwc/fcbInvoiceForm/invoiceVesselText.js": "5dbb24562915013a793b45a64fbc979c9db45f587b0357a1ea70c22e13fd05e2",
+    "permissionsets/Fcos_Trading_FX_Access.permissionset": "90f259744a0722a5e1929da8622a384dd2d5babebb463019f56aa5f9ae9bd428"
+  }
+}

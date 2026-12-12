@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import {
   canonicalGitRemote,
   githubConfigDirectory,
@@ -39,6 +40,10 @@ test('connection runtimes select pinned executables and repo-local provider conf
   const repoRoot = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
   const expectedGitHubConfig = path.join(path.dirname(commonDirectory), '.fcos-cli/github');
   assert.equal(githubConfigDirectory(), expectedGitHubConfig);
+  const mirrorProfile = FCOS_CONNECTION_POLICY.providers.find(({ id }) => id === 'salesforce').publication.configPath;
+  assert.equal(githubConfigDirectory({ configPath: mirrorProfile }), path.join(path.dirname(commonDirectory), mirrorProfile));
+  assert.equal(githubConfigDirectory({ configPath: mirrorProfile }), expectedGitHubConfig);
+  assert.throws(() => githubConfigDirectory({ configPath: '../unrelated-profile' }), /pinned FCOS profile/);
   assert.equal(
     githubConfigDirectory({ repoRoot: '/tmp/fcos-detached', commonDirectory: '' }),
     '/tmp/fcos-detached/.fcos-cli/github',
@@ -109,7 +114,9 @@ test('tracked pre-push guard uses the isolated FCOS GitHub identity', async () =
   const hook = await readFile(new URL('../.githooks/pre-push', import.meta.url), 'utf8');
   assert.match(hook, /git rev-parse --path-format=absolute --git-common-dir/);
   assert.match(hook, /env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="\$github_config_dir" gh api user/);
-  assert.match(hook, /git merge-base "\$local_sha" "\$origin_main"/);
+  assert.match(hook, /git ls-remote --heads "\$remote_url"/);
+  assert.match(hook, /git rev-list --stdin/);
+  assert.doesNotMatch(hook, /refs\/remotes\/origin\/main|git merge-base/);
   assert.match(hook, /hocheunglai-oss\/fcos/);
   assert.doesNotMatch(hook, /gh auth switch|gh auth login/);
 });
