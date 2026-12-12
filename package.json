@@ -110,7 +110,7 @@
     "react-hot-toast": "^2.6.0",
     "react-quill-new": "3.7.0",
     "react-resizable-panels": "^2.1.7",
-    "react-router-dom": "7.18.2",
+    "react-router-dom": "7.18.5",
     "recharts": "^2.15.4",
     "sonner": "^2.0.1",
     "tailwind-merge": "^3.0.2",
@@ -118,11 +118,14 @@
     "tesseract.js": "^7.0.0",
     "vaul": "^1.1.2",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
-    "zod": "^3.24.2"
+    "zod": "4.6.6"
   },
   "overrides": {
     "quill": "2.0.2",
-    "brace-expansion": "1.1.18"
+    "brace-expansion": "1.1.21",
+    "@vercel/cli-config": {
+      "zod": "$zod"
+    }
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.8",
@@ -144,7 +147,7 @@
     "postcss": "^8.5.3",
     "supabase": "2.113.0",
     "tailwindcss": "^3.4.17",
-    "terser": "5.51.2",
+    "terser": "5.51.3",
     "typescript": "^5.8.2",
     "vite": "^6.1.0"
   }
