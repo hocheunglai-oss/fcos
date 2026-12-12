@@ -1,9 +1,11 @@
-import { digest, isDigest, isSha, requireCondition, targets, validateManifest } from './contract.mjs';
+import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets, validateManifest } from './contract.mjs';
+import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
 import { CIA_REPORTER_RELEASE, dedicatedReporterSchemaDigest, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, requireTradeFxStageDenials,
+  isOrdinaryAppReporterContinuation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
+  RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
 const stemRelease = Object.freeze({
@@ -29,6 +31,14 @@ const ciaRelease = Object.freeze({
   // This durable approval belongs to native run 48902475074, verified successful on attempt 1.
   runId: 48902475074,
 });
+const releaseListAnchor = Object.freeze({
+  releaseId: RELEASE_LIST_REPORTER_RELEASE.releaseId,
+  manifestHash: '768f698284b1c611413e292c6fc0288b8b84646ea274eb0aa4ccd782f6f1a235',
+  prepared: 8487970405, approval: 8488098157, migration: 8488114214, postMigrationSmoke: 8488171743,
+  promotion: 8488182319, live: 8488255343, completed: 8488255454, runId: 48915833849,
+});
+const ordinaryLineageError = 'ORDINARY_APP_REPORTER_PREDECESSOR_UNVERIFIED';
+const maximumOrdinaryPredecessors = 64;
 const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
@@ -40,8 +50,10 @@ export async function readMonthlyOfficeReporterPredecessor({ github, manifest })
 export async function readStemFixedReporterPredecessor({ github, manifest }) {
   const error = isMonthlyOfficeReporterContinuation(manifest) ? monthlyError : 'STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED';
   requireCondition(inheritsStemFixedReporter(manifest), error);
-  const ciaSuccessor = isReleaseListReporterContinuation(manifest)
-    ? await readCiaReporterPredecessor({ github, manifest }) : manifest;
+  const releaseListSuccessor = isOrdinaryAppReporterContinuation(manifest)
+    ? (await readOrdinaryReporterLineage({ github, manifest })).anchor : manifest;
+  const ciaSuccessor = isReleaseListReporterContinuation(releaseListSuccessor)
+    ? await readCiaReporterPredecessor({ github, manifest: releaseListSuccessor }) : releaseListSuccessor;
   const current = isCiaReporterContinuation(ciaSuccessor)
     ? await readNomBReporterPredecessor({ github, manifest: ciaSuccessor }) : ciaSuccessor;
   const dolphinSuccessor = isNomBWeeklyReporterContinuation(current)
@@ -62,7 +74,7 @@ export async function readCiaReporterPredecessor({ github, manifest }) {
   const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
   const observed = findCompletedReporterPin({ records, deploymentId, error });
   requireCondition(Object.keys(observed).every(key => observed[key] === ciaRelease[key]), error);
-  const original = verifyCompletedReporter({ records, manifest, pin: ciaRelease, error, bindOriginal: true });
+  const { original } = verifyCompletedReporter({ records, manifest, pin: ciaRelease, error, bindOriginal: true });
   const smoke = records.find(row => row.id === ciaRelease.smoke)?.payload;
   const approval = records.find(row => row.id === ciaRelease.approval)?.payload;
   const promotion = records.find(row => row.id === ciaRelease.promotion).payload;
@@ -100,7 +112,7 @@ export async function readNomBReporterPredecessor({ github, manifest }) {
   requireCondition(pin.releaseId === NOM_B_WEEKLY_REPORTER_RELEASE.releaseId
     && pin.manifestHash === '9e30ff818dce31898c7a43424d7496d518b0dd28e39a74060d9354b1779a3b67'
     && pin.promotion === 8430770285 && pin.live === 8430864519 && pin.completed === 8430864803, error);
-  const original = verifyCompletedReporter({ records, manifest, pin, error, bindOriginal: true });
+  const { original } = verifyCompletedReporter({ records, manifest, pin, error, bindOriginal: true });
   const migration = records.find(row => row.id === 8430682313)?.payload;
   const promotion = records.find(row => row.id === pin.promotion)?.payload;
   requireCondition(isNomBWeeklyReporterContinuation(original) && original.previous.configurationDigest === configurationDigest
@@ -118,7 +130,7 @@ export async function readDashboardReporterPredecessor({ github, manifest }) {
   const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
   const pin = findCompletedReporterPin({ records, deploymentId, error });
   requireCondition([DASHBOARD_REPORTER_RELEASE.releaseId, dashboardObservationRecoveryReleaseId].includes(pin.releaseId), error);
-  const dashboard = verifyCompletedReporter({ records, manifest, pin, error, bindOriginal: true });
+  const { original: dashboard } = verifyCompletedReporter({ records, manifest, pin, error, bindOriginal: true });
   requireCondition(isDashboardReporterContinuation(dashboard)
     && dashboard.previous.schemaDigest === schemaDigest && dashboard.previous.configurationDigest === configurationDigest, error);
   return dashboard;
@@ -127,7 +139,7 @@ export async function readDashboardReporterPredecessor({ github, manifest }) {
 async function readCompletedReporter({ github, manifest, pin, error }) {
   const { repository } = targets();
   const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${manifest.previous.sha}&per_page=100`);
-  return verifyCompletedReporter({ records, manifest, pin, error });
+  return verifyCompletedReporter({ records, manifest, pin, error }).original;
 }
 
 // Read-only evidence for qualifying ordinary application releases. The caller
@@ -144,9 +156,118 @@ export async function readVerifiedReporterPredecessor({ github, manifest, curren
     && current.currentDeploymentId === deploymentId && current.schemaDigest === schemaDigest
     && current.configurationDigest === configurationDigest
     && isDigest(current.tradeFxRuntimeDigest) && isDigest(current.tradeFxReporterDigest), error);
+  if (isOrdinaryAppReporterContinuation(manifest)) {
+    const binding = tradeFxRuntimeProfileBinding(manifest);
+    requireCondition(current.tradeFxRuntimeDigest === binding.tradeFxRuntimeDigest
+      && current.tradeFxReporterDigest === binding.tradeFxReporterDigest, error);
+    const { immediate } = await readOrdinaryReporterLineage({ github, manifest });
+    requireCondition(Date.now() - Date.parse(current.observedAt) <= 120_000, error);
+    return immediate;
+  }
   const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
   const pin = findCompletedReporterPin({ records, deploymentId, error });
-  return verifyCompletedReporter({ records, manifest, pin, error, current });
+  return verifyCompletedReporter({ records, manifest, pin, error, current }).original;
+}
+
+async function readOrdinaryReporterLineage({ github, manifest }) {
+  validateManifest(manifest);
+  const error = ordinaryLineageError;
+  const { repository } = targets();
+  const seenShas = new Set([manifest.candidate.sha]);
+  const seenDeployments = new Set();
+  let successor = manifest;
+  let immediate;
+  for (let depth = 0; depth <= maximumOrdinaryPredecessors; depth += 1) {
+    const { sha, deploymentId, configurationDigest, schemaDigest } = successor.previous;
+    const atAnchor = sha === ROUTINE_SPEED_LIVE.sha && deploymentId === ROUTINE_SPEED_LIVE.deploymentId;
+    requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
+      && (atAnchor || depth < maximumOrdinaryPredecessors), error);
+    seenShas.add(sha);
+    seenDeployments.add(deploymentId);
+    const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
+    const pin = findCompletedReporterPin({ records, deploymentId, error });
+    if (atAnchor) requireCondition(Object.keys(pin).every(key => pin[key] === releaseListAnchor[key]), error);
+    const { original, chain } = verifyCompletedReporter({ records, manifest: successor, pin, error, bindOriginal: true });
+    requireCondition(original.runtimeProfile === manifest.runtimeProfile
+      && original.candidate.lockDigest === manifest.candidate.lockDigest
+      && original.previous.configurationDigest === configurationDigest
+      && new Set(chain.map(row => row.id)).size === chain.length
+      && chain.every(row => Number.isSafeInteger(row.id) && row.id > 0), error);
+    if (atAnchor) {
+      requireCondition(isReleaseListReporterContinuation(original), error);
+      verifyOrdinaryReporterJournal({ chain, original, pin: releaseListAnchor, deploymentId, schemaDigest });
+      return { immediate: immediate ?? original, anchor: original };
+    }
+    requireCondition(isOrdinaryAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, schemaDigest });
+    immediate ??= original;
+    successor = original;
+  }
+  throw new Error(error);
+}
+
+function verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, schemaDigest }) {
+  const error = ordinaryLineageError;
+  const { releaseId, manifestHash } = pin;
+  const anchor = pin === releaseListAnchor;
+  requireCondition(!chain.some(row =>
+    /^(?:rollback\.|salesforce\.|staff_payment\.|trade_fx\.|signing_(?:setup|provider)\.|release\.terminated$|approval\.reconfirmed$)/u.test(row.payload.event)
+    || (!anchor && row.payload.event.startsWith('prerequisites.'))), error);
+  const event = (name, id) => {
+    const matches = chain.filter(row => row.payload.event === name);
+    requireCondition(matches.length === 1 && (id === undefined || matches[0].id === id), error);
+    return matches[0];
+  };
+  const prepared = event('release.prepared', pin.prepared);
+  const build = event('build.passed');
+  const stageIntent = event('stage.intent');
+  const stage = event('stage.result');
+  const smoke = event('smoke.passed');
+  const approval = event('approval.accepted', pin.approval);
+  const promotionIntent = event('promote.intent');
+  const promotion = event('promote.result', pin.promotion);
+  const live = event('live.passed', pin.live);
+  const completion = event('release.complete', pin.completed);
+  const ordered = (...rows) => rows.every((row, index) => index === 0 || row.payload.sequence > rows[index - 1].payload.sequence);
+  requireCondition(prepared.payload.sequence === 0
+    && ordered(prepared, build, stageIntent, stage, smoke, approval, promotionIntent, promotion, live, completion), error);
+  const { buildId } = original.build;
+  const { artifactDigest } = build.payload.data;
+  const binding = tradeFxRuntimeProfileBinding(original);
+  const previousDeploymentId = original.previous.deploymentId;
+  const candidateSha = original.candidate.sha;
+  assertBuildReceipt(build.payload.data, original);
+  const verifyOperation = (phase, intent, applied, request) => {
+    const operationId = `${releaseId}-${phase}`;
+    const result = applied.payload.data.result;
+    requireCondition(digest(intent.payload.data) === digest({ operationId, requestHash: digest(request), request })
+      && applied.payload.data.operationId === operationId && applied.payload.data.outcome === 'applied'
+      && result?.id === deploymentId && result.sha === candidateSha && result.manifestHash === manifestHash
+      && result.target === 'production' && result.buildId === buildId && result.artifactDigest === artifactDigest
+      && result.tradeFxRuntimeDigest === binding.tradeFxRuntimeDigest
+      && result.tradeFxReporterDigest === binding.tradeFxReporterDigest, error);
+    return result;
+  };
+  const staged = verifyOperation('stage', stageIntent, stage, { buildId, artifactDigest, candidateSha,
+    previousDeploymentId, target: 'production', skipDomain: true, ...binding });
+  const promoted = verifyOperation('promote', promotionIntent, promotion, { deploymentId, previousDeploymentId, buildId });
+  requireCondition(deploymentId !== previousDeploymentId && promoted.state === 'READY'
+    && live.payload.data.tradeFxDedicatedReporter.buildId === buildId, error);
+  assertSmokeProof(smoke.payload.data, original, staged);
+  assertAuthorization(approval.payload.data, original, staged, Date.parse(approval.created_at));
+  if (!anchor) return;
+
+  const migration = event('prerequisites.result', pin.migration);
+  const saved = event('prerequisites.passed');
+  const postMigrationSmoke = event('prerequisites.smoke_passed', pin.postMigrationSmoke);
+  const prerequisite = migration.payload.data;
+  requireCondition(approval.payload.data.runId === pin.runId
+    && ordered(approval, migration, saved, postMigrationSmoke, promotionIntent)
+    && digest(saved.payload.data) === digest(prerequisite.result)
+    && postMigrationSmoke.payload.data.prerequisiteDigest === digest(prerequisite.result)
+    && schemaDigest === ROUTINE_SPEED_LIVE.schemaDigest
+    && dedicatedReporterSchemaDigest(original, 'promote', manifestHash, prerequisite) === schemaDigest, error);
+  assertSmokeProof(postMigrationSmoke.payload.data, original, staged, { afterPrerequisites: true });
 }
 
 function findCompletedReporterPin({ records, deploymentId, error }) {
@@ -204,5 +325,5 @@ function verifyCompletedReporter({ records, manifest, pin, error, current, bindO
     && report.deploymentId === deploymentId && report.manifestHash === manifestHash
     && report.signedReadVerified === true && report.reportReadComplete === true
     && report.permissionsReadOnlyVerified === true && report.businessWrites === 0, error);
-  return original;
+  return { original, chain };
 }
