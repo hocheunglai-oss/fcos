@@ -136,8 +136,8 @@
     {
       "id": "release-list-migration",
       "status": "qualified",
-      "sourceDigest": "b174d3fc5331b3f06a5405b8b1f28ef2a17227a78dfb87011972522f2ab42302",
-      "path": "scripts/lib/rapid-release/release-list-migration-adapter.mjs",
+      "sourceDigest": "709295c75a8acb9880dd5c1806bde7cd80fd1f7e0dc6575b6eb6f61ba43489c7",
+      "path": "scripts/lib/rapid-release/release-list-automation-migration-adapter.mjs",
       "salesforce": false,
       "database": true,
       "databaseWrite": true
