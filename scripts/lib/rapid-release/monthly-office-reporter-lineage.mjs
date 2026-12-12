@@ -4,7 +4,7 @@ import { pendingOperations, validateChain } from './journal.mjs';
 import { CIA_REPORTER_RELEASE, dedicatedReporterSchemaDigest, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  isOrdinaryAppReporterContinuation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
+  isOrdinaryAppReporterContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
@@ -50,7 +50,7 @@ export async function readMonthlyOfficeReporterPredecessor({ github, manifest })
 export async function readStemFixedReporterPredecessor({ github, manifest }) {
   const error = isMonthlyOfficeReporterContinuation(manifest) ? monthlyError : 'STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED';
   requireCondition(inheritsStemFixedReporter(manifest), error);
-  const releaseListSuccessor = isOrdinaryAppReporterContinuation(manifest)
+  const releaseListSuccessor = isOrdinaryAppReporterContinuation(manifest) || isReleaseListAutomation(manifest)
     ? (await readOrdinaryReporterLineage({ github, manifest })).anchor : manifest;
   const ciaSuccessor = isReleaseListReporterContinuation(releaseListSuccessor)
     ? await readCiaReporterPredecessor({ github, manifest: releaseListSuccessor }) : releaseListSuccessor;
@@ -156,7 +156,7 @@ export async function readVerifiedReporterPredecessor({ github, manifest, curren
     && current.currentDeploymentId === deploymentId && current.schemaDigest === schemaDigest
     && current.configurationDigest === configurationDigest
     && isDigest(current.tradeFxRuntimeDigest) && isDigest(current.tradeFxReporterDigest), error);
-  if (isOrdinaryAppReporterContinuation(manifest)) {
+  if (isOrdinaryAppReporterContinuation(manifest) || isReleaseListAutomation(manifest)) {
     const binding = tradeFxRuntimeProfileBinding(manifest);
     requireCondition(current.tradeFxRuntimeDigest === binding.tradeFxRuntimeDigest
       && current.tradeFxReporterDigest === binding.tradeFxReporterDigest, error);

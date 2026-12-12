@@ -246,6 +246,48 @@ export const ROUTINE_SPEED_LIVE = Object.freeze({
   schemaDigest: '66826dd0d7ccba04549c86bbe53e5ebaaed61036f059d00da9b45c98f8b67968',
 });
 
+export const AUTOMATION_QUALIFICATION_ID = 'rapid-d8f80cc21fac-release-list-automation-qualification';
+export const AUTOMATION_LIVE_SOURCE = Object.freeze({
+  sha: 'd8f80cc21fac9d7dd12ce92a3e8676ff91ea1a69',
+  sourceDigest: '3032d4a4398866e251c837546494e35c992583d0bdfe3ece342331f53bbfde6a',
+  lockDigest: RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest,
+});
+export const AUTOMATION_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-8de43093dec0-release-list-automation',
+  candidate: Object.freeze({
+    sha: '8de43093dec0e90f9293e8ea431124897349b812',
+    sourceDigest: '1d7913cc60c3888a74f68a4b899536a40833dda376d4ea076ed72d398d2aae4f',
+    lockDigest: AUTOMATION_LIVE_SOURCE.lockDigest,
+  }),
+  previous: Object.freeze({
+    ...ROUTINE_SPEED_LIVE,
+    sha: AUTOMATION_LIVE_SOURCE.sha,
+    deploymentId: 'dpl_4XV1jhSLPdkUNMprLh7tzuf91oGY',
+  }),
+  paths: Object.freeze([
+    'api/_handlerPolicyRegistry.js',
+    'api/_marketCronIngress.js',
+    'api/_releaseList.js',
+    'api/_releaseListEvidence.js',
+    'api/_releaseListStore.js',
+    'api/_releaseListSync.js',
+    'api/functions/[name].js',
+    'docs/release-list.md',
+    'src/components/admin/ReleaseListPanel.jsx',
+    'supabase/migrations/20261212160000_release_list_automation.sql',
+    'tests/externalActionGates.test.js',
+    'tests/marketCronIngress.test.js',
+    'tests/releaseList.test.js',
+    'vercel.json',
+  ]),
+});
+export const AUTOMATION_MIGRATION_PIN = Object.freeze({
+  adapter: RELEASE_LIST_MIGRATION_PIN.adapter,
+  adapterDigest: '709295c75a8acb9880dd5c1806bde7cd80fd1f7e0dc6575b6eb6f61ba43489c7',
+  migrationPath: 'supabase/migrations/20261212160000_release_list_automation.sql',
+  migrationDigest: '95248aa2b7843010bbf6a0c20d3ee5d598d26af7058eb3562b6f09dc107b1308',
+});
+
 export const ORDINARY_REPORTER_QUALIFICATION_ID = 'rapid-cc713f3aadd2-ordinary-reporter-qualification';
 
 export const ordinaryAppReporterPaths = Object.freeze([
@@ -265,6 +307,7 @@ export function isOrdinaryAppReporterContinuation(manifest) {
 }
 
 const reporterHandoverAnchors = new Map([
+  [AUTOMATION_QUALIFICATION_ID, [AUTOMATION_LIVE_SOURCE, AUTOMATION_REPORTER_RELEASE.previous, 'AUTOMATION']],
   [ORDINARY_REPORTER_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ORDINARY_REPORTER']],
   [ROUTINE_SPEED_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ROUTINE_SPEED']],
   [RELEASE_LIST_CONTROLLER_QUALIFICATION_ID, [CIA_REPORTER_RELEASE.candidate, RELEASE_LIST_REPORTER_RELEASE.previous, 'RELEASE_LIST']],
@@ -288,7 +331,7 @@ const reporterHandoverAnchors = new Map([
   [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
 ]);
 
-const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE];
+const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -412,14 +455,19 @@ export function isCiaReporterContinuation(manifest) {
   return matchesReporterContinuation(manifest, CIA_REPORTER_RELEASE);
 }
 
+export function isReleaseListAutomation(manifest) {
+  return matchesReporterContinuation(manifest, AUTOMATION_REPORTER_RELEASE);
+}
+
 export function isReleaseListReporterContinuation(manifest) {
-  return matchesReporterContinuation(manifest, RELEASE_LIST_REPORTER_RELEASE);
+  return matchesReporterContinuation(manifest, RELEASE_LIST_REPORTER_RELEASE) || isReleaseListAutomation(manifest);
 }
 
 export function isReleaseListControllerQualification(manifest) {
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
-    || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID;
+    || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
+    || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID;
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
@@ -523,8 +571,9 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     const dashboard = pin === DASHBOARD_REPORTER_RELEASE;
     const nomB = pin === NOM_B_WEEKLY_REPORTER_RELEASE;
     const cia = pin === CIA_REPORTER_RELEASE;
-    const releaseList = pin === RELEASE_LIST_REPORTER_RELEASE;
-    const migrationPin = nomB ? nomBWeeklyAdapterPin : releaseList ? RELEASE_LIST_MIGRATION_PIN : null;
+    const automation = pin === AUTOMATION_REPORTER_RELEASE;
+    const releaseList = automation || pin === RELEASE_LIST_REPORTER_RELEASE;
+    const migrationPin = nomB ? nomBWeeklyAdapterPin : automation ? AUTOMATION_MIGRATION_PIN : releaseList ? RELEASE_LIST_MIGRATION_PIN : null;
     const requiredModules = cia || releaseList ? ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices']
       : monthly || dashboard || nomB ? ['cashflow_forecast', 'dashboard', 'markets', 'settings']
       : ['cashflow_forecast', 'buyer_invoices', 'incoming_payments'];
