@@ -304,6 +304,16 @@ test('Salesforce checkpoint recovers a lost journal acknowledgement without expo
   assert.equal(writes, 1);
 });
 
+test('routine Production checkpoints retain only a valid protected run identifier', async () => {
+  const journal = new DeploymentJournal({});
+  journal.append = async (event, data) => ({ event, data });
+  const checkpoint = { fingerprint: h, stage: 'production', operation: 'validation', productionRunId: 23,
+    record: { status: 'submitting', jobId: null, validationJobId: null, submittedAt: '2026-11-08T12:00:00.000Z' } };
+  assert.equal((await journal.checkpoint(checkpoint)).data.productionRunId, 23);
+  for (const change of [{ productionRunId: 0 }, { productionRunId: '23' }, { stage: 'qat' }]) {
+    await assert.rejects(journal.checkpoint({ ...checkpoint, ...change }), /SALESFORCE_CHECKPOINT_RUN_INVALID/);
+  }
+});
 test('Salesforce checkpoints retain the original job locator without copying provider data', async () => {
   const records = [];
   const github = { candidateSha: sha, async pages() { return records; }, async write(_path, body) {

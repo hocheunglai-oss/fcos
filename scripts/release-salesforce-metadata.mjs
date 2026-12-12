@@ -352,7 +352,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
       };
       const started = performance.now();
       const verified = await applyExactReviewedMetadata({ journal: {
-        checkpoint: input => journal.checkpoint(input),
+        checkpoint: input => journal.checkpoint(stage === 'production' ? { ...input, productionRunId: runId } : input),
         readSalesforceCheckpoints: async fingerprint => (await journal.readSalesforceCheckpoints(fingerprint)).filter(row => row.stage === stage),
       }, beforeQuickDeploy: stage === 'devee' ? undefined : () => {
         check(mirror?.pullRequest === scope.priorMirror.pullRequest && isSha(mirror.commit),

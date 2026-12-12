@@ -76,7 +76,7 @@ export class DeploymentJournal {
       throw error;
     }
   }
-  async checkpoint({ fingerprint, stage, operation, record }) {
+  async checkpoint({ fingerprint, stage, operation, record, productionRunId }) {
     requireCondition(/^[a-f0-9]{64}$/.test(fingerprint || '')
       && ['devee', 'shared_mirror', 'qat', 'production'].includes(stage)
       && /^(?:validation|deployment|bootstrap|sales-support-correction|buyer-history-correction|publication|inventory-checkpoint|native-desktop-smoke|native-desktop-preflight|preparation|restoration-checkpoint|permission:[A-Za-z][A-Za-z0-9_]*)$/.test(operation || '')
@@ -97,6 +97,11 @@ export class DeploymentJournal {
         : 'pending';
     const data = { fingerprint, stage, operation, outcome, evidenceDigest: digest(record),
       ...(correctionTerminal ? { terminalOutcome: record.terminalOutcome, reportDigest: record.reportDigest } : {}) };
+    if (productionRunId !== undefined) {
+      requireCondition(stage === 'production' && ['validation', 'deployment'].includes(operation)
+        && Number.isSafeInteger(productionRunId) && productionRunId > 0, 'SALESFORCE_CHECKPOINT_RUN_INVALID');
+      data.productionRunId = productionRunId;
+    }
     if (record.terminalValidation === true) {
       requireCondition(operation === 'validation' && ['Failed', 'Canceled', 'Expired'].includes(status)
         && /^[a-f0-9]{64}$/u.test(record.reportDigest || '') && record.validationJobId === null,

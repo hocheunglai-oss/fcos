@@ -238,7 +238,7 @@ export const RELEASE_LIST_MIGRATION_PIN = Object.freeze({
   migrationDigest: 'e4e9096e193529b4e9da1b162055cf1fbed8979b6cf100ea0f293b08cc5bdab9',
 });
 
-export const ROUTINE_SPEED_QUALIFICATION_ID = 'rapid-cc713f3aadd2-salesforce-routine-speed-qualification';
+export const ROUTINE_SPEED_QUALIFICATION_ID = 'rapid-cc713f3aadd2-salesforce-routine-speed-qualification-v2';
 export const ROUTINE_SPEED_LIVE = Object.freeze({
   ...RELEASE_LIST_REPORTER_RELEASE.previous,
   sha: RELEASE_LIST_REPORTER_RELEASE.candidate.sha,
