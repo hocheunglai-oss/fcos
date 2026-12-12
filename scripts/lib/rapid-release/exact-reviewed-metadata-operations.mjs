@@ -73,7 +73,7 @@ export async function applyExactReviewedMetadata({
       await save(operation, { ...intent, jobId: result.id, status: 'Submitted' });
       return { id: result.id, validationId, submittedAt, packageSha256: intent.packageSha256, outcome: 'pending' };
     } finally {
-      await packageReady?.cleanup();
+      await packageReady?.cleanup?.();
     }
   }
 
