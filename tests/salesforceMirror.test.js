@@ -194,6 +194,14 @@ test('mirror command refetches and validates the PR before verifying immutable r
   assert.ok(validate > refetch);
   assert.ok(verifyRemote > validate);
   assert.ok(report > verifyRemote);
+  const fetchStart = source.indexOf('function verifyImmutableRemoteHead(');
+  const fetchEnd = source.indexOf('const fetchedHead =', fetchStart);
+  assert.ok(fetchStart >= 0 && fetchEnd > fetchStart);
+  assert.match(
+    source.slice(fetchStart, fetchEnd),
+    /run\('git',\s*\[\s*'fetch',[^;]*?\],\s*\{\s*cwd: checkout,\s*env: ghEnvironment\s*\}\)/,
+    'The mirror fetch must use the isolated GitHub identity even during a nested FCOS push.',
+  );
   assert.match(source, /checkout', '--detach', pullRequest\.headRefOid/);
 });
 
