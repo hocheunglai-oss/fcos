@@ -147,7 +147,43 @@ function salesforceProjection(records, target, actors) {
 // The protected schema-free Salesforce runner records verified sandbox jobs
 // directly in the native release journal. Its reviewed fingerprint binds the
 // full metadata tree, manifest and per-org inventories.
-function nativeSalesforceProjection(chain, target) {
+// A recovery can adopt a completed sandbox under a different controller.
+// Keep both journals independently authenticated and preserve the original QAT identity.
+function adoptedProductionChain(records, sandbox, target, actors) {
+  const claims = records.filter(({ payload }) => payload?.event === 'release.prepared'
+    && payload.data?.adoptedSandboxReceiptId === sandbox.id);
+  if (claims.length !== 1) return [];
+  const releaseId = claims[0].payload.releaseId;
+  if (!releaseId || releaseId === target.releaseId) return [];
+  const own = records.filter(row => row.payload?.releaseId === releaseId);
+  if (own.some(row => row.sha !== target.journalSha || !actors.has(row.creator?.id)
+    || row.task !== 'fcos-release-journal' || row.environment !== 'fcos-release-journal-v1')) return [];
+  const chain = chainForProjection(own, releaseId);
+  if (chain.length < 4 || chain[0].id !== claims[0].id || chain[0].id <= sandbox.id) return [];
+  const first = chain[0].payload;
+  const anchor = first.data;
+  const last = chain.at(-1).payload;
+  if (anchor.adoptedSandboxManifestHash !== sandbox.payload.manifestHash
+    || first.manifestHash === sandbox.payload.manifestHash || !/^[a-f0-9]{40}$/.test(anchor.controllerSha || '')
+    || last.event !== 'release.complete' || last.data?.state !== 'salesforce_metadata_live'
+    || last.data.sandboxReceiptId !== sandbox.id) return [];
+  for (const data of [anchor, last.data]) {
+    if (data.environment !== 'fcos-production-release' || data.candidateSha !== target.journalSha
+      || data.fingerprint !== target.revision || data.controllerSha !== anchor.controllerSha
+      || !sha256.test(data.ownerDigest || '') || !Number.isSafeInteger(data.runId) || data.runId < 1) return [];
+  }
+  const checkpoints = chain.slice(1, -1);
+  if (checkpoints.some(({ payload: { event, data } }) => event !== 'salesforce.checkpoint'
+    || data.stage !== 'production' || data.fingerprint !== target.revision
+    || !['validation', 'deployment'].includes(data.operation)
+    || !['pending', 'resolved'].includes(data.outcome)
+    || ![anchor.runId, last.data.runId].includes(data.productionRunId))) return [];
+  const resolved = checkpoints.filter(row => row.payload.data.outcome === 'resolved');
+  if (resolved.length !== 2 || resolved.some(row => row.payload.data.productionRunId !== last.data.runId)) return [];
+  return chain;
+}
+
+function nativeSalesforceProjection(chain, target, records, actors) {
   const initial = chain[0]?.payload;
   const anchor = initial?.data;
   if (initial?.event !== 'release.prepared' || anchor?.candidateSha !== target.journalSha
@@ -164,13 +200,13 @@ function nativeSalesforceProjection(chain, target) {
     || !/^[a-f0-9]{40}$/.test(data.mirror?.commit || '') || !Number.isSafeInteger(data.mirror?.pullRequest)
     || data.mirror.pullRequest < 1 || data.devee?.packageSha256 !== data.qat?.packageSha256) return null;
 
-  const checkpoint = (stage, operation, until) => chain.slice(0, until).findLast(({ payload }) => payload.event === 'salesforce.checkpoint'
+  const checkpoint = (stage, operation, until, source = chain) => source.slice(0, until).findLast(({ payload }) => payload.event === 'salesforce.checkpoint'
     && payload.data?.fingerprint === target.revision && payload.data.stage === stage && payload.data.operation === operation)?.payload;
-  function verifyStage(stage, receipt, until) {
+  function verifyStage(stage, receipt, until, source = chain) {
     if (!jobId.test(receipt?.deploymentJob || '') || !jobId.test(receipt?.validationJob || '') || receipt.deploymentJob === receipt.validationJob
       || ![receipt.inventoryDigest, receipt.packageSha256, receipt.deploymentReportDigest, receipt.validationReportDigest].every(hash => sha256.test(hash || ''))) return null;
-    const validated = checkpoint(stage, 'validation', until);
-    const deployed = checkpoint(stage, 'deployment', until);
+    const validated = checkpoint(stage, 'validation', until, source);
+    const deployed = checkpoint(stage, 'deployment', until, source);
     if (validated?.data.outcome !== 'resolved' || deployed?.data.outcome !== 'resolved' || validated.data.validationTerminal
       || validated.sequence >= deployed.sequence || validated.data.job?.id !== receipt.validationJob
       || validated.data.job.packageSha256 !== receipt.packageSha256 || deployed.data.job?.id !== receipt.deploymentJob
@@ -190,11 +226,14 @@ function nativeSalesforceProjection(chain, target) {
     qat.evidence, link('Protected sandbox workflow', actionsUrl(data.runId))];
   const live = chain.find(({ payload }) => payload.event === 'release.complete' && payload.data?.state === 'salesforce_metadata_live'
     && payload.data.environment === 'fcos-production-release' && payload.data.sandboxReceiptId === sandbox.id && scopeMatches(payload.data));
-  const production = live && live.payload.sequence > until
-    && live.payload.data.production?.packageSha256 === data.qat.packageSha256
-    && live.payload.data.mirror?.commit === data.mirror.commit
-    ? verifyStage('production', live.payload.data.production, live.payload.sequence) : null;
-  if (production) evidence.push(production.evidence, link('Protected Production workflow', actionsUrl(live.payload.data.runId)));
+  const adoption = chain.at(-1) === sandbox ? adoptedProductionChain(records, sandbox, target, actors) : [];
+  const completion = live || adoption.at(-1);
+  const production = completion && (adoption.length || completion.payload.sequence > until)
+    && completion.payload.data.production?.packageSha256 === data.qat.packageSha256
+    && completion.payload.data.mirror?.commit === data.mirror.commit
+    && completion.payload.data.mirror.pullRequest === data.mirror.pullRequest
+    ? verifyStage('production', completion.payload.data.production, completion.payload.sequence, live ? chain : adoption) : null;
+  if (production) evidence.push(production.evidence, link('Protected Production workflow', actionsUrl(completion.payload.data.runId)));
   return {
     evidenceFingerprint: digest({ target: 'salesforce', revision: target.revision,
       orgId: fcosSalesforceEnvironment('qat').orgId, jobId: data.qat.deploymentJob }),
@@ -215,7 +254,7 @@ export function projectReleaseEvidence(records, target, allowedActors) {
     if (!own.length || own.some(record => record.sha !== sha || !allowedActors.has(record.creator?.id)
       || record.environment !== 'fcos-release-journal-v1' || record.task !== 'fcos-release-journal')) return null;
     const chain = chainForProjection(own, target.releaseId);
-    if (salesforce) return nativeSalesforceProjection(chain, target);
+    if (salesforce) return nativeSalesforceProjection(chain, target, records, allowedActors);
     const manifest = chain[0]?.payload.event === 'release.prepared' ? chain[0].payload.data.manifest : null;
     if (!validAppManifest(manifest, chain[0]?.payload.manifestHash, target)) return null;
     return appProjection(chain, target, manifest);

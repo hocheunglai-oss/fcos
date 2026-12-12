@@ -130,7 +130,7 @@ test('standalone Release List routes require an authenticated caller', async () 
   }
 });
 
-test('protected native Salesforce sandbox journal admits only the reviewed fingerprint and ordered QAT proof', async () => {
+function nativeSandboxFixture() {
   const records = [];
   const controllerSha = 'f'.repeat(40);
   const hash = 'a'.repeat(64);
@@ -159,6 +159,11 @@ test('protected native Salesforce sandbox journal admits only the reviewed finge
   finishStage('devee', devee);
   append('salesforce.checkpoint', { stage: 'shared_mirror', operation: 'publication', fingerprint: revision, outcome: 'resolved', mirror });
   finishStage('qat', qat);
+  return { records, read, append, scope, mirror, devee, qat };
+}
+
+test('protected native Salesforce sandbox journal admits only the reviewed fingerprint and ordered QAT proof', async () => {
+  const { records, read, append, scope, mirror, devee, qat } = nativeSandboxFixture();
   assert.equal(read(), null);
   append('release.waiting', { ...scope, state: 'salesforce_metadata_awaiting_production', mirror, devee, qat });
   assert.deepEqual(await journalReader(records).discover(0), [target]);
@@ -276,4 +281,53 @@ test('sync resists concurrent inserts and retries storage failure from the origi
   assert.equal(results[0].created+results[1].created,1);
   assert.equal(inserted.size,1);
   assert.equal([...inserted.values()][0].title,'Salesforce · Show invoice status');
+});
+
+test('a recovered Production release must adopt one verified QAT receipt without changing tester identity', () => {
+  const { records, read, append, scope, mirror, devee, qat } = nativeSandboxFixture();
+  append('release.waiting', { ...scope, state: 'salesforce_metadata_awaiting_production', mirror, devee, qat });
+  const sandbox = records.at(-1);
+  const original = read();
+  const production = { ...qat, validationJob: job('production','g').jobId, deploymentJob: job('production','h').jobId };
+  const successor = { ...scope, controllerSha: '1'.repeat(40), environment: 'fcos-production-release', runId: 456 };
+  function recovery(change = () => {}) {
+    const rows = [];
+    function add(event, data) {
+      const payload = { schemaVersion: 1, kind: 'fcos_rapid_release_event', manifestHash: '2'.repeat(64),
+        releaseId: 'linked-recovery', sequence: rows.length, previousHash: rows.at(-1)?.payload.recordHash || null, event, data };
+      change(payload);
+      rows.push({ ...sandbox, id: 100 + rows.length, payload: { ...payload, recordHash: digest(payload) } });
+    }
+    add('release.prepared', { ...successor, adoptedSandboxReceiptId: sandbox.id, adoptedSandboxManifestHash: sandbox.payload.manifestHash });
+    const checkpoint = { stage: 'production', fingerprint: revision, productionRunId: 789, outcome: 'resolved' };
+    add('salesforce.checkpoint', { ...checkpoint, operation: 'validation',
+      job: { id: production.validationJob, packageSha256: production.packageSha256 } });
+    add('salesforce.checkpoint', { ...checkpoint, operation: 'deployment',
+      job: { id: production.deploymentJob, validationId: production.validationJob } });
+    add('release.complete', { ...successor, runId: 789, state: 'salesforce_metadata_live',
+      sandboxReceiptId: sandbox.id, mirror: { ...mirror }, production: { ...production } });
+    return rows;
+  }
+  const project = changes => projectReleaseEvidence([...records,...changes], target, new Set([42]));
+  const verified = project(recovery());
+  assert.equal(verified.released, true);
+  assert.equal(verified.evidence.length, 6);
+  assert.equal(verified.evidenceFingerprint, original.evidenceFingerprint);
+  for (const [index, mutate] of [
+    [0, data => { data.adoptedSandboxManifestHash = '0'.repeat(64); }],
+    [0, data => { data.adoptedSandboxReceiptId++; }],
+    [1, data => { data.productionRunId = 987; }],
+    [2, data => { data.job.validationId = qat.validationJob; }],
+    [3, data => { data.controllerSha = scope.controllerSha; }],
+    [3, data => { data.candidateSha = '7'.repeat(40); }],
+    [3, data => { data.mirror.pullRequest++; }],
+    [3, data => { data.production.packageSha256 = '9'.repeat(64); }],
+  ]) assert.equal(project(recovery(row => { if (row.sequence === index) mutate(row.data); })).released, false);
+  const tampered = recovery();
+  tampered[2].payload.data.outcome = 'pending';
+  const untrusted = recovery();
+  untrusted[1].creator = { id: 7 };
+  for (const rows of [tampered, untrusted, recovery().slice(1), recovery().slice(0,-1), [...recovery(), ...recovery()]]) {
+    assert.equal(project(rows).released, false);
+  }
 });
