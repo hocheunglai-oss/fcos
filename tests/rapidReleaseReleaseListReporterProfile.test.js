@@ -4,7 +4,7 @@ import { canReadBackReleaseListMigration } from '../scripts/rapid-release.mjs';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { readCiaReporterPredecessor, readStemFixedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
-  CIA_REPORTER_RELEASE, RELEASE_LIST_CONTROLLER_QUALIFICATION_ID, RELEASE_LIST_MIGRATION_PIN, RELEASE_LIST_REPORTER_RELEASE,
+  ROUTINE_SPEED_QUALIFICATION_ID, ROUTINE_SPEED_LIVE, CIA_REPORTER_RELEASE, RELEASE_LIST_CONTROLLER_QUALIFICATION_ID, RELEASE_LIST_MIGRATION_PIN, RELEASE_LIST_REPORTER_RELEASE,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, appReporterReleaseForCandidate,
   dedicatedReporterSchemaDigest, isReleaseListReporterContinuation, requireTradeFxRuntimeAdmission,
   requiresMonthlyOfficeWorkbookSmoke, requiresStaffPaymentStageBinding, tradeFxRuntimeProfileBinding,
@@ -150,4 +150,18 @@ test('a lost Release List migration acknowledgement permits only exact pre-prere
     { records: [...records, { payload: { event: 'prerequisites.result' } }] },
     { records: [...records, { payload: { event: 'promote.intent' } }] },
   ]) assert.equal(canReadBackReleaseListMigration({ ...recovery, ...invalid }), false);
+});
+
+test('routine speed qualification can only exercise the installed Release List during handover', async () => {
+  const qualification = { releaseId: ROUTINE_SPEED_QUALIFICATION_ID, previous: ROUTINE_SPEED_LIVE,
+    paths: [], controllerSha, publicEnvironment, candidate: RELEASE_LIST_REPORTER_RELEASE.candidate };
+  const manifest = createManifest(qualification);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  for (const phase of ['stage', 'promote']) {
+    await assert.rejects(() => requireTradeFxRuntimeAdmission({ manifest, phase }), /QUALIFICATION_ONLY/);
+  }
+  for (const drift of [{ schemaDigest: 'a'.repeat(64) }, { deploymentId: input.previous.deploymentId }]) {
+    assert.throws(() => createManifest({ ...qualification, previous: { ...qualification.previous, ...drift } }),
+      /ROUTINE_SPEED_CONTROLLER_QUALIFICATION_SCOPE_INVALID/);
+  }
 });

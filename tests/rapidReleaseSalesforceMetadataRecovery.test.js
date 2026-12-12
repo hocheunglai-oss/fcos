@@ -15,7 +15,7 @@ function durableJournal() {
   const records = [];
   const gh = {
     candidateSha: sha('a'),
-    async write(_, { payload }) { records.push({ id: records.length + 1, creator: { id: 41898282 }, payload }); },
+    async write(_, { payload }) { records.push({ sha: gh.candidateSha, id: records.length + 1, creator: { id: 41898282 }, payload }); },
     async pages() { return records.slice().reverse(); },
   };
   return new DeploymentJournal({ github: gh, releaseId: 'routine-metadata-release-check', manifestHash: fingerprint,
@@ -41,7 +41,7 @@ function harness(report) {
     plan: { manifest, binding: { testPlan: { level: 'RunSpecifiedTests', tests: ['SimpleTest'], minimumTests: 1 } } },
     packageSha256, beforeDigest: before, afterDigest: hash('d'), fingerprint, assertOwner: () => hash('e'),
     readInventory: () => before, now: () => time, reportTerminalValidation: true };
-  return { journal, calls, run: () => applyExactReviewedMetadata(parameters) };
+  return { journal, calls, parameters, run: () => applyExactReviewedMetadata(parameters) };
 }
 const terminal = {
   id: jobId, status: 'Failed', done: true, success: false, checkOnly: true, rollbackOnError: true,
@@ -80,4 +80,21 @@ test('durably records the exact existing draft locator before a mirror publicati
   await assert.rejects(journal.checkpoint({ fingerprint, stage: 'shared_mirror', operation: 'publication',
     record: { status: 'submitting', mirrorIntent: { ...locator, branch: 'codex/../wrong' } } }), /LOCATOR_INVALID/);
   assert.equal((await journal.read()).length, 1);
+});
+
+test('stale validation and mirror movement both stop before Quick Deploy intent', async () => {
+  const successful = { ...terminal, status: 'Succeeded', success: true, numberComponentErrors: 0,
+    numberComponentsDeployed: 1, numberComponentsTotal: 1, numberTestErrors: 0,
+    numberTestsTotal: 1, numberTestsCompleted: 1, details: {
+      componentSuccesses: [{ componentType: 'ApexClass', fullName: 'SimpleTest', deleted: false, success: true }],
+      runTestResult: { successes: [{ name: 'SimpleTest' }], codeCoverageWarnings: [] },
+    } };
+  const { parameters, run, calls, journal } = harness(successful);
+  parameters.beforeQuickDeploy = () => { throw new Error('MIRROR_CHANGED'); };
+  await assert.rejects(run, /MIRROR_CHANGED/);
+  parameters.beforeQuickDeploy = () => {};
+  parameters.now = () => new Date(Date.parse(successful.completedDate) + 10 * 86400000);
+  await assert.rejects(run, /FRESH_VALIDATION_REQUIRED/);
+  assert.deepEqual(calls, { validation: 1, deployment: 0 });
+  assert.equal((await journal.read()).length, 3);
 });

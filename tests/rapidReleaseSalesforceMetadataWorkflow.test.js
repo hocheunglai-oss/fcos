@@ -55,7 +55,8 @@ test('workflow isolates source and controller and exposes Production credentials
   const text = readFileSync(new URL('../' + salesforceMetadataWorkflow, import.meta.url), 'utf8');
   const [beforeApply, apply] = text.split('\n  apply:');
   const [preflight, evidence] = beforeApply.split('\n  sandbox-evidence:');
-  assert.match(text, /group: fcos-production-release\n  cancel-in-progress: false/u);
+  assert.doesNotMatch(beforeApply, /concurrency:/);
+  assert.match(apply, /concurrency:\s+group: fcos-production-release\s+cancel-in-progress: false\s+queue: max/);
   assert.doesNotMatch(preflight, /secrets\./u);
   assert.match(preflight, /path: controller/u);
   assert.match(preflight, /path: candidate/u);

@@ -95,6 +95,60 @@ function currentRuns(github) {
   return runs;
 }
 
+// Only a terminal, unapproved evidence failure with a skipped apply may
+// precede one replacement. The two native IDs remain linked across restarts.
+export function verifyEvidenceReplacement({ runs, decision, jobs, reviews, pending, receipt, chain, saved }) {
+  const matches = runs.filter(row => row.display_title === decision.title).sort((a, b) => a.id - b.id);
+  check(matches.length === 2, 'SALESFORCE_ROUTINE_RUN_AMBIGUOUS');
+  const [original, successor] = matches.map(row => exactRoutineRun([row], decision));
+  const complete = (name, conclusion) => jobs.some(job => job.name === name && job.run_id === original.id
+    && job.run_attempt === 1 && job.status === 'completed' && job.conclusion === conclusion);
+  check(original.status === 'completed' && original.conclusion === 'failure'
+    && original.id < successor.id && original.head_sha === successor.head_sha
+    && Date.parse(original.updated_at) <= Date.parse(successor.created_at)
+    && jobs.length === 3 && complete('preflight', 'success') && complete('sandbox-evidence', 'failure')
+    && complete('production', 'skipped') && reviews.length === 0 && pending.length === 0
+    && receipt && chain.includes(receipt), 'SALESFORCE_ROUTINE_REPLACEMENT_UNVERIFIED');
+  const proof = { originalRunId: original.id, replacementRunId: successor.id, sandboxReceiptId: receipt.id };
+  const index = chain.indexOf(receipt);
+  const prefix = chain.slice(0, index + 1);
+  check(!pendingOperations(prefix).length && !prefix.some(row => row.payload.data.stage === 'production'),
+    'SALESFORCE_ROUTINE_REPLACEMENT_UNVERIFIED');
+  if (saved !== undefined) {
+    check(canonical(saved) === canonical(proof), 'SALESFORCE_ROUTINE_REPLACEMENT_CHANGED');
+  }
+  // Initial admission requires a pristine sandbox tip. Only a previously
+  // linked successor may subsequently be followed across Production writes.
+  if (index < chain.length - 1) {
+    check(saved && ['in_progress', 'completed'].includes(successor.status)
+      && chain.slice(index + 1).every(({ payload: { event, data } }) =>
+        event === 'salesforce.checkpoint' && data.stage === 'production'
+        && ['validation', 'deployment'].includes(data.operation) && data.productionRunId === successor.id
+        && data.fingerprint === receipt.payload.data.fingerprint),
+    'SALESFORCE_ROUTINE_REPLACEMENT_UNVERIFIED');
+  }
+  return proof;
+}
+
+async function productionRun({ github, runs, decision, receipt, chain, scope, directory, mode }) {
+  const matches = runs.filter(row => row.display_title === decision.title).sort((a, b) => a.id - b.id);
+  const file = join(directory, scope.manifestHash + '-replacement.json');
+  if (matches.length <= 1 && !existsSync(file)) return exactRoutineRun(matches, decision);
+  check(matches.length === 2, 'SALESFORCE_ROUTINE_RUN_AMBIGUOUS');
+  const [original, successor] = matches;
+  const path = repo + '/actions/runs/' + original.id;
+  const saved = existsSync(file) ? readJson(file) : undefined;
+  const proof = verifyEvidenceReplacement({ runs: matches, decision, receipt, chain, saved,
+    jobs: github.read(path + '/attempts/1/jobs?per_page=100').jobs,
+    reviews: github.read(path + '/approvals'), pending: github.read(path + '/pending_deployments') });
+  await assertFrozenWorkflow({ github, controllerSha: scope.controllerSha, dispatcherSha: original.head_sha, path: salesforceMetadataWorkflow });
+  if (saved === undefined && mode === 'prepare') {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    writeFileSync(file, JSON.stringify(proof) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+  }
+  return successor;
+}
+
 function savedIntent(directory, request) {
   const file = join(directory, request.manifestHash + '-' + request.phase + '.json');
   if (existsSync(file)) {
@@ -160,7 +214,8 @@ async function prepare({ mode, manifest, candidate }) {
     const phase = receipt ? 'production' : 'sandbox';
     const sandboxReceiptId = receipt?.id ?? null;
     const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
-    const run = exactRoutineRun(runs, decision);
+    const run = receipt ? await productionRun({ github, runs, decision, receipt, chain, scope, directory: intentDirectory, mode })
+      : exactRoutineRun(runs, decision);
     if (run) {
       await assertFrozenWorkflow({ github, controllerSha: scope.controllerSha, dispatcherSha: run.head_sha, path: salesforceMetadataWorkflow });
       if (phase === 'production' && run.status === 'waiting') {

@@ -52,6 +52,7 @@ delete ghEnvironment.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN;
 const hostedRunner = process.env.GITHUB_ACTIONS === 'true';
 const hostedMirrorToken = hostedRunner && process.env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN;
 if (hostedMirrorToken) ghEnvironment.GH_TOKEN = hostedMirrorToken;
+const verifiedMirrorBytes = new Set();
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -411,7 +412,7 @@ function configurePushIdentity(checkout) {
 
 function assertCommitAttribution(commit) {
   const record = json('gh', ['api', `repos/${PUBLICATION.repository}/commits/${commit}`], { env: ghEnvironment });
-  if (record?.author?.login !== PUBLICATION.requiredAccount
+  if (record?.sha !== commit || record?.author?.login !== PUBLICATION.requiredAccount
     || record?.author?.id !== PUBLICATION.requiredAccountId
     || record?.committer?.login !== PUBLICATION.requiredAccount
     || record?.committer?.id !== PUBLICATION.requiredAccountId) {
@@ -421,9 +422,10 @@ function assertCommitAttribution(commit) {
 
 export function validatePublicationPullRequest(
   pullRequest,
-  { branch, headOid, publication = PUBLICATION },
+  { branch, headOid, number = pullRequest?.number, publication = PUBLICATION },
 ) {
   if (!Number.isSafeInteger(pullRequest?.number)
+    || pullRequest.number < 1 || pullRequest.number !== number
     || !hasRequiredPullRequestShape(pullRequest, publication)
     || pullRequest?.headRefName !== branch
     || pullRequest?.headRefOid !== headOid) {
@@ -456,6 +458,70 @@ function verifyImmutableRemoteHead(checkout, pullRequest, inventory, manifest, m
   validateFetchedPullRequestHead(fetchedHead, pullRequest);
   run('git', ['checkout', '--detach', pullRequest.headRefOid], { cwd: checkout });
   verifyCheckout(checkout, inventory, manifest, metadataRoot);
+}
+
+function assertRemoteMirrorHead(pullRequest) {
+  validateFetchedPullRequestHead(remoteBranchHead(pullRequest.headRefName), pullRequest);
+}
+
+function selectMirrorDraft(expectedHead) {
+  const { pullRequest: selected } = publicationBranch('check');
+  const commit = selected.headRefOid;
+  if (!/^[a-f0-9]{40}$/u.test(commit || '') || (expectedHead &&
+    (commit !== expectedHead.commit || selected.number !== expectedHead.pullRequest))) {
+    throw new Error('Shared Salesforce draft does not match the previously verified publication.');
+  }
+  return selected;
+}
+
+function readCurrentMirrorDraft(selected) {
+  const { headRefName: branch, headRefOid: commit } = selected;
+  const draft = refetchPullRequest(selected, branch);
+  validatePublicationPullRequest(draft, { branch, headOid: commit, number: selected.number });
+  assertCommitAttribution(commit);
+  assertRemoteMirrorHead(draft);
+  return draft;
+}
+
+// Use after complete mirror verification, immediately before a dependent deployment write.
+export function assertSharedMirrorHead(expectedHead) {
+  if (!Number.isSafeInteger(expectedHead?.pullRequest) || expectedHead.pullRequest < 1
+    || !/^[a-f0-9]{40}$/u.test(expectedHead?.commit || '')) {
+    throw new Error('An exact verified Salesforce mirror pull request and commit are required.');
+  }
+  assertIdentity();
+  return readCurrentMirrorDraft(selectMirrorDraft(expectedHead));
+}
+
+function mirrorByteProofKey(repository, pullRequest, inventory, deployment) {
+  return JSON.stringify([repository.id, pullRequest.number, pullRequest.headRefName, pullRequest.baseRefName,
+    pullRequest.headRefOid, inventory.sourceTreeHash, deployment.releaseMode, deployment.deploymentJobId,
+    deployment.validationJobId]);
+}
+
+function checkSharedMirror({ repository, inventory, manifest, deveeDeployment, expectedHead, metadataRoot }) {
+  const selected = selectMirrorDraft(expectedHead);
+  const { headRefName: branch, headRefOid: commit } = selected;
+  const key = mirrorByteProofKey(repository, selected, inventory, deveeDeployment);
+  if (!verifiedMirrorBytes.has(key)) {
+    const temporary = mkdtempSync(path.join(tmpdir(), 'fcos-salesforce-mirror-'));
+    const checkout = path.join(temporary, 'repository');
+    try {
+      run('gh', ['repo', 'clone', PUBLICATION.repository, checkout, '--', '--branch', branch,
+        '--single-branch', '--depth', '1', '--no-tags', '--no-checkout'], { env: ghEnvironment });
+      validateFetchedPullRequestHead(run('git', ['rev-parse', 'HEAD'], { cwd: checkout }), selected);
+      run('git', ['checkout', '--detach', commit], { cwd: checkout });
+      verifyCheckout(checkout, inventory, manifest, metadataRoot);
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  } else {
+    assertInventoryUnchanged(inventory, metadataRoot);
+  }
+  const pullRequest = readCurrentMirrorDraft(selected);
+  verifiedMirrorBytes.add(key);
+  return publicationReport({ mode: 'check', inventory, deveeDeployment,
+    publication: { changed: false, branch, commit }, pullRequest });
 }
 
 export function publicationReport({ inventory, deveeDeployment, publication, pullRequest, mode = MODE }) {
@@ -534,10 +600,11 @@ export function executeSharedMirror({ mode, metadataRoot = sourceRoot, proofReso
   if (!['check', 'publish'].includes(mode)) {
     throw new Error('Choose exactly one mode: --check or --publish.');
   }
-  assertIdentity();
+  const repository = assertIdentity();
   const inventory = sourceInventory(metadataRoot);
   const deveeDeployment = proofResolver(inventory);
   const manifest = expectedManifest(inventory);
+  if (mode === 'check') return checkSharedMirror({ repository, inventory, manifest, deveeDeployment, expectedHead, metadataRoot });
   const selected = publicationBranch(mode);
   const initialRemoteHead = remoteBranchHead(selected.branch);
   if (expectedHead && (initialRemoteHead !== expectedHead.commit || selected.pullRequest?.number !== expectedHead.pullRequest)) {
@@ -553,15 +620,17 @@ export function executeSharedMirror({ mode, metadataRoot = sourceRoot, proofReso
   const checkout = path.join(temporary, 'repository');
   try {
     cloneBranch(checkout, selected.branch, Boolean(initialRemoteHead), mode);
-    if (mode === 'publish') syncCheckout(checkout, inventory, manifest, metadataRoot);
+    syncCheckout(checkout, inventory, manifest, metadataRoot);
     verifyCheckout(checkout, inventory, manifest, metadataRoot);
-    const publication = mode === 'publish'
-      ? publish(checkout, selected.branch, initialRemoteHead, selected.pullRequest, inventory, assertPublicationCurrent, metadataRoot)
-      : { changed: false, branch: selected.branch, commit: run('git', ['rev-parse', 'HEAD'], { cwd: checkout }), pullRequest: selected.pullRequest };
+    const publication = publish(checkout, selected.branch, initialRemoteHead, selected.pullRequest, inventory, assertPublicationCurrent, metadataRoot);
     const pullRequest = refetchPullRequest(publication.pullRequest, publication.branch);
-    validatePublicationPullRequest(pullRequest, { branch: publication.branch, headOid: publication.commit });
+    validatePublicationPullRequest(pullRequest, {
+      branch: publication.branch, headOid: publication.commit, number: selected.pullRequest?.number ?? pullRequest.number,
+    });
     assertCommitAttribution(publication.commit);
     verifyImmutableRemoteHead(checkout, pullRequest, inventory, manifest, metadataRoot);
+    assertRemoteMirrorHead(pullRequest);
+    verifiedMirrorBytes.add(mirrorByteProofKey(repository, pullRequest, inventory, deveeDeployment));
     return publicationReport({
       mode,
       inventory,

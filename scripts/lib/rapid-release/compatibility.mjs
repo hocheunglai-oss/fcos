@@ -86,20 +86,32 @@ export function nativeCompatibilityReader({ provider, env = process.env, createC
   });
 }
 export async function verifyNativeHandoverDatabase(db, handover) {
-  const latest=(await db.query("select receipt_id,handover_id,plan_hash,evidence from fcos_release_coordination.rapid_handover_receipts where phase='finalized' order by receipt_id desc limit 1")).rows[0];
-  const control=(await db.query('select to_jsonb(c) as control from fcos_release_coordination.control c where singleton')).rows[0]?.control;
-  const open=(await db.query("select count(*)::int as count from fcos_release_coordination.rapid_handover_receipts p where p.phase='prepared' and not exists(select 1 from fcos_release_coordination.rapid_handover_receipts c where c.handover_id=p.handover_id and c.phase in ('aborted','finalized'))")).rows[0]?.count;
-  const unknown=(await db.query("select count(*)::int as count from fcos_release_coordination.operations o where o.phase in ('production.stage','production.promote','production.rollback') and (select e.state from fcos_release_coordination.operation_events e where e.operation_id=o.operation_id order by event_id desc limit 1) is distinct from 'complete'")).rows[0]?.count;
-  const guard=(await db.query("select encode(sha256(convert_to(pg_get_functiondef('fcos_release_coordination.rapid_handover_control_guard()'::regprocedure),'UTF8')),'hex') as digest,(select count(*)::int from pg_trigger where tgrelid='fcos_release_coordination.control'::regclass and tgname in ('rapid_handover_control_guard','rapid_handover_control_no_truncate') and tgenabled='O') as triggers")).rows[0];
-  requireCondition(latest && Number(latest.receipt_id)===handover.databaseReceiptId && latest.handover_id===handover.handoverId
-    && latest.plan_hash===handover.planHash && latest.evidence.controllerSha===handover.controllerSha
-    && handoverDigest(latest.evidence)===handover.nativeCoordinatorReadbackDigest
-    && handoverDigest(latest.evidence.review)===handoverDigest(handover.nativeReview)
-    && latest.evidence.qualificationDigest===handover.qualificationDigest
-    && handoverDigest(control)===handoverDigest({...latest.evidence.controlPreimage,mode:'frozen'})
-    && guard?.digest===latest.evidence.guardDigest && guard.triggers===2 && Number(open)===0 && Number(unknown)===0,
-  'CURRENT_PERMANENT_HANDOVER_RECEIPT_REQUIRED');
-  return {databaseReceiptId:Number(latest.receipt_id),evidenceDigest:handover.nativeCoordinatorReadbackDigest,observedAt:new Date().toISOString()};
+  const { rows: [state] } = await db.query(`
+    select latest.*,
+      (select to_jsonb(c) from fcos_release_coordination.control c where singleton) as control,
+      (select count(*)::int from fcos_release_coordination.rapid_handover_receipts p
+       where p.phase = 'prepared' and not exists (
+         select 1 from fcos_release_coordination.rapid_handover_receipts c
+         where c.handover_id = p.handover_id and c.phase in ('aborted', 'finalized')
+       )) as open_preparations,
+      (select count(*)::int from fcos_release_coordination.operations o
+       where o.phase in ('production.stage', 'production.promote', 'production.rollback')
+         and (select e.state from fcos_release_coordination.operation_events e where e.operation_id = o.operation_id
+              order by e.event_id desc limit 1) is distinct from 'complete') as unknown_operations,
+      encode(sha256(convert_to(pg_get_functiondef('fcos_release_coordination.rapid_handover_control_guard()'::regprocedure), 'UTF8')), 'hex') as guard_digest,
+      (select count(*)::int from pg_trigger where tgrelid = 'fcos_release_coordination.control'::regclass
+       and tgname in ('rapid_handover_control_guard', 'rapid_handover_control_no_truncate') and tgenabled = 'O') as guard_triggers
+    from (select receipt_id, handover_id, plan_hash, evidence from fcos_release_coordination.rapid_handover_receipts
+          where phase = 'finalized' order by receipt_id desc limit 1) latest`);
+  requireCondition(state && Number(state.receipt_id) === handover.databaseReceiptId && state.handover_id === handover.handoverId
+    && state.plan_hash === handover.planHash && state.evidence.controllerSha === handover.controllerSha
+    && handoverDigest(state.evidence) === handover.nativeCoordinatorReadbackDigest
+    && handoverDigest(state.evidence.review) === handoverDigest(handover.nativeReview)
+    && state.evidence.qualificationDigest === handover.qualificationDigest
+    && handoverDigest(state.control) === handoverDigest({ ...state.evidence.controlPreimage, mode: 'frozen' })
+    && state.guard_digest === state.evidence.guardDigest && state.guard_triggers === 2
+    && state.open_preparations === 0 && state.unknown_operations === 0, 'CURRENT_PERMANENT_HANDOVER_RECEIPT_REQUIRED');
+  return { databaseReceiptId: Number(state.receipt_id), evidenceDigest: handover.nativeCoordinatorReadbackDigest, observedAt: new Date().toISOString() };
 }
 export async function assertNativeHandoverState({handover,env=process.env,createClient,openDatabase,createIntentStore,github}) {
   return withPinnedReadOnlyDatabase({env,createClient,openDatabase,createIntentStore,github},db=>verifyNativeHandoverDatabase(db,handover));

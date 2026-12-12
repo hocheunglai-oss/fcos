@@ -238,7 +238,16 @@ export const RELEASE_LIST_MIGRATION_PIN = Object.freeze({
   migrationDigest: 'e4e9096e193529b4e9da1b162055cf1fbed8979b6cf100ea0f293b08cc5bdab9',
 });
 
+export const ROUTINE_SPEED_QUALIFICATION_ID = 'rapid-cc713f3aadd2-salesforce-routine-speed-qualification-v2';
+export const ROUTINE_SPEED_LIVE = Object.freeze({
+  ...RELEASE_LIST_REPORTER_RELEASE.previous,
+  sha: RELEASE_LIST_REPORTER_RELEASE.candidate.sha,
+  deploymentId: 'dpl_FWnVJu4dZoqUnbX6tz35DWsU97R9',
+  schemaDigest: '66826dd0d7ccba04549c86bbe53e5ebaaed61036f059d00da9b45c98f8b67968',
+});
+
 const reporterHandoverAnchors = new Map([
+  [ROUTINE_SPEED_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ROUTINE_SPEED']],
   [RELEASE_LIST_CONTROLLER_QUALIFICATION_ID, [CIA_REPORTER_RELEASE.candidate, RELEASE_LIST_REPORTER_RELEASE.previous, 'RELEASE_LIST']],
   [CIA_REPORTER_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'CIA_REPORTER']],
   [CORRECTED_PDF_PRODUCTION_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'CORRECTED_PDF_PRODUCTION']],
@@ -389,7 +398,8 @@ export function isReleaseListReporterContinuation(manifest) {
 }
 
 export function isReleaseListControllerQualification(manifest) {
-  return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID;
+  return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
+    || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID;
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
