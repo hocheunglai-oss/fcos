@@ -246,7 +246,26 @@ export const ROUTINE_SPEED_LIVE = Object.freeze({
   schemaDigest: '66826dd0d7ccba04549c86bbe53e5ebaaed61036f059d00da9b45c98f8b67968',
 });
 
+export const ORDINARY_REPORTER_QUALIFICATION_ID = 'rapid-cc713f3aadd2-ordinary-reporter-qualification';
+
+export const ordinaryAppReporterPaths = Object.freeze([
+  'api/_marketIntelligenceTrading.js',
+  'tests/marketFallbackCalendarParity.test.js',
+  'tests/marketYearBoundaryFallback.test.js',
+]);
+
+export function ordinaryAppReporterReleaseId(sha) {
+  return `rapid-${sha.slice(0, 12)}-ordinary-app`;
+}
+
+export function isOrdinaryAppReporterContinuation(manifest) {
+  const sha = manifest?.candidate?.sha;
+  return usesTradeFxDedicatedReporter(manifest) && /^[a-f0-9]{40}$/u.test(sha || '')
+    && manifest.releaseId === ordinaryAppReporterReleaseId(sha);
+}
+
 const reporterHandoverAnchors = new Map([
+  [ORDINARY_REPORTER_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ORDINARY_REPORTER']],
   [ROUTINE_SPEED_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ROUTINE_SPEED']],
   [RELEASE_LIST_CONTROLLER_QUALIFICATION_ID, [CIA_REPORTER_RELEASE.candidate, RELEASE_LIST_REPORTER_RELEASE.previous, 'RELEASE_LIST']],
   [CIA_REPORTER_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'CIA_REPORTER']],
@@ -399,13 +418,14 @@ export function isReleaseListReporterContinuation(manifest) {
 
 export function isReleaseListControllerQualification(manifest) {
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
-    || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID;
+    || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
+    || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID;
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
   return isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
-    || isReleaseListReporterContinuation(manifest);
+    || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest);
 }
 
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
@@ -424,7 +444,7 @@ export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, pre
 }
 
 export function inheritsStemFixedReporter(manifest) {
-  return appReporterReleases.some(pin => matchesReporterContinuation(manifest, pin));
+  return isOrdinaryAppReporterContinuation(manifest) || appReporterReleases.some(pin => matchesReporterContinuation(manifest, pin));
 }
 
 export function requiresStaffPaymentStageBinding(manifest) {
@@ -478,6 +498,23 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && Object.entries(liveDeployment).every(([key, value]) => previous?.[key] === value)
       && selection?.salesforce === false && selection.database === false && selection.broad === false,
     `${name}_CONTROLLER_QUALIFICATION_SCOPE_INVALID`);
+    return;
+  }
+  if (/^rapid-[a-f0-9]{12}-ordinary-app$/u.test(releaseId || '')) {
+    const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
+    enforce(isOrdinaryAppReporterContinuation({ runtimeProfile: profile, releaseId, candidate })
+      && /^[a-f0-9]{40}$/u.test(previous?.sha || '') && previous.sha !== candidate.sha
+      && /^dpl_[A-Za-z0-9]+$/u.test(previous.deploymentId || '')
+      && previous.schemaDigest === ROUTINE_SPEED_LIVE.schemaDigest
+      && previous.configurationDigest === ROUTINE_SPEED_LIVE.configurationDigest
+      && candidate.lockDigest === RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest
+      && prerequisites === null && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === false && selection.broad === true && selection.normalRole === true
+      && Array.isArray(selection.modules) && needed.every(id => selection.modules.includes(id))
+      && Array.isArray(paths) && paths.includes(ordinaryAppReporterPaths[0]) && new Set(paths).size === paths.length
+      && paths.every(path => ordinaryAppReporterPaths.includes(path)),
+    'ORDINARY_APP_REPORTER_SCOPE_INVALID');
     return;
   }
   const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));

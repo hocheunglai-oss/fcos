@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
+import {
+  readStemFixedReporterPredecessor, readVerifiedReporterPredecessor,
+} from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
+import {
+  ordinaryAppReporterPaths, ordinaryAppReporterReleaseId, RELEASE_LIST_REPORTER_RELEASE, ROUTINE_SPEED_LIVE,
+  STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
+} from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+
+const { repository, account, supabaseProject } = targets();
+const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+const publicEnvironment = {
+  VITE_SUPABASE_URL: `https://${supabaseProject}.supabase.co`,
+  VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_qualification_only',
+};
+const refused = { code: 'ORDINARY_APP_REPORTER_PREDECESSOR_UNVERIFIED' };
+const publisher = { login: 'github-actions[bot]', id: 41898282 };
+const capturedAt = '2025-01-02T03:04:05Z';
+const anchorReached = new Error('Exact Release List anchor reached');
+
+function candidate(number, predecessor = ROUTINE_SPEED_LIVE) {
+  const sha = number.toString(16).padStart(12, '0') + '1'.repeat(28);
+  return createManifest({
+    candidate: { ...RELEASE_LIST_REPORTER_RELEASE.candidate, sha, sourceDigest: digest({ sha }) },
+    controllerSha: 'a'.repeat(40), releaseId: ordinaryAppReporterReleaseId(sha),
+    previous: { ...predecessor }, paths: ordinaryAppReporterPaths, publicEnvironment,
+    runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE, reportingActorHash, reporterConfigDigest,
+  });
+}
+
+function observedDeployment(manifest, deploymentId) {
+  return { ...ROUTINE_SPEED_LIVE, sha: manifest.candidate.sha, deploymentId };
+}
+
+function journalEvents(manifest, deploymentId) {
+  const { buildId, node } = manifest.build;
+  const { sha, sourceDigest, lockDigest } = manifest.candidate;
+  const manifestHash = digest(manifest);
+  const artifactDigest = 'd'.repeat(64);
+  const previousDeploymentId = manifest.previous.deploymentId;
+  const binding = tradeFxRuntimeProfileBinding(manifest);
+  const deployment = { id: deploymentId, sha, manifestHash, buildId, artifactDigest, target: 'production', ...binding };
+  const operation = (phase, request, state) => {
+    const operationId = `${manifest.releaseId}-${phase}`;
+    return [
+      [`${phase}.intent`, { operationId, requestHash: digest(request), request }],
+      [`${phase}.result`, { operationId, outcome: 'applied', result: { ...deployment, state } }],
+    ];
+  };
+  return [
+    ['release.prepared', { manifest }],
+    ['build.passed', { schemaVersion: 1, buildId, candidateSha: sha, sourceDigest, lockDigest, artifactDigest,
+      controllerSha: manifest.controllerSha, qualityPassed: true, performancePassed: true, node }],
+    ...operation('stage', { buildId, artifactDigest, candidateSha: sha, previousDeploymentId,
+      target: 'production', skipDomain: true, ...binding }, 'BUILDING'),
+    ['smoke.passed', { passed: true, deploymentId, buildId, login: true, restrictedAccess: true, normalRole: true,
+      businessWrites: 0, modules: manifest.selection.modules, staffPaymentBinding: { deploymentId, manifestHash, httpStatus: 401 },
+      normalRoleEvidence: { reads: [{ module: 'cashflow_forecast', path: '/api/functions/cashflowForecast',
+        authenticated: true, status: 200, dataVerified: true }] },
+      tradeFxStagedDenials: { callback: { status: 404, code: 'SALESFORCE_COMPANY_FX_UNAVAILABLE' },
+        cashReport: { status: 403, code: 'FCOS_DEPLOYMENT_READ_ONLY' } },
+      monthlyOffice: { downloadVerified: true, tabsVerified: true, monthlyRowsVerified: true,
+        hongKongCutoffVerified: true, outlinesVerified: true } }],
+    ['approval.accepted', { manifestHash, candidateSha: sha, buildId, deploymentId, previousDeploymentId,
+      environment: 'fcos-production-release', reviewer: account, nativeReviewVerified: true,
+      runId: 123, approvedAt: '2025-01-02T03:00:00Z' }],
+    ...operation('promote', { deploymentId, previousDeploymentId, buildId }, 'READY'),
+    ['live.passed', { passed: true, deploymentId, buildId, observationMs: 300000, businessWrites: 0,
+      tradeFxDedicatedReporter: { actorHash: reportingActorHash, candidateSha: sha, manifestHash, deploymentId, buildId,
+        signedReadVerified: true, reportReadComplete: true, permissionsReadOnlyVerified: true, businessWrites: 0 } }],
+    ['release.complete', { deploymentId }],
+  ];
+}
+
+function journal(manifest, events) {
+  const { sha } = manifest.candidate;
+  let previousHash = null;
+  return events.map(([event, data], sequence) => {
+    const payload = { schemaVersion: 1, kind: 'fcos_rapid_release_event', manifestHash: digest(manifest),
+      releaseId: manifest.releaseId, sequence, previousHash, event, data };
+    const recordHash = digest(payload);
+    previousHash = recordHash;
+    return { id: 100 + sequence, sha, ref: sha, task: 'fcos-release-journal', environment: 'fcos-release-journal-v1',
+      creator: publisher, repository_url: `https://api.github.com/repos/${repository}`, created_at: capturedAt,
+      payload: { ...payload, recordHash } };
+  });
+}
+
+function githubHistory(entries) {
+  const reads = [];
+  return {
+    reads,
+    pages: async path => {
+      const match = new RegExp(`^/repos/${repository}/deployments\\?environment=fcos-release-journal-v1&sha=([0-9a-f]{40})&per_page=100$`, 'u').exec(path);
+      assert.ok(match, path);
+      const [, sha] = match;
+      reads.push(sha);
+      if (sha === ROUTINE_SPEED_LIVE.sha) throw anchorReached;
+      assert.ok(entries.has(sha));
+      return entries.get(sha);
+    },
+  };
+}
+
+function shadow(github, manifest, overrides = {}) {
+  const current = { ...manifest.previous, currentDeploymentId: manifest.previous.deploymentId,
+    observedAt: new Date().toISOString(), ...tradeFxRuntimeProfileBinding(manifest), ...overrides };
+  return readVerifiedReporterPredecessor({ github, manifest, current });
+}
+
+test('two complete ordinary predecessors reach the exact Release List anchor through stage and shadow lineage', async () => {
+  const first = candidate(1);
+  const second = candidate(2, observedDeployment(first, 'dpl_First'));
+  const next = candidate(3, observedDeployment(second, 'dpl_Second'));
+  const history = new Map([
+    [first.candidate.sha, journal(first, journalEvents(first, 'dpl_First')).reverse()],
+    [second.candidate.sha, journal(second, journalEvents(second, 'dpl_Second'))],
+  ]);
+  const expected = [second.candidate.sha, first.candidate.sha, ROUTINE_SPEED_LIVE.sha];
+  const stagingGitHub = githubHistory(history);
+  await assert.rejects(readStemFixedReporterPredecessor({ github: stagingGitHub, manifest: next }), error => error === anchorReached);
+  assert.deepEqual(stagingGitHub.reads, expected);
+  const shadowGitHub = githubHistory(history);
+  await assert.rejects(shadow(shadowGitHub, next), error => error === anchorReached);
+  assert.deepEqual(shadowGitHub.reads, expected);
+});
+
+test('ordinary shadow rejects stale or mismatched live evidence before any historic lookup', async () => {
+  for (const overrides of [
+    { observedAt: new Date(Date.now() - 121_000).toISOString() },
+    { currentDeploymentId: 'dpl_Different' },
+    { schemaDigest: 'f'.repeat(64) },
+    { tradeFxReporterDigest: 'f'.repeat(64) },
+    { tradeFxRuntimeDigest: 'f'.repeat(64) },
+  ]) {
+    const github = githubHistory(new Map());
+    await assert.rejects(shadow(github, candidate(1), overrides), { code: 'LIVE_REPORTER_PREDECESSOR_UNVERIFIED' });
+    assert.deepEqual(github.reads, []);
+  }
+});
+
+test('ordinary lineage rejects incomplete, ambiguous, out-of-order and forged journal records', async () => {
+  const first = candidate(1);
+  const next = candidate(2, observedDeployment(first, 'dpl_First'));
+  const exact = () => journal(first, journalEvents(first, 'dpl_First'));
+  const completed = journalEvents(first, 'dpl_First').at(-1);
+  const reversedApproval = journalEvents(first, 'dpl_First');
+  reversedApproval.splice(6, 0, ...reversedApproval.splice(5, 1));
+  const recordsToReject = [
+    exact().slice(0, -1),
+    [...exact(), exact().at(-1)],
+    journal(first, [...journalEvents(first, 'dpl_First'), completed]),
+    journal(first, reversedApproval),
+    exact().map(row => row.payload.event === 'promote.result' ? { ...row, creator: { ...publisher, id: 1 } } : row),
+    exact().map(row => row.payload.event === 'smoke.passed' ? { ...row, payload: { ...row.payload, previousHash: null } } : row),
+  ];
+  for (const records of recordsToReject) {
+    const github = githubHistory(new Map([[first.candidate.sha, records]]));
+    await assert.rejects(shadow(github, next), { message: /ORDINARY_APP_REPORTER_PREDECESSOR_UNVERIFIED|JOURNAL_DIGEST_INVALID/u });
+    assert.deepEqual(github.reads, [first.candidate.sha]);
+  }
+});
+
+test('ordinary lineage requires bound release proofs and rejects any prerequisite, termination or rollback', async () => {
+  const first = candidate(1);
+  const next = candidate(2, observedDeployment(first, 'dpl_First'));
+  for (const [name, update, error] of [
+    ['smoke.passed', smoke => { delete smoke.monthlyOffice; }, 'SMOKE_MONTHLY_OFFICE_PROOF_REQUIRED'],
+    ['smoke.passed', smoke => { smoke.staffPaymentBinding.httpStatus = 200; }, 'STAFF_PAYMENT_STAGE_BINDING_UNVERIFIED'],
+    ['smoke.passed', smoke => { smoke.normalRole = false; }, 'STAGED_SMOKE_INCOMPLETE'],
+    ['smoke.passed', smoke => { smoke.restrictedAccess = false; }, 'STAGED_SMOKE_INCOMPLETE'],
+    ['approval.accepted', approval => { approval.previousDeploymentId = 'dpl_Other'; }, 'EXACT_PRODUCTION_AUTHORIZATION_REQUIRED'],
+    ['approval.accepted', approval => { approval.approvedAt = '2025-01-01T03:00:00Z'; }, 'EXACT_PRODUCTION_AUTHORIZATION_REQUIRED'],
+    ['approval.accepted', approval => { approval.reviewer = 'wrong-owner'; }, 'EXACT_PRODUCTION_AUTHORIZATION_REQUIRED'],
+    ['stage.result', stage => { stage.result.tradeFxReporterDigest = 'f'.repeat(64); }, refused.code],
+    ['promote.intent', intent => { intent.request.previousDeploymentId = 'dpl_Other'; }, refused.code],
+    ['live.passed', live => { live.tradeFxDedicatedReporter.permissionsReadOnlyVerified = false; }, refused.code],
+    ['live.passed', live => { live.tradeFxDedicatedReporter.buildId = 'f'.repeat(64); }, refused.code],
+    ['live.passed', live => { live.observationMs = 299999; }, refused.code],
+    ['release.complete', (_, events) => { events.push(['prerequisites.passed', {}]); }, refused.code],
+    ['release.complete', (_, events) => { events.push(['release.terminated', {}]); }, refused.code],
+    ['release.complete', (_, events) => { events.push(['rollback.result', {}]); }, refused.code],
+    ['release.complete', (_, events) => { events.push(['stage.intent', { operationId: 'unresolved' }]); }, refused.code],
+  ]) {
+    const events = journalEvents(first, 'dpl_First');
+    update(events.find(([event]) => event === name)[1], events);
+    const github = githubHistory(new Map([[first.candidate.sha, journal(first, events)]]));
+    await assert.rejects(shadow(github, next), { code: error }, name);
+    assert.deepEqual(github.reads, [first.candidate.sha]);
+  }
+});
+
+test('ordinary lineage bounds traversal and rejects candidate cycles without re-reading records', async () => {
+  const next = candidate(2, observedDeployment(candidate(1), 'dpl_First'));
+  const cyclic = candidate(1, observedDeployment(next, 'dpl_Second'));
+  const cycleGitHub = githubHistory(new Map([[cyclic.candidate.sha, journal(cyclic, journalEvents(cyclic, 'dpl_First'))]]));
+  await assert.rejects(shadow(cycleGitHub, next), refused);
+  assert.deepEqual(cycleGitHub.reads, [cyclic.candidate.sha]);
+
+  const history = new Map();
+  let previous = ROUTINE_SPEED_LIVE;
+  for (let number = 1; number <= 65; number += 1) {
+    const release = candidate(number, previous);
+    const deploymentId = `dpl_Release${number}`;
+    history.set(release.candidate.sha, journal(release, journalEvents(release, deploymentId)));
+    previous = observedDeployment(release, deploymentId);
+  }
+  const longGitHub = githubHistory(history);
+  await assert.rejects(shadow(longGitHub, candidate(66, previous)), refused);
+  assert.equal(longGitHub.reads.length, 64);
+  assert.equal(new Set(longGitHub.reads).size, 64);
+});

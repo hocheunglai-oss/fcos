@@ -124,6 +124,14 @@ Verify that the pinned public repository returns the exact journal receipts unde
 
 If migration acknowledgement is lost, reconcile the original durable submission. A post-migration schema is eligible for readback only with the original protected approval and exact submission digest. Alias promotion still requires the verified migration result and a fresh reporter read.
 
+### Ordinary Markets app fixes with the dedicated reporter
+
+Use this path for a reviewed change to the existing Markets Trading module and its allowed tests. Prepare with the active controller using `--ordinary-app true` and the existing dedicated reporter profile, actor digest and configuration digest. Supply the verified live deployment as the baseline. The eligibility check requires the same dependency lock, configuration and schema as the verified Release List anchor. Broader changes use their existing review path.
+
+Keep the exact same-repository source PR open and ready for review through Production. The protected runner checks its owner, immutable head and base, bounded linear commit history, exact changed paths and regular file modes. This read-only check uses the existing release dispatcher and approval. It creates no new approval gate.
+
+Stage and promote through their usual protected jobs. Keep the authenticated normal and restricted smoke, workbook check, staff payment protections and signed reporter read. Each completed release must link back to the verified Release List journal. For later fixes, use the latest verified live deployment as the baseline. If the source review, lineage or live baseline changes, stop at the affected check and reconcile it before continuing.
+
 ### Contracts Filling check-only staging
 
 While Deprecated Invoices remains on tester hold, use the dedicated **FCOS Contracts check-only staging** workflow to record check-only evidence for `cbee5771`. The routine Salesforce workflow still requires installed sandbox jobs and an admitted mirror before Production. Check-only staging cannot supply that receipt.
