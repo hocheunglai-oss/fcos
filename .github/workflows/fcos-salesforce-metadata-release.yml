@@ -30,10 +30,6 @@ permissions:
   contents: read
   actions: read
   deployments: read
-concurrency:
-  group: fcos-production-release
-  cancel-in-progress: false
-  queue: max
 
 jobs:
   preflight:
@@ -165,6 +161,10 @@ jobs:
           FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
 
   apply:
+    concurrency:
+      group: fcos-production-release
+      cancel-in-progress: false
+      queue: max
     name: ${{ inputs.phase }}
     needs: [preflight, sandbox-evidence]
     if: >-
