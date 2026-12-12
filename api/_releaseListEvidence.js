@@ -1,7 +1,6 @@
 import { fcosConnectionIdentifier, fcosSalesforceEnvironment } from '../config/fcosConnections.js';
-import { digest, validateManifest, assertAuthorization } from '../scripts/lib/rapid-release/contract.mjs';
-import { assertSmokeProof } from '../scripts/lib/rapid-release/engine.mjs';
-import { validateChain } from '../scripts/lib/rapid-release/journal.mjs';
+import { canonical, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
+import { assertPublicPayload, EVENT_TYPES } from '../scripts/lib/rapid-release/journal.mjs';
 
 import { SALESFORCE_RELEASE_LIST_ENVIRONMENT, SALESFORCE_RELEASE_LIST_TASK } from '../scripts/lib/salesforce-release-list-evidence.mjs';
 
@@ -13,28 +12,93 @@ const jobId = /^0Af[a-zA-Z0-9]{12}(?:[a-zA-Z0-9]{3})?$/;
 const actionsUrl = id => `https://github.com/${repository}/actions/runs/${id}`;
 const link = (label, url) => ({ label, url });
 
+// The running application can predate the controller that wrote these records.
+// Project the stable v1 evidence envelope without re-running an older admission policy.
+const projectedEvents = new Set([...EVENT_TYPES, 'approval.reconfirmed', 'prerequisites.database_submitting',
+  'production.activated', 'label.publish_requested', 'label.published', 'release.terminated',
+  'trade_fx.reporting_readiness', 'trade_fx.live_readiness', 'trade_fx.entry_activation.intent',
+  'trade_fx.entry_activation.result', 'trade_fx.reporting_grant.intent', 'trade_fx.reporting_grant.result',
+  'trade_fx.staff_grants.intent', 'trade_fx.staff_grants.result', 'trade_fx.finance_wait', 'trade_fx.cash_witness_verified',
+  'staff_payment.schedule.intent', 'staff_payment.schedule.result', 'staff_payment.enable.intent',
+  'staff_payment.enable.result', 'staff_payment.cutover_verified', 'signing_setup.intent', 'signing_setup.result',
+  'signing_provider.intent', 'signing_provider.result']);
+
+function chainForProjection(records, releaseId) {
+  const manifestHash = records[0]?.payload.manifestHash;
+  if (!sha256.test(manifestHash || '')) return [];
+  const byHash = new Map();
+  for (const record of records) {
+    const { recordHash, ...content } = record.payload;
+    if (content.kind !== 'fcos_rapid_release_event' || content.schemaVersion !== 1
+      || content.releaseId !== releaseId || content.manifestHash !== manifestHash
+      || !projectedEvents.has(content.event) || digest(content) !== recordHash) return [];
+    assertPublicPayload(record.payload);
+    if (byHash.has(recordHash) && canonical(byHash.get(recordHash).payload) !== canonical(record.payload)) return [];
+    if (!byHash.has(recordHash)) byHash.set(recordHash, record);
+  }
+  const chain = [...byHash.values()].sort((a, b) => a.payload.sequence - b.payload.sequence);
+  return chain.every(({ payload }, index) => payload.sequence === index
+    && payload.previousHash === (chain[index - 1]?.payload.recordHash ?? null)) ? chain : [];
+}
+
+function validAppManifest(manifest, manifestHash, target) {
+  const candidate = manifest?.candidate;
+  const previous = manifest?.previous;
+  const selection = manifest?.selection;
+  const modules = selection?.modules;
+  const pinned = targets();
+  return manifest?.contract === 'fcos-rapid-release/v1' && manifest.schemaVersion === 1
+    && manifest.releaseId === target.releaseId && candidate?.sha === target.revision
+    && /^[a-f0-9]{40}$/.test(manifest.controllerSha || '') && /^[a-f0-9]{40}$/.test(previous?.sha || '')
+    && deploymentId.test(previous?.deploymentId || '') && sha256.test(candidate?.sourceDigest || '')
+    && sha256.test(candidate?.lockDigest || '') && sha256.test(manifest.build?.buildId || '')
+    && typeof selection?.normalRole === 'boolean' && Array.isArray(modules) && modules.length > 0
+    && modules.every(name => typeof name === 'string' && /^[a-z][a-z0-9_]{0,60}$/.test(name))
+    && new Set(modules).size === modules.length && manifest.authorization?.financialAuthority === false
+    && Object.entries(pinned).every(([key, value]) => Object.hasOwn(manifest.targets || {},key)
+      && canonical(manifest.targets[key]) === canonical(value))
+    && digest(manifest) === manifestHash;
+}
+
+function validAppApproval(approval, manifest, stage, hash) {
+  return approval.manifestHash === hash && approval.candidateSha === manifest.candidate.sha
+    && approval.buildId === manifest.build.buildId && approval.deploymentId === stage.id
+    && approval.previousDeploymentId === manifest.previous.deploymentId && approval.environment === 'fcos-production-release'
+    && approval.reviewer === targets().account && approval.nativeReviewVerified === true
+    && Number.isSafeInteger(approval.runId) && approval.runId > 0 && Number.isFinite(Date.parse(approval.approvedAt));
+}
+
 function appProjection(chain, target, manifest) {
   const first = (type, match = () => true) => chain.find(({ payload }) => payload.event === type && match(payload.data));
-  const stage = first('stage.result', data => data?.outcome === 'applied')?.payload.data.result;
+  const stageRecord = first('stage.result', data => data?.outcome === 'applied')?.payload;
+  const stage = stageRecord?.data.result;
   const smoke = first('smoke.passed', data => data?.deploymentId === stage?.id)
     || first('prerequisites.smoke_passed', data => data?.deploymentId === stage?.id);
   if (!deploymentId.test(stage?.id || '') || !smoke || stage.sha !== target.revision || stage.buildId !== manifest.build.buildId) return null;
-  assertSmokeProof(smoke.payload.data, manifest, stage);
+  const stageProof = smoke.payload.data;
+  if (stageRecord.sequence >= smoke.payload.sequence || stageProof.passed !== true
+    || stageProof.buildId !== manifest.build.buildId || stageProof.login !== true
+    || stageProof.restrictedAccess !== true || stageProof.businessWrites !== 0
+    || !Array.isArray(stageProof.modules) || !manifest.selection.modules.every(module => stageProof.modules.includes(module))
+    || (manifest.selection.normalRole && stageProof.normalRole !== true)) return null;
   const result = {
     evidenceFingerprint: digest({ target: 'fcos', revision: target.revision, deploymentId: stage.id }),
     evidence: [link('Verified FCOS staging deployment', `https://vercel.com/${fcosConnectionIdentifier('vercel', 'Target')}/${stage.id}`)],
     approved: false, released: false,
   };
-  const approval = first('approval.accepted')?.payload.data;
-  if (!approval) return result;
-  assertAuthorization(approval, manifest, stage, Date.parse(approval.approvedAt));
+  const approvalRecord = first('approval.accepted')?.payload;
+  if (!approvalRecord) return result;
+  const approval = approvalRecord.data;
+  if (approvalRecord.sequence <= stageRecord.sequence
+    || !validAppApproval(approval, manifest, stage, approvalRecord.manifestHash)) return null;
   result.approved = true;
   result.evidence.push(link('Production approval', actionsUrl(approval.runId)));
   const promoted = first('promote.result', data => data?.outcome === 'applied' && data.result?.id === stage.id);
   const live = first('live.passed', data => data?.passed === true && data.deploymentId === stage.id && data.buildId === stage.buildId && data.observationMs >= 300000);
   const complete = first('release.complete', data => data?.deploymentId === stage.id);
-  const rollback = first('rollback.intent');
+  const rollback = first('rollback.intent') || first('release.terminated');
   result.released = !!(promoted && live && complete && !rollback
+    && approvalRecord.sequence < promoted.payload.sequence && smoke.payload.sequence < promoted.payload.sequence
     && promoted.payload.sequence < live.payload.sequence && live.payload.sequence < complete.payload.sequence);
   return result;
 }
@@ -139,11 +203,10 @@ export function projectReleaseEvidence(records, target, allowedActors) {
       && record.payload?.releaseId === target.releaseId);
     if (!own.length || own.some(record => record.sha !== sha || !allowedActors.has(record.creator?.id)
       || record.environment !== 'fcos-release-journal-v1' || record.task !== 'fcos-release-journal')) return null;
-    const chain = validateChain(own, own[0].payload.manifestHash, target.releaseId);
+    const chain = chainForProjection(own, target.releaseId);
     if (salesforce) return nativeSalesforceProjection(chain, target);
     const manifest = chain[0]?.payload.event === 'release.prepared' ? chain[0].payload.data.manifest : null;
-    if (!manifest || validateManifest(manifest) !== chain[0].payload.manifestHash || manifest.candidate.sha !== sha
-      || manifest.releaseId !== target.releaseId) return null;
+    if (!validAppManifest(manifest, chain[0]?.payload.manifestHash, target)) return null;
     return appProjection(chain, target, manifest);
   } catch {
     return null;

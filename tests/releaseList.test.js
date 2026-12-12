@@ -77,6 +77,7 @@ test('FCOS journal requires verified staging, exact approval and live readback o
     publicEnvironment: { VITE_SUPABASE_URL: `https://${targets().supabaseProject}.supabase.co`,
       VITE_SUPABASE_PUBLISHABLE_KEY: `sb_publishable_${'p'.repeat(25)}` },
   });
+  manifest.runtimeProfile = 'eur-hkd-dedicated-reporter-v1';
   const appTarget = { target: 'fcos', revision: sha, releaseId: manifest.releaseId };
   const records = [];
   function append(event, data) {
@@ -99,9 +100,14 @@ test('FCOS journal requires verified staging, exact approval and live readback o
     nativeReviewVerified: true, runId: 123, approvedAt: new Date().toISOString() });
   assert.equal(read()?.released, false);
   append('promote.result', { outcome: 'applied', result: staged });
+  append('production.activated', { deploymentId: staged.id, buildId });
   append('live.passed', { passed: true, deploymentId: staged.id, buildId, observationMs: 300000 });
   append('release.complete', { deploymentId: staged.id });
+  append('label.published', { deploymentId: staged.id, buildId });
   assert.equal(read()?.released, true);
+  const unrelatedPublisher = records.map((record, index) => index ? record : { ...record, creator: { id: 43 } });
+  assert.equal(projectReleaseEvidence(unrelatedPublisher, appTarget, new Set([42])), null);
+  assert.equal(projectReleaseEvidence(records.slice(1), appTarget, new Set([42])), null);
   append('rollback.intent', { operationId: 'rollback-1' });
   assert.equal(read()?.released, false);
 });
