@@ -1,6 +1,6 @@
 import { releaseListDesktopRoute, releaseListReadPath, verifyReleaseListDesktop } from './release-list-smoke.mjs';
 import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.mjs';
-import { requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
+import { requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -886,7 +886,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   const normal = normalRoleRequired ? credentialsFor(env, true) : null;
   const dashboardRequired = isDashboardReporterContinuation(manifest);
   requireFact(!dashboardRequired || normal?.role === 'general_manager', 'SMOKE_DASHBOARD_GROSS_PROFIT_ROLE_REQUIRED');
-  const releaseListRequired = afterPrerequisites && manifest.prerequisites?.adapter === 'release-list-migration';
+  const releaseListRequired = requiresReleaseListSmoke(manifest, afterPrerequisites);
   requireFact(!releaseListRequired || normal?.role === 'general_manager', 'SMOKE_RELEASE_LIST_ADMIN_REQUIRED');
   const historyRequired = afterPrerequisites && requiresCompanyFxHistorySmoke(manifest);
   const signingRateRequired = afterPrerequisites && hasTradingFxSigningLocator(manifest.prerequisites?.plan);
