@@ -8,8 +8,9 @@ import { assertCoordinationBackendReview, assertPreviewCoordinationAction, colle
 import { consumeHostedPreviewCoordinationClaim, assertHostedPreviewCoordinationClaim } from '../scripts/lib/preview-email-coordination-collector.mjs';
 import { successorReleaseCoordinationVerified } from '../scripts/lib/release-coordination-transport.mjs';
 import { createZipUploadStream } from '../node_modules/@actions/artifact/lib/internal/upload/zip.js';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { runRuntimeCompatibilityRelease } from '../scripts/runtime-compatibility-release.mjs';
 import { runPreviewEmailProofBuild } from '../scripts/preview-email-proof-build.mjs';
@@ -205,7 +206,7 @@ test('issuer final refresh refuses changed action, enrollment, metadata and admi
   assert.throws(() => assertPreviewCoordinationIssuerEvidenceCurrent(original, current, { ...projection, actionSha256: 'f'.repeat(64) }));
 });
 
-test('saved actual accepted archives pass complete offline backend collection with exact original result filename', async () => {
+test('saved archives verify only with the original dependency inputs and cannot admit the new lock', async t => {
   const directory = new URL('./fixtures/coordination-backend-actual/', import.meta.url);
   const snapshot = (name, expected) => { const bytes = readFileSync(new URL(name, directory)); assert.equal(digest(bytes), expected); return JSON.parse(bytes); };
   const terminal = snapshot('terminal-artifact-boundary.json', 'f5ee1dd4ea39c08a043b8c7227125457d811df4bac10e8fc734e1251785810dd');
@@ -232,7 +233,34 @@ test('saved actual accepted archives pass complete offline backend collection wi
     const id = Number(/artifacts\/(\d+)/.exec(endpoint)[1]), bytes = readFileSync(new URL(`actual-artifact-${id}.zip`, directory));
     assert.equal(digest(bytes), artifacts.get(id).archive.sha256); return bytes;
   } };
-  const proof = await collectCoordinationBackendProof(reads, 'b'.repeat(40));
+  // A historical receipt cannot authorize the updated artifact SDK graph.
+  // Exercise the real current collector first, without substituting any inputs.
+  const historicalLock = old.get('package-lock.json');
+  assert.equal(digest(historicalLock), '13506d3330b7e82f8280fc04438738c5fe6c776d640eb4d381c3d099a266a71d');
+  const currentLock = readFileSync('package-lock.json');
+  assert.notEqual(digest(currentLock), digest(historicalLock));
+  const refusal = /Exact coordination action and actual closed backend proof required/;
+  await assert.rejects(collectCoordinationBackendProof(reads, 'b'.repeat(40)), refusal);
+
+  // Replay the original proof offline with the same collector in an isolated
+  // directory. Only the two dependency files are restored from the recorded Git tree.
+  const root = mkdtempSync(join(tmpdir(), 'fcos-archived-backend-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const collector = 'scripts/lib/preview-email-coordination-action.mjs';
+  for (const path of [collector, ...COORDINATION_PROOF_SOURCE_FILES, 'scripts/lib/coordination-backend-result-archive.mjs']) {
+    const destination = join(root, path);
+    mkdirSync(dirname(destination), { recursive: true });
+    if (path === collector) writeFileSync(destination, readFileSync(path));
+    else if (path === 'package-lock.json' || path === 'package.json') {
+      const bytes = old.get(path);
+      assert.equal(digest(bytes), accepted.value.sources.find(row => row.path === path).sha256);
+      writeFileSync(destination, bytes);
+    } else symlinkSync(resolve(path), destination);
+  }
+  const archived = await import(pathToFileURL(join(root, collector)).href);
+  const proof = await archived.collectCoordinationBackendProof(reads, 'b'.repeat(40));
+  writeFileSync(join(root, 'package-lock.json'), currentLock);
+  await assert.rejects(archived.collectCoordinationBackendProof(reads, 'b'.repeat(40)), refusal);
   assert.equal(proof.acceptanceSha256, accepted.acceptance.sha256); assert.equal(proof.closureSha256, accepted.closure.sha256);
   const result = reads.archive('artifacts/11670710077/zip');
   assert.deepEqual(decodeCoordinationBackendResultArchive(result, originalBinding.runId), actualReport);

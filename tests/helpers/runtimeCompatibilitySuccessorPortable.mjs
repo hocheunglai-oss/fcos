@@ -88,6 +88,34 @@ assert.deepEqual(installationCurrentV5.sources.map(source => [source.path, sourc
   ['AGENTS.md', 'installation-controls-v1.json'],
   ['config/fcosConnections.js', 'installation-controls-v2.json'],
 ]);
+// Keep the historical package manifest and lock available to the offline
+// harness while requiring exact current bytes for the proposed dependency update.
+export const installationDependenciesV6Bytes = regularFile(FIXTURE_ROOT, 'installation-dependencies-v6.json');
+export function validateInstallationDependenciesV6(bytes, packBytes) {
+  assert.equal(hash(bytes), '65f164829035d5b5ed08584d566227295d4af3f42bf2fea3a65e250380dbf1eb', 'Installation dependency supplement differs.');
+  const value = JSON.parse(bytes);
+  assert.equal(value.schemaVersion, 6);
+  assert.equal(value.previousSupplementSha256, hash(installationV5Bytes));
+  assert.equal(value.sourceBindingsSha256, BINDINGS_HASH);
+  assert.deepEqual(value.sources.map(row => [row.path, row.retainedSource]), [
+    ['package.json', 'installation-controls-v1.json'],
+    ['package-lock.json', 'installation-dependencies-v6.pack'],
+  ]);
+  assert.deepEqual(value.retainedSources.map(row => row.path), ['package-lock.json']);
+  assert.equal(value.pack.path, 'installation-dependencies-v6.pack');
+  assert.equal(value.pack.count, 1);
+  assert.equal(packBytes.length, value.pack.byteLength, 'Installation dependency pack length differs.');
+  assert.equal(hash(packBytes), value.pack.sha256, 'Installation dependency pack differs.');
+  value.sources.forEach(Object.freeze);
+  value.retainedSources.forEach(Object.freeze);
+  Object.freeze(value.sources);
+  Object.freeze(value.retainedSources);
+  Object.freeze(value.pack);
+  return Object.freeze(value);
+}
+export const installationDependenciesV6 = validateInstallationDependenciesV6(installationDependenciesV6Bytes,
+  regularFile(FIXTURE_ROOT, 'installation-dependencies-v6.pack'));
+const retainedDependencyV6 = { pack: installationDependenciesV6.pack, sources: installationDependenciesV6.retainedSources };
 const currentQualityWorkflow = Object.freeze({
   path: '.github/workflows/quality.yml',
   retainedSource: 'installation-controls-v1.json',
@@ -96,7 +124,8 @@ const currentQualityWorkflow = Object.freeze({
   currentByteLength: 16815,
 });
 export const currentInstallationControlPins = new Map(
-  [...installationCurrentV5.sources, currentQualityWorkflow].map(source => [source.path, Object.freeze(source)]),
+  [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow]
+    .map(source => [source.path, Object.freeze(source)]),
 );
 const retainedControls = new Map();
 function retainedControlBodies(controls = installationControls) {
@@ -132,7 +161,8 @@ export function installationCurrentV2Body() {
   return Buffer.from(retainedControlBodies(installationCurrentV2Carrier).get('config/fcosConnections.js'));
 }
 export function installationControlSource(path, current) {
-  const controls = installationControlsV2.sources.some(row => row.path === path) ? installationControlsV2 : installationControls;
+  const controls = [retainedDependencyV6, installationControlsV2]
+    .find(supplement => supplement.sources.some(row => row.path === path)) ?? installationControls;
   const entry = controls.sources.find(row => row.path === path);
   if (!entry || hash(current) === entry.sha256) { assertBoundSource(path,current); return current; }
   const supplementalPin = currentInstallationControlPins.get(path);
