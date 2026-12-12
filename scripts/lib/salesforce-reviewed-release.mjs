@@ -1,3 +1,4 @@
+import { salesforceReleaseListReceipt } from './salesforce-release-list-evidence.mjs';
 import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { salesforcePromotionHash as hash, assertSuccessfulSalesforceReport } from './salesforce-promotion-journal.mjs';
@@ -246,7 +247,7 @@ function assertMirror(result, plan, policy, deploymentJobId) {
  * An uncertain submission is reconciled by an owner-supplied job ID, never blind resubmission.
  */
 export async function runReviewedSalesforceRelease({ plan, mode, policy, journal, provider, ownership, externalJournal,
-  authorization = null, now = () => new Date(), assertUnchanged, replaceValidation = [], reconcile = {} }) {
+  authorization = null, publishReleaseListEvidence, now = () => new Date(), assertUnchanged, replaceValidation = [], reconcile = {} }) {
   if (!['prepare', 'apply'].includes(mode)) throw new Error('Choose prepare or apply.');
   if (journal.state.fingerprint !== plan.fingerprint || !same(journal.state.binding, plan.binding)) throw new Error('Reviewed workflow fingerprint changed; prepare a new release from DEVEE.');
   const preparation = journal.state.stages.production?.preparation;
@@ -254,6 +255,15 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
     throw new Error('Apply requires a successful prepare checkpoint for this exact unchanged reviewed fingerprint.');
   }
   if (typeof ownership?.assert !== 'function' || typeof externalJournal?.checkpoint !== 'function') throw new Error('Salesforce writes require external release ownership and a durable checkpoint adapter; a local lock is not global serialization.');
+  const inventories = {};
+  const publishEvidence = async (authorizationSha256 = null) => {
+    if (!publishReleaseListEvidence) return;
+    const receipt = salesforceReleaseListReceipt({ plan, stages: journal.state.stages, inventories, authorizationSha256 });
+    // Reporting is separate from the release transaction. A provider issue must
+    // leave the display unverified without undoing a verified metadata deploy.
+    try { await publishReleaseListEvidence(receipt); }
+    catch { console.warn('Salesforce Release List evidence publication needs reconciliation.'); }
+  };
   const timestamp = () => now().toISOString();
   const persist = async (stage, operation, record) => {
     const saved = journal.update(stage, operation, record);
@@ -397,13 +407,14 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
         if (!stage.validation) throw new Error('Deployment lacks its saved successful validation.');
         const validation = await job(environment, 'validation', () => provider.validate(environment, plan));
         await job(environment, 'deployment', () => provider.deploy(environment, validation.jobId, plan), { validationJobId: validation.jobId });
-        await verifyReviewedOrgInventory({ provider, environment, plan, expected: plan.finalInventory, now });
+        inventories[environment.key] = await verifyReviewedOrgInventory({ provider, environment, plan, expected: plan.finalInventory, now });
         await permissions(environment, plan.binding.permissionSets);
         continue;
       }
       if (environment.key === 'production' && mode === 'prepare' && plan.review.bootstrap && stage.bootstrap?.status !== 'Succeeded') {
         await verifyReviewedOrgInventory({ provider, environment, plan, expected: plan.baselineInventory, now });
         await persist('production', 'preparation', { status: 'awaiting-authorized-bootstrap', fingerprint: plan.fingerprint });
+        await publishEvidence();
         return { mode: 'prepared', productionValidation: 'deferred-until-authorized-bootstrap', fingerprint: plan.fingerprint, journal: journal.file };
       }
       let predeploymentInventory = plan.baselineInventory;
@@ -417,15 +428,17 @@ export async function runReviewedSalesforceRelease({ plan, mode, policy, journal
       const validation = await job(environment, 'validation', () => provider.validate(environment, plan));
       if (environment.key === 'production' && mode === 'prepare') {
         await persist('production', 'preparation', { status: 'ready', fingerprint: plan.fingerprint, validationJobId: validation.jobId });
+        await publishEvidence();
         return { mode: 'prepared', productionValidation: 'Succeeded', fingerprint: plan.fingerprint, journal: journal.file };
       }
       // Validation may run for hours; refresh unchanged metadata before consuming its job.
       await verifyReviewedOrgInventory({ provider, environment, plan, expected: predeploymentInventory, now });
       await job(environment, 'deployment', () => provider.deploy(environment, validation.jobId, plan), { validationJobId: validation.jobId });
-      await verifyReviewedOrgInventory({ provider, environment, plan, expected: plan.finalInventory, now });
+      inventories[environment.key] = await verifyReviewedOrgInventory({ provider, environment, plan, expected: plan.finalInventory, now });
       await permissions(environment, plan.binding.permissionSets);
     }
     await mirror();
+    await publishEvidence(journal.state.stages.production.deployment.authorizationSha256);
     return { mode: 'applied', fingerprint: plan.fingerprint, journal: journal.file };
   } catch (error) {
     // This is a reviewable restoration checkpoint, not a destructive automatic rollback.

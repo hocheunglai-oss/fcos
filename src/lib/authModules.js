@@ -35,6 +35,7 @@ export const APP_MODULES = [
 export const FULL_ACCESS = Object.fromEntries(APP_MODULES.map((module) => [module.id, true]));
 
 export const APP_CAPABILITIES = [
+  { id: 'release_list_qat_test', label: 'Release List QAT tester', description: 'View the release list and record QAT outcomes for verified deployments.' },
   { id: 'disputes_approve', label: 'Approve disputes', description: 'Approve or reject dispute instructions.' },
   { id: 'disputes_account', label: 'Settle disputes', description: 'Record accounting settlement and close disputes.' },
   { id: 'buyer_invoices_manage', label: 'Manage invoice email settings', description: 'Change buyer invoice templates and schedules.' },

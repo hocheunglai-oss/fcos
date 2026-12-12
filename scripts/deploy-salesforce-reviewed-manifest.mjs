@@ -1,3 +1,5 @@
+import { githubClient } from './lib/rapid-release/providers.mjs';
+import { createSalesforceReleaseListPublisher } from './lib/salesforce-release-list-evidence.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -127,13 +129,19 @@ export async function main(argv = process.argv.slice(2), { cwd = ROOT, policy = 
   const module = await import(pathToFileURL(safeProjectFile(cwd, options['--adapter'])).href);
   if (typeof module.createSalesforceAdapter !== 'function') throw new Error('The release adapter must export createSalesforceAdapter({cwd,plan,policy}).');
   const adapter = await module.createSalesforceAdapter({ cwd, plan, policy });
+  const releaseListSha = process.env.FCOS_SALESFORCE_RELEASE_LIST_JOURNAL_SHA;
+  const releaseListToken = process.env.FCOS_SALESFORCE_RELEASE_LIST_PUBLISH_TOKEN;
+  const publishReleaseListEvidence = adapter.publishReleaseListEvidence
+    || (releaseListSha && releaseListToken
+      ? createSalesforceReleaseListPublisher({ github: githubClient({ token: releaseListToken, candidateSha: releaseListSha }), sha: releaseListSha })
+      : undefined);
   const authorization = options['--authorization'] ? JSON.parse(readFileSync(safeProjectFile(cwd, options['--authorization']), 'utf8')) : null;
   const reconcile = options['--reconcile'] ? JSON.parse(readFileSync(safeProjectFile(cwd, options['--reconcile']), 'utf8')) : {};
   const journal = openSalesforcePromotionJournal({ directory: path.join(cwd, '.fcos-cli/salesforce-reviewed-promotions'), binding: plan.binding });
   try {
     return await runReviewedSalesforceRelease({ plan, mode: options.mode, policy, journal,
       provider: cliSalesforceProvider({ cwd, policy, adapter, adapterPath: options['--adapter'] }), ownership: adapter.ownership, externalJournal: adapter.journal,
-      authorization, replaceValidation: options.replaceValidation, reconcile, assertUnchanged: () => assertReviewedInputsUnchanged(plan, { cwd, policy }) });
+      authorization, publishReleaseListEvidence, replaceValidation: options.replaceValidation, reconcile, assertUnchanged: () => assertReviewedInputsUnchanged(plan, { cwd, policy }) });
   } finally { journal.close(); }
 }
 
