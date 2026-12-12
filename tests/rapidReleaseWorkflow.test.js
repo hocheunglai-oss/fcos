@@ -79,7 +79,7 @@ test('forged source under an old plan hash, changed dispatcher, and failed quali
  }finally{restore();if(original===undefined)delete process.env.RELEASE_MANIFEST;else process.env.RELEASE_MANIFEST=original;}
 });
 
-for(const [adapter,prefix] of [['company-fx-history','COMPANY_FX'],['company-fx-rate-ranges','FX_RANGES'],['supplier-bucket-migrations','SUPPLIER_BUCKET'],['grouped-petroleum-migration','GROUPED_PETROLEUM'],['outlook-filing-access','OUTLOOK_FILING'],['existing-draft-migrations','EXISTING_DRAFT'],['nom-b-weekly-migration','NOM_B_WEEKLY']]){
+for(const [adapter,prefix] of [['company-fx-history','COMPANY_FX'],['company-fx-rate-ranges','FX_RANGES'],['supplier-bucket-migrations','SUPPLIER_BUCKET'],['grouped-petroleum-migration','GROUPED_PETROLEUM'],['outlook-filing-access','OUTLOOK_FILING'],['existing-draft-migrations','EXISTING_DRAFT'],['nom-b-weekly-migration','NOM_B_WEEKLY'],['release-list-migration','RELEASE_LIST']]){
  test(`${adapter} writer credentials are limited to the protected exact database adapter`, () => {
  const names=[`FCOS_RAPID_${prefix}_DB_ACCESS_TOKEN`,`FCOS_RAPID_${prefix}_GH_OWNER_TOKEN`];
  for(const [name,job] of Object.entries(workflow.jobs)){

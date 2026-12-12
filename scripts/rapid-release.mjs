@@ -25,7 +25,7 @@ import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-acces
 import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, TRADE_FX_DEDICATED_REPORTER_PROFILE,
   usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, retainsStaffPaymentReporter, stemFixedPaymentLayoutReleaseId, STEM_FIXED_STAFF_PAYMENT_BASELINE, staffPaymentReleaseSuffix,
   tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity, inheritsStemFixedReporter,
-  appReporterReleaseForCandidate, dedicatedReporterSchemaDigest } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
+  appReporterReleaseForCandidate, dedicatedReporterSchemaDigest, isReleaseListReporterContinuation } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
 import { tradeFxReportingReadinessVerifier, collectTradeFxProductionEntrySettings } from './lib/rapid-release/trade-fx-reporting-readiness.mjs';
@@ -56,6 +56,35 @@ async function context(manifest, env) {
     requireCondition(run.actor?.login === targets().account, 'RELEASE_OPERATOR_MISMATCH'); actorIds.push(run.actor.id);
   }
   return { github, journal: new DeploymentJournal({ github, actorIds, releaseId: manifest.releaseId, manifestHash: digest(manifest) }) };
+}
+// A database submission marker permits only original-operation readback before
+// the prerequisite result is known. The later promotion check requires its schema digest.
+export function canReadBackReleaseListMigration({ manifest, manifestHash, phase, staged, current, records }) {
+  if (phase !== 'pre-prerequisites' || !isReleaseListReporterContinuation(manifest)
+    || manifestHash !== digest(manifest) || !staged?.id || staged.sha !== manifest.candidate.sha
+    || staged.buildId !== manifest.build.buildId || current.currentDeploymentId !== manifest.previous.deploymentId
+    || current.sha !== manifest.previous.sha || current.configurationDigest !== manifest.previous.configurationDigest) return false;
+  const chain = records.map(({ payload }) => payload);
+  const one = event => {
+    const matches = chain.filter(record => record.event === event);
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const approval = one('approval.accepted');
+  const intent = one('prerequisites.intent');
+  const submission = one('prerequisites.database_submitting');
+  if (!approval || !intent || !submission || chain.some(record =>
+    /^(?:prerequisites\.(?:result|passed)|promote\.|rollback\.|release\.(?:complete|terminated))/u.test(record.event))) return false;
+  const operationId = `${manifest.releaseId}-prerequisites`;
+  const request = { planDigest: digest(manifest.prerequisites), candidateSha: manifest.candidate.sha };
+  const requestHash = digest(request);
+  return [approval, intent, submission].every(record => record.releaseId === manifest.releaseId && record.manifestHash === manifestHash)
+    && approval.sequence < intent.sequence && intent.sequence < submission.sequence
+    && approval.data.nativeReviewVerified === true && approval.data.reviewer === targets().account
+    && approval.data.environment === 'fcos-production-release' && approval.data.manifestHash === manifestHash
+    && approval.data.candidateSha === staged.sha && approval.data.deploymentId === staged.id
+    && approval.data.previousDeploymentId === current.currentDeploymentId && approval.data.buildId === staged.buildId
+    && digest(intent.data) === digest({ operationId, requestHash, request })
+    && digest(submission.data) === digest({ operationId, operationDigest: digest({ manifestHash, operationId, request }) });
 }
 async function rapidReleaseCommand(argv, env, runtime) {
   const { command, opts } = options(argv), controller = resolve(opts.controller || process.cwd());
@@ -241,8 +270,10 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const promoted = phase !== 'stage' && target?.id === current.currentDeploymentId && current.sha === manifest.candidate.sha
       && admissionRecords.some(row => row.payload.event === 'promote.intent');
     const expectedSchema = dedicatedReporterSchemaDigest(manifest, phase, manifestHash, phaseResult(admissionRecords, 'prerequisites'));
+    const canReconcileOriginalMigration = current.schemaDigest !== expectedSchema
+      && canReadBackReleaseListMigration({ manifest, manifestHash, phase, staged: target, current, records: admissionRecords });
     requireCondition((previous || promoted) && current.configurationDigest === manifest.previous.configurationDigest
-      && current.schemaDigest === expectedSchema, 'TRADE_FX_DEDICATED_REPORTER_BASELINE_CHANGED');
+      && (current.schemaDigest === expectedSchema || canReconcileOriginalMigration), 'TRADE_FX_DEDICATED_REPORTER_BASELINE_CHANGED');
     const productionManifest = inheritsStemFixedReporter(manifest)
       ? await (await import('./lib/rapid-release/monthly-office-reporter-lineage.mjs')).readStemFixedReporterPredecessor({ github, manifest })
       : manifest;
