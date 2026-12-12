@@ -288,6 +288,14 @@ export const AUTOMATION_MIGRATION_PIN = Object.freeze({
   migrationDigest: '95248aa2b7843010bbf6a0c20d3ee5d598d26af7058eb3562b6f09dc107b1308',
 });
 
+export const INVOICE_ACCEPTANCE_QUALIFICATION_ID = 'rapid-8de43093dec0-invoice-acceptance-qualification';
+export const INVOICE_ACCEPTANCE_LIVE = Object.freeze({
+  ...AUTOMATION_REPORTER_RELEASE.previous,
+  sha: AUTOMATION_REPORTER_RELEASE.candidate.sha,
+  deploymentId: 'dpl_BWjP6sef6vmqLtC9s2wZHw4LwiFG',
+  schemaDigest: 'a90ffc4971a015a8f6c0ccce5635d532f553b6ca977acfd3f9e6b28866ab66b3',
+});
+
 export const ORDINARY_REPORTER_QUALIFICATION_ID = 'rapid-cc713f3aadd2-ordinary-reporter-qualification';
 
 export const ordinaryAppReporterPaths = Object.freeze([
@@ -307,6 +315,7 @@ export function isOrdinaryAppReporterContinuation(manifest) {
 }
 
 const reporterHandoverAnchors = new Map([
+  [INVOICE_ACCEPTANCE_QUALIFICATION_ID, [AUTOMATION_REPORTER_RELEASE.candidate, INVOICE_ACCEPTANCE_LIVE, 'INVOICE_ACCEPTANCE']],
   [AUTOMATION_QUALIFICATION_ID, [AUTOMATION_LIVE_SOURCE, AUTOMATION_REPORTER_RELEASE.previous, 'AUTOMATION']],
   [ORDINARY_REPORTER_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ORDINARY_REPORTER']],
   [ROUTINE_SPEED_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ROUTINE_SPEED']],
@@ -467,7 +476,8 @@ export function isReleaseListControllerQualification(manifest) {
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
-    || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID;
+    || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID
+    || manifest?.releaseId === INVOICE_ACCEPTANCE_QUALIFICATION_ID;
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
