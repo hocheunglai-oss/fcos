@@ -1140,6 +1140,7 @@ test('native validation submits only the verified metadata package with the revi
     writeFileSync(destination, bytes);
   };
   let payload, submits = 0;
+  const targets = [];
   try {
     for (const [name, bytes] of Object.entries(selected)) put(cwd, `${policy.publication.sourceRoot}/${name}`, bytes);
     put(cwd, 'manifest.xml', f.inputs.manifestBytes);
@@ -1156,6 +1157,7 @@ test('native validation submits only the verified metadata package with the revi
       }
       submits++;
       assert.deepEqual(args.slice(0, 3), ['project', 'deploy', 'validate']);
+      targets.push(args[args.indexOf('--target-org') + 1]);
       assert.equal(args[args.indexOf('--metadata-dir') + 1], payload);
       assert.equal(args[args.indexOf('--test-level') + 1], 'RunSpecifiedTests');
       assert.equal(args[args.indexOf('--tests') + 1], 'ExampleTest');
@@ -1172,6 +1174,18 @@ test('native validation submits only the verified metadata package with the revi
       assert.throws(() => prepared.submit(), /package changed before submission/);
       assert.equal(submits, 1);
     } finally { prepared.cleanup(); }
+    const shared = provider.routineValidationPackage(plan, prepared.packageSha256);
+    try {
+      const original = payload;
+      const stages = policy.environments.filter(env => env.isSandbox);
+      for (const stage of stages) shared.forTarget(stage, plan).submit();
+      assert.equal(payload, original);
+      assert.deepEqual(targets.slice(1), stages.map(stage => stage.alias));
+      assert.throws(() => shared.forTarget(stages[0], { ...plan }), /plan changed/);
+      put(payload, 'classes/Example.cls', 'changed');
+      assert.throws(() => shared.forTarget(stages[1], plan).submit(), /package changed/);
+      assert.equal(submits, 3);
+    } finally { shared.cleanup(); }
   } finally {
     f.cleanup();
     rmSync(cwd, { recursive: true, force: true });

@@ -66,7 +66,7 @@ function fixture(t, { lost = false, noAcknowledgement = false, priorRunId, curre
   const add = (event, data) => {
     const frame = { schemaVersion: 1, kind: 'fcos_rapid_release_event', sequence: chain.length, previousHash: chain.at(-1)?.payload.recordHash ?? null,
       manifestHash: request.manifestHash, releaseId: manifest.releaseId, event, data };
-    chain.push({ id: 10 + chain.length, creator: bot, payload: { ...frame, recordHash: digest(frame) }, created_at: at(-5000 + 1000 * chain.length) });
+    chain.push({ id: 10 + chain.length, sha: request.candidateSha, creator: bot, payload: { ...frame, recordHash: digest(frame) }, created_at: at(-5000 + 1000 * chain.length) });
   };
   const prerequisite = { planDigest: digest(manifest.prerequisites), candidateSha: request.candidateSha };
   add('stage.result', { outcome: 'applied', result: stage });

@@ -28,7 +28,7 @@ export function exactBundleReport(report, environment, record, testPlan, expecte
 // Call only from an exact, target-bound release owner.
 export async function applyExactReviewedMetadata({
   journal, provider, environment, plan, fingerprint, assertOwner, readInventory,
-  beforeDigest, afterDigest, packageSha256, expected, now, reportTerminalValidation = false,
+  beforeDigest, afterDigest, packageSha256, expected, now, reportTerminalValidation = false, beforeQuickDeploy,
 }) {
   const { testPlan } = plan.binding;
   const checkpoints = () => journal.readSalesforceCheckpoints(fingerprint);
@@ -54,6 +54,14 @@ export async function applyExactReviewedMetadata({
       packageReady = prepare && await prepare();
       check(operation !== 'validation' || packageReady?.packageSha256 === packageSha256, 'PROFORMA_PDF_CONVERTED_PACKAGE_MISMATCH');
       const ownerDigest = await assertOwner();
+      if (operation === 'deployment') {
+        await beforeQuickDeploy?.();
+        const completed = Date.parse(checked.completedDate);
+        const current = now().getTime();
+        check(Number.isFinite(completed) && completed >= Date.parse(checked.createdDate)
+          && completed <= current + 30_000 && current < completed + 10 * 86400000,
+        'SALESFORCE_METADATA_RELEASE_FRESH_VALIDATION_REQUIRED');
+      }
       const submittedAt = now().toISOString();
       const intent = {
         jobId: null, validationJobId: validationId, submittedAt, ownerDigest,

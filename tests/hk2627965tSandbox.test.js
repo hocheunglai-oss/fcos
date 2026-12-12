@@ -55,7 +55,7 @@ test('sandbox workflow uses native protected serialization without Production cr
 
 function journalRecord(releaseId, creatorId, {manifestHash='fixture-manifest',event='release.complete',data={}}={}) {
   const content={schemaVersion:1,kind:'fcos_rapid_release_event',releaseId,manifestHash,sequence:0,previousHash:null,event,data};
-  return {creator:{id:creatorId},payload:{...content,recordHash:digest(content)}};
+  return {sha:baseline,creator:{id:creatorId},payload:{...content,recordHash:digest(content)}};
 }
 
 test('sandbox preflight accepts owner-authored prior journal entries but rejects unknown actors', async () => {

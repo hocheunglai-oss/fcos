@@ -128,7 +128,7 @@ async function deveeDesktopResumeFixture() {
   const records = [], writes = [];
   const github = { candidateSha: sha, async pages() { return records; }, async write(_path, body) {
     writes.push(body.payload);
-    records.push({ id: records.length + 1, creator: { id: 41898282, login: 'github-actions[bot]' }, payload: body.payload });
+    records.push({ id: records.length + 1, sha: body.ref, creator: { id: 41898282, login: 'github-actions[bot]' }, payload: body.payload });
   } };
   f.journal = new DeploymentJournal({ github, manifestHash: digest(f.manifest), releaseId: f.manifest.releaseId, actorIds: [41898282] });
   const smoke = f.smoke;
@@ -254,6 +254,30 @@ test('journal creates persistent object payloads with no auto-merge; statuses ne
   await journal.append('release.prepared', {}); assert.equal(writes[0].body.auto_merge, false);
   assert.equal(writes[0].body.transient_environment, false); assert.equal(writes[0].body.payload.previousHash, null);
   assert.equal(writes[0].path.endsWith('/deployments'), true);
+  await assert.rejects(journal.append('release.complete', {}, { expectedPreviousHash: null }), /JOURNAL_ADVANCED/);
+  assert.equal(writes.length, 1);
+});
+
+test('new Salesforce checkpoint reads its chain once before writing and verifies the written hash', async () => {
+  const records = [], calls = [];
+  const github = { candidateSha: sha, async pages() { calls.push('read'); return records; }, async write(_path, body) {
+    calls.push('write');
+    records.push({ id: records.length + 1, creator: { id: 7 }, payload: body.payload });
+  } };
+  const journal = new DeploymentJournal({ github, releaseId: 'r', manifestHash: h, actorIds: [7] });
+  await journal.append('release.prepared', {});
+  calls.length = 0;
+  const checkpoint = { fingerprint: h, stage: 'devee', operation: 'validation', record: { status: 'submitting' } };
+  const saved = await journal.checkpoint(checkpoint);
+  assert.deepEqual(calls, ['read', 'write', 'read']);
+  assert.equal(saved.payload.sequence, 1);
+  assert.equal(saved.payload.previousHash, records[0].payload.recordHash);
+  assert.equal((await journal.checkpoint(checkpoint)).id, saved.id);
+  assert.deepEqual(calls, ['read', 'write', 'read', 'read']);
+  github.write = async () => { calls.push('write'); };
+  calls.length = 0;
+  await assert.rejects(journal.checkpoint({ ...checkpoint, record: { status: 'Succeeded' } }), /JOURNAL_WRITE_UNCERTAIN/);
+  assert.deepEqual(calls, ['read', 'write', 'read', 'read']);
 });
 
 test('Salesforce checkpoint recovers a lost journal acknowledgement without exposing the private record', async () => {
@@ -379,6 +403,34 @@ test('handover accepts verified historical bot chains without accepting bot writ
   records.pop();
   records.push(receipt('setup', 8));
   await assert.rejects(journal.read(), /JOURNAL_ACTOR_MISMATCH/);
+});
+
+test('repository-wide unresolved gate checks release identity before skipping the current chain', async () => {
+  const records = [], otherSha = 'b'.repeat(40), otherHash = 'c'.repeat(64);
+  const journalFor = (candidateSha, manifestHash) => new DeploymentJournal({
+    releaseId: 'shared-release-id', manifestHash, actorIds: [7], github: { candidateSha,
+      async pages(path) {
+        const requestedSha = new URL(path, 'https://api.github.test').searchParams.get('sha');
+        return requestedSha ? records.filter(record => record.sha === requestedSha) : records;
+      },
+      async write(_path, body) {
+        records.push({ id: records.length + 1, sha: body.ref, creator: { id: 7 }, payload: body.payload });
+      },
+    },
+  });
+  const current = journalFor(sha, h);
+  const prior = journalFor(otherSha, h);
+  await prior.append('stage.intent', { operationId: 'unresolved-stage' });
+  assert.deepEqual(await current.read(), []);
+  await assert.rejects(current.assertNoUnresolvedOtherRelease(), /JOURNAL_RELEASE_ID_COLLISION/);
+
+  records.length = 0;
+  await journalFor(sha, otherHash).append('stage.intent', { operationId: 'different-manifest' });
+  await assert.rejects(current.assertNoUnresolvedOtherRelease(), /JOURNAL_RELEASE_ID_COLLISION/);
+
+  records.length = 0;
+  await current.append('stage.intent', { operationId: 'current-stage' });
+  await current.assertNoUnresolvedOtherRelease();
 });
 
 test('reviewed schema bootstrap can precede dependent smoke, with one decision and no promotion until full checks pass', async () => {

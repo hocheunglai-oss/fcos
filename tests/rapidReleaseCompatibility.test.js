@@ -5,7 +5,8 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCHEMA_FINGERPRINT_SQL, withPinnedReadOnlyDatabase } from '../scripts/lib/rapid-release/compatibility.mjs';
+import { SCHEMA_FINGERPRINT_SQL, verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from '../scripts/lib/rapid-release/compatibility.mjs';
+import { handoverDigest } from '../scripts/lib/rapid-release/handover.mjs';
 import { createManagedRoleFixture, dummyDelegation, PUBLIC_CA } from './helpers/rapidDatabaseDelegationFixture.mjs';
 test('native compatibility fingerprint detects view semantics, owner and role drift without hashing business rows',async()=>{
  const db=new PGlite();try{
@@ -76,4 +77,24 @@ test('management env uses the source-owned intent factory and preserves actual d
   assert.equal(resolve(storeContext.directory),resolve(fileURLToPath(new URL('../',import.meta.url))));
   assert.equal(observed.session_user,'cli_login_postgres');assert.equal(observed.current_user,'postgres');
  }finally{await native.close();rmSync(directory,{recursive:true,force:true});}
+});
+
+test('native handover verification checks all fields in one database read', async () => {
+ const evidence = { controllerSha: 'a'.repeat(40), review: { reviewer: 'owner' }, qualificationDigest: 'b'.repeat(64),
+  controlPreimage: { singleton: true, mode: 'qualification' }, guardDigest: 'c'.repeat(64) };
+ const handover = { databaseReceiptId: 42, handoverId: 'handover', planHash: 'd'.repeat(64),
+  controllerSha: evidence.controllerSha, nativeCoordinatorReadbackDigest: handoverDigest(evidence), nativeReview: evidence.review,
+  qualificationDigest: evidence.qualificationDigest };
+ const state = { receipt_id: '42', handover_id: handover.handoverId, plan_hash: handover.planHash, evidence,
+  control: { ...evidence.controlPreimage, mode: 'frozen' }, guard_digest: evidence.guardDigest, guard_triggers: 2,
+  open_preparations: 0, unknown_operations: 0 };
+ let calls = 0;
+ const db = { async query() { calls++; return { rows: [state] }; } };
+ const receipt = await verifyNativeHandoverDatabase(db, handover);
+ assert.equal(calls, 1);
+ assert.equal(receipt.databaseReceiptId, handover.databaseReceiptId);
+ assert.equal(receipt.evidenceDigest, handover.nativeCoordinatorReadbackDigest);
+ state.open_preparations = 1;
+ await assert.rejects(verifyNativeHandoverDatabase(db, handover), /CURRENT_PERMANENT_HANDOVER_RECEIPT_REQUIRED/);
+ assert.equal(calls, 2);
 });

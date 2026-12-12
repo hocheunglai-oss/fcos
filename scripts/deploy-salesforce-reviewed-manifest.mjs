@@ -635,6 +635,11 @@ function inspectNativeSupplementalFiles(root, reviewed, { allowObjectShells = fa
 
 export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = localCommand, adapter = {}, adapterPath, commandEnvironment } = {}) {
   const sf = (args, directory = cwd, options) => run('sf', args, directory, { env: commandEnvironment, ...options });
+  function validationCommand(environment, plan) {
+    const command = ['project', 'deploy', 'validate', '--target-org', environment.alias, '--test-level', plan.binding.testPlan.level];
+    if (plan.binding.testPlan.level === 'RunSpecifiedTests') for (const name of plan.binding.testPlan.tests) command.push('--tests', name);
+    return command;
+  }
   function preparePackage(plan, { operation, manifestPath, manifestSha256, components, command, invoiceApplication, paymentLayoutPostimage }) {
     const manifest = readFileSync(safeProjectFile(cwd, manifestPath));
     if (salesforcePromotionHash(manifest) !== manifestSha256) throw new Error(`Salesforce ${operation} manifest changed.`);
@@ -682,13 +687,13 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
       const packageSha256 = readReviewedInventory(converted).sourceTreeHash;
       return {
         packageSha256,
-        submit() {
+        submit(targetCommand) {
           if (readReviewedInventory(converted).sourceTreeHash !== packageSha256) {
             throw new Error(`Verified Salesforce ${operation} package changed before submission.`);
           }
           // The pinned CLI wraps metadata directories in zip/. Salesforce expects
           // a root package.xml only when the caller requests single-package mode.
-          return sf([...command, '--metadata-dir', converted, '--api-version', apiVersion, '--async', '--json'], project);
+          return sf([...(command ?? targetCommand), '--metadata-dir', converted, '--api-version', apiVersion, '--async', '--json'], project);
         },
         cleanup,
       };
@@ -724,9 +729,29 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
     report(environment, jobId, options) {
       return sf(['project', 'deploy', 'report', '--target-org', environment.alias, '--job-id', jobId, '--wait', '60', '--json'], cwd, options);
     },
+    // One private package per verified routine plan. Keep org selection out of the reusable bytes.
+    routineValidationPackage(plan, expectedHash) {
+      if (plan.review.bootstrap || plan.paymentLayoutPlacement || plan.invoiceAppPlacement
+        || plan.binding.permissionSets?.length || plan.binding.testPlan.level !== 'RunSpecifiedTests') {
+        throw new Error('Routine Salesforce validation requires a uniform package.');
+      }
+      const prepared = preparePackage(plan, { operation: 'validation', manifestPath: plan.manifestPath,
+        manifestSha256: plan.binding.manifestSha256, components: plan.manifest });
+      if (expectedHash !== prepared.packageSha256) {
+        prepared.cleanup();
+        throw new Error('Converted Salesforce validation package changed.');
+      }
+      return {
+        forTarget(environment, reviewed) {
+          if (reviewed !== plan) throw new Error('Salesforce reviewed plan changed.');
+          const command = validationCommand(environment, plan);
+          return { packageSha256: expectedHash, submit: () => prepared.submit(command) };
+        },
+        cleanup: prepared.cleanup,
+      };
+    },
     prepareValidation(environment, plan) {
-      const command = ['project', 'deploy', 'validate', '--target-org', environment.alias, '--test-level', plan.binding.testPlan.level];
-      if (plan.binding.testPlan.level === 'RunSpecifiedTests') for (const name of plan.binding.testPlan.tests) command.push('--tests', name);
+      const command = validationCommand(environment, plan);
       const descriptor = environment.key === 'devee' ? undefined : plan.invoiceAppPlacement?.[environment.key];
       const invoiceApplication = descriptor && { app: descriptor.app,
         bytes: readInvoiceAppPlacement(descriptor, environment.key, relative => safeProjectFile(cwd, relative)).after };
