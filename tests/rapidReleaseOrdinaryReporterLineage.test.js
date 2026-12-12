@@ -148,11 +148,14 @@ test('ordinary lineage rejects incomplete, ambiguous, out-of-order and forged jo
   const completed = journalEvents(first, 'dpl_First').at(-1);
   const reversedApproval = journalEvents(first, 'dpl_First');
   reversedApproval.splice(6, 0, ...reversedApproval.splice(5, 1));
+  const duplicateId = exact();
+  duplicateId[1].id = duplicateId[0].id;
   const recordsToReject = [
     exact().slice(0, -1),
     [...exact(), exact().at(-1)],
     journal(first, [...journalEvents(first, 'dpl_First'), completed]),
     journal(first, reversedApproval),
+    duplicateId,
     exact().map(row => row.payload.event === 'promote.result' ? { ...row, creator: { ...publisher, id: 1 } } : row),
     exact().map(row => row.payload.event === 'smoke.passed' ? { ...row, payload: { ...row.payload, previousHash: null } } : row),
   ];
@@ -190,6 +193,17 @@ test('ordinary lineage requires bound release proofs and rejects any prerequisit
     await assert.rejects(shadow(github, next), { code: error }, name);
     assert.deepEqual(github.reads, [first.candidate.sha]);
   }
+});
+
+test('a completed predecessor cannot expand the reviewed Markets source scope', async () => {
+  const first = candidate(1);
+  const next = candidate(2, observedDeployment(first, 'dpl_First'));
+  const events = journalEvents(first, 'dpl_First');
+  const changed = { ...first, paths: [...first.paths, 'api/_cashflow.js'] };
+  events[0][1].manifest = changed;
+  const github = githubHistory(new Map([[first.candidate.sha, journal(changed, events)]]));
+  await assert.rejects(shadow(github, next), { code: 'ORDINARY_APP_REPORTER_SCOPE_INVALID' });
+  assert.deepEqual(github.reads, [first.candidate.sha]);
 });
 
 test('ordinary lineage bounds traversal and rejects candidate cycles without re-reading records', async () => {
