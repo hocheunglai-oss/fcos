@@ -1,7 +1,9 @@
 import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets, validateManifest } from './contract.mjs';
 import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
-import { CIA_REPORTER_RELEASE, dedicatedReporterSchemaDigest, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
+import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
+  dedicatedReporterSchemaDigest, INVOICE_ACCEPTANCE_LIVE,
+  isBacklogAppReporterContinuation, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
   isOrdinaryAppReporterContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
@@ -36,11 +38,25 @@ const releaseListAnchor = Object.freeze({
   manifestHash: '768f698284b1c611413e292c6fc0288b8b84646ea274eb0aa4ccd782f6f1a235',
   prepared: 8487970405, approval: 8488098157, migration: 8488114214, postMigrationSmoke: 8488171743,
   promotion: 8488182319, live: 8488255343, completed: 8488255454, runId: 48915833849,
+  schemaDigest: ROUTINE_SPEED_LIVE.schemaDigest,
+});
+const automationAnchor = Object.freeze({
+  releaseId: AUTOMATION_REPORTER_RELEASE.releaseId,
+  manifestHash: '98f28c5d375515cab66b466b1b43eabd4ad3d9e0241e21968000e197da73d269',
+  prepared: 8498577951, approval: 8498757199, migration: 8498772301, postMigrationSmoke: 8498835550,
+  promotion: 8498845601, live: 8498921410, completed: 8498921558, runId: 48999143933,
+  schemaDigest: INVOICE_ACCEPTANCE_LIVE.schemaDigest,
+  completionHash: '29369508c27d8f657c6f4b0b29039189dbe1fcf945f4d54a93b16aa481033a12',
 });
 const ordinaryLineageError = 'ORDINARY_APP_REPORTER_PREDECESSOR_UNVERIFIED';
 const maximumOrdinaryPredecessors = 64;
 const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
+
+function usesOrdinaryReporterLineage(manifest) {
+  return isOrdinaryAppReporterContinuation(manifest) || isReleaseListAutomation(manifest)
+    || isBacklogAppReporterContinuation(manifest);
+}
 
 export async function readMonthlyOfficeReporterPredecessor({ github, manifest }) {
   requireCondition(isMonthlyOfficeReporterContinuation(manifest), monthlyError);
@@ -50,7 +66,7 @@ export async function readMonthlyOfficeReporterPredecessor({ github, manifest })
 export async function readStemFixedReporterPredecessor({ github, manifest }) {
   const error = isMonthlyOfficeReporterContinuation(manifest) ? monthlyError : 'STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED';
   requireCondition(inheritsStemFixedReporter(manifest), error);
-  const releaseListSuccessor = isOrdinaryAppReporterContinuation(manifest) || isReleaseListAutomation(manifest)
+  const releaseListSuccessor = usesOrdinaryReporterLineage(manifest)
     ? (await readOrdinaryReporterLineage({ github, manifest })).anchor : manifest;
   const ciaSuccessor = isReleaseListReporterContinuation(releaseListSuccessor)
     ? await readCiaReporterPredecessor({ github, manifest: releaseListSuccessor }) : releaseListSuccessor;
@@ -156,7 +172,11 @@ export async function readVerifiedReporterPredecessor({ github, manifest, curren
     && current.currentDeploymentId === deploymentId && current.schemaDigest === schemaDigest
     && current.configurationDigest === configurationDigest
     && isDigest(current.tradeFxRuntimeDigest) && isDigest(current.tradeFxReporterDigest), error);
-  if (isOrdinaryAppReporterContinuation(manifest) || isReleaseListAutomation(manifest)) {
+  if (manifest.releaseId === BACKLOG_APP_REPORTER_RELEASE.releaseId
+    || manifest.candidate?.sha === BACKLOG_APP_REPORTER_RELEASE.candidate.sha) {
+    requireCondition(isBacklogAppReporterContinuation(manifest), error);
+  }
+  if (usesOrdinaryReporterLineage(manifest)) {
     const binding = tradeFxRuntimeProfileBinding(manifest);
     requireCondition(current.tradeFxRuntimeDigest === binding.tradeFxRuntimeDigest
       && current.tradeFxReporterDigest === binding.tradeFxReporterDigest, error);
@@ -180,39 +200,39 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
   for (let depth = 0; depth <= maximumOrdinaryPredecessors; depth += 1) {
     const { sha, deploymentId, configurationDigest, schemaDigest } = successor.previous;
     const atAnchor = sha === ROUTINE_SPEED_LIVE.sha && deploymentId === ROUTINE_SPEED_LIVE.deploymentId;
+    const crossesBacklogLock = depth === 0 && isBacklogAppReporterContinuation(successor);
+    const migrationAnchor = crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
     requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
       && (atAnchor || depth < maximumOrdinaryPredecessors), error);
     seenShas.add(sha);
     seenDeployments.add(deploymentId);
     const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
     const pin = findCompletedReporterPin({ records, deploymentId, error });
-    if (atAnchor) requireCondition(Object.keys(pin).every(key => pin[key] === releaseListAnchor[key]), error);
+    if (migrationAnchor) requireCondition(Object.keys(pin).every(key => pin[key] === migrationAnchor[key]), error);
     const { original, chain } = verifyCompletedReporter({ records, manifest: successor, pin, error, bindOriginal: true });
     requireCondition(original.runtimeProfile === manifest.runtimeProfile
-      && original.candidate.lockDigest === manifest.candidate.lockDigest
+      && original.candidate.lockDigest === (crossesBacklogLock
+        ? AUTOMATION_REPORTER_RELEASE.candidate.lockDigest : successor.candidate.lockDigest)
       && original.previous.configurationDigest === configurationDigest
       && new Set(chain.map(row => row.id)).size === chain.length
       && chain.every(row => Number.isSafeInteger(row.id) && row.id > 0), error);
-    if (atAnchor) {
-      requireCondition(isReleaseListReporterContinuation(original), error);
-      verifyOrdinaryReporterJournal({ chain, original, pin: releaseListAnchor, deploymentId, schemaDigest });
-      return { immediate: immediate ?? original, anchor: original };
-    }
-    requireCondition(isOrdinaryAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
-    verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, schemaDigest });
+    if (crossesBacklogLock) requireCondition(isReleaseListAutomation(original), error);
+    else if (atAnchor) requireCondition(isReleaseListReporterContinuation(original), error);
+    else requireCondition(isOrdinaryAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, schemaDigest, migrationAnchor });
+    if (atAnchor) return { immediate: immediate ?? original, anchor: original };
     immediate ??= original;
     successor = original;
   }
   throw new Error(error);
 }
 
-function verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, schemaDigest }) {
+function verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, schemaDigest, migrationAnchor }) {
   const error = ordinaryLineageError;
   const { releaseId, manifestHash } = pin;
-  const anchor = pin === releaseListAnchor;
   requireCondition(!chain.some(row =>
     /^(?:rollback\.|salesforce\.|staff_payment\.|trade_fx\.|signing_(?:setup|provider)\.|release\.terminated$|approval\.reconfirmed$)/u.test(row.payload.event)
-    || (!anchor && row.payload.event.startsWith('prerequisites.'))), error);
+    || (!migrationAnchor && row.payload.event.startsWith('prerequisites.'))), error);
   const event = (name, id) => {
     const matches = chain.filter(row => row.payload.event === name);
     requireCondition(matches.length === 1 && (id === undefined || matches[0].id === id), error);
@@ -223,7 +243,7 @@ function verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, sch
   const stageIntent = event('stage.intent');
   const stage = event('stage.result');
   const smoke = event('smoke.passed');
-  const approval = event('approval.accepted', pin.approval);
+  const approval = event('approval.accepted', migrationAnchor?.approval);
   const promotionIntent = event('promote.intent');
   const promotion = event('promote.result', pin.promotion);
   const live = event('live.passed', pin.live);
@@ -255,19 +275,33 @@ function verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, sch
     && live.payload.data.tradeFxDedicatedReporter.buildId === buildId, error);
   assertSmokeProof(smoke.payload.data, original, staged);
   assertAuthorization(approval.payload.data, original, staged, Date.parse(approval.created_at));
-  if (!anchor) return;
+  if (!migrationAnchor) return;
 
-  const migration = event('prerequisites.result', pin.migration);
+  const migration = event('prerequisites.result', migrationAnchor.migration);
   const saved = event('prerequisites.passed');
-  const postMigrationSmoke = event('prerequisites.smoke_passed', pin.postMigrationSmoke);
+  const postMigrationSmoke = event('prerequisites.smoke_passed', migrationAnchor.postMigrationSmoke);
   const prerequisite = migration.payload.data;
-  requireCondition(approval.payload.data.runId === pin.runId
+  requireCondition(approval.payload.data.runId === migrationAnchor.runId
     && ordered(approval, migration, saved, postMigrationSmoke, promotionIntent)
     && digest(saved.payload.data) === digest(prerequisite.result)
     && postMigrationSmoke.payload.data.prerequisiteDigest === digest(prerequisite.result)
-    && schemaDigest === ROUTINE_SPEED_LIVE.schemaDigest
+    && schemaDigest === migrationAnchor.schemaDigest
     && dedicatedReporterSchemaDigest(original, 'promote', manifestHash, prerequisite) === schemaDigest, error);
   assertSmokeProof(postMigrationSmoke.payload.data, original, staged, { afterPrerequisites: true });
+  if (migrationAnchor === automationAnchor) {
+    const intent = event('prerequisites.intent');
+    const submitting = event('prerequisites.database_submitting');
+    const operationId = `${releaseId}-prerequisites`;
+    const request = { planDigest: digest(original.prerequisites), candidateSha };
+    const operations = prerequisite.result.completedOperations;
+    requireCondition(ordered(approval, intent, submitting, migration)
+      && completion.payload.recordHash === automationAnchor.completionHash
+      && digest(intent.payload.data) === digest({ operationId, requestHash: digest(request), request })
+      && digest(submitting.payload.data) === digest({ operationId, operationDigest: digest({ manifestHash, operationId, request }) })
+      && operations?.length === 1 && operations[0]?.operationId === operationId
+      && operations[0].verified === true && operations[0].intentRecorded === true
+      && isDigest(operations[0].evidenceDigest), error);
+  }
 }
 
 function findCompletedReporterPin({ records, deploymentId, error }) {
