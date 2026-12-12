@@ -120,7 +120,7 @@ For newly authored Salesforce source, use the immutable `codex/fcos-salesforce-r
 
 Release List uses the reviewed additive migration through the protected `release-list-migration` adapter. Rehearse the exact migration bytes and catalog proof on disposable PostgreSQL before protected staging. Verify the pinned Production schema preimage and the live CIA reporter before staging. The initial staging smoke exercises the existing modules. After exact go-live approval and the verified migration result, the staged app must render the seeded Deprecated Invoices hold and return it through the authenticated read endpoint before the alias can move.
 
-Scope the application journal credential to deployments read access on the pinned FCOS repository. Verify the trusted publisher allowlist against native receipts. Bind the reviewed configuration revision after credential provisioning. The migration does not import a QAT acceptance or change Salesforce. Preserve the existing sandbox receipt and mirror head.
+Verify that the pinned public repository returns the exact journal receipts under the trusted GitHub Actions publisher. The default Release List reader uses no credential. When using an optional repository-scoped read credential, bind the reviewed configuration and publisher allowlist before staging. The migration does not import a QAT acceptance or change Salesforce. Preserve the existing sandbox receipt and mirror head.
 
 If migration acknowledgement is lost, reconcile the original durable submission. A post-migration schema is eligible for readback only with the original protected approval and exact submission digest. Alias promotion still requires the verified migration result and a fresh reporter read.
 

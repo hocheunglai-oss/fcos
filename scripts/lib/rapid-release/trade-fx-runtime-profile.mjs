@@ -200,10 +200,10 @@ export const CIA_REPORTER_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cda-cia-repo
 
 export const RELEASE_LIST_CONTROLLER_QUALIFICATION_ID = 'rapid-c0b8f513a35c-release-list-controller-qualification';
 export const RELEASE_LIST_REPORTER_RELEASE = Object.freeze({
-  releaseId: 'rapid-e5c8e0d00a9d-release-list',
+  releaseId: 'rapid-cc713f3aadd2-release-list',
   candidate: Object.freeze({
-    sha: 'e5c8e0d00a9dbfbe0f627feb610c101a9607f869',
-    sourceDigest: '0af40932863430b0bc1c1b1767ae3dd06d33366ab690b0b6d3bb17ea5347c683',
+    sha: 'cc713f3aadd29cb6d275d3afbb6259d057d12fd7',
+    sourceDigest: '7de4bf0f14be66c20b32618e9ec5d8604f14144d49c63ee4c40c10af934bdce8',
     lockDigest: CIA_REPORTER_RELEASE.candidate.lockDigest,
   }),
   previous: Object.freeze({
