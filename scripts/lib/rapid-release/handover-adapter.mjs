@@ -249,7 +249,7 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
         requireCondition(current.id === p.previousProductionId && current.sha === manifest.previous.sha,
           'HANDOVER_PRODUCTION_BASELINE_CHANGED');
       };
-      await stageRelease({ manifest, journal, provider: stagedProvider, build, verifyStageBaseline,
+      await stageRelease({ manifest, journal, provider: stagedProvider, build, verifyStageBaseline, handoverQualification: true,
         smoke: values => runStagedSmoke({ ...values, env, requireNormalRole: true }) });
       const events = (await journal.read()).map(row => row.payload), browser = events.filter(row => row.event === 'smoke.passed').at(-1)?.data;
       requireCondition(browser?.normalRole === true, 'HANDOVER_NORMAL_ROLE_QUALIFICATION_REQUIRED');

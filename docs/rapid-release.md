@@ -116,6 +116,14 @@ The publication request and its GitHub claim are single use. If the original att
 
 For newly authored Salesforce source, use the immutable `codex/fcos-salesforce-review/<candidate SHA>` GitHub ref to publish the reviewed candidate for protected staging. Use the approved hook from a separate clean detached checkout of the current protected main commit and supply the absolute release manifest path in `FCOS_SALESFORCE_REVIEW_RELEASE_MANIFEST`. The hook checks the exact source, predecessor comparison, adapter and reviewed metadata plan. The candidate must have automatic Git deployment disabled and cannot change workflow or hook files in this push. The ref accepts one creation, and the existing mirror gate governs ordinary Git pushes. The protected release still requires DEVEE deployment, byte-equivalent mirror verification, QAT and exact Production authorization. A candidate ref supplies review and build input only.
 
+### Release List database prerequisite
+
+Release List uses the reviewed additive migration through the protected `release-list-migration` adapter. Rehearse the exact migration bytes and catalog proof on disposable PostgreSQL before protected staging. Verify the pinned Production schema preimage and the live CIA reporter before staging. The initial staging smoke exercises the existing modules. After exact go-live approval and the verified migration result, the staged app must render the seeded Deprecated Invoices hold and return it through the authenticated read endpoint before the alias can move.
+
+Verify that the pinned public repository returns the exact journal receipts under the trusted GitHub Actions publisher. The default Release List reader uses no credential. When using an optional repository-scoped read credential, bind the reviewed configuration and publisher allowlist before staging. The migration does not import a QAT acceptance or change Salesforce. Preserve the existing sandbox receipt and mirror head.
+
+If migration acknowledgement is lost, reconcile the original durable submission. A post-migration schema is eligible for readback only with the original protected approval and exact submission digest. Alias promotion still requires the verified migration result and a fresh reporter read.
+
 ### Contracts Filling check-only staging
 
 While Deprecated Invoices remains on tester hold, use the dedicated **FCOS Contracts check-only staging** workflow to record check-only evidence for `cbee5771`. The routine Salesforce workflow still requires installed sandbox jobs and an admitted mirror before Production. Check-only staging cannot supply that receipt.

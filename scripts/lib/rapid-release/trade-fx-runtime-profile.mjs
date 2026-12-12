@@ -151,14 +151,14 @@ const nomBWeeklyAdapterPin = Object.freeze({
   migrationDigest: 'a6930edeb46e3b721adeff1866f80d2317ca2c5c0b381c3c75c75bb4c4cfbd2b',
 });
 
-function exactNomBWeeklyPrerequisites(prerequisites) {
+function exactSingleMigrationPrerequisites(prerequisites, pin) {
   const plan = prerequisites?.plan;
   const migration = plan?.migrations?.[0];
-  return prerequisites?.adapter === nomBWeeklyAdapterPin.adapter
-    && prerequisites.adapterDigest === nomBWeeklyAdapterPin.adapterDigest
+  return prerequisites?.adapter === pin.adapter
+    && prerequisites.adapterDigest === pin.adapterDigest
     && plan && Object.keys(plan).length === 1 && Array.isArray(plan.migrations) && plan.migrations.length === 1
     && migration && Object.keys(migration).length === 2
-    && migration.path === nomBWeeklyAdapterPin.migrationPath && migration.digest === nomBWeeklyAdapterPin.migrationDigest;
+    && migration.path === pin.migrationPath && migration.digest === pin.migrationDigest;
 }
 export const PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-date-controller-qualification';
 export const PROFORMA_PDF_QAT_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cdab5fe-proforma-pdf-qat-controller-qualification';
@@ -198,7 +198,48 @@ export const CIA_REPORTER_RELEASE = Object.freeze({
 });
 export const CIA_REPORTER_CONTROLLER_QUALIFICATION_ID = 'rapid-aa715cda-cia-reporter-controller-qualification';
 
+export const RELEASE_LIST_CONTROLLER_QUALIFICATION_ID = 'rapid-c0b8f513a35c-release-list-controller-qualification';
+export const RELEASE_LIST_REPORTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-cc713f3aadd2-release-list',
+  candidate: Object.freeze({
+    sha: 'cc713f3aadd29cb6d275d3afbb6259d057d12fd7',
+    sourceDigest: '7de4bf0f14be66c20b32618e9ec5d8604f14144d49c63ee4c40c10af934bdce8',
+    lockDigest: CIA_REPORTER_RELEASE.candidate.lockDigest,
+  }),
+  previous: Object.freeze({
+    ...CIA_REPORTER_RELEASE.previous,
+    sha: CIA_REPORTER_RELEASE.candidate.sha,
+    deploymentId: 'dpl_4hDMzRfisz7xUMttokHsSqsjWnZ9',
+  }),
+  paths: Object.freeze([
+    '.github/workflows/quality.yml',
+    'api/_releaseList.js',
+    'api/_releaseListEvidence.js',
+    'api/_releaseListStore.js',
+    'api/functions/[name].js',
+    'api/release-list.js',
+    'docs/release-list.md',
+    'scripts/deploy-salesforce-reviewed-manifest.mjs',
+    'scripts/lib/salesforce-release-list-evidence.mjs',
+    'scripts/lib/salesforce-reviewed-release.mjs',
+    'src/api/appClient.js',
+    'src/components/admin/ReleaseListPanel.jsx',
+    'src/lib/authModules.js',
+    'src/pages/SettingsWorkspace.jsx',
+    'supabase/migrations/20261211090000_release_list.sql',
+    'tests/releaseAuditMigrationReplay.test.js',
+    'tests/releaseList.test.js',
+  ]),
+});
+export const RELEASE_LIST_MIGRATION_PIN = Object.freeze({
+  adapter: 'release-list-migration',
+  adapterDigest: 'b174d3fc5331b3f06a5405b8b1f28ef2a17227a78dfb87011972522f2ab42302',
+  migrationPath: 'supabase/migrations/20261211090000_release_list.sql',
+  migrationDigest: 'e4e9096e193529b4e9da1b162055cf1fbed8979b6cf100ea0f293b08cc5bdab9',
+});
+
 const reporterHandoverAnchors = new Map([
+  [RELEASE_LIST_CONTROLLER_QUALIFICATION_ID, [CIA_REPORTER_RELEASE.candidate, RELEASE_LIST_REPORTER_RELEASE.previous, 'RELEASE_LIST']],
   [CIA_REPORTER_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'CIA_REPORTER']],
   [CORRECTED_PDF_PRODUCTION_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'CORRECTED_PDF_PRODUCTION']],
   [PROFORMA_LIFECYCLE_DEVEE_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_LIFECYCLE_DEVEE']],
@@ -219,7 +260,7 @@ const reporterHandoverAnchors = new Map([
   [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
 ]);
 
-const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE];
+const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -343,21 +384,32 @@ export function isCiaReporterContinuation(manifest) {
   return matchesReporterContinuation(manifest, CIA_REPORTER_RELEASE);
 }
 
+export function isReleaseListReporterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, RELEASE_LIST_REPORTER_RELEASE);
+}
+
+export function isReleaseListControllerQualification(manifest) {
+  return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID;
+}
+
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
   return isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
-    || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest);
+    || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
+    || isReleaseListReporterContinuation(manifest);
 }
 
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
   const baseline = manifest.previous.schemaDigest;
-  if (!isNomBWeeklyReporterContinuation(manifest) || phase === 'stage') return baseline;
-  if (phase === 'promote' && prerequisite === undefined) return baseline;
+  const releaseList = isReleaseListReporterContinuation(manifest);
+  if ((!releaseList && !isNomBWeeklyReporterContinuation(manifest)) || phase === 'stage') return baseline;
+  if (prerequisite === undefined && (releaseList ? phase === 'pre-prerequisites' : phase === 'promote')) return baseline;
   const { database } = prerequisite?.result ?? {};
   enforce(prerequisite?.outcome === 'applied' && prerequisite.operationId === `${manifest.releaseId}-prerequisites`
     && prerequisite.result.manifestHash === manifestHash && prerequisite.result.passed === true
     && prerequisite.result.backwardCompatible === true && database?.readbackVerified === true
     && database.destructiveRollback === false && /^[a-f0-9]{64}$/u.test(database.schemaDigest || '')
-    && database.schemaDigest !== baseline, 'NOM_B_WEEKLY_REPORTER_SCHEMA_READBACK_REQUIRED');
+    && database.schemaDigest !== baseline, releaseList ? 'RELEASE_LIST_REPORTER_SCHEMA_READBACK_REQUIRED'
+      : 'NOM_B_WEEKLY_REPORTER_SCHEMA_READBACK_REQUIRED');
   return database.schemaDigest;
 }
 
@@ -424,19 +476,22 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     const dashboard = pin === DASHBOARD_REPORTER_RELEASE;
     const nomB = pin === NOM_B_WEEKLY_REPORTER_RELEASE;
     const cia = pin === CIA_REPORTER_RELEASE;
-    const requiredModules = cia ? ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices']
+    const releaseList = pin === RELEASE_LIST_REPORTER_RELEASE;
+    const migrationPin = nomB ? nomBWeeklyAdapterPin : releaseList ? RELEASE_LIST_MIGRATION_PIN : null;
+    const requiredModules = cia || releaseList ? ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices']
       : monthly || dashboard || nomB ? ['cashflow_forecast', 'dashboard', 'markets', 'settings']
       : ['cashflow_forecast', 'buyer_invoices', 'incoming_payments'];
     enforce(matchesReporterContinuation({ runtimeProfile: profile, releaseId, candidate, previous }, pin)
-      && (nomB ? exactNomBWeeklyPrerequisites(prerequisites) : prerequisites === null)
+      && (migrationPin ? exactSingleMigrationPrerequisites(prerequisites, migrationPin) : prerequisites === null)
       && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
       && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
-      && selection?.salesforce === false && selection.database === nomB && selection.broad === true && selection.normalRole === true
+      && selection?.salesforce === false && selection.database === Boolean(migrationPin) && selection.broad === true && selection.normalRole === true
       && Array.isArray(selection.modules) && requiredModules.every(id => selection.modules.includes(id))
       && Array.isArray(paths) && paths.length === pin.paths.length && pin.paths.every(path => paths.includes(path)),
     monthly ? 'MONTHLY_OFFICE_REPORTER_CONTINUITY_SCOPE_INVALID'
       : dashboard ? 'DASHBOARD_REPORTER_CONTINUITY_SCOPE_INVALID' : nomB ? 'NOM_B_WEEKLY_REPORTER_CONTINUITY_SCOPE_INVALID'
-      : cia ? 'CIA_REPORTER_CONTINUITY_SCOPE_INVALID' : 'DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID');
+      : cia ? 'CIA_REPORTER_CONTINUITY_SCOPE_INVALID' : releaseList ? 'RELEASE_LIST_REPORTER_CONTINUITY_SCOPE_INVALID'
+      : 'DOLPHIN_REPORTER_CONTINUITY_SCOPE_INVALID');
     return;
   }
   if (profile === undefined) return;
@@ -573,6 +628,11 @@ export function assertTradeFxRuntimeContinuity(manifest, current) {
 }
 
 export async function requireTradeFxRuntimeAdmission({ manifest, manifestHash, phase, verify, staged }) {
+  if (isReleaseListControllerQualification(manifest)) {
+    enforce(phase === 'handover-qualification' && manifest.runtimeProfile === undefined,
+      'RELEASE_LIST_CONTROLLER_QUALIFICATION_ONLY');
+    return;
+  }
   if (manifest.runtimeProfile === undefined) return;
   enforce(typeof verify === 'function', 'TRADE_FX_RUNTIME_ACTIVATION_NOT_ADMITTED');
   const proof = await verify({ manifest, manifestHash, phase, ...(staged ? { staged } : {}) });

@@ -1,7 +1,9 @@
 import { digest, isDigest, isSha, requireCondition, targets, validateManifest } from './contract.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
-import { dedicatedReporterSchemaDigest, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE, dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter, isDashboardReporterContinuation,
-  isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
+import { CIA_REPORTER_RELEASE, dedicatedReporterSchemaDigest, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
+  dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
+  isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
+  isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId, requireTradeFxStageDenials,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
 const stemRelease = Object.freeze({
@@ -19,6 +21,14 @@ const dolphinRelease = Object.freeze({
   manifestHash: 'e3d10a7b055ad07d5cf4a1a4828ff86bdf2a8423a4906a031cbbbf44325a158e',
   prepared: 8420514255, promotion: 8420822548, live: 8420964052, completed: 8420964439,
 });
+const ciaRelease = Object.freeze({
+  releaseId: CIA_REPORTER_RELEASE.releaseId,
+  manifestHash: '3c2bd42d29e2fae667aa0dddba27c508a7d60bf0ac352591ae199c85720215c2',
+  prepared: 8486392834, smoke: 8486493859, approval: 8486561120, promotion: 8486570833,
+  live: 8486664420, completed: 8486664841,
+  // This durable approval belongs to native run 48902475074, verified successful on attempt 1.
+  runId: 48902475074,
+});
 const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
@@ -30,8 +40,10 @@ export async function readMonthlyOfficeReporterPredecessor({ github, manifest })
 export async function readStemFixedReporterPredecessor({ github, manifest }) {
   const error = isMonthlyOfficeReporterContinuation(manifest) ? monthlyError : 'STEM_FIXED_REPORTER_PREDECESSOR_UNVERIFIED';
   requireCondition(inheritsStemFixedReporter(manifest), error);
-  const current = isCiaReporterContinuation(manifest)
-    ? await readNomBReporterPredecessor({ github, manifest }) : manifest;
+  const ciaSuccessor = isReleaseListReporterContinuation(manifest)
+    ? await readCiaReporterPredecessor({ github, manifest }) : manifest;
+  const current = isCiaReporterContinuation(ciaSuccessor)
+    ? await readNomBReporterPredecessor({ github, manifest: ciaSuccessor }) : ciaSuccessor;
   const dolphinSuccessor = isNomBWeeklyReporterContinuation(current)
     ? await readDashboardReporterPredecessor({ github, manifest: current }) : current;
   const workbookSuccessor = isDashboardReporterContinuation(dolphinSuccessor)
@@ -40,6 +52,42 @@ export async function readStemFixedReporterPredecessor({ github, manifest }) {
     ? workbookSuccessor : await readCompletedReporter({ github, manifest: workbookSuccessor, pin: workbookRelease, error });
   requireCondition(isMonthlyOfficeReporterContinuation(stemSuccessor), error);
   return readCompletedReporter({ github, manifest: stemSuccessor, pin: stemRelease, error });
+}
+
+export async function readCiaReporterPredecessor({ github, manifest }) {
+  const error = 'CIA_REPORTER_PREDECESSOR_UNVERIFIED';
+  requireCondition(isReleaseListReporterContinuation(manifest), error);
+  const { repository, account } = targets();
+  const { sha, deploymentId, schemaDigest, configurationDigest } = manifest.previous;
+  const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
+  const observed = findCompletedReporterPin({ records, deploymentId, error });
+  requireCondition(Object.keys(observed).every(key => observed[key] === ciaRelease[key]), error);
+  const original = verifyCompletedReporter({ records, manifest, pin: ciaRelease, error, bindOriginal: true });
+  const smoke = records.find(row => row.id === ciaRelease.smoke)?.payload;
+  const approval = records.find(row => row.id === ciaRelease.approval)?.payload;
+  const promotion = records.find(row => row.id === ciaRelease.promotion).payload;
+  const live = records.find(row => row.id === ciaRelease.live).payload;
+  const { buildId } = original.build;
+  const belongsToRelease = (record, event) => record?.event === event && record.releaseId === ciaRelease.releaseId
+    && record.manifestHash === ciaRelease.manifestHash;
+  requireCondition(isCiaReporterContinuation(original) && original.previous.configurationDigest === configurationDigest
+    && original.previous.schemaDigest === schemaDigest && original.prerequisites === null
+    && records.filter(row => row.payload?.releaseId === ciaRelease.releaseId).every(row =>
+      !/^(?:prerequisites|rollback)\.|^release\.terminated$/u.test(row.payload.event))
+    && belongsToRelease(smoke, 'smoke.passed') && belongsToRelease(approval, 'approval.accepted')
+    && smoke.sequence < approval.sequence && approval.sequence < promotion.sequence
+    && smoke.data.passed === true && smoke.data.deploymentId === deploymentId && smoke.data.buildId === buildId
+    && smoke.data.businessWrites === 0 && smoke.data.restrictedAccess === true && smoke.data.normalRole === true
+    && ['downloadVerified', 'tabsVerified', 'monthlyRowsVerified', 'hongKongCutoffVerified', 'outlinesVerified']
+      .every(key => smoke.data.monthlyOffice?.[key] === true)
+    && approval.data.nativeReviewVerified === true && approval.data.reviewer === account
+    && approval.data.environment === 'fcos-production-release' && approval.data.runId === ciaRelease.runId
+    && approval.data.candidateSha === sha && approval.data.manifestHash === ciaRelease.manifestHash
+    && approval.data.deploymentId === deploymentId && approval.data.buildId === buildId
+    && approval.data.previousDeploymentId === original.previous.deploymentId
+    && live.data.tradeFxDedicatedReporter.buildId === buildId, error);
+  requireTradeFxStageDenials(original, smoke.data);
+  return original;
 }
 
 export async function readNomBReporterPredecessor({ github, manifest }) {

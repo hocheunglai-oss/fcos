@@ -132,6 +132,15 @@
       "salesforce": false,
       "database": true,
       "databaseWrite": true
+    },
+    {
+      "id": "release-list-migration",
+      "status": "qualified",
+      "sourceDigest": "b174d3fc5331b3f06a5405b8b1f28ef2a17227a78dfb87011972522f2ab42302",
+      "path": "scripts/lib/rapid-release/release-list-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
     }
   ]
 }

@@ -3,7 +3,7 @@ import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-
 import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBuild, stemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation } from './trade-fx-runtime-profile.mjs';
+import { verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -70,8 +70,16 @@ function existingDraftSmokeVerified(proof, manifest) {
     || proof?.existingDraft?.desktopHeldVerified === true
       && proof.existingDraft.normalVerified === true && proof.existingDraft.restrictedVerified === true;
 }
-export function assertSmokeProof(proof, manifest, staged) {
+function releaseListPassed(proof) {
+  return proof?.releaseList?.administratorReadVerified === true && proof.releaseList.seedHoldVerified === true
+    && proof.releaseList.desktopVerified === true;
+}
+
+export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites = false } = {}) {
   requireTradeFxStageDenials(manifest, proof);
+  if (afterPrerequisites && isReleaseListReporterContinuation(manifest)) {
+    requireCondition(releaseListPassed(proof), 'SMOKE_RELEASE_LIST_HOLD_UNVERIFIED');
+  }
   if (requiresStaffPaymentStageBinding(manifest)) {
     requireCondition(proof?.staffPaymentBinding?.deploymentId === staged.id
       && proof.staffPaymentBinding.manifestHash === digest(manifest) && proof.staffPaymentBinding.httpStatus === 401,
@@ -118,9 +126,10 @@ export function assertPreBootstrapProof(proof, manifest, staged) {
   requireCondition(tradingFxSmokeVerified(proof, manifest), 'SMOKE_TRADING_FX_BOUNDARY_REQUIRED');
 }
 export async function stageRelease({ manifest, journal, provider, build, smoke, beforeBootstrap, verifyStageBaseline,
-  withStageOwnership = work => work(), verifyTradeFxRuntimeAdmission, readStemStageAdoption }) {
+  withStageOwnership = work => work(), verifyTradeFxRuntimeAdmission, readStemStageAdoption, handoverQualification = false }) {
   validateManifest(manifest); assertBuildReceipt(build, manifest);
-  await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'stage', verify:verifyTradeFxRuntimeAdmission });
+  const phase = handoverQualification && isReleaseListControllerQualification(manifest) ? 'handover-qualification' : 'stage';
+  await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase, verify:verifyTradeFxRuntimeAdmission });
   requireCondition(typeof verifyStageBaseline === 'function', 'STAGE_BASELINE_VERIFIER_REQUIRED');
   const adoptStemStage = isStemProductionSuccessor(manifest);
   const staged = await withStageOwnership(async () => {
@@ -236,6 +245,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   requireCondition(!staffPayment || typeof preflightStaffPaymentCutover === 'function' && typeof verifyStaffPaymentCutover === 'function',
     'STAFF_PAYMENT_PREALIAS_VERIFIER_REQUIRED');
   validateManifest(manifest);
+  requireCondition(!isReleaseListControllerQualification(manifest), 'RELEASE_LIST_HANDOVER_QUALIFICATION_ONLY');
   const runtimeContinuation = usesTradeFxRuntimeContinuation(manifest);
   const dedicatedReporter = usesTradeFxDedicatedReporter(manifest);
   if (!runtimeContinuation && !dedicatedReporter) await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'promote', verify:verifyTradeFxRuntimeAdmission });
@@ -270,7 +280,8 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   if (adoptedStemStage) assertStemProductionStageReceipt(manifest, { ...stage, result: staged });
   assertAuthorization(approval, manifest, staged);
   await provider.verifyApproval(approval, { manifest, staged });
-  if (runtimeContinuation || dedicatedReporter) await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase:'promote', staged,
+  if (runtimeContinuation || dedicatedReporter) await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest),
+    phase:isReleaseListReporterContinuation(manifest) ? 'pre-prerequisites' : 'promote', staged,
     verify:verifyTradeFxRuntimeAdmission });
   const completeTradeFx = () => completeTradeFxCashWitness({
     manifest, approval, staged, journal, provider, verifyTradeFxCashWitness, publishReleaseLabel,
@@ -319,6 +330,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
       && groupedPetroleumSmokeVerified(event.data, manifest)
       && tradingFxSmokeVerified(event.data, manifest)
       && existingDraftSmokeVerified(event.data, manifest)
+      && (!isReleaseListReporterContinuation(manifest) || releaseListPassed(event.data))
       && (!signingRateRequired || isDigest(event.data.signingRateDigest))
       && (!historyRequired || event.data.companyFxHistory?.readVerified === true && event.data.companyFxHistory?.writeDenied === true));
     if (savedSmoke) signingRateDigest = savedSmoke.data.signingRateDigest;
@@ -328,7 +340,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
         && currentStage.sha === staged.sha && currentStage.target === staged.target && currentStage.artifactDigest === staged.artifactDigest,
       'STAGED_ACCEPTANCE_CHANGED');
       const acceptance = await smoke({ manifest, staged: currentStage, afterPrerequisites: true });
-      assertSmokeProof(acceptance, manifest, currentStage);
+      assertSmokeProof(acceptance, manifest, currentStage, { afterPrerequisites:true });
       requireCondition(!historyRequired || acceptance.companyFxHistory?.readVerified === true
         && acceptance.companyFxHistory?.writeDenied === true, 'SMOKE_COMPANY_FX_HISTORY_REQUIRED');
       requireCondition(!signingRateRequired || isDigest(acceptance.signingRateDigest), 'SMOKE_TRADING_FX_CURRENT_RATE_UNVERIFIED');
@@ -385,7 +397,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
       && proof.hourlyJobVerified === true && proof.flagVerified === true && proof.reporterGetVerified === true
       && proof.reporterUnauthenticatedGetDenied === true && proof.businessWrites === 0, 'STAFF_PAYMENT_PREALIAS_READINESS_UNVERIFIED');
   }
-  if (isNomBWeeklyReporterContinuation(manifest)) {
+  if (isNomBWeeklyReporterContinuation(manifest) || isReleaseListReporterContinuation(manifest)) {
     await requireTradeFxRuntimeAdmission({ manifest, manifestHash: digest(manifest), phase: 'promote', staged,
       verify: verifyTradeFxRuntimeAdmission });
   }
