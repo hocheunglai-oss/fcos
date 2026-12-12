@@ -1,3 +1,4 @@
+import { releaseListDesktopRoute, releaseListReadPath, verifyReleaseListDesktop } from './release-list-smoke.mjs';
 import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.mjs';
 import { requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
@@ -117,12 +118,20 @@ function optionalReadExclusion(url, request) {
 }
 // Protected harness policy is independent of candidate dispatch metadata. The
 // two issuer auth routes are the pinned FCUNO source's existing login contract.
-export function stagedBrowserRequestAllowed(request, { origin, credentials, normal = false, monthlyOfficeYear, manifest }) {
+export function stagedBrowserRequestAllowed(request, { origin, credentials, normal = false, monthlyOfficeYear, manifest, releaseListRequired = false }) {
   try {
     const url = new URL(request.url()), method = request.method(), type = request.resourceType();
     if (url.protocol !== 'https:' || url.username || url.password || url.pathname.includes('%')) return false;
     const staticResource = ['script', 'stylesheet', 'image', 'font'].includes(type);
     if (url.origin === origin) {
+      if (url.pathname === releaseListReadPath) {
+        const headers = request.headers();
+        const body = bodyOf(request);
+        return releaseListRequired && normal && method === 'POST' && !url.search && ['fetch','xhr'].includes(type)
+          && headers['x-fcos-function-name'] === 'releaseList' && exactKeys(body,['action']) && body.action === 'list';
+      }
+      if (url.pathname + url.search === releaseListDesktopRoute) return releaseListRequired && normal
+        && method === 'GET' && type === 'document';
       if (url.pathname.startsWith('/api/functions/')) {
         const name = url.pathname.split('/').pop(), body = bodyOf(request);
         if (name === 'dashboardMonthlyOfficeReportExport') return normal && method === 'POST' && !url.search
@@ -580,7 +589,7 @@ async function verifyWriteDenials(route, origin, normal, handlers, failureCode) 
 }
 
 async function browserRun({ origin, manifest, credentials, normal, modules, env, browserFactory, diagnostic,
-  historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired }) {
+  historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired, releaseListRequired }) {
   async function checkModule(module, surface, check) {
     const start = performance.now();
     let receipt, code;
@@ -598,7 +607,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
   let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
   const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
-  let denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
+  let releaseList, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
   probeFailure.catch(() => {});
   const probeSettled = new Promise(resolve => { resolveProbe = resolve; });
@@ -615,7 +624,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
         state: candidateProtectionState(await context.storageState(), origin) });
       await response.dispose();
     }
-    gate = await installGate(context, { origin, credentials, normal, monthlyOfficeYear, manifest }, async route => {
+    gate = await installGate(context, { origin, credentials, normal, monthlyOfficeYear, manifest, releaseListRequired }, async route => {
       if (authProbed) return false;
       authProbed = true;
       let actual;
@@ -740,6 +749,10 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       phase = 'DESKTOP_DASHBOARD';
       monthlyOfficeVerified = await checkModule('dashboard', 'desktop', () => verifyMonthlyOfficeExport(page, origin, monthlyOfficeYear));
     }
+    if (releaseListRequired) {
+      phase = 'DESKTOP_RELEASE_LIST';
+      releaseList = await checkModule('settings','desktop', () => verifyReleaseListDesktop({ page, origin }));
+    }
     if (manifest.paths?.includes('api/release-label.js')) {
       phase = 'BASELINE_RELEASE_LABEL';
       const releaseButton = page.getByRole('button', { name: 'Protected staging', exact: true }).first();
@@ -771,7 +784,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
       ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
-      ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
+      ...(releaseList ? { releaseList } : {}), ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
   } catch (error) {
     const cause = probeError || error;
     // A context deliberately closed by the request gate is a hard failure.
@@ -873,6 +886,8 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   const normal = normalRoleRequired ? credentialsFor(env, true) : null;
   const dashboardRequired = isDashboardReporterContinuation(manifest);
   requireFact(!dashboardRequired || normal?.role === 'general_manager', 'SMOKE_DASHBOARD_GROSS_PROFIT_ROLE_REQUIRED');
+  const releaseListRequired = afterPrerequisites && manifest.prerequisites?.adapter === 'release-list-migration';
+  requireFact(!releaseListRequired || normal?.role === 'general_manager', 'SMOKE_RELEASE_LIST_ADMIN_REQUIRED');
   const historyRequired = afterPrerequisites && requiresCompanyFxHistorySmoke(manifest);
   const signingRateRequired = afterPrerequisites && hasTradingFxSigningLocator(manifest.prerequisites?.plan);
   const supplierBucketRequired = requiresSupplierBucketSmoke(manifest);
@@ -908,7 +923,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   const restricted = await runRole({ origin, manifest, credentials: ci, normal: false, modules: baselineModules, env, browserFactory: launch,
     supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired });
   const ordinary = normal ? await runRole({ origin, manifest, credentials: normal, normal: true, modules: normalModules, env, browserFactory: launch,
-    diagnostic, historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired }) : null;
+    diagnostic, historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired, releaseListRequired }) : null;
   const tradeFxStagedDenials = await collectTradeFxStagedDenials({ manifest, staged, fetchImpl, bypass:env.FCOS_E2E_VERCEL_BYPASS });
   return { passed: true, deploymentId: staged.id, buildId: staged.buildId, login: true, restrictedAccess: true, businessWrites: 0,
     modules: unique([...restricted.modules, ...(ordinary?.modules || [])]), restrictedEvidence: restricted,
@@ -929,6 +944,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
       normalVerified: ordinary?.existingDraftDenialsVerified === true,
       desktopHeldVerified: ordinary?.desktopChecks.some(check => check.existingDraftHeld === true) === true,
     } } : {}),
+    ...(releaseListRequired ? { releaseList: ordinary?.releaseList } : {}),
     ...(monthlyOfficeRequired ? { monthlyOffice: ordinary?.monthlyOfficeVerified } : {}),
     ...(dashboardRequired ? { dashboardGrossProfit: ordinary?.dashboardGrossProfit } : {}),
     ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}),
