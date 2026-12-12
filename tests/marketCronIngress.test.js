@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deploymentRequestSafety } from '../api/_deploymentReadOnly.js';
-import { deploymentHeader, relayLiveMarketCron } from '../api/_marketCronIngress.js';
+import { deploymentHeader, relayLiveMarketCron, relayLiveReportCron } from '../api/_marketCronIngress.js';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 
 const origin = new URL(FCOS_CONNECTION_POLICY.attestation.endpoint).origin;
@@ -58,4 +58,19 @@ test('unpromoted, stale and unavailable deployment identity cannot trigger the c
     }),null);
     assert.equal(calls,1);
   }
+});
+
+test('Release List schedule can reach only the current live deployment with cron authority', async () => {
+  const url = '/api/functions/releaseListSyncCron';
+  const relay = (request, fetchImpl) => relayLiveReportCron('releaseListSyncCron', request, {
+    env, safety:deploymentRequestSafety(request,env), fetchImpl, report:()=>{},
+  });
+  assert.equal(await relay({...req,url,headers:{host:env.VERCEL_URL}},assert.fail),null);
+  assert.equal(await relay({...req,url},async()=>Response.json({}, {headers:{[deploymentHeader]:'dpl_other'}})),null);
+  const seen = [];
+  await relay({...req,url}, async endpoint => {
+    seen.push(String(endpoint));
+    return Response.json({}, {headers:{[deploymentHeader]:env.VERCEL_DEPLOYMENT_ID}});
+  });
+  assert.deepEqual(seen,[origin+'/api/release-identity',origin+url]);
 });

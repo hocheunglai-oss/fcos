@@ -98,6 +98,7 @@ test('FCOS keeps its dedicated Supabase extension and scheduled email cadence', 
   assert.match(source, /serverSupabaseConfig\(\)/);
   assert.match(source, /createClient\(config\.url, config\.key/);
   assert.deepEqual(vercel.crons, [
+    { path: '/api/functions/releaseListSyncCron', schedule: '*/10 * * * *' },
     { path: '/api/functions/missingNomBReminderCron', schedule: '*/5 * * * *' },
     { path: '/api/functions/missingNomBWeeklyCron', schedule: '*/5 3-4 * * 1' },
     { path: '/api/functions/outstandingBuyerInvoicesEmailCron', schedule: '0 0 * * 1-5' },

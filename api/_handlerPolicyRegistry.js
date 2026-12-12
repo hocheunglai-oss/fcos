@@ -17,6 +17,7 @@ function mutationPolicy(options = {}) {
 }
 
 const HANDLER_BEHAVIOR = Object.freeze({
+  releaseListSyncCron: mutationPolicy({ cache: 'none', externalAction: true }),
   missingNomBList: readPolicy({ cache: 'none' }),
   missingNomBUpload: mutationPolicy({ cache: 'none', externalAction: true }),
   missingNomBReminderCron: mutationPolicy({ cache: 'none', externalAction: true }),

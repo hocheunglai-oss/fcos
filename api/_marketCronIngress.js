@@ -21,6 +21,7 @@ export function relayLiveNomBWeeklyCron(req, options) {
 }
 
 export function relayLiveReportCron(name, req, options) {
+  if (name === 'releaseListSyncCron') return relayLiveScheduledRequest(req, '/api/functions/releaseListSyncCron', 'fcos.release_list.ingress_denied', options);
   if (name === 'marketReportDriveSyncCron') return relayLiveMarketCron(req, options);
   if (name === 'missingNomBWeeklyCron') return relayLiveNomBWeeklyCron(req, options);
   return null;

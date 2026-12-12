@@ -1157,7 +1157,7 @@ async function listAccessModel(client) {
   return { userTypes, typePermissions, typeCapabilities };
 }
 
-const AUTH_EXEMPT_HANDLERS = new Set(['outstandingBuyerInvoicesEmailCron', 'paymentCollectionsReconcileCron', 'portalEntitlementSyncCron', 'collaborationDailyCron', 'growthCoachingDailyCron', 'hedgeDeskMaintenanceCron', 'marketReportDriveSyncCron', 'masterContractReconcileCron', 'emailRouterMaintenanceCron', 'missingNomBReminderCron', 'missingNomBWeeklyCron']);
+const AUTH_EXEMPT_HANDLERS = new Set(['releaseListSyncCron', 'outstandingBuyerInvoicesEmailCron', 'paymentCollectionsReconcileCron', 'portalEntitlementSyncCron', 'collaborationDailyCron', 'growthCoachingDailyCron', 'hedgeDeskMaintenanceCron', 'marketReportDriveSyncCron', 'masterContractReconcileCron', 'emailRouterMaintenanceCron', 'missingNomBReminderCron', 'missingNomBWeeklyCron']);
 
 const HANDLER_MODULE_ACCESS = {
   missingNomBList: ['dashboard'],
@@ -1269,6 +1269,7 @@ const HANDLER_MODULE_ACCESS = {
   hedgePhysicalSalesforcePreview: ['hedge_desk'],
   hedgePhysicalSalesforceApply: ['hedge_desk'],
   hedgeDeskMaintenanceCron: [],
+  releaseListSyncCron: [],
   marketReportDriveSyncCron: [],
   masterContractsList: ['master_contracts'],
   masterContractDetail: ['master_contracts'],
@@ -18568,6 +18569,16 @@ async function hedgeDeskMaintenanceCron(body = {}, req = null) {
   });
 }
 
+async function releaseListSyncCron(_body, req) {
+  requireCronAuthorization(req);
+  const relayed = req.headers?.[deploymentHeader];
+  if (req.method !== 'GET' || (relayed && relayed !== marketCronDeploymentId())) {
+    throw appError('Invalid Release List schedule request.', 409);
+  }
+  const { syncReleaseList } = await import('../_releaseListSync.js');
+  return syncReleaseList(supabaseAdminClient());
+}
+
 async function marketReportDriveSyncCron(_body = {}, req = null) {
   requireCronAuthorization(req);
   const relayedDeployment = req.headers?.[deploymentHeader];
@@ -19193,6 +19204,7 @@ const handlers = {
   hedgePhysicalSalesforcePreview,
   hedgePhysicalSalesforceApply,
   hedgeDeskMaintenanceCron,
+  releaseListSyncCron,
   marketReportDriveSyncCron,
   masterContractsList,
   masterContractDetail,
