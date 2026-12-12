@@ -18,19 +18,22 @@ function fixture(t) {
   const workerPath = join(directory, 'worker.mjs');
   writeFileSync(workerPath, `
     import { writeFileSync, appendFileSync } from 'node:fs';
+    import { once } from 'node:events';
     import { spawn, execFileSync } from 'node:child_process';
     import { guardProofWorkerParent } from ${JSON.stringify(helper)};
-    process.once('message', ({ admission }) => {
+    process.once('message', async ({ admission }) => {
       const connected = guardProofWorkerParent(true);
       const { scenario, directory, deadline } = admission;
       const phase = phase => process.send({ type: 'phase', phase });
       const clock = deadline => process.send({ type: 'clock', deadline });
       const lateMs = 1100;
-      const descendantCode = "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => require('node:fs').writeFileSync(process.argv[2], 'late descendant effect'), Number(process.argv[3])); setInterval(() => {}, 100);";
-      const descendant = (sync, delay = lateMs) => {
-        const args = ['-e', descendantCode, directory + '/descendant-pid', directory + '/descendant-late', String(delay)];
+      const descendantCode = "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); process.send?.(process.pid); setTimeout(() => require('node:fs').writeFileSync(process.argv[2], 'late descendant effect'), Number(process.argv[3])); setInterval(() => {}, 100);";
+      const descendant = (sync, delay = lateMs, handshake = false) => {
+        // Exercise startup slower than the former 100 ms simulated exit.
+        const code = scenario === 'success-descendant' ? 'setTimeout(() => { ' + descendantCode + ' }, 180);' : descendantCode;
+        const args = ['-e', code, directory + '/descendant-pid', directory + '/descendant-late', String(delay)];
         if (sync) execFileSync(process.execPath, args, { stdio: 'ignore' });
-        else spawn(process.execPath, args, { stdio: 'ignore' });
+        else return spawn(process.execPath, args, { stdio: handshake ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore' });
       };
       appendFileSync(directory + '/attempts', '1');
       writeFileSync(directory + '/worker-pid', String(process.pid));
@@ -61,17 +64,24 @@ function fixture(t) {
         else { descendant(false); setTimeout(() => { connected(); writeFileSync(directory + '/accepted', 'provider would start'); }, lateMs); }
         return;
       }
+      // Start the cleanup fixture before the simulated backend clock. Require
+      // the child itself to acknowledge writing its PID, even on a busy runner.
+      if (['descendant', 'success-descendant', 'error-descendant'].includes(scenario)) {
+        const child = descendant(false, lateMs, true);
+        const [pid] = await once(child, 'message', { signal: AbortSignal.timeout(3000) });
+        if (pid !== child.pid) process.exit(1);
+      }
       const admitted = { deadline: original, binding: { fixture: true }, action: { fixture: true } };
       process.send({ type: 'admitted', admission: admitted, startedAt: Date.now() });
       if (scenario === 'duplicate-admission') process.send({ type: 'admitted', admission: admitted, startedAt: Date.now() });
       if (scenario === 'uncertain') writeFileSync(directory + '/accepted', 'remote request already accepted');
-      if (['descendant', 'success-descendant', 'error-descendant', 'cancellation'].includes(scenario)) descendant(false);
+      if (scenario === 'cancellation') descendant(false);
       phase('upload-started');
-      if (scenario === 'error-descendant') setTimeout(() => process.exit(1), 100);
+      if (scenario === 'error-descendant') process.exit(1);
       if (['success', 'success-descendant', 'result-hang', 'result-error'].includes(scenario)) {
         setTimeout(() => process.send({ type: 'result', result: { fixture: true } }, () => {
           if (scenario !== 'result-hang') process.exit(scenario === 'result-error' ? 1 : 0);
-        }), scenario === 'success-descendant' ? 100 : 0);
+        }), 0);
       }
       process.on('SIGTERM', () => {});
       setTimeout(() => writeFileSync(directory + '/late', 'late worker effect'), lateMs);
