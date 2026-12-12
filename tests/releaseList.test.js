@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createReleaseListHandlers } from '../api/_releaseList.js';
-import { projectReleaseEvidence } from '../api/_releaseListEvidence.js';
+import { createReleaseEvidenceReader, projectReleaseEvidence } from '../api/_releaseListEvidence.js';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { SALESFORCE_RELEASE_LIST_ENVIRONMENT, SALESFORCE_RELEASE_LIST_TASK } from '../scripts/lib/salesforce-release-list-evidence.mjs';
 import { fcosConnectionIdentifier, fcosSalesforceEnvironment } from '../config/fcosConnections.js';
@@ -159,4 +159,25 @@ test('protected native Salesforce sandbox journal admits only the reviewed finge
   assert.equal(read()?.approved, false);
   assert.equal(read()?.released, false);
   assert.equal(read({ ...target, revision: 'c'.repeat(64) }), null);
+});
+
+
+test('public release journal reads use the pinned repository without a token', async () => {
+  const observed = [];
+  const reader = createReleaseEvidenceReader({ env:{}, fetcher:async (url, options) => {
+    observed.push({ url, options });
+    return new Response('[]',{status:200});
+  } });
+  const target = { target:'fcos',revision:'a'.repeat(40),releaseId:'public-release' };
+  assert.equal(await reader(target),null);
+  assert.equal(await reader(target),null);
+  assert.equal(observed.length,1);
+  const [{ url, options }] = observed;
+  const pinned = new URL(url);
+  assert.equal(pinned.origin,'https://api.github.com');
+  assert.equal(pinned.pathname,'/repositories/1278654816/deployments');
+  assert.equal(pinned.searchParams.get('sha'),target.revision);
+  assert.equal(pinned.searchParams.get('environment'),'fcos-release-journal-v1');
+  assert.equal(options.redirect,'error');
+  assert.equal(Object.hasOwn(options.headers,'Authorization'),false);
 });

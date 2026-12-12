@@ -4,7 +4,7 @@ Open Settings, then Release List. Administrators maintain entries. Grant the **R
 
 ## Evidence setup
 
-Set `FCOS_RELEASE_LIST_GITHUB_READ_TOKEN` in the server environment to a repository-scoped GitHub credential with deployment read access only. Set `FCOS_RELEASE_LIST_JOURNAL_ACTOR_IDS` to the reviewed numeric IDs of the trusted release publishers. Keep these values out of browser settings. Missing or mismatched evidence leaves a target awaiting verification.
+The public FCOS deployment journal can be read without a credential. Public reads are pinned to the repository ID and the GitHub Actions publisher. The list briefly caches public reads, and recording acceptance always checks GitHub again. Missing or mismatched evidence leaves a target awaiting verification. A repository-scoped read credential with the reviewed explicit publisher allowlist is optional if more read capacity or a separate protected publisher is required.
 
 - FCOS target. Enter the full application commit SHA and the rapid release ID. FCOS reads the immutable release journal, verifies the chain, and ties staging smoke, Production approval and live observation to the same deployment. The Production hold stays visible through QAT acceptance.
 - Protected Salesforce metadata workflow. Enter its reviewed fingerprint as the revision, its journal release ID as the release reference, and the exact candidate SHA as the journal commit. FCOS verifies the sandbox workflow's journal from DEVEE through the shared mirror and QAT. The reviewed fingerprint binds the owned metadata tree and the reviewed package. A Salesforce-only entry needs no FCOS build or deployment.

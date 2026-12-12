@@ -49,7 +49,7 @@ export function createReleaseListHandlers({
       const permissions = await authorize(context);
       const store = makeStore(context.client);
       const [entries, acceptances] = await Promise.all([store.listEntries(), store.listAcceptances()]);
-      const readEvidence = makeEvidenceReader();
+      const readEvidence = makeEvidenceReader({ cachePublicReads:true });
       const latestByProof = new Map();
       for (const item of acceptances) {
         const key = [item.entry_id, item.target, item.revision, item.evidence_fingerprint].join(':');

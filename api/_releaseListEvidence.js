@@ -213,20 +213,36 @@ export function projectReleaseEvidence(records, target, allowedActors) {
   }
 }
 
-export function createReleaseEvidenceReader({ env = process.env, fetcher = fetch } = {}) {
+const publicRepositoryId = 1278654816;
+const actionsPublisherId = 41898282;
+const publicJournalCache = new Map();
+const publicCacheMs = 60000;
+const publicCacheLimit = 64;
+
+export function createReleaseEvidenceReader({ env = process.env, fetcher = fetch, cachePublicReads = false } = {}) {
   const credentials = env.FCOS_RELEASE_LIST_GITHUB_READ_TOKEN;
-  const actors = new Set(String(env.FCOS_RELEASE_LIST_JOURNAL_ACTOR_IDS || '').split(',').map(Number).filter(id => Number.isSafeInteger(id) && id > 0));
+  const actors = credentials
+    ? new Set(String(env.FCOS_RELEASE_LIST_JOURNAL_ACTOR_IDS || '').split(',').map(Number).filter(id => Number.isSafeInteger(id) && id > 0))
+    : new Set([actionsPublisherId]);
   const reads = new Map();
+  const cache = !credentials && cachePublicReads && fetcher === fetch ? publicJournalCache : null;
   function read(sha, environment) {
     const key = `${environment}:${sha}`;
-    if (!reads.has(key)) reads.set(key, (async () => {
+    if (reads.has(key)) return reads.get(key);
+    const cached = cache?.get(key);
+    if (cached?.expiresAt > Date.now()) {
+      reads.set(key, cached.promise);
+      return cached.promise;
+    }
+    const promise = (async () => {
       try {
         const records = [];
         for (let page = 1; page <= 5; page += 1) {
           const query = new URLSearchParams({ environment, sha, page: String(page), per_page: '100' });
-          const response = await fetcher(`https://api.github.com/repos/${repository}/deployments?${query}`, {
-            headers: { Authorization: `Bearer ${credentials}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-            redirect: 'error', signal: AbortSignal.timeout(3500),
+          const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+          if (credentials) headers.Authorization = `Bearer ${credentials}`;
+          const response = await fetcher(`https://api.github.com/repositories/${publicRepositoryId}/deployments?${query}`, {
+            headers, redirect: 'error', signal: AbortSignal.timeout(3500),
           });
           if (!response.ok) return [];
           const batch = await response.json();
@@ -238,13 +254,19 @@ export function createReleaseEvidenceReader({ env = process.env, fetcher = fetch
       } catch {
         return [];
       }
-    })());
-    return reads.get(key);
+    })();
+    reads.set(key, promise);
+    if (cache) {
+      cache.delete(key);
+      if (cache.size >= publicCacheLimit) cache.delete(cache.keys().next().value);
+      cache.set(key, { promise, expiresAt:Date.now() + publicCacheMs });
+    }
+    return promise;
   }
   return async target => {
     const salesforce = target.target === 'salesforce';
     const sha = salesforce ? target.journalSha : target.revision;
-    if (!credentials || !actors.size || !target.releaseId || !/^[a-f0-9]{40}$/.test(sha || '')) return null;
+    if (!actors.size || !target.releaseId || !/^[a-f0-9]{40}$/.test(sha || '')) return null;
     const environments = salesforce ? [SALESFORCE_RELEASE_LIST_ENVIRONMENT, 'fcos-release-journal-v1'] : ['fcos-release-journal-v1'];
     const records = await Promise.all(environments.map(environment => read(sha, environment)));
     return projectReleaseEvidence(records.flat(), target, actors);
