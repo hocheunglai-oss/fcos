@@ -98,3 +98,27 @@ test('stale validation and mirror movement both stop before Quick Deploy intent'
   assert.deepEqual(calls, { validation: 1, deployment: 0 });
   assert.equal((await journal.read()).length, 3);
 });
+
+test('a shared routine package owns cleanup and each target records its validation', async () => {
+  const { parameters, calls, run, journal } = harness(terminal);
+  const prepare = parameters.provider.prepareValidation;
+  parameters.provider.prepareValidation = () => {
+    const { packageSha256, submit } = prepare();
+    return { packageSha256, submit };
+  };
+  await assert.rejects(run, /RELEASE_VALIDATION_FAILED/);
+  assert.equal((await journal.read()).at(-1).payload.data.validationTerminal.status, 'Failed');
+  assert.deepEqual(calls, { validation: 1, deployment: 0 });
+});
+
+test('an individually prepared validation still cleans up once, including on submission failure', async () => {
+  const { parameters, run } = harness(terminal);
+  let cleanups = 0;
+  parameters.provider.prepareValidation = () => ({
+    packageSha256,
+    submit() { throw new Error('submission interrupted'); },
+    cleanup() { cleanups++; },
+  });
+  await assert.rejects(run, /submission interrupted/);
+  assert.equal(cleanups, 1);
+});
