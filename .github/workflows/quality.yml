@@ -58,7 +58,7 @@ jobs:
           supabase --workdir "$RUNNER_TEMP/fcos-ci-migration-replay/fcos" init
           node scripts/prepare-ci-supabase-replay.mjs
       - id: start-supabase
-        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
+        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor,mailpit
         working-directory: ${{ runner.temp }}/fcos-ci-migration-replay/fcos
         env:
           # setup-cli forces GHCR; a blank override restores the pinned CLI's
