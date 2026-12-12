@@ -5,6 +5,17 @@ export function createReleaseListStore(client) {
     return data;
   };
   return {
+    async cursor() {
+      return unwrap(await client.from('fcos_release_list_sync').select('checked_through').eq('singleton', true).single()).checked_through;
+    },
+    async advanceCursor(previous, next) {
+      unwrap(await client.from('fcos_release_list_sync').update({ checked_through: next })
+        .eq('singleton', true).eq('checked_through', previous));
+    },
+    async insertDiscovered(entries) {
+      return unwrap(await client.from('fcos_release_list_entries')
+        .upsert(entries, { onConflict:'id', ignoreDuplicates:true }).select('id'));
+    },
     async listEntries() {
       return unwrap(await client.from('fcos_release_list_entries').select('*').order('created_at', { ascending: false }));
     },
@@ -13,9 +24,6 @@ export function createReleaseListStore(client) {
     },
     async listAcceptances() {
       return unwrap(await client.from('fcos_release_list_acceptances').select('*').order('created_at', { ascending: false }));
-    },
-    async createEntry(entry) {
-      return unwrap(await client.from('fcos_release_list_entries').insert(entry).select('*').single());
     },
     async updateEntry(id, expectedUpdatedAt, entry) {
       return unwrap(await client.from('fcos_release_list_entries').update(entry)

@@ -1,3 +1,4 @@
+import { syncReleaseList } from '../api/_releaseListSync.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createReleaseListHandlers } from '../api/_releaseList.js';
@@ -44,7 +45,7 @@ test('Salesforce-only receipts require matching jobs, target, mirror and trusted
 });
 
 test('testers cannot edit, and QAT acceptance neither survives new evidence nor grants Production approval', async () => {
-  const entry = { id, title: 'Invoice change', targets: [target] };
+  const entry = { id, title: 'Invoice change', targets: [target], updated_at:'2026-12-12T00:00:00Z' };
   const acceptance = { entry_id: id, target: target.target, revision, evidence_fingerprint: evidenceFingerprint, decision: 'accepted' };
   let currentFingerprint = evidenceFingerprint;
   let saved;
@@ -60,7 +61,8 @@ test('testers cannot edit, and QAT acceptance neither survives new evidence nor 
   await assert.rejects(handlers.list({ profile: {} }), { status: 403 });
   await assert.rejects(handlers.save({}, tester), { status: 403 });
   assert.equal((await handlers.list(tester)).entries[0].targets[0].status, 'qat_accepted_production_hold');
-  const request = { id, target: 'salesforce', revision, evidenceFingerprint, outcome: 'accepted' };
+  const request = { id, target: 'salesforce', revision, evidenceFingerprint, outcome: 'accepted', expectedUpdatedAt:entry.updated_at };
+  await assert.rejects(handlers.accept({ ...request, expectedUpdatedAt:'2026-12-11T00:00:00Z' }, tester), {status:409});
   await handlers.accept(request, tester);
   assert.equal(saved.testerId, 'tester');
   currentFingerprint = 'e'.repeat(64);
@@ -68,7 +70,7 @@ test('testers cannot edit, and QAT acceptance neither survives new evidence nor 
   await assert.rejects(handlers.accept(request, tester), { status: 409 });
 });
 
-test('FCOS journal requires verified staging, exact approval and live readback on the same deployment', () => {
+test('FCOS journal requires verified staging, exact approval and live readback on the same deployment', async () => {
   const sha = '1'.repeat(40), hash = '2'.repeat(64);
   const manifest = createManifest({
     candidate: { sha, sourceDigest: hash, lockDigest: hash }, controllerSha: '3'.repeat(40),
@@ -88,12 +90,15 @@ test('FCOS journal requires verified staging, exact approval and live readback o
   }
   const read = () => projectReleaseEvidence(records, appTarget, new Set([42]));
   const { buildId } = manifest.build;
-  const staged = { id: 'dpl_new', sha, buildId };
+  const url = `https://${fcosConnectionIdentifier('vercel','Project')}-abcdef123-${fcosConnectionIdentifier('vercel','Team')}.vercel.app`;
+  const staged = { id: 'dpl_new', sha, buildId, url };
   append('release.prepared', { manifest });
   append('stage.result', { outcome: 'applied', result: staged });
   assert.equal(read(), null);
   append('smoke.passed', { passed: true, deploymentId: staged.id, buildId, login: true,
     restrictedAccess: true, businessWrites: 0, modules: manifest.selection.modules, normalRole: true });
+  assert.equal(read()?.testingUrl, url);
+  assert.deepEqual(await journalReader(records).discover(0), [appTarget]);
   assert.equal(read()?.approved, false);
   append('approval.accepted', { manifestHash: digest(manifest), candidateSha: sha, buildId, deploymentId: staged.id,
     previousDeploymentId: manifest.previous.deploymentId, environment: 'fcos-production-release', reviewer: targets().account,
@@ -109,6 +114,7 @@ test('FCOS journal requires verified staging, exact approval and live readback o
   assert.equal(projectReleaseEvidence(unrelatedPublisher, appTarget, new Set([42])), null);
   assert.equal(projectReleaseEvidence(records.slice(1), appTarget, new Set([42])), null);
   append('rollback.intent', { operationId: 'rollback-1' });
+  assert.deepEqual(await journalReader(records).discover(0), []);
   assert.equal(read()?.released, false);
 });
 
@@ -124,7 +130,7 @@ test('standalone Release List routes require an authenticated caller', async () 
   }
 });
 
-test('protected native Salesforce sandbox journal admits only the reviewed fingerprint and ordered QAT proof', () => {
+test('protected native Salesforce sandbox journal admits only the reviewed fingerprint and ordered QAT proof', async () => {
   const records = [];
   const controllerSha = 'f'.repeat(40);
   const hash = 'a'.repeat(64);
@@ -155,6 +161,8 @@ test('protected native Salesforce sandbox journal admits only the reviewed finge
   finishStage('qat', qat);
   assert.equal(read(), null);
   append('release.waiting', { ...scope, state: 'salesforce_metadata_awaiting_production', mirror, devee, qat });
+  assert.deepEqual(await journalReader(records).discover(0), [target]);
+  assert.deepEqual(await journalReader(records.slice(1)).discover(0), []);
   assert.equal(read()?.evidence.length, 4);
   assert.equal(read()?.approved, false);
   assert.equal(read()?.released, false);
@@ -180,4 +188,92 @@ test('public release journal reads use the pinned repository without a token', a
   assert.equal(pinned.searchParams.get('environment'),'fcos-release-journal-v1');
   assert.equal(options.redirect,'error');
   assert.equal(Object.hasOwn(options.headers,'Authorization'),false);
+});
+
+function journalReader(rows) {
+  return createReleaseEvidenceReader({
+    env:{ FCOS_RELEASE_LIST_GITHUB_READ_TOKEN:'fixture', FCOS_RELEASE_LIST_JOURNAL_ACTOR_IDS:'42' },
+    fetcher:async url => {
+      const query = new URL(url).searchParams;
+      return Response.json(rows.filter(row => row.environment === query.get('environment')
+        && (!query.has('sha') || row.sha === query.get('sha')))
+        .map(row => ({ ...row, created_at:'2026-12-12T00:00:00Z' })));
+    },
+  });
+}
+
+test('verified QAT discovery is repeat-safe and preserves admin details and combined entries', async () => {
+  const now = Date.parse('2026-12-12T00:04:00Z');
+  const reader = journalReader([receipt(),receipt()]);
+  const entries = [];
+  const store = {
+    cursor: async () => new Date(now - 10000).toISOString(),
+    advanceCursor:async (_, next) => assert.equal(Date.parse(next), now),
+    listEntries:async () => entries,
+    insertDiscovered:async rows => { entries.push(...rows); return rows; },
+  };
+  const sync = () => syncReleaseList(null, { store, reader, now });
+  assert.deepEqual(await sync(), {verified:1,created:1});
+  const [entry] = entries;
+  assert.deepEqual(entry.targets,[target]);
+  assert.equal(entry.created_by,'release-journal');
+  entry.title = 'Edited by Finance';
+  entry.targets.push({target:'fcos',revision:null});
+  assert.equal((await sync()).created,0);
+  assert.equal(entries[0].title,'Edited by Finance');
+  assert.equal(entries.length,1);
+  assert.deepEqual(await journalReader([{...receipt(), creator:{id:99}}]).discover(0),[]);
+  assert.deepEqual(await journalReader([receipt({mirror:null})]).discover(0),[]);
+  assert.deepEqual(await journalReader([receipt()]).discover(now),[]);
+});
+
+test('incomplete GitHub reads never advance the checkpoint', async () => {
+  const reader = createReleaseEvidenceReader({env:{},fetcher:async () => new Response('',{status:503})});
+  const store = { cursor: async () => '2026-01-01T00:00:00Z', advanceCursor:assert.fail, insertDiscovered:assert.fail };
+  await assert.rejects(syncReleaseList(null,{reader,store,now:Date.parse('2026-12-12T00:00:00Z')}), /incomplete/);
+});
+
+test('only business details can change and test links stay inside QAT', async () => {
+  const entry = {id,targets:[target],title:'QAT'};
+  const context = {profile:{id:'admin'}};
+  const handlers = createReleaseListHandlers({
+    canManage:()=>true, canTest:async()=>false, error:(message,status)=>Object.assign(new Error(message),{status}),
+    makeStore:()=>({ listEntries:async()=>[entry], listAcceptances:async()=>[], findEntry:async()=>entry,
+      updateEntry:async (key,expected,patch)=>{ assert.equal(key,id); assert.ok(expected);
+        assert.ok(!Object.hasOwn(patch,'targets')); return Object.assign(entry,patch); } }),
+    makeEvidenceReader:()=>async()=>({evidenceFingerprint}),
+  });
+  const edit = {action:'update',id,title:'Status',expectedUpdatedAt:'2026-12-12T00:00:00Z',testerLabel:'Finance',testSteps:'Check status'};
+  await assert.rejects(handlers.save({...edit,targets:[target]},context),{status:400});
+  const path = '/lightning/r/STEM__c/a0H000000000000AAA/view';
+  await assert.rejects(handlers.save({...edit,testStem:fcosSalesforceEnvironment('production').instanceUrl+path},context),{status:400});
+  const url = fcosSalesforceEnvironment('qat').instanceUrl + path;
+  await handlers.save({...edit,testStem:url},context);
+  const [item] = (await handlers.list(context)).entries;
+  assert.equal(item.testSteps,edit.testSteps);
+  assert.equal(item.targets[0].testingUrl,url);
+  assert.equal(item.targets[0].canAccept,false);
+});
+
+test('sync resists concurrent inserts and retries storage failure from the original checkpoint', async () => {
+  const reader = { discover:async()=>[target], subject:async()=> 'Show invoice status' };
+  const inserted = new Map();
+  const advances = [];
+  const now = Date.parse('2026-12-12T00:04:00Z');
+  const store = {
+    cursor:async()=>new Date(now - 1000).toISOString(), listEntries:async()=>[],
+    advanceCursor:async (_, next)=>advances.push(next),
+    insertDiscovered:async()=>{throw new Error('storage unavailable');},
+  };
+  await assert.rejects(syncReleaseList(null,{store,reader,now}), /storage unavailable/);
+  assert.equal(advances.length,0);
+  store.insertDiscovered = async ([row]) => {
+    if (inserted.has(row.id)) return [];
+    inserted.set(row.id,row);
+    return [row];
+  };
+  const results = await Promise.all([0,1].map(offset=>syncReleaseList(null,{reader,store,now:now+offset})));
+  assert.equal(results[0].created+results[1].created,1);
+  assert.equal(inserted.size,1);
+  assert.equal([...inserted.values()][0].title,'Salesforce · Show invoice status');
 });

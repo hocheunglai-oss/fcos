@@ -68,6 +68,15 @@ function validAppApproval(approval, manifest, stage, hash) {
     && Number.isSafeInteger(approval.runId) && approval.runId > 0 && Number.isFinite(Date.parse(approval.approvedAt));
 }
 
+function stagingOrigin(value) {
+  const project = fcosConnectionIdentifier('vercel', 'Project');
+  const team = fcosConnectionIdentifier('vercel', 'Team');
+  const prefix = `https://${project}-`;
+  const suffix = `-${team}.vercel.app`;
+  return typeof value === 'string' && value.startsWith(prefix) && value.endsWith(suffix)
+    && /^[a-z0-9]{9}$/.test(value.slice(prefix.length, -suffix.length)) ? value : null;
+}
+
 function appProjection(chain, target, manifest) {
   const first = (type, match = () => true) => chain.find(({ payload }) => payload.event === type && match(payload.data));
   const stageRecord = first('stage.result', data => data?.outcome === 'applied')?.payload;
@@ -81,7 +90,9 @@ function appProjection(chain, target, manifest) {
     || stageProof.restrictedAccess !== true || stageProof.businessWrites !== 0
     || !Array.isArray(stageProof.modules) || !manifest.selection.modules.every(module => stageProof.modules.includes(module))
     || (manifest.selection.normalRole && stageProof.normalRole !== true)) return null;
+  const withdrawn = !!(first('rollback.intent') || first('release.terminated'));
   const result = {
+    withdrawn, testingUrl: withdrawn ? null : stagingOrigin(stage.url),
     evidenceFingerprint: digest({ target: 'fcos', revision: target.revision, deploymentId: stage.id }),
     evidence: [link('Verified FCOS staging deployment', `https://vercel.com/${fcosConnectionIdentifier('vercel', 'Target')}/${stage.id}`)],
     approved: false, released: false,
@@ -226,8 +237,8 @@ export function createReleaseEvidenceReader({ env = process.env, fetcher = fetch
     : new Set([actionsPublisherId]);
   const reads = new Map();
   const cache = !credentials && cachePublicReads && fetcher === fetch ? publicJournalCache : null;
-  function read(sha, environment) {
-    const key = `${environment}:${sha}`;
+  function read(sha, environment, since = null) {
+    const key = `${environment}:${sha}:${since}`;
     if (reads.has(key)) return reads.get(key);
     const cached = cache?.get(key);
     if (cached?.expiresAt > Date.now()) {
@@ -238,21 +249,22 @@ export function createReleaseEvidenceReader({ env = process.env, fetcher = fetch
       try {
         const records = [];
         for (let page = 1; page <= 5; page += 1) {
-          const query = new URLSearchParams({ environment, sha, page: String(page), per_page: '100' });
+          const query = new URLSearchParams({ environment, ...(sha && { sha }), page: String(page), per_page: '100' });
           const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
           if (credentials) headers.Authorization = `Bearer ${credentials}`;
           const response = await fetcher(`https://api.github.com/repositories/${publicRepositoryId}/deployments?${query}`, {
             headers, redirect: 'error', signal: AbortSignal.timeout(3500),
           });
-          if (!response.ok) return [];
+          if (!response.ok) return null;
           const batch = await response.json();
-          if (!Array.isArray(batch)) return [];
+          if (!Array.isArray(batch)) return null;
           records.push(...batch);
+          if (since !== null && batch.some(row => Date.parse(row.created_at) < since)) return records;
           if (!response.headers.get('link')?.includes('rel="next"')) return records;
         }
-        return [];
+        return null;
       } catch {
-        return [];
+        return null;
       }
     })();
     reads.set(key, promise);
@@ -263,12 +275,67 @@ export function createReleaseEvidenceReader({ env = process.env, fetcher = fetch
     }
     return promise;
   }
-  return async target => {
+  const verify = async target => {
     const salesforce = target.target === 'salesforce';
     const sha = salesforce ? target.journalSha : target.revision;
     if (!actors.size || !target.releaseId || !/^[a-f0-9]{40}$/.test(sha || '')) return null;
     const environments = salesforce ? [SALESFORCE_RELEASE_LIST_ENVIRONMENT, 'fcos-release-journal-v1'] : ['fcos-release-journal-v1'];
     const records = await Promise.all(environments.map(environment => read(sha, environment)));
+    if (records.some(batch => !batch)) return null;
     return projectReleaseEvidence(records.flat(), target, actors);
   };
+
+  // Optional display copy, never a source of release authority.
+  verify.subject = async target => {
+    const sha = target.journalSha || target.revision;
+    if (!/^[a-f0-9]{40}$/.test(sha || '')) return null;
+    try {
+      const headers = { Accept:'application/vnd.github+json' };
+      if (credentials) headers.Authorization = 'Bearer ' + credentials;
+      const response = await fetcher(`https://api.github.com/repositories/${publicRepositoryId}/commits/${sha}`, {
+        headers, redirect:'error', signal:AbortSignal.timeout(3500),
+      });
+      if (!response.ok) return null;
+      const commit = await response.json();
+      if (commit.sha !== sha || typeof commit.commit?.message !== 'string') return null;
+      const subject = commit.commit.message.split(/\r?\n/)[0].trim().slice(0,140);
+      assertPublicPayload(subject);
+      return subject || null;
+    } catch { return null; }
+  };
+
+  // Discovery supplies hints only. Re-read the entire pinned SHA before admitting a target.
+  verify.discover = async since => {
+    if (!actors.size || !Number.isFinite(since)) throw new Error('Invalid release discovery configuration');
+    const feeds = await Promise.all([read(null, 'fcos-release-journal-v1', since),
+      read(null, SALESFORCE_RELEASE_LIST_ENVIRONMENT, since)]);
+    if (feeds.some(batch => !batch)) throw new Error('Release journal scan incomplete');
+    const candidates = new Map();
+    for (const record of feeds.flat()) {
+      if (!(Date.parse(record.created_at) >= since) || !actors.has(record.creator?.id)
+        || !/^[a-f0-9]{40}$/.test(record.sha || '')) continue;
+      const { event, releaseId, data, sourceTreeHash } = record.payload || {};
+      if (typeof releaseId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(releaseId)) continue;
+      let candidate;
+      if (record.environment === SALESFORCE_RELEASE_LIST_ENVIRONMENT && record.task === SALESFORCE_RELEASE_LIST_TASK) {
+        candidate = { target:'salesforce', releaseId, journalSha:record.sha, revision:sourceTreeHash };
+      } else if (record.environment === 'fcos-release-journal-v1' && record.task === 'fcos-release-journal') {
+        if (event === 'release.waiting' && data?.state === 'salesforce_metadata_awaiting_production') {
+          candidate = { target:'salesforce', releaseId, journalSha:record.sha, revision:data.fingerprint };
+        } else if (event === 'smoke.passed' || event === 'prerequisites.smoke_passed') {
+          candidate = { target:'fcos', releaseId, revision:record.sha };
+        }
+      }
+      if (!candidate || typeof candidate.revision !== 'string' || (candidate.target === 'salesforce' && !sha256.test(candidate.revision))) continue;
+      candidates.set(canonical(candidate), candidate);
+    }
+    const verified = [];
+    for (const candidate of candidates.values()) {
+      const proof = await verify(candidate);
+      if (proof?.evidenceFingerprint && !proof.withdrawn) verified.push(candidate);
+    }
+    if ((await Promise.all(reads.values())).some(batch => !batch)) throw new Error('Release proof read incomplete');
+    return verified;
+  };
+  return verify;
 }
