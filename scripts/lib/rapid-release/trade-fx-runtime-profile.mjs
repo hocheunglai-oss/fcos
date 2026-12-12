@@ -288,6 +288,7 @@ export const AUTOMATION_MIGRATION_PIN = Object.freeze({
   migrationDigest: '95248aa2b7843010bbf6a0c20d3ee5d598d26af7058eb3562b6f09dc107b1308',
 });
 
+export const ROUTINE_CLEANUP_QUALIFICATION_ID = 'rapid-8de43093dec0-routine-cleanup-qualification';
 export const INVOICE_ACCEPTANCE_QUALIFICATION_ID = 'rapid-8de43093dec0-invoice-acceptance-qualification';
 export const INVOICE_ACCEPTANCE_LIVE = Object.freeze({
   ...AUTOMATION_REPORTER_RELEASE.previous,
@@ -315,6 +316,7 @@ export function isOrdinaryAppReporterContinuation(manifest) {
 }
 
 const reporterHandoverAnchors = new Map([
+  [ROUTINE_CLEANUP_QUALIFICATION_ID, [AUTOMATION_REPORTER_RELEASE.candidate, INVOICE_ACCEPTANCE_LIVE, 'ROUTINE_CLEANUP']],
   [INVOICE_ACCEPTANCE_QUALIFICATION_ID, [AUTOMATION_REPORTER_RELEASE.candidate, INVOICE_ACCEPTANCE_LIVE, 'INVOICE_ACCEPTANCE']],
   [AUTOMATION_QUALIFICATION_ID, [AUTOMATION_LIVE_SOURCE, AUTOMATION_REPORTER_RELEASE.previous, 'AUTOMATION']],
   [ORDINARY_REPORTER_QUALIFICATION_ID, [RELEASE_LIST_REPORTER_RELEASE.candidate, ROUTINE_SPEED_LIVE, 'ORDINARY_REPORTER']],
@@ -477,6 +479,7 @@ export function isReleaseListControllerQualification(manifest) {
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
     || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID
+    || manifest?.releaseId === ROUTINE_CLEANUP_QUALIFICATION_ID
     || manifest?.releaseId === INVOICE_ACCEPTANCE_QUALIFICATION_ID;
 }
 
