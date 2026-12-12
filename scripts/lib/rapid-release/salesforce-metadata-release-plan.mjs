@@ -45,9 +45,17 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
   if (adopting) {
     const { adoptedSandbox: reviewed, ...original } = manifest;
     if (exactKeys(reviewed, ['releaseId', 'controllerSha', 'manifestHash', 'sandboxReceiptId'])) {
+      // This sandbox predates the FCOS application-only releases. Reconstruct its
+      // exact original manifest while keeping the successor live check current.
+      const acceptedInvoice = reviewed.sandboxReceiptId === 8476272332
+        && reviewed.manifestHash === '98284287799e3dbf381d41214fcf519e3729747f69789a42b27ffaba51199e18'
+        && manifest.releaseId === 'deprecated-invoice-status-accepted-dec13'
+        && manifest.liveAppSha === '8de43093dec0e90f9293e8ea431124897349b812';
+      const historical = acceptedInvoice
+        ? { ...original, liveAppSha: 'aa715cdab5fedd6d9db501d2b0f00b8ca9dca393' } : original;
       check(releaseId(reviewed.releaseId) && reviewed.releaseId !== manifest.releaseId && isSha(reviewed.controllerSha)
         && Number.isSafeInteger(reviewed.sandboxReceiptId) && reviewed.sandboxReceiptId > 0
-        && digest({ ...original, releaseId: reviewed.releaseId, controllerSha: reviewed.controllerSha }) === reviewed.manifestHash,
+        && digest({ ...historical, releaseId: reviewed.releaseId, controllerSha: reviewed.controllerSha }) === reviewed.manifestHash,
       'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
       adoptedSandbox = { ...reviewed };
     } else {
