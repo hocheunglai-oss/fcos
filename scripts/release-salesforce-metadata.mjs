@@ -1,10 +1,11 @@
+import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { FCOS_CONNECTION_POLICY, fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { assertReviewedInputsUnchanged, cliSalesforceProvider } from './deploy-salesforce-reviewed-manifest.mjs';
 import { assertReviewedJobReport, assertReviewedMirror, reviewedCheckpointInventory, verifyReviewedOrgInventory } from './lib/salesforce-reviewed-release.mjs';
-import { executeSharedMirror, preflightSharedMirrorPublication } from './sync-salesforce-shared-repository.mjs';
+import { assertSharedMirrorHead, executeSharedMirror, preflightSharedMirrorPublication } from './sync-salesforce-shared-repository.mjs';
 import { applyExactReviewedMetadata, sameReviewedComponents } from './lib/rapid-release/exact-reviewed-metadata-operations.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { isMayshenOriginal, assertMayshenOriginalRun } from './lib/rapid-release/mayshen-original-journal.mjs';
@@ -25,6 +26,12 @@ const repo = '/repos/' + targets().repository;
 const policy = FCOS_CONNECTION_POLICY.providers.find(provider => provider.id === 'salesforce');
 const { publication } = policy;
 const owner = user => user?.id === 265701760 && user.login === targets().account;
+// Deliberately outside the signed report payload. GitHub records the whole
+// apply step independently, including runner overhead and receipt readback.
+function recordTiming(stage, operation, elapsedMs) {
+  console.error(JSON.stringify({ event: 'salesforce.timing', stage, operation, elapsedMs: Math.round(elapsedMs) }));
+}
+
 const id = value => Number.isSafeInteger(value) && value > 0;
 const jobId = value => /^0Af[A-Za-z0-9]{15}$/u.test(value || '');
 
@@ -203,7 +210,7 @@ function reviewedReleaseReadbacks({ provider, plan, candidate, scope }) {
   };
   const inventory = async (stage, installed) => {
     const environment = fcosSalesforceEnvironment(stage);
-    await provider.verifyIdentity(environment);
+    // Native inventory verifies the pinned identity both before and after retrieval.
     const expected = reviewedCheckpointInventory(plan, installed ? { deployment: { status: 'Succeeded' } } : {}, stage);
     return verifyReviewedOrgInventory({ provider, environment, plan, expected });
   };
@@ -219,11 +226,15 @@ function reviewedReleaseReadbacks({ provider, plan, candidate, scope }) {
   return { unchanged, inventory, mirrorRoot, proofResolver, checkMirror };
 }
 
-async function verifySandboxProviderEvidence({ provider, plan, scope, sandbox, readbacks }) {
-  for (const stage of ['devee', 'qat']) {
-    await readbacks.inventory(stage, true);
-    const receipt = sandbox[stage];
-    const environment = fcosSalesforceEnvironment(stage);
+// The Salesforce CLI provider is synchronous. Separate workers let the two
+// independent org reads overlap without giving workers GitHub or database secrets.
+async function readSandboxStage({ candidate, plan, stage, installed, receipt, historical }) {
+  check(['devee', 'qat'].includes(stage), 'SALESFORCE_METADATA_RELEASE_READ_SCOPE_CHANGED');
+  const environment = fcosSalesforceEnvironment(stage);
+  const provider = cliSalesforceProvider({ cwd: candidate, policy, commandEnvironment: process.env });
+  const expected = reviewedCheckpointInventory(plan, installed ? { deployment: { status: 'Succeeded' } } : {}, stage);
+  await verifyReviewedOrgInventory({ provider, environment, plan, expected });
+  if (receipt) {
     const { validationJob: validationId, deploymentJob: deploymentId } = receipt;
     const [validation, deployment] = await Promise.all([provider.report(environment, validationId), provider.report(environment, deploymentId)]);
     const reportScope = report => report.details?.componentSuccesses?.filter(entry =>
@@ -236,14 +247,39 @@ async function verifySandboxProviderEvidence({ provider, plan, scope, sandbox, r
     const valid = assertReviewedJobReport(validationReport, { ...scoped, jobId: validationId, validation: true });
     const applied = assertReviewedJobReport(normalizeRoutineSalesforceReport(deployment),
       { ...scoped, jobId: deploymentId, quickValidation: { id: validationId, report: validationReport } });
-    const sameReports = scope.adoptedSandbox?.failedProductionRunId
+    const sameReports = historical
       ? matchesHistoricalRoutineSalesforceReport(validation, receipt.validationReportDigest, { checkOnly: true, components: plan.manifest })
         && matchesHistoricalRoutineSalesforceReport(deployment, receipt.deploymentReportDigest, { checkOnly: false, components: plan.manifest })
       : (valid.reportSha256 === receipt.validationReportDigest || digest(JSON.stringify(validation)) === receipt.validationReportDigest)
         && (applied.reportSha256 === receipt.deploymentReportDigest || digest(JSON.stringify(deployment)) === receipt.deploymentReportDigest);
     check(sameReports, 'SALESFORCE_METADATA_RELEASE_SANDBOX_PROVIDER_RESULT_CHANGED');
   }
-  readbacks.checkMirror(sandbox.mirror.commit, sandbox.devee.deploymentJob);
+}
+
+function sandboxWorker(data, auth) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: data, env: auth, execArgv: [] });
+    let result;
+    worker.once('message', message => { result = message; });
+    worker.once('error', reject);
+    worker.once('exit', code => {
+      if (code === 0 && result === 'verified') resolve();
+      else reject(Object.assign(new Error('Salesforce readback failed'), {
+        code: result?.code || 'SALESFORCE_METADATA_READ_FAILED_' + data.stage.toUpperCase(),
+      }));
+    });
+  });
+}
+
+async function verifyInParallel({ candidate, plan, auth, installed, reports, historical, prepare }) {
+  const started = performance.now();
+  const reads = ['devee', 'qat'].map(stage =>
+    sandboxWorker({ candidate, plan, stage, installed, historical, receipt: reports?.[stage] }, auth));
+  // Always drain both reads before removing the short-lived login directory.
+  const results = await Promise.allSettled([...reads, Promise.resolve().then(prepare)]);
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+  recordTiming('sandbox', reports ? 'evidence' : installed ? 'installed' : 'baseline', performance.now() - started);
+  return results.at(-1).value;
 }
 
 async function verifySandboxForProduction({ env, scope, cwd, source }) {
@@ -262,7 +298,8 @@ async function verifySandboxForProduction({ env, scope, cwd, source }) {
     const { candidate, plan } = source;
     const provider = cliSalesforceProvider({ cwd: candidate, policy, commandEnvironment: auth });
     const readbacks = reviewedReleaseReadbacks({ provider, plan, candidate, scope });
-    await verifySandboxProviderEvidence({ provider, plan, scope, sandbox, readbacks });
+    await verifyInParallel({ candidate, plan, auth, installed: true, reports: sandbox, historical: Boolean(scope.adoptedSandbox?.failedProductionRunId),
+      prepare: () => readbacks.checkMirror(sandbox.mirror.commit, sandbox.devee.deploymentJob) });
     readbacks.unchanged();
     await assertLive(scope);
     return { proof: salesforceSandboxEvidenceProof({ scope, sandbox, ownership }), candidate: scope.candidateSha,
@@ -286,6 +323,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   if (sandbox) check(env.FCOS_METADATA_SANDBOX_EVIDENCE === salesforceSandboxEvidenceProof({ scope, sandbox, ownership }),
     'SALESFORCE_METADATA_RELEASE_SANDBOX_EVIDENCE_CHANGED');
   const directory = mkdtempSync(join(env.RUNNER_TEMP, 'fcos-salesforce-metadata-'));
+  let prepared;
   try {
     const auth = authenticateHostedSalesforce({ directory, cwd, env: { ...env, HOME: directory },
       sandboxOnly: scope.phase === 'sandbox' });
@@ -296,7 +334,10 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
       await assertLive(scope);
       return assertOwner();
     };
-    const executeStage = async stage => {
+    // Scope and package digest were bound to this one reviewed plan at admission.
+    // Reuse only inside this job. Resuming an existing job never needs conversion.
+    const preparePackage = () => prepared ??= provider.routineValidationPackage(plan, scope.convertedPackageSha256);
+    const executeStage = async (stage, mirror) => {
       const environment = fcosSalesforceEnvironment(stage);
       const ownQuiet = async () => {
         const proof = await own();
@@ -309,24 +350,40 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
         'SALESFORCE_METADATA_RELEASE_OTHER_DEPLOYMENT_ACTIVE');
         return proof;
       };
-      return applyExactReviewedMetadata({ journal: {
-        checkpoint: input => journal.checkpoint(input),
+      const started = performance.now();
+      const verified = await applyExactReviewedMetadata({ journal: {
+        checkpoint: input => journal.checkpoint(stage === 'production' ? { ...input, productionRunId: runId } : input),
         readSalesforceCheckpoints: async fingerprint => (await journal.readSalesforceCheckpoints(fingerprint)).filter(row => row.stage === stage),
-      }, provider: { ...provider, async report(...args) {
-        return normalizeRoutineSalesforceReport(await provider.report(...args));
-      } }, environment, plan, fingerprint: scope.reviewedFingerprint, assertOwner: ownQuiet,
+      }, beforeQuickDeploy: stage === 'devee' ? undefined : () => {
+        check(mirror?.pullRequest === scope.priorMirror.pullRequest && isSha(mirror.commit),
+          'SALESFORCE_METADATA_RELEASE_MIRROR_TARGET_CHANGED');
+        assertSharedMirrorHead({ pullRequest: mirror.pullRequest, commit: mirror.commit });
+      }, provider: {
+        ...provider,
+        prepareValidation: (target, reviewed) => preparePackage().forTarget(target, reviewed),
+        async report(...args) {
+          const report = normalizeRoutineSalesforceReport(await provider.report(...args));
+          const duration = Date.parse(report.completedDate) - Date.parse(report.createdDate);
+          if (duration >= 0) recordTiming(stage, report.checkOnly ? 'native-validation' : 'native-deploy', duration);
+          return report;
+        },
+      }, environment, plan, fingerprint: scope.reviewedFingerprint, assertOwner: ownQuiet,
       readInventory: async phase => (await inventory(stage, phase === 'after')).inventoryHash,
       beforeDigest: reviewedCheckpointInventory(plan, {}, stage).inventoryHash,
       afterDigest: reviewedCheckpointInventory(plan, { deployment: { status: 'Succeeded' } }, stage).inventoryHash,
       packageSha256: scope.convertedPackageSha256, expected: plan.manifest, now: () => new Date(), reportTerminalValidation: true });
+      recordTiming(stage, 'stage-with-readback', performance.now() - started);
+      return verified;
     };
     const state = { candidateSha: scope.candidateSha, controllerSha: scope.controllerSha, fingerprint: scope.reviewedFingerprint,
       runId, dispatcherSha, environment: scope.decision.environment, ...(scope.executorControllerSha && { executorControllerSha: scope.executorControllerSha }) };
     if (sandbox) {
       // Job reports from the successful pre-approval job are immutable.
       // Sandbox inventory and the draft mirror head can change while waiting.
-      for (const stage of ['devee', 'qat']) await inventory(stage, true);
-      checkMirror(sandbox.mirror.commit, sandbox.devee.deploymentJob);
+      await verifyInParallel({ candidate, plan, auth, installed: true, prepare() {
+        checkMirror(sandbox.mirror.commit, sandbox.devee.deploymentJob);
+        if (!chain.some(row => row.payload.data.stage === 'production')) preparePackage();
+      } });
       if (scope.adoptedSandbox && chain.length === 0) {
         await journal.append('release.prepared', { ...state, ownerDigest: await own(),
           adoptedSandboxReceiptId: scope.adoptedSandbox.sandboxReceiptId,
@@ -336,7 +393,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
           }) },
         { expectedPreviousHash: null });
       }
-      const production = await executeStage('production');
+      const production = await executeStage('production', sandbox.mirror);
       checkMirror(sandbox.mirror.commit, sandbox.devee.deploymentJob);
       await assertLive(scope);
       return appendReviewedResult(journal, 'release.complete', { ...state, state: 'salesforce_metadata_live', sandboxReceiptId: scope.sandboxReceiptId,
@@ -353,9 +410,10 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
       return { pullRequest: pr.number, branch: pr.headRefName, head: pr.headRefOid, state: pr.state, isDraft: pr.isDraft };
     };
     if (chain.length === 0) {
-      await inventory('devee', false);
-      await inventory('qat', false);
-      const current = await nativeMirror();
+      const current = await verifyInParallel({ candidate, plan, auth, installed: false, prepare() {
+        preparePackage();
+        return nativeMirror();
+      } });
       check(current.head === scope.priorMirror.commit && current.isDraft && current.state === 'OPEN',
         'SALESFORCE_METADATA_RELEASE_MIRROR_BASELINE_CHANGED');
       await journal.append('release.prepared', { ...state, mirrorBranch: current.branch, ownerDigest: await own() },
@@ -378,12 +436,13 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
         return { releaseMode: 'reviewed-prior-inventory-readback', sourceTreeHash: actual.sourceTreeHash, deploymentJobId: null };
       },
       assertOwner: own, assertPublicationCurrent: unchanged, transport: { readTarget: nativeMirror } });
-    const qat = await executeStage('qat');
+    const qat = await executeStage('qat', published);
     checkMirror(published.commit, devee.deploymentJob);
     return appendReviewedResult(journal, 'release.waiting', { ...state, state: 'salesforce_metadata_awaiting_production',
       ownerDigest: await own(), devee, qat, mirror: { pullRequest: published.pullRequest, commit: published.commit } });
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    try { prepared?.cleanup(); }
+    finally { rmSync(directory, { recursive: true, force: true }); }
   }
 }
 
@@ -412,7 +471,14 @@ async function main(args, env, cwd) {
   return { receiptId: record.id, state: record.payload.data.state };
 }
 
-main(process.argv.slice(2), process.env, process.cwd()).then(result => console.log(JSON.stringify(result))).catch(error => {
+if (!isMainThread) {
+  try {
+    await readSandboxStage(workerData);
+    parentPort.postMessage('verified');
+  } catch (error) {
+    parentPort.postMessage({ code: error.code });
+  }
+} else main(process.argv.slice(2), process.env, process.cwd()).then(result => console.log(JSON.stringify(result))).catch(error => {
   console.error(/^(?:SALESFORCE|MIRROR|JOURNAL|PROFORMA_PDF|HANDOVER)_[A-Z0-9_]+$/u.test(error.code || '')
     ? error.code : 'SALESFORCE_METADATA_RELEASE_REFUSED');
   process.exitCode = 1;

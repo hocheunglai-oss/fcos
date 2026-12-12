@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exactRoutineRun, routineProductionGate, routineSandboxReceipt } from '../scripts/prepare-salesforce-release.mjs';
+import { verifyEvidenceReplacement, exactRoutineRun, routineProductionGate, routineSandboxReceipt } from '../scripts/prepare-salesforce-release.mjs';
 import { salesforceMetadataDecision, salesforceMetadataWorkflow } from '../scripts/lib/rapid-release/salesforce-metadata-release-owner.mjs';
 
 const actor = { id: 265701760, login: 'hocheunglai-oss' };
@@ -49,4 +49,34 @@ test('a final decision is shown only at the native gate after protected sandbox 
   assert.throws(() => routineProductionGate({ ...input, jobs: [jobs[0], { ...evidence, conclusion: 'failure' }, jobs[2]] }),
     /PRODUCTION_GATE_CHANGED/);
   assert.throws(() => routineProductionGate({ ...input, reviews: [{ state: 'approved' }] }), /PRODUCTION_GATE_CHANGED/);
+});
+
+test('a single replacement can follow only an unapproved evidence failure with a skipped apply', () => {
+  const receipt = { id: 21, payload: { event: 'release.waiting', data: { fingerprint: manifestHash } } };
+  const original = { ...run, status: 'completed', conclusion: 'failure', head_sha: 'b'.repeat(40),
+    updated_at: '2026-12-11T15:21:56Z' };
+  const next = { ...run, id: 23, head_sha: original.head_sha, created_at: '2026-12-11T15:27:50Z' };
+  const jobs = [['preflight', 'success'], ['sandbox-evidence', 'failure'], ['production', 'skipped']]
+    .map(([name, conclusion]) => ({ name, conclusion, run_id: original.id, run_attempt: 1, status: 'completed' }));
+  const input = { decision, runs: [next, original], jobs, reviews: [], pending: [], receipt, chain: [receipt] };
+  assert.deepEqual(verifyEvidenceReplacement(input), { originalRunId: 22, replacementRunId: 23, sandboxReceiptId: 21 });
+  const saved = verifyEvidenceReplacement(input);
+  const progress = { payload: { event: 'salesforce.checkpoint', data: { stage: 'production', operation: 'validation',
+    productionRunId: next.id, fingerprint: manifestHash, outcome: 'pending' } } };
+  const resume = { ...input, saved, chain: [receipt, progress], runs: [{ ...next, status: 'in_progress' }, original] };
+  assert.deepEqual(verifyEvidenceReplacement(resume), saved);
+  assert.deepEqual(verifyEvidenceReplacement({ ...resume, runs: [original,
+    { ...next, status: 'completed', conclusion: 'failure' }] }), saved);
+  for (const invalid of [{ saved: undefined }, { saved: { ...saved, replacementRunId: 24 } }, { runs: input.runs },
+    { chain: [progress, receipt] }, ...[{ productionRunId: undefined }, { productionRunId: 22 },
+      { fingerprint: 'b'.repeat(64) }, { stage: 'qat' }, { operation: 'bootstrap' }].map(change => ({
+        chain: [receipt, { payload: { event: progress.payload.event, data: { ...progress.payload.data, ...change } } }],
+      }))]) {
+    assert.throws(() => verifyEvidenceReplacement({ ...resume, ...invalid }), /ROUTINE_REPLACEMENT_/);
+  }
+  for (const invalid of [{ reviews: [{}] }, { pending: [{}] }, { jobs: jobs.slice(1) },
+    { runs: [original, next, { ...next, id: 24 }] }, { runs: [original, { ...next, head_sha: 'c'.repeat(40) }] },
+    { runs: [original, { ...next, created_at: '2026-12-10T10:00:00Z' }] }, { chain: [] }]) {
+    assert.throws(() => verifyEvidenceReplacement({ ...input, ...invalid }), /ROUTINE_/);
+  }
 });
