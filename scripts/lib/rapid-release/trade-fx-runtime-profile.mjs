@@ -383,6 +383,40 @@ export const BUYER_SCOPE_RELEASE = Object.freeze({
   paths: Object.freeze(['api/_variableCharges.js', 'tests/variableChargeBuyerScope.test.js']),
 });
 
+export const WEEKLY_CUTOFF_QUALIFICATION_ID = 'rapid-4d2ab811ab11-weekly-cutoff-qualification';
+export const WEEKLY_CUTOFF_RELEASE = Object.freeze({
+  releaseId: 'rapid-be1a53cb3789-weekly-cutoff',
+  candidate: Object.freeze({
+    sha: 'be1a53cb3789788a352bd1b7d52b7749d6e0454b',
+    sourceDigest: '7d2093b9e1a8dcb9f6eba9186a83afbcdf4304f83105bdf5c0c2abfdf783dc27',
+    lockDigest: BUYER_SCOPE_RELEASE.candidate.lockDigest,
+  }),
+  previous: Object.freeze({
+    ...BUYER_SCOPE_RELEASE.previous,
+    sha: BUYER_SCOPE_RELEASE.candidate.sha,
+    deploymentId: 'dpl_JBnHKVNeuP5PhoLSFv5jD7qFr9ib',
+  }),
+  paths: Object.freeze([
+    'api/_hedgeDeskService.js',
+    'api/_missingNomBWeekly.js',
+    'api/_runtimeCache.js',
+    'api/_variableCharges.js',
+    'api/_workNotifications.js',
+    'api/functions/[name].js',
+    'e2e/missing-nom-b-weekly.spec.js',
+    'shared/nomBWeeklyCoverage.js',
+    'src/pages/MissingNomBWeekly.jsx',
+    'tests/externalActionGates.test.js',
+    'tests/marketsPreviewAccess.test.js',
+    'tests/missingNomBWeekly.test.js',
+    'tests/nomBWeeklyCutoff.test.js',
+    'tests/runtimeCacheMemoryBounds.test.js',
+    'tests/variableChargeQueueCounts.test.js',
+    'tests/workNotificationAccess.test.js',
+    'vercel.json',
+  ]),
+});
+
 const backlogModules = Object.freeze([
   'admin', 'brokers', 'buyer_invoices', 'buyers_administrator', 'cashflow_forecast', 'dashboard',
   'disputes', 'email_router', 'hedge_desk', 'incoming_payments', 'markets', 'master_contracts',
@@ -408,6 +442,7 @@ export function isOrdinaryAppReporterContinuation(manifest) {
 }
 
 const reporterHandoverAnchors = new Map([
+  [WEEKLY_CUTOFF_QUALIFICATION_ID, [BUYER_SCOPE_RELEASE.candidate, WEEKLY_CUTOFF_RELEASE.previous, 'WEEKLY_CUTOFF']],
   [BUYER_SCOPE_QUALIFICATION_ID, [WEEKLY_COVERAGE_RELEASE.candidate, BUYER_SCOPE_RELEASE.previous, 'BUYER_SCOPE']],
   [WEEKLY_COVERAGE_QUALIFICATION_ID, [DASHBOARD_CLEAR_RELEASE.candidate, WEEKLY_COVERAGE_RELEASE.previous, 'WEEKLY_COVERAGE']],
   [DASHBOARD_CLEAR_QUALIFICATION_ID, [WEEKLY_OUTCOME_RELEASE.candidate, DASHBOARD_CLEAR_RELEASE.previous, 'DASHBOARD_CLEAR']],
@@ -439,7 +474,7 @@ const reporterHandoverAnchors = new Map([
   [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
 ]);
 
-const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE];
+const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -575,6 +610,10 @@ export function isDashboardClearContinuation(manifest) {
   return matchesReporterContinuation(manifest, DASHBOARD_CLEAR_RELEASE);
 }
 
+export function isWeeklyCutoffContinuation(manifest) {
+  return matchesReporterContinuation(manifest, WEEKLY_CUTOFF_RELEASE);
+}
+
 export function isBuyerScopeContinuation(manifest) {
   return matchesReporterContinuation(manifest, BUYER_SCOPE_RELEASE);
 }
@@ -584,7 +623,8 @@ export function isWeeklyCoverageContinuation(manifest) {
 }
 
 export function requiresWeeklyOutcomeSmoke(manifest) {
-  return isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest) || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest);
+  return isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest) || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
+    || isWeeklyCutoffContinuation(manifest);
 }
 
 export function requiresReleaseListSmoke(manifest, afterPrerequisites) {
@@ -604,6 +644,7 @@ export function isReleaseListControllerQualification(manifest) {
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
     || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID
+    || manifest?.releaseId === WEEKLY_CUTOFF_QUALIFICATION_ID
     || manifest?.releaseId === BUYER_SCOPE_QUALIFICATION_ID
     || manifest?.releaseId === WEEKLY_COVERAGE_QUALIFICATION_ID
     || manifest?.releaseId === DASHBOARD_CLEAR_QUALIFICATION_ID
@@ -715,7 +756,8 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     const dashboard = pin === DASHBOARD_REPORTER_RELEASE;
     const nomB = pin === NOM_B_WEEKLY_REPORTER_RELEASE;
     const cia = pin === CIA_REPORTER_RELEASE;
-    const backlog = pin === BACKLOG_APP_REPORTER_RELEASE || pin === WEEKLY_OUTCOME_RELEASE || pin === DASHBOARD_CLEAR_RELEASE || pin === WEEKLY_COVERAGE_RELEASE || pin === BUYER_SCOPE_RELEASE;
+    const backlog = pin === BACKLOG_APP_REPORTER_RELEASE || pin === WEEKLY_OUTCOME_RELEASE || pin === DASHBOARD_CLEAR_RELEASE || pin === WEEKLY_COVERAGE_RELEASE || pin === BUYER_SCOPE_RELEASE
+      || pin === WEEKLY_CUTOFF_RELEASE;
     const automation = pin === AUTOMATION_REPORTER_RELEASE;
     const releaseList = automation || pin === RELEASE_LIST_REPORTER_RELEASE;
     const migrationPin = nomB ? nomBWeeklyAdapterPin : automation ? AUTOMATION_MIGRATION_PIN : releaseList ? RELEASE_LIST_MIGRATION_PIN : null;
