@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { comparePilotReadback } from '../scripts/lib/outlook-pilot/readback.mjs';
 import { createPilotReservation } from '../scripts/lib/outlook-pilot/reserve.mjs';
 import { readFileSync, chmodSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -177,4 +178,51 @@ test('changing the approved actor and request key does not unlock an occupied de
   assert.notEqual(first.planHash,second.planHash);
   await assert.rejects(createPilotReservation({...b.options,directory})(b.input),/Reconcile/);
   assert.deepEqual(readdirSync(directory),[first.slot+'.json']);
+});
+
+test('reconcile one saved DEVEE PDF against the journal without releasing the slot',async t=>{
+  const directory=journal(t);
+  const {options,input,state}=setup();
+  const reserve=createPilotReservation({...options,directory});
+  const marker=await reserve(input);
+  const original=readFileSync(join(directory,marker.slot+'.json'),'utf8');
+  const actor=options.enrollment.userId, recordId=options.plan.recordId;
+  const documentId='069000000000001AAA', versionId='068000000000001AAA';
+  const common={salesforceUserId:actor,recordId,slot:'NOM B',versionNumber:1,receivedStatus:'🟢'};
+  const title='Synthetic - NOM B.pdf';
+  const receipt={...common,key:marker.requestKey,mock:false,slotVerified:true,receivedVerified:true,
+    contentDocumentId:documentId,contentVersionId:versionId,snapshotFingerprint:snapshot,
+    title,fileName:file.name,mime:file.mime,size:file.size,sha256:file.sha256};
+  const current={...common,documentId,versionId,fingerprint:snapshot,ownerId:actor,
+    recordAudience:'AllUsers:V',sharingPrivacy:'N',sharingOption:'A',recordTypeDeveloperName:'Buyer',
+    stemName:'Synthetic',slotBase:'Synthetic - NOM B',latestName:file.name,currentMime:file.mime};
+  const query=(...records)=>({done:true,records,totalSize:records.length});
+  const link={ContentDocumentId:documentId,LinkedEntityId:recordId,ShareType:'V',Visibility:'AllUsers'};
+  const version={ContentDocumentId:documentId,Id:versionId,CreatedById:actor,ContentSize:file.size,
+    Title:title,VersionNumber:'1',IsLatest:true,PathOnClient:file.name};
+  const result={receipt,snapshot:current,requestHash:marker.planHash};
+  const evidence={orgId:env.orgId,instanceUrl:env.instanceUrl,isSandbox:true,documentId,bytes,
+    links:query(link),versions:query(version),distributions:query()};
+  const verify=({m=JSON.parse(original),i=state.intent,r=result,e=evidence}={})=>comparePilotReadback(m,i,r,e);
+  assert.equal(verify(),true);
+  const owner={...link,LinkedEntityId:actor,ShareType:'I'};
+  assert.equal(verify({e:{...evidence,links:query(owner,link)}}),true);
+  for(const change of [
+    {m:null},{m:{...marker,slot:'0'.repeat(64)}},{i:{...state.intent,expectedSnapshot:snapshot}},
+    {r:null},{r:{...result,requestHash:'f'.repeat(64)}},
+    ...[{mock:true},{key:'stale'},{slotVerified:false},{salesforceUserId:'other'},{recordId:'other'},
+      {versionNumber:2},{sha256:'changed'},{snapshotFingerprint:'old'},{receivedStatus:'pending'}]
+      .map(delta=>({r:{...result,receipt:{...receipt,...delta}}})),
+    ...[{versionId:'new'},{ownerId:'other'},{recordTypeDeveloperName:'Supplier'},{sharingPrivacy:'P'},
+      {recordAudience:'AllUsers:C'},{currentMime:'image/png'},{latestName:'other.pdf'}]
+      .map(delta=>({r:{...result,snapshot:{...current,...delta}}})),
+    ...[{orgId:'other'},{isSandbox:false},{instanceUrl:'other'},{documentId:'other'},
+      {bytes:Buffer.alloc(bytes.length)},{versions:query(version,version)},{versions:query({...version,IsLatest:false})},
+      {distributions:query({})},{distributions:{...query(),done:false}},{links:query()},
+      {links:query({...link,ShareType:'C'})},{links:query(link,link)},{links:query(link,owner,owner)},
+      {links:query(link,{...owner,LinkedEntityId:'other'})},{links:{...query(link),totalSize:2}}]
+      .map(delta=>({e:{...evidence,...delta}})),
+  ])assert.equal(verify(change),false);
+  await assert.rejects(reserve(input),/Reconcile/);
+  assert.equal(readFileSync(join(directory,marker.slot+'.json'),'utf8'),original);
 });
