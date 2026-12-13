@@ -59,7 +59,10 @@ function fixture(t) {
         else if (scenario === 'async-original') { clock(Date.now() + 300); setTimeout(() => writeFileSync(directory + '/late', 'late OIDC'), lateMs); setInterval(() => {}, 100); }
         else if (scenario === 'clock-extension') { setTimeout(() => clock(Date.now() + 5000), 150); setTimeout(() => writeFileSync(directory + '/late', 'extended deadline'), lateMs); setInterval(() => {}, 100); }
         else if (scenario === 'near-expiry-revalidation') {
-          setTimeout(() => { writeFileSync(directory + '/action-observed', 'original action only'); descendant(true); }, 100);
+          // Enter revalidation in the same turn as the original clock. A timer
+          // here can be starved until the supervisor has already killed us.
+          writeFileSync(directory + '/action-observed', 'original action only', { flag: 'wx' });
+          descendant(true);
         } else if (scenario === 'blocked-admission') descendant(true);
         else { descendant(false); setTimeout(() => { connected(); writeFileSync(directory + '/accepted', 'provider would start'); }, lateMs); }
         return;
@@ -200,7 +203,10 @@ test('original clock stops sync/async admission and near-expiry action revalidat
       const { directory, run } = fixture(t), phases = [], started = Date.now();
       await assert.rejects(run(scenario, { phases }), uncertain);
       assert.equal(existsSync(join(directory, 'admission-started')), true);
-      if (scenario === 'near-expiry-revalidation') assert.equal(existsSync(join(directory, 'action-observed')), true);
+      if (scenario === 'near-expiry-revalidation') {
+        assert.equal(readFileSync(join(directory, 'action-observed'), 'utf8'), 'original action only');
+        assert.equal(phases.filter(phase => phase === 'original-deadline-bound').length, 1);
+      }
       assert.ok(phases.includes('original-deadline-bound'));
       assert.equal(phases.includes('upload-started'), false);
       assert.equal(phases.at(-1), 'worker-deadline-uncertain');

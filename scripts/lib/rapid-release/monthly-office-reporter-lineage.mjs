@@ -2,6 +2,7 @@ import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets
 import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
+  WEEKLY_COVERAGE_RELEASE, isWeeklyCoverageContinuation,
   DASHBOARD_CLEAR_RELEASE, isDashboardClearContinuation, dedicatedReporterSchemaDigest, INVOICE_ACCEPTANCE_LIVE,
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
@@ -53,6 +54,11 @@ const backlogAnchor = Object.freeze({
   manifestHash: 'd0f5dd2bb207852709e29e065de95978df4328705163a2e65fcf7b86f02e51ec',
   prepared: 8501701281, promotion: 8501819670, live: 8501890559, completed: 8501890828,
 });
+const dashboardAnchor = Object.freeze({
+  releaseId: DASHBOARD_CLEAR_RELEASE.releaseId,
+  manifestHash: '2ed2e231664711e0bcbf1199a69e66dd183dc6fb3377aa2553505b62b1de351f',
+  prepared: 8509945788, promotion: 8510191402, live: 8510264300, completed: 8510264491,
+});
 const weeklyAnchor = Object.freeze({
   releaseId: WEEKLY_OUTCOME_RELEASE.releaseId,
   manifestHash: 'c04e7dc1577cceeeeeebf6bc3e00e2174c28ae54001d45abcaa7b2ef8076b222',
@@ -65,7 +71,8 @@ const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
   return isOrdinaryAppReporterContinuation(manifest) || isReleaseListAutomation(manifest)
-    || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest);
+    || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
+    || isWeeklyCoverageContinuation(manifest);
 }
 
 export async function readMonthlyOfficeReporterPredecessor({ github, manifest }) {
@@ -182,6 +189,9 @@ export async function readVerifiedReporterPredecessor({ github, manifest, curren
     && current.currentDeploymentId === deploymentId && current.schemaDigest === schemaDigest
     && current.configurationDigest === configurationDigest
     && isDigest(current.tradeFxRuntimeDigest) && isDigest(current.tradeFxReporterDigest), error);
+  if (manifest.releaseId === WEEKLY_COVERAGE_RELEASE.releaseId || manifest.candidate?.sha === WEEKLY_COVERAGE_RELEASE.candidate.sha) {
+    requireCondition(isWeeklyCoverageContinuation(manifest), error);
+  }
   if (manifest.releaseId === DASHBOARD_CLEAR_RELEASE.releaseId || manifest.candidate?.sha === DASHBOARD_CLEAR_RELEASE.candidate.sha) {
     requireCondition(isDashboardClearContinuation(manifest), error);
   }
@@ -218,6 +228,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const atAnchor = sha === ROUTINE_SPEED_LIVE.sha && deploymentId === ROUTINE_SPEED_LIVE.deploymentId;
     // Only a verified edge may select its predecessor. The dependency lock
     // changes once, at the backlog release, regardless of the entry point.
+    const requiresDashboard = isWeeklyCoverageContinuation(successor);
     const requiresWeekly = isDashboardClearContinuation(successor);
     const requiresBacklog = isWeeklyOutcomeContinuation(successor);
     const crossesBacklogLock = isBacklogAppReporterContinuation(successor);
@@ -228,6 +239,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     seenDeployments.add(deploymentId);
     const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
     const pin = findCompletedReporterPin({ records, deploymentId, error });
+    if (requiresDashboard) requireCondition(Object.entries(dashboardAnchor).every(([key, value]) => pin[key] === value), error);
     if (requiresWeekly) requireCondition(Object.entries(weeklyAnchor).every(([key, value]) => pin[key] === value), error);
     if (requiresBacklog) requireCondition(Object.entries(backlogAnchor).every(([key, value]) => pin[key] === value), error);
     if (migrationAnchor) requireCondition(Object.keys(pin).every(key => pin[key] === migrationAnchor[key]), error);
@@ -238,7 +250,8 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       && original.previous.configurationDigest === configurationDigest
       && new Set(chain.map(row => row.id)).size === chain.length
       && chain.every(row => Number.isSafeInteger(row.id) && row.id > 0), error);
-    if (requiresWeekly) requireCondition(isWeeklyOutcomeContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    if (requiresDashboard) requireCondition(isDashboardClearContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    else if (requiresWeekly) requireCondition(isWeeklyOutcomeContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresBacklog) requireCondition(isBacklogAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (crossesBacklogLock) requireCondition(isReleaseListAutomation(original), error);
     else if (atAnchor) requireCondition(isReleaseListReporterContinuation(original), error);
