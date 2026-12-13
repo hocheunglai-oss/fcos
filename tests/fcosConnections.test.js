@@ -21,8 +21,8 @@ import {
 
 const connectionProviderIds = ['github', 'vercel', 'supabase', 'salesforce'];
 
-function connectionReport(provider, marker = provider) {
-  return { provider, marker };
+function connectionReport(provider, sample) {
+  return { provider, latencyMs: sample === 'new' ? 42 : 87 };
 }
 
 test('connection runner resolves GitHub remotes without accepting other hosts', () => {
@@ -136,8 +136,8 @@ test('provider-specific checks merge into the safe status without erasing other 
   );
 
   assert.deepEqual(Object.keys(value.providers).sort(), [...connectionProviderIds].sort());
-  assert.equal(value.providers.salesforce.marker, 'new');
-  assert.equal(value.providers.github.marker, 'old');
+  assert.equal(value.providers.salesforce.latencyMs, 42);
+  assert.equal(value.providers.github.latencyMs, 87);
   assert.deepEqual(value.publication, current.publication);
 });
 
@@ -154,7 +154,7 @@ test('complete connection checks replace stale providers and publication evidenc
   const value = mergeSafeConnectionStatus(current, reports, publication, '2026-08-30T01:00:00.000Z');
 
   assert.deepEqual(Object.keys(value.providers).sort(), [...connectionProviderIds].sort());
-  assert.ok(Object.values(value.providers).every(({ marker }) => marker === 'new'));
+  assert.ok(Object.values(value.providers).every(({ latencyMs }) => latencyMs === 42));
   assert.deepEqual(value.publication, publication);
 });
 
@@ -493,4 +493,35 @@ test('a managed Vercel deployment read uses one Keychain lookup across verificat
     cwd: new URL('..', import.meta.url), env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 5000,
   });
   assert.equal(result.status, 0, result.stderr);
+});
+
+test('partial connection updates keep only known provider and publication fields', () => {
+  const extra = { stdout: 'synthetic-sentinel', cliVersion: 'synthetic-sentinel', humanAuthorization: 'approved' };
+  const old = {
+    providers: { github: { ...extra, cliVersion: '2.96.0' }, obsolete: extra },
+    publication: { status: 'failed', error: 'synthetic-sentinel' },
+  };
+  const value = mergeSafeConnectionStatus(old, [{ provider: 'vercel', ...extra }]);
+  assert.deepEqual(Object.keys(value.providers).sort(), ['github', 'vercel']);
+  assert.equal(value.providers.github.cliVersion, '2.96.0');
+  assert.equal(value.providers.vercel.cliVersion, null);
+  assert.deepEqual(value.publication, { status: 'failed', code: 'attestation_publication_failed' });
+  assert.doesNotMatch(JSON.stringify(value), /synthetic-sentinel|stdout|humanAuthorization/);
+  assert.equal(mergeSafeConnectionStatus(old, [], { status: 'published', verifiedAt: 'bad' }).publication, null);
+  assert.equal(mergeSafeConnectionStatus(old, [], { status: 'synthetic-sentinel' }).publication, null);
+});
+
+test('retained status cannot relabel a provider or turn a cached observation into live proof', () => {
+  const current = { providers: {
+    github: { provider: 'salesforce', identityVerified: true },
+    vercel: { provider: 'vercel', observationMode: 'cached', identityStatus: 'verified', identityVerified: true,
+      targetPin: 'verified', permissionStatus: 'verified', permissions: ['deployment.read'] },
+  } };
+  const { providers } = mergeSafeConnectionStatus(current, [connectionReport('supabase', 'new')]);
+  assert.equal(providers.github, undefined);
+  assert.equal(providers.vercel.identityStatus, 'cached');
+  assert.equal(providers.vercel.identityVerified, false);
+  assert.equal(providers.vercel.targetPin, 'pending');
+  assert.equal(providers.vercel.permissionStatus, 'unavailable');
+  assert.deepEqual(providers.vercel.permissions, []);
 });
