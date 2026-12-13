@@ -4,6 +4,7 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { readVerifiedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
+  BUYER_SCOPE_QUALIFICATION_ID, BUYER_SCOPE_RELEASE, isBuyerScopeContinuation,
   WEEKLY_COVERAGE_QUALIFICATION_ID, WEEKLY_COVERAGE_RELEASE, isWeeklyCoverageContinuation,
   DASHBOARD_CLEAR_QUALIFICATION_ID, DASHBOARD_CLEAR_RELEASE, WEEKLY_OUTCOME_RELEASE,
   isDashboardClearContinuation, isWeeklyOutcomeContinuation, requireTradeFxRuntimeAdmission,
@@ -21,6 +22,7 @@ const common = {
 };
 const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
 for (const [name, release, prior, qualification, matches] of [
+  ['Buyer scope', BUYER_SCOPE_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_QUALIFICATION_ID, isBuyerScopeContinuation],
   ['Dashboard', DASHBOARD_CLEAR_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_QUALIFICATION_ID, isDashboardClearContinuation],
   ['Weekly coverage', WEEKLY_COVERAGE_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_QUALIFICATION_ID, isWeeklyCoverageContinuation],
 ]) {
