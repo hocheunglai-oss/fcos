@@ -1,4 +1,4 @@
-import { weeklyScoringSummary } from '../../shared/nomBWeeklyCoverage.js';
+import { weeklyReminderSummary, weeklyScoringSummary } from '../../shared/nomBWeeklyCoverage.js';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { appClient } from '@/api/appClient';
@@ -99,6 +99,7 @@ export default function MissingNomBWeekly() {
   );
 
   const scoring = weeklyScoringSummary(snapshot);
+  const reminders = weeklyReminderSummary(snapshot);
   return <main className="mx-auto max-w-[1600px] space-y-6 p-6">
     <header className="space-y-2"><h1 className="text-2xl font-semibold">Weekly Missing Nom B report</h1>
       <p className="text-sm text-slate-600">Snapshot for the cohort created from 1 November 2026. Weeks use Hong Kong dates.</p>
@@ -108,6 +109,9 @@ export default function MissingNomBWeekly() {
     {error && <p role="alert" className="rounded border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
     {snapshot && <>
       <p className="text-sm text-slate-600">Period: {date(snapshot.periodStart)} to {date(snapshot.periodEnd)} · As of: {value(snapshot.asOf)} · Week: {value(snapshot.week)}</p>
+      <p role={reminders.incomplete ? 'alert' : undefined} className={reminders.incomplete
+        ? 'rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900'
+        : 'text-sm text-slate-600'}>{reminders.text}</p>
       {scoring && (
         <section aria-label="On-time scoring coverage" className={`rounded border px-4 py-3 text-sm ${scoring.excluded ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-slate-200 text-slate-700'}`}>
           <strong>{scoring.headline}</strong>
@@ -128,7 +132,7 @@ export default function MissingNomBWeekly() {
       <section aria-labelledby="cases-heading"><h2 id="cases-heading" className="mb-3 text-lg font-semibold">Cases</h2><div className="mb-3 flex gap-4 text-sm"><label>Trader <select aria-label="Trader" value={trader} onChange={(event) => setTrader(event.target.value)} className="rounded border p-1"><option value="all">All traders</option>{traders.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label><label>Status <select aria-label="Status" value={status} onChange={(event) => setStatus(event.target.value)} className="rounded border p-1"><option value="all">All cases</option><option value="overdue">Overdue</option><option value="delivered">Overdue (Delivered)</option></select></label></div>
         <Table><thead><tr>{['Reference', 'Trader', 'Buyer', 'Vessel', 'Port', 'Created', 'Deadline', 'Actual delivery', 'Last reminder', 'Status', 'Reason'].map((label) => <th key={label} className={heading}>{label}</th>)}</tr></thead><tbody>{cases.map((item) => <tr key={item.stemId}><td className={cell}>{value(item.reference)}</td><td className={cell}>{item.ownerLabel}</td><td className={cell}>{value(item.buyer)}</td><td className={cell}>{value(item.vessel)}</td><td className={cell}>{value(item.port)}</td><td className={cell}>{date(item.createdAt)}</td><td className={cell}>{date(item.deadline)}</td><td className={cell}>{date(item.actualDeliveryDate)}</td><td className={cell}>{date(item.lastReminderAt)}</td><td className={`${cell} ${tone(item.overdueDelivered ? 'overdueDelivered' : item.overdue ? 'overdue' : '')}`}>{item.overdueDelivered ? 'Overdue (Delivered)' : item.overdue ? 'Overdue' : '—'}</td><td className="border-b px-3 py-2">{value(item.reason)}</td></tr>)}</tbody></Table>{cases.length === 0 && <p className="py-3 text-sm text-slate-500">No cases match these filters.</p>}</section>
       {snapshot.unresolvedRecipients > 0 && <p className="text-sm text-slate-700">{snapshot.unresolvedRecipients} buyer-trader assignments could not be matched to a verified active FCOS address.</p>}
-      {snapshot.remindersCoverageIncomplete && <p role="alert" className="rounded border border-amber-200 bg-amber-50 p-3 text-amber-900">Reminder coverage is incomplete; reminder counts may be understated.</p>}
+
       {!scoring && snapshot.unverified != null && <section><h2 className="mb-2 text-lg font-semibold">Unverified</h2><p className="text-sm text-slate-600">{typeof snapshot.unverified === 'object' ? JSON.stringify(snapshot.unverified) : value(snapshot.unverified)}</p></section>}
     </>}
   </main>;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildNomBWeeklySnapshot, weeklyNomBReportAssignment, nomBWeeklyDeadline, renderNomBWeeklyMail, runNomBWeeklyReport, getNomBWeeklySnapshot, createNomBWeeklyHandlers } from '../api/_missingNomBWeekly.js';
 import { relayLiveNomBWeeklyCron, relayLiveReportCron, deploymentHeader } from '../api/_marketCronIngress.js';
 import { deploymentRequestSafety, runWithDeploymentRequestSafety } from '../api/_deploymentReadOnly.js';
+import { weeklyReminderSummary } from '../shared/nomBWeeklyCoverage.js';
 
 const A = '00000000-0000-4000-8000-000000000001';
 const B = '00000000-0000-4000-8000-000000000002';
@@ -442,4 +443,27 @@ test('an unresolved delivery from another week does not flag a successful batch'
   assert.equal(result.status, 'ok');
   assert.equal(result.sent, 2);
   assert.equal(sent.length, 2);
+});
+
+test('weekly reminders distinguish a stale checkpoint from caught-up discovery in both mail formats', () => {
+  for (const [through, incomplete, pattern] of [
+    ['2026-11-07 15:05:49.516652+00', true, /7 Nov 2026, 23:05 HKT/],
+    ['2026-11-08T15:59:59Z', true, /8 Nov 2026, 23:59 HKT/],
+    ['2026-11-08T16:00:00Z', false, /9 Nov 2026, 00:00 HKT/],
+    ['2026-11-09T03:00:00Z', false, /does not verify that every scheduled scan ran/],
+    [null, true, /unavailable/], ['unknown', true, /unavailable/],
+    ['2026-11-09T03:00:00', true, /unavailable/],
+  ]) {
+    const report = Object.freeze({ ...snapshot(), remindersScanThrough: through });
+    const summary = weeklyReminderSummary(report);
+    assert.equal(summary.incomplete, incomplete);
+    assert.match(summary.text, pattern);
+    const mail = renderNomBWeeklyMail(report, roster[0].email);
+    for (const content of [mail.text, mail.html]) {
+      assert.ok(content.includes(summary.text));
+      assert.match(content, /Counts include confirmed sends only/);
+    }
+    assert.equal(report.totals.remindersWeek, 1);
+  }
+  assert.equal(weeklyReminderSummary({ ...snapshot(), remindersCoverageIncomplete: true }).incomplete, true);
 });

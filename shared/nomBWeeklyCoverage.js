@@ -23,3 +23,20 @@ export function weeklyScoringSummary(snapshot) {
   ].filter(Boolean).join(' ');
   return { headline, detail, excluded };
 }
+
+// A checkpoint proves how far discovery got, not continuous or timely delivery.
+export function weeklyReminderSummary(snapshot) {
+  const through = snapshot?.remindersScanThrough;
+  const iso = typeof through === 'string' ? through.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00') : '';
+  const stamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(iso) ? Date.parse(iso) : NaN;
+  const cutoff = Date.parse(`${snapshot?.week}T00:00:00+08:00`);
+  const known = Number.isFinite(stamp) && Number.isFinite(cutoff);
+  const incomplete = !known || stamp < cutoff || snapshot.remindersCoverageIncomplete === true;
+  const date = known && new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Hong_Kong', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }).format(stamp);
+  const status = !known ? 'Reminder coverage is incomplete. Scan date unavailable.'
+    : incomplete ? `Reminder scans did not cover the full reporting period. Last scan through ${date} HKT.`
+    : `Scanned through ${date} HKT. This does not verify that every scheduled scan ran.`;
+  return { incomplete, text: status + ' Counts include confirmed sends only.' };
+}
