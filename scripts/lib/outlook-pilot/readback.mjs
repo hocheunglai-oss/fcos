@@ -62,15 +62,20 @@ export function comparePilotReadback(marker, intent, result, evidence) {
         || r.sha256 !== file.sha256 || !(evidence.bytes instanceof Uint8Array)
         || evidence.bytes.length !== file.size || hash(evidence.bytes) !== file.sha256) return false;
 
-    const { links, versions, distributions } = evidence;
-    for (const query of [links,versions,distributions]) {
+    const { documents, links, versions, distributions } = evidence;
+    for (const query of [documents,links,versions,distributions]) {
       if (query.done !== true || !Array.isArray(query.records)
           || query.totalSize !== query.records.length || query.nextRecordsUrl) return false;
     }
     if (evidence.documentId !== doc || distributions.totalSize !== 0 || versions.totalSize !== 1) return false;
+    // The pilot first publishes privately to the actor, then links to the nomination.
+    if (documents.totalSize !== 1) return false;
+    const [document] = documents.records;
+    if (document.Id !== doc || document.OwnerId !== actor || document.LatestPublishedVersionId !== version
+        || document.SharingPrivacy !== 'N' || document.SharingOption !== 'A') return false;
     const [v] = versions.records;
     if (!matchesFilingTime(marker, r, v, evidence) || v.Id !== version || v.ContentDocumentId !== doc || v.VersionNumber !== '1'
-        || v.IsLatest !== true || v.CreatedById !== actor || v.ContentSize !== file.size
+        || v.IsLatest !== true || v.CreatedById !== actor || v.FirstPublishLocationId !== actor || v.ContentSize !== file.size
         || v.PathOnClient !== file.name || v.Title !== r.title) return false;
     const parent = links.records.filter(x => x.LinkedEntityId === recordId);
     return parent.length === 1 && parent[0].ShareType === 'V' && parent[0].Visibility === 'AllUsers'

@@ -198,11 +198,12 @@ test('reconcile one saved DEVEE PDF against the journal without releasing the sl
     stemName:'Synthetic',slotBase:'Synthetic - NOM B',latestName:file.name,currentMime:file.mime};
   const query=(...records)=>({done:true,records,totalSize:records.length});
   const link={ContentDocumentId:documentId,LinkedEntityId:recordId,ShareType:'V',Visibility:'AllUsers'};
-  const version={ContentDocumentId:documentId,Id:versionId,CreatedById:actor,ContentSize:file.size,
+  const document={Id:documentId,OwnerId:actor,LatestPublishedVersionId:versionId,SharingPrivacy:'N',SharingOption:'A'};
+  const version={ContentDocumentId:documentId,Id:versionId,CreatedById:actor,FirstPublishLocationId:actor,ContentSize:file.size,
     CreatedDate:'1970-01-01T00:00:01.999+0000',PublishStatus:'P',Title:title,VersionNumber:'1',IsLatest:true,PathOnClient:file.name};
   const result={receipt,snapshot:current,requestHash:marker.planHash};
   const evidence={orgId:env.orgId,instanceUrl:env.instanceUrl,isSandbox:true,documentId,bytes,
-    initialReceipt:{...receipt},observedAt:2050,links:query(link),versions:query(version),distributions:query()};
+    initialReceipt:{...receipt},observedAt:2050,links:query(link),documents:query(document),versions:query(version),distributions:query()};
   const verify=({m=JSON.parse(original),i=state.intent,r=result,e=evidence}={})=>comparePilotReadback(m,i,r,e);
   assert.equal(verify(),true);
   assert.equal(verify({e:{...evidence,versions:query({...version,CreatedDate:'1970-01-01T00:00:01.001Z'})}}),true);
@@ -233,7 +234,13 @@ test('reconcile one saved DEVEE PDF against the journal without releasing the sl
     ...[{versionId:'new'},{ownerId:'other'},{recordTypeDeveloperName:'Supplier'},{sharingPrivacy:'P'},
       {recordAudience:'AllUsers:C'},{currentMime:'image/png'},{latestName:'other.pdf'}]
       .map(delta=>({r:{...result,snapshot:{...current,...delta}}})),
-    ...[{initialReceipt:null},{initialReceipt:{...receipt,createdAt:'1970-01-01T00:00:02Z'}},
+    ...[{documents:undefined},{documents:query()},{documents:query(document,document)},
+      {documents:{...query(document),done:false}},{documents:{...query(document),nextRecordsUrl:'cursor'}},
+      {documents:{...query(document),totalSize:2}},
+      ...[{Id:'other'},{OwnerId:'other'},{LatestPublishedVersionId:'other'},{SharingPrivacy:'P'},{SharingOption:'R'}]
+        .map(delta=>({documents:query({...document,...delta})})),
+      ...[undefined,recordId,'other'].map(FirstPublishLocationId=>({versions:query({...version,FirstPublishLocationId})})),
+      {initialReceipt:null},{initialReceipt:{...receipt,createdAt:'1970-01-01T00:00:02Z'}},
       {initialReceipt:{...receipt,key:'another'}},{observedAt:1998},{observedAt:undefined},
       ...[undefined,'bad','1970-01-01T00:00:02.000Z','1970-01-01T00:00:00.001Z']
         .map(CreatedDate=>({versions:query({...version,CreatedDate})})),
