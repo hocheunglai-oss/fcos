@@ -1524,8 +1524,13 @@ function viewCounts(cases) {
     needs_action: 0, awaiting_delivery: 0, post_invoice_changes: 0,
   };
   for (const row of cases) {
-    if (Object.prototype.hasOwnProperty.call(counts, row.status)) counts[row.status] += 1;
-    if (row.simplifiedQueue !== row.status && Object.prototype.hasOwnProperty.call(counts, row.simplifiedQueue)) counts[row.simplifiedQueue] += 1;
+    // The desktop tabs filter by queue. A closed invoice can still be in My Tasks.
+    if (SIMPLE_QUEUE_NAMES.has(row.simplifiedQueue) && row.simplifiedQueue !== 'all_cases') {
+      counts[row.simplifiedQueue] += 1;
+    }
+    if (!SIMPLE_QUEUE_NAMES.has(row.status) && Object.hasOwn(counts, row.status)) {
+      counts[row.status] += 1;
+    }
   }
   return counts;
 }
