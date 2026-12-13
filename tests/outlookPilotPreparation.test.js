@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createPilotReservation } from '../scripts/lib/outlook-pilot/reserve.mjs';
+import { readFileSync, chmodSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { createPilotPreparation } from '../scripts/lib/outlook-pilot/prepare.mjs';
@@ -14,17 +17,17 @@ const snapshot = 'a'.repeat(64);
 const origin = 'https://localhost:9443';
 const username = 'person@example.invalid.devee';
 const file = { name:'FCOS-DEVEE-synthetic-NOM-B.pdf', mime:'application/pdf', size:bytes.length, sha256, sourceId:snapshot };
-function setup() {
+function setup(fcosUserId = 'offline') {
   const enrollment = { tenantId:'10000000-0000-0000-0000-000000000000', objectId:'20000000-0000-0000-0000-000000000000',
     expiresAt:900, snapshot, mailbox:'fcos-outlook-pilot@cosulich.com.hk', username, userId:'005000000000000001' };
   const plan = { environment:'devee', orgId:env.orgId, instanceUrl:env.instanceUrl, origin, username,
-    fcosUserId:'offline', email:'pilot@example.invalid', recordId:'a00000000000000001', expectedSnapshot:'1'.repeat(64),
+    fcosUserId, email:'pilot@example.invalid', recordId:'a00000000000000001', expectedSnapshot:'1'.repeat(64),
     salesforceUserId:enrollment.userId, slot:'NOM B', file:{ ...file, sourceId:'FCOS-OUTLOOK-PILOT-'+snapshot } };
   const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex');
   const intent = {
-    planHash: digest([origin,'devee',env.orgId,env.instanceUrl,username,'offline','pilot@example.invalid',
+    planHash: digest([origin,'devee',env.orgId,env.instanceUrl,username,fcosUserId,'pilot@example.invalid',
       enrollment.userId,plan.recordId,plan.slot,plan.expectedSnapshot,file.name,file.mime,file.size,sha256,plan.file.sourceId]),
-    requestKey: digest(['offline',env.orgId,plan.recordId,plan.slot,file.name,sha256]),
+    requestKey: digest([fcosUserId,env.orgId,plan.recordId,plan.slot,file.name,sha256]),
     destination: { environment:'devee', recordId:plan.recordId, slot:plan.slot },
     salesforceUserId: enrollment.userId, expectedSnapshot:plan.expectedSnapshot, file:{...plan.file},
     requiresDurableIntentBeforeCommit:true,
@@ -98,4 +101,80 @@ for (const [name, change] of Object.entries({
   const {options,state,input}=setup();
   change(state);
   await assert.rejects(createPilotPreparation(options)(input),/mismatch/);
+});
+
+function journal(t) {
+  const root=mkdtempSync(join(realpathSync(tmpdir()),'fcos-synthetic-journal-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const directory=join(root,'journal');
+  mkdirSync(directory,{mode:0o700});
+  return directory;
+}
+
+test('one exclusive private reservation across concurrent callers and restart',async t=>{
+  const directory=journal(t);
+  const {options,input,state}=setup();
+  const open=()=>createPilotReservation({...options,directory});
+  const results=await Promise.allSettled(Array.from({length:8},()=>open()(input)));
+  const successful=results.filter(r=>r.status==='fulfilled');
+  assert.equal(successful.length,1);
+  assert.equal(results.filter(r=>r.reason?.message.includes('Reconcile')).length,7);
+  const marker=successful[0].value;
+  assert.deepEqual(readdirSync(directory),[marker.slot+'.json']);
+  const filePath=join(directory,marker.slot+'.json');
+  const original=readFileSync(filePath,'utf8');
+  assert.equal(statSync(filePath).mode & 0o777,0o600);
+  assert.deepEqual(JSON.parse(original),marker);
+  assert.equal(marker.requestKey,state.intent.requestKey);
+  assert.equal(marker.planHash,state.intent.planHash);
+  for (const secret of [options.plan.email,options.plan.recordId,username,file.name,options.enrollment.mailbox,
+    options.enrollment.objectId,options.enrollment.tenantId,bytes.toString('base64')]) assert(!original.includes(secret));
+  await assert.rejects(open()(input),/Reconcile/);
+  assert.equal(readFileSync(filePath,'utf8'),original);
+});
+
+test('a truncated marker cannot be reused after a crash',async t=>{
+  const directory=journal(t);
+  const {options,input}=setup();
+  const key=createHash('sha256').update(JSON.stringify([env.orgId,options.plan.recordId.slice(0,15),'NOM B'])).digest('hex');
+  const filePath=join(directory,key+'.json');
+  writeFileSync(filePath,'{',{mode:0o600});
+  await assert.rejects(createPilotReservation({...options,directory})(input),/Reconcile/);
+  assert.equal(readFileSync(filePath,'utf8'),'{');
+});
+
+test('a denied actor or altered plan never reserves a slot',async t=>{
+  const directory=journal(t);
+  for(const change of [f=>f.state.admin=true,f=>f.state.intent.planHash='f'.repeat(64),f=>f.state.end=600]) {
+    const f=setup();change(f);
+    await assert.rejects(createPilotReservation({...f.options,directory})(f.input),/mismatch/);
+  }
+  assert.deepEqual(readdirSync(directory),[]);
+});
+
+test('journal refuses aliases, broad access and directory replacement during checks',async t=>{
+  const directory=journal(t);
+  const {options,input}=setup();
+  const open=dir=>createPilotReservation({...options,directory:dir});
+  symlinkSync(directory,directory+'-alias');
+  assert.throws(()=>open(directory+'-alias'),/Reconcile/);
+  chmodSync(directory,0o750);
+  assert.throws(()=>open(directory),/Reconcile/);
+  chmodSync(directory,0o700);
+  const reserve=open(directory);
+  renameSync(directory,directory+'-prior');
+  mkdirSync(directory,{mode:0o700});
+  await assert.rejects(reserve(input),/Reconcile/);
+  assert.deepEqual(readdirSync(directory),[]);
+});
+
+test('changing the approved actor and request key does not unlock an occupied destination',async t=>{
+  const directory=journal(t);
+  const a=setup(), b=setup('second-offline-actor');
+  const first=await createPilotReservation({...a.options,directory})(a.input);
+  const second=await createPilotPreparation(b.options)(b.input);
+  assert.notEqual(first.requestKey,second.requestKey);
+  assert.notEqual(first.planHash,second.planHash);
+  await assert.rejects(createPilotReservation({...b.options,directory})(b.input),/Reconcile/);
+  assert.deepEqual(readdirSync(directory),[first.slot+'.json']);
 });
