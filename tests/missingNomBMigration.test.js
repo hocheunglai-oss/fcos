@@ -153,5 +153,52 @@ test('disposable Postgres verifies claims, rollback, RLS, expiry and concurrent 
    assert.equal(after.cursor_at,null);assert.equal(after.scan_until,null);assert.equal(after.claim_token,null);assert.ok(after.last_success_at);
    assert.equal(await value('select count(*)::int v from missing_nom_b_reminders where source_org_id=$1',[precisionOrg]),0);
   });
+  await t.test('weekly publication freezes recipients and expired claims cannot resend', async () => {
+   const weekly = await readFile(new URL('../supabase/migrations/20261201090000_missing_nom_b_weekly.sql', import.meta.url), 'utf8');
+   await db.query(weekly);
+   assert.equal(await value("select mailbox_id::text v from email_sender_routes where purpose_key='missing_nom_b_weekly'"),
+    '00000000-0000-4000-8000-000000000001');
+   for (const role of ['anon', 'authenticated']) {
+    for (const table of ['snapshots', 'deliveries']) {
+     assert.equal(await value("select has_table_privilege($1,$2,'SELECT,INSERT,UPDATE,DELETE') v",
+      [role, 'missing_nom_b_weekly_' + table]), false);
+    }
+    for (const rpc of ['publish(date,jsonb,jsonb)', 'claim(date,uuid,integer)', 'finish(date,uuid,uuid,text,text)']) {
+     assert.equal(await value("select has_function_privilege($1,$2,'EXECUTE') v", [role, 'missing_nom_b_weekly_' + rpc]), false);
+    }
+   }
+   const week = '2026-11-30';
+   const recipient = {user_id: randomUUID(), email: 'Trader@example.invalid'};
+   const publish = (version, recipients) => value('select missing_nom_b_weekly_publish($1,$2,$3) v',
+    [week, {version}, JSON.stringify(recipients)]);
+   const claim = (client, key) => client.query('select * from missing_nom_b_weekly_claim($1,$2,8)', [week, key]);
+   const finish = key => value("select missing_nom_b_weekly_finish($1,$2,$3,'Sent',null) v",
+    [week, recipient.user_id, key]);
+   await db.query('set role service_role');
+   await other.query('set role service_role');
+   try {
+    await assert.rejects(publish(1, [recipient, {user_id: randomUUID(), email: 'trader@example.invalid'}]),
+     /duplicate weekly recipient/);
+    assert.equal(await publish(1, [recipient]), true);
+    assert.equal(await publish(2, []), false);
+    assert.deepEqual(await value('select snapshot v from missing_nom_b_weekly_snapshots where week=$1', [week]), {version: 1});
+    const tokens = [randomUUID(), randomUUID()];
+    const results = await Promise.all([claim(db, tokens[0]), claim(other, tokens[1])]);
+    const rows = results.flatMap(result => result.rows);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].recipient_email, 'trader@example.invalid');
+    const owner = rows[0].claim_token;
+    assert.ok(tokens.includes(owner));
+    assert.equal(await finish(randomUUID()), false);
+    await other.query('reset role');
+    await other.query("update missing_nom_b_weekly_deliveries set claimed_at=now()-interval '16 minutes' where week=$1 and claim_token=$2", [week, owner]);
+    assert.equal((await claim(db, randomUUID())).rowCount, 0);
+    assert.equal(await value('select status v from missing_nom_b_weekly_deliveries where week=$1', [week]), 'Uncertain');
+    assert.equal(await finish(owner), false);
+   } finally {
+    await other.query('reset role');
+    await db.query('reset role');
+   }
+  });
  } finally {await other.end();await db.end();}
 });

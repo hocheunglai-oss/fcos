@@ -365,6 +365,13 @@ export function createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdm
   };
 }
 
+// Exhausted claims do not prove delivery. Keep the original outcomes immutable.
+async function idleWeeklyResult(client, week, fallback) {
+  const unresolved = await unwrap(client.from(DELIVERIES).select('status').eq('week',week)
+    .in('status',['Failed','Uncertain']).limit(1).maybeSingle());
+  return { status:unresolved ? 'attention_required' : fallback, week, sent:0 };
+}
+
 export async function runNomBWeeklyReport(client, deps = {}) {
   const { env = process.env, now = () => new Date(), gateway = createMissingNomBGateway(),
     sender = resolveGraphEmailSender, sendMail = sendOperationalMail, rosterFor = loadRoster,
@@ -375,7 +382,7 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   let row = await snapshotRow(client,week);
   if (row) {
     const work = await unwrap(client.from(DELIVERIES).select('status').eq('week',week).in('status',['Pending','Sending']).limit(1).maybeSingle());
-    if (!work) return { status:'complete', week, sent:0 };
+    if (!work) return idleWeeklyResult(client, week, 'complete');
   }
   const senderInfo = await sender(client,PURPOSE,{ env });
   const org = await gateway.verify();
@@ -391,6 +398,8 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   if (row?.snapshot?.week !== week) throw fail('NOM_B_WEEKLY_SNAPSHOT_MISSING','The immutable weekly snapshot could not be verified.');
   const token = randomUUID();
   const claims = await unwrap(client.rpc('missing_nom_b_weekly_claim',{p_week:week,p_token:token,p_limit:8}));
+  // The claim RPC can expire a stale Sending row without issuing a new claim.
+  if (!claims.length) return idleWeeklyResult(client, week, 'no_claims');
   const roster = new Map(members.roster.map(user => [user.user_id,user.email]));
   const result = { status:'ok', week, sent:0, skipped:0, failed:0, uncertain:0, unresolvedRecipients:members.unresolved };
   for (const claim of claims) {
@@ -413,5 +422,6 @@ export async function runNomBWeeklyReport(client, deps = {}) {
     if (!finished) throw fail('NOM_B_WEEKLY_OUTCOME_UNVERIFIED','The send outcome was not written to the original claim.');
     result[outcome.toLowerCase()] += 1;
   }
+  if (result.failed || result.uncertain) result.status = 'attention_required';
   return result;
 }

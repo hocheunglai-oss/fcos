@@ -122,14 +122,18 @@ function deliveryFixture({ transportFailure = false } = {}) {
   const profiles = new Map(roster.map(r => [r.user_id,{id:r.user_id,email:r.email,active:true}]));
   const client = {
     from(table) {
-      const filters = {};
+      const predicates = [];
+      const matches = record => record && predicates.every(testRow => testRow(record));
       const q = {
-        select() { return q; }, eq(key,value) { filters[key] = value; return q; },
-        neq() { return q; }, in(key,values) { filters.statuses = values; return q; }, order() { return q; }, limit() { return q; },
+        select() { return q; },
+        eq(key,value) { predicates.push(record => record[key] === value); return q; },
+        neq(key,value) { predicates.push(record => record[key] !== value); return q; },
+        in(key,values) { predicates.push(record => values.includes(record[key])); return q; },
+        order() { return q; }, limit() { return q; },
         async maybeSingle() {
-          if (table.endsWith('_snapshots')) return {data:row};
-          if (table === 'user_profiles') return {data:profiles.get(filters.id)};
-          if (table.endsWith('_deliveries')) return {data:filters.statuses ? [...deliveries.values()].find(row => filters.statuses.includes(row.status)) : deliveries.get(filters.user_id)};
+          if (table.endsWith('_snapshots')) return {data:matches(row) ? row : null};
+          if (table === 'user_profiles') return {data:[...profiles.values()].find(matches) ?? null};
+          if (table.endsWith('_deliveries')) return {data:[...deliveries.values()].find(matches) ?? null};
           throw Error(table);
         },
       };
@@ -139,7 +143,7 @@ function deliveryFixture({ transportFailure = false } = {}) {
       if (name.endsWith('_publish')) {
         if (row) return {data:false};
         row = { week:p.p_week, snapshot:p.p_snapshot };
-        for (const rec of p.p_recipients) deliveries.set(rec.user_id, {user_id:rec.user_id,recipient_email:rec.email,status:'Pending'});
+        for (const rec of p.p_recipients) deliveries.set(rec.user_id, {week:p.p_week,user_id:rec.user_id,recipient_email:rec.email,status:'Pending'});
         return {data:true};
       }
       if (name.endsWith('_claim')) {
@@ -196,4 +200,173 @@ test('unpromoted staged deployment cannot forward the weekly Nom B cron', async 
   env.FCOS_ENABLE_MISSING_NOM_B_WEEKLY = 'false';
   assert.deepEqual(await runNomBWeeklyReport(null,{env}),{status:'disabled'});
   env.FCOS_ENABLE_MISSING_NOM_B_WEEKLY = 'true';
+});
+
+test('weekly collector requires an exact verified filing, stable owner and active recipient before scoring or routing', async () => {
+  const { client, deps, sent, deliveries } = deliveryFixture();
+  const created = '2026-11-02T03:00:00.000Z';
+  const filed = '2026-11-03T03:00:00.000Z';
+  const id = (prefix, i) => prefix + String(i).padStart(15, '0');
+  const stems = Array.from({ length: 6 }, (_, i) => ({ Id:id('a0H', i), CreatedDate:created }));
+  const confirmations = stems.map((stem, i) => ({
+    Id:id('a0N', i), STEM__c:stem.Id, CreatedDate:created, Deprecated__c:false,
+    RecordType:{ DeveloperName:'Buyer' }, SystemModstamp:i === 3 ? asOf : created,
+  }));
+  const uploads = stems.slice(0, 4).map((stem, i) => ({
+    operation_id:i, stem_id:stem.Id, nomination_id:confirmations[i].Id,
+    result:{ verified:i !== 1, contentDocumentId:id('069', i), contentVersionId:id('068', i) },
+  }));
+  const sources = {
+    missing_nom_b_upload_operations:uploads, missing_nom_b_weekly_snapshots:[], missing_nom_b_reminders:[],
+  };
+  const from = client.from.bind(client);
+  client.from = table => {
+    const q = from(table);
+    const eq = q.eq;
+    const filters = {};
+    q.eq = (key, value) => {
+      filters[key] = value;
+      return eq(key, value);
+    };
+    q.gte = q.lt = () => q;
+    q.range = async (start, end) => {
+      if (table === 'missing_nom_b_upload_operations') {
+        assert.deepEqual(filters, { source_org_id:'fixture-org', status:'Completed' });
+      }
+      if (table === 'missing_nom_b_reminders') {
+        assert.deepEqual(filters, { source_org_id:'fixture-org', status:'Sent' });
+      }
+      return { data:sources[table].slice(start, end + 1) };
+    };
+    if (table === 'missing_nom_b_scan_state') q.maybeSingle = async () => ({ data:{ completed_through:created } });
+    if (table === 'dashboard_nom_b_policies') q.eq = async (key, value) => {
+      assert.deepEqual([key, value], ['mode', 'waive']);
+      return { data:[{ stem_id:stems[4].Id }] };
+    };
+    return q;
+  };
+  // Keep the production roster resolver and collector. All provider data and transport are synthetic.
+  delete deps.collect;
+  delete deps.rosterFor;
+  deps.gateway.query = async query => {
+    if (query.includes('GROUP BY Buyer_Supplier_Trader__c')) return roster.map(r => ({ Buyer_Supplier_Trader__c:r.name }));
+    if (query.includes('FROM User ')) return roster.map(r => ({ Name:r.name, Email:r.email, IsActive:r.user_id === A }));
+    if (query.includes('FROM STEM__c ')) return stems;
+    if (query.includes('FROM Nomination__c ')) return confirmations;
+    throw Error('Unexpected weekly query');
+  };
+  deps.gateway.facts = async ids => {
+    assert.deepEqual(ids, stems.map(s => s.Id));
+    return stems.map((stem, i) => fact(stem.Id, created, {
+      nomination:confirmations[i], assignment:{ profile:{ id:A, full_name:roster[0].name } },
+      documents:i < 4 ? [{ ContentDocumentId:id('069', i) }] : [],
+    }));
+  };
+  deps.gateway.byIds = async (object, fields, ids) => {
+    assert.equal(object, 'ContentVersion');
+    assert.equal(fields, 'Id,ContentDocumentId,CreatedDate');
+    return ids.map(Id => ({ Id, ContentDocumentId:Id === id('068', 2) ? id('069', 99) : '069' + Id.slice(3), CreatedDate:filed }));
+  };
+  const result = await runLiveFixture(client, deps);
+  assert.equal(result.unresolvedRecipients, 1);
+  assert.deepEqual([...deliveries.keys()], [A]);
+  assert.deepEqual(sent.map(m => m.to), [roster[0].email]);
+  assert.match(sent[0].html, /Reminder scans did not cover/);
+  const { snapshot:report } = await getNomBWeeklySnapshot({ week }, { client, profile:{ id:A } });
+  // Two dated files. Only the unchanged confirmation can be scored on time.
+  // One unverified upload, one wrong document and one late ownership edit remain unscored.
+  assert.equal(report.totals.filed, 2);
+  assert.equal(report.unverified, 3);
+  assert.equal(report.totals.due, 2);
+  assert.equal(report.totals.onTime, 1);
+  assert.deepEqual(report.cases.map(c => c.stemId), [stems[5].Id]);
+  assert.equal((await runLiveFixture(client, deps)).status, 'complete');
+  assert.equal(sent.length, 1);
+});
+
+test('weekly report denies a changed address, skipped recipient and active nonrecipient', async () => {
+  const { client, deps, profiles, deliveries } = deliveryFixture();
+  await runLiveFixture(client, deps);
+  const read = id => getNomBWeeklySnapshot({ week }, { client, profile:{ id } });
+  profiles.set('other', { id:'other', email:'other@example.invalid', active:true });
+  await assert.rejects(read('other'), { status:403 });
+  profiles.get(A).email = 'changed@example.invalid';
+  await assert.rejects(read(A), { status:403 });
+  profiles.get(A).email = roster[0].email.toUpperCase();
+  assert.deepEqual(await read(A), { snapshot:snapshot() });
+  deliveries.get(A).status = 'Skipped';
+  await assert.rejects(read(A), { status:403 });
+  assert.deepEqual(await read(B), { snapshot:snapshot() });
+});
+
+test('weekly scheduler never opens storage outside the Hong Kong window or with either gate off', async () => {
+  const { deps } = deliveryFixture();
+  const client = { from:() => assert.fail('unexpected database access') };
+  for (const when of ['2026-11-09T02:59:59.999Z', '2026-11-09T05:00:00Z', '2026-11-10T03:00:00Z']) {
+    assert.equal((await runLiveFixture(client, { ...deps, now:() => new Date(when) })).status, 'outside_window');
+  }
+  for (const override of [{ VERCEL_ENV:'preview' }, { FCOS_ENABLE_MISSING_NOM_B_WEEKLY:'false' }, { FCOS_DISABLE_EMAIL_DELIVERY:'true' }]) {
+    assert.equal((await runLiveFixture(client, { ...deps, env:{ ...env, ...override } })).status, 'disabled');
+  }
+  for (const when of ['2026-11-09T03:00:00Z', '2026-11-09T04:59:59.999Z']) {
+    const fixture = deliveryFixture();
+    assert.equal((await runLiveFixture(fixture.client, { ...fixture.deps, now:() => new Date(when) })).sent, 2);
+  }
+});
+
+test('weekly send rechecks the next recipient after a prior delivery and never retries a skipped claim', async () => {
+  const { client, deps, profiles, sent, deliveries } = deliveryFixture();
+  const capture = deps.sendMail;
+  deps.sendMail = async mail => {
+    await capture(mail);
+    profiles.get(B).active = false;
+  };
+  const result = await runLiveFixture(client, deps);
+  assert.equal(result.skipped, 1);
+  assert.equal(deliveries.get(B).status, 'Skipped');
+  profiles.get(B).active = true;
+  await runLiveFixture(client, deps);
+  assert.deepEqual(sent.map(mail => mail.to), [roster[0].email]);
+});
+
+test('an unverified weekly finish stops the batch and the next run cannot resend the open claim', async () => {
+  const { client, deps, sent, deliveries } = deliveryFixture();
+  const rpc = client.rpc;
+  client.rpc = async (name, payload) => name.endsWith('_finish') ? { data:false } : rpc(name, payload);
+  await assert.rejects(runLiveFixture(client, deps), { code:'NOM_B_WEEKLY_OUTCOME_UNVERIFIED' });
+  assert.equal(deliveries.get(A).status, 'Sending');
+  client.rpc = rpc;
+  await runLiveFixture(client, deps);
+  assert.deepEqual(sent.map(mail => mail.to), [roster[0].email]);
+  assert.equal(deliveries.get(B).status, 'Sending');
+});
+
+test('weekly retries surface failed and uncertain outcomes without contacting providers again', async () => {
+  for (const outcome of ['Failed', 'Uncertain']) {
+    const { client, deps, sent, deliveries } = deliveryFixture();
+    deps.sendMail = async mail => {
+      sent.push(mail);
+      if (mail.to === roster[0].email) throw Object.assign(Error('delivery error'), { mailDeliveryUncertain:outcome === 'Uncertain' });
+    };
+    const initial = await runLiveFixture(client, deps);
+    assert.equal(initial.status, 'attention_required');
+    assert.equal(initial[outcome.toLowerCase()], 1);
+    assert.equal(deliveries.get(A).status, outcome);
+    deps.sender = () => assert.fail('no sender lookup on a terminal retry');
+    assert.deepEqual(await runLiveFixture(client, deps), { status:'attention_required', week, sent:0 });
+    assert.equal(sent.length, 2);
+  }
+});
+
+test('claim expiry surfaces an uncertain outcome on the same scan without resending', async () => {
+  const { client, deps, sent, deliveries } = deliveryFixture();
+  await runLiveFixture(client, deps);
+  deliveries.get(A).status = 'Sending';
+  const rpc = client.rpc;
+  client.rpc = async (name, p) => {
+    if (name.endsWith('_claim')) deliveries.get(A).status = 'Uncertain';
+    return rpc(name,p);
+  };
+  assert.equal((await runLiveFixture(client, deps)).status, 'attention_required');
+  assert.equal(sent.length, 2);
 });
