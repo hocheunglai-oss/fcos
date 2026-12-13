@@ -412,3 +412,34 @@ test('weekly coverage distinguishes no deadlines from all deadlines unverified',
     }
   }
 });
+
+test('successful weekly claim still reports an earlier failure or a concurrently expired claim', async () => {
+  for (const state of ['Failed', 'Uncertain']) {
+    const { client, deps, sent, deliveries } = deliveryFixture();
+    const rpc = client.rpc;
+    client.rpc = async (name, p) => {
+      if (name.endsWith('_claim')) {
+        // The RPC can expire a stale Sending row while claiming a different pending user.
+        deliveries.get(A).status = state;
+      }
+      return rpc(name,p);
+    };
+    const result = await runLiveFixture(client,deps);
+    assert.equal(result.status, 'attention_required');
+    assert.equal(result.sent, 1);
+    assert.equal(result.failed + result.uncertain, 0); // Counters cover this worker only.
+    assert.equal(deliveries.get(A).status, state);
+    assert.equal(deliveries.get(B).status, 'Sent');
+    assert.deepEqual(await runLiveFixture(client,deps), { status:'attention_required', week, sent:0 });
+    assert.deepEqual(sent.map(m => m.to), [roster[1].email]);
+  }
+});
+
+test('an unresolved delivery from another week does not flag a successful batch', async () => {
+  const { client, deps, sent, deliveries } = deliveryFixture();
+  deliveries.set('earlier', { week:'2026-10-26', status:'Uncertain' });
+  const result = await runLiveFixture(client,deps);
+  assert.equal(result.status, 'ok');
+  assert.equal(result.sent, 2);
+  assert.equal(sent.length, 2);
+});

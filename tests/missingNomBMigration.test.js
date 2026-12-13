@@ -195,6 +195,25 @@ test('disposable Postgres verifies claims, rollback, RLS, expiry and concurrent 
     assert.equal((await claim(db, randomUUID())).rowCount, 0);
     assert.equal(await value('select status v from missing_nom_b_weekly_deliveries where week=$1', [week]), 'Uncertain');
     assert.equal(await finish(owner), false);
+
+    // A nonempty claim can also expire a stale send in the same transaction.
+    const mixedWeek = '2026-12-07';
+    const pair = [recipient, {user_id: randomUUID(), email:'next@example.invalid'}];
+    assert.equal(await value('select missing_nom_b_weekly_publish($1,$2,$3) v',
+     [mixedWeek, {version:1}, JSON.stringify(pair)]), true);
+    const claimOne = () => db.query('select * from missing_nom_b_weekly_claim($1,$2,1)', [mixedWeek, randomUUID()]);
+    const first = await claimOne();
+    assert.equal(first.rowCount, 1);
+    await other.query("update missing_nom_b_weekly_deliveries set claimed_at=now()-interval '16 minutes' where week=$1 and claim_token=$2",
+     [mixedWeek, first.rows[0].claim_token]);
+    const second = await claimOne();
+    assert.equal(second.rowCount, 1);
+    assert.notEqual(second.rows[0].user_id, first.rows[0].user_id);
+    assert.equal(await value("select status v from missing_nom_b_weekly_deliveries where week=$1 and user_id=$2",
+     [mixedWeek, first.rows[0].user_id]), 'Uncertain');
+    assert.equal(await value("select missing_nom_b_weekly_finish($1,$2,$3,'Sent',null) v",
+     [mixedWeek, second.rows[0].user_id, second.rows[0].claim_token]), true);
+    assert.equal((await claimOne()).rowCount, 0);
    } finally {
     await other.query('reset role');
     await db.query('reset role');
