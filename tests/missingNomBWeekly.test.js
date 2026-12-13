@@ -197,3 +197,85 @@ test('unpromoted staged deployment cannot forward the weekly Nom B cron', async 
   assert.deepEqual(await runNomBWeeklyReport(null,{env}),{status:'disabled'});
   env.FCOS_ENABLE_MISSING_NOM_B_WEEKLY = 'true';
 });
+
+test('weekly collector requires an exact verified filing, stable owner and active recipient before scoring or routing', async () => {
+  const { client, deps, sent, deliveries } = deliveryFixture();
+  const created = '2026-11-02T03:00:00.000Z';
+  const filed = '2026-11-03T03:00:00.000Z';
+  const id = (prefix, i) => prefix + String(i).padStart(15, '0');
+  const stems = Array.from({ length: 6 }, (_, i) => ({ Id:id('a0H', i), CreatedDate:created }));
+  const confirmations = stems.map((stem, i) => ({
+    Id:id('a0N', i), STEM__c:stem.Id, CreatedDate:created, Deprecated__c:false,
+    RecordType:{ DeveloperName:'Buyer' }, SystemModstamp:i === 3 ? asOf : created,
+  }));
+  const uploads = stems.slice(0, 4).map((stem, i) => ({
+    operation_id:i, stem_id:stem.Id, nomination_id:confirmations[i].Id,
+    result:{ verified:i !== 1, contentDocumentId:id('069', i), contentVersionId:id('068', i) },
+  }));
+  const sources = {
+    missing_nom_b_upload_operations:uploads, missing_nom_b_weekly_snapshots:[], missing_nom_b_reminders:[],
+  };
+  const from = client.from.bind(client);
+  client.from = table => {
+    const q = from(table);
+    const eq = q.eq;
+    const filters = {};
+    q.eq = (key, value) => {
+      filters[key] = value;
+      return eq(key, value);
+    };
+    q.gte = q.lt = () => q;
+    q.range = async (start, end) => {
+      if (table === 'missing_nom_b_upload_operations') {
+        assert.deepEqual(filters, { source_org_id:'fixture-org', status:'Completed' });
+      }
+      if (table === 'missing_nom_b_reminders') {
+        assert.deepEqual(filters, { source_org_id:'fixture-org', status:'Sent' });
+      }
+      return { data:sources[table].slice(start, end + 1) };
+    };
+    if (table === 'missing_nom_b_scan_state') q.maybeSingle = async () => ({ data:{ completed_through:created } });
+    if (table === 'dashboard_nom_b_policies') q.eq = async (key, value) => {
+      assert.deepEqual([key, value], ['mode', 'waive']);
+      return { data:[{ stem_id:stems[4].Id }] };
+    };
+    return q;
+  };
+  // Keep the production roster resolver and collector. All provider data and transport are synthetic.
+  delete deps.collect;
+  delete deps.rosterFor;
+  deps.gateway.query = async query => {
+    if (query.includes('GROUP BY Buyer_Supplier_Trader__c')) return roster.map(r => ({ Buyer_Supplier_Trader__c:r.name }));
+    if (query.includes('FROM User ')) return roster.map(r => ({ Name:r.name, Email:r.email, IsActive:r.user_id === A }));
+    if (query.includes('FROM STEM__c ')) return stems;
+    if (query.includes('FROM Nomination__c ')) return confirmations;
+    throw Error('Unexpected weekly query');
+  };
+  deps.gateway.facts = async ids => {
+    assert.deepEqual(ids, stems.map(s => s.Id));
+    return stems.map((stem, i) => fact(stem.Id, created, {
+      nomination:confirmations[i], assignment:{ profile:{ id:A, full_name:roster[0].name } },
+      documents:i < 4 ? [{ ContentDocumentId:id('069', i) }] : [],
+    }));
+  };
+  deps.gateway.byIds = async (object, fields, ids) => {
+    assert.equal(object, 'ContentVersion');
+    assert.equal(fields, 'Id,ContentDocumentId,CreatedDate');
+    return ids.map(Id => ({ Id, ContentDocumentId:Id === id('068', 2) ? id('069', 99) : '069' + Id.slice(3), CreatedDate:filed }));
+  };
+  const result = await runLiveFixture(client, deps);
+  assert.equal(result.unresolvedRecipients, 1);
+  assert.deepEqual([...deliveries.keys()], [A]);
+  assert.deepEqual(sent.map(m => m.to), [roster[0].email]);
+  assert.match(sent[0].html, /Reminder scans did not cover/);
+  const { snapshot:report } = await getNomBWeeklySnapshot({ week }, { client, profile:{ id:A } });
+  // Two dated files. Only the unchanged confirmation can be scored on time.
+  // One unverified upload, one wrong document and one late ownership edit remain unscored.
+  assert.equal(report.totals.filed, 2);
+  assert.equal(report.unverified, 3);
+  assert.equal(report.totals.due, 2);
+  assert.equal(report.totals.onTime, 1);
+  assert.deepEqual(report.cases.map(c => c.stemId), [stems[5].Id]);
+  assert.equal((await runLiveFixture(client, deps)).status, 'complete');
+  assert.equal(sent.length, 1);
+});
