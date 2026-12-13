@@ -122,14 +122,18 @@ function deliveryFixture({ transportFailure = false } = {}) {
   const profiles = new Map(roster.map(r => [r.user_id,{id:r.user_id,email:r.email,active:true}]));
   const client = {
     from(table) {
-      const filters = {};
+      const predicates = [];
+      const matches = record => record && predicates.every(testRow => testRow(record));
       const q = {
-        select() { return q; }, eq(key,value) { filters[key] = value; return q; },
-        neq() { return q; }, in(key,values) { filters.statuses = values; return q; }, order() { return q; }, limit() { return q; },
+        select() { return q; },
+        eq(key,value) { predicates.push(record => record[key] === value); return q; },
+        neq(key,value) { predicates.push(record => record[key] !== value); return q; },
+        in(key,values) { predicates.push(record => values.includes(record[key])); return q; },
+        order() { return q; }, limit() { return q; },
         async maybeSingle() {
-          if (table.endsWith('_snapshots')) return {data:row};
-          if (table === 'user_profiles') return {data:profiles.get(filters.id)};
-          if (table.endsWith('_deliveries')) return {data:filters.statuses ? [...deliveries.values()].find(row => filters.statuses.includes(row.status)) : deliveries.get(filters.user_id)};
+          if (table.endsWith('_snapshots')) return {data:matches(row) ? row : null};
+          if (table === 'user_profiles') return {data:[...profiles.values()].find(matches) ?? null};
+          if (table.endsWith('_deliveries')) return {data:[...deliveries.values()].find(matches) ?? null};
           throw Error(table);
         },
       };
@@ -139,7 +143,7 @@ function deliveryFixture({ transportFailure = false } = {}) {
       if (name.endsWith('_publish')) {
         if (row) return {data:false};
         row = { week:p.p_week, snapshot:p.p_snapshot };
-        for (const rec of p.p_recipients) deliveries.set(rec.user_id, {user_id:rec.user_id,recipient_email:rec.email,status:'Pending'});
+        for (const rec of p.p_recipients) deliveries.set(rec.user_id, {week:p.p_week,user_id:rec.user_id,recipient_email:rec.email,status:'Pending'});
         return {data:true};
       }
       if (name.endsWith('_claim')) {
@@ -278,4 +282,61 @@ test('weekly collector requires an exact verified filing, stable owner and activ
   assert.deepEqual(report.cases.map(c => c.stemId), [stems[5].Id]);
   assert.equal((await runLiveFixture(client, deps)).status, 'complete');
   assert.equal(sent.length, 1);
+});
+
+test('weekly report denies a changed address, skipped recipient and active nonrecipient', async () => {
+  const { client, deps, profiles, deliveries } = deliveryFixture();
+  await runLiveFixture(client, deps);
+  const read = id => getNomBWeeklySnapshot({ week }, { client, profile:{ id } });
+  profiles.set('other', { id:'other', email:'other@example.invalid', active:true });
+  await assert.rejects(read('other'), { status:403 });
+  profiles.get(A).email = 'changed@example.invalid';
+  await assert.rejects(read(A), { status:403 });
+  profiles.get(A).email = roster[0].email.toUpperCase();
+  assert.deepEqual(await read(A), { snapshot:snapshot() });
+  deliveries.get(A).status = 'Skipped';
+  await assert.rejects(read(A), { status:403 });
+  assert.deepEqual(await read(B), { snapshot:snapshot() });
+});
+
+test('weekly scheduler never opens storage outside the Hong Kong window or with either gate off', async () => {
+  const { deps } = deliveryFixture();
+  const client = { from:() => assert.fail('unexpected database access') };
+  for (const when of ['2026-11-09T02:59:59.999Z', '2026-11-09T05:00:00Z', '2026-11-10T03:00:00Z']) {
+    assert.equal((await runLiveFixture(client, { ...deps, now:() => new Date(when) })).status, 'outside_window');
+  }
+  for (const override of [{ VERCEL_ENV:'preview' }, { FCOS_ENABLE_MISSING_NOM_B_WEEKLY:'false' }, { FCOS_DISABLE_EMAIL_DELIVERY:'true' }]) {
+    assert.equal((await runLiveFixture(client, { ...deps, env:{ ...env, ...override } })).status, 'disabled');
+  }
+  for (const when of ['2026-11-09T03:00:00Z', '2026-11-09T04:59:59.999Z']) {
+    const fixture = deliveryFixture();
+    assert.equal((await runLiveFixture(fixture.client, { ...fixture.deps, now:() => new Date(when) })).sent, 2);
+  }
+});
+
+test('weekly send rechecks the next recipient after a prior delivery and never retries a skipped claim', async () => {
+  const { client, deps, profiles, sent, deliveries } = deliveryFixture();
+  const capture = deps.sendMail;
+  deps.sendMail = async mail => {
+    await capture(mail);
+    profiles.get(B).active = false;
+  };
+  const result = await runLiveFixture(client, deps);
+  assert.equal(result.skipped, 1);
+  assert.equal(deliveries.get(B).status, 'Skipped');
+  profiles.get(B).active = true;
+  await runLiveFixture(client, deps);
+  assert.deepEqual(sent.map(mail => mail.to), [roster[0].email]);
+});
+
+test('an unverified weekly finish stops the batch and the next run cannot resend the open claim', async () => {
+  const { client, deps, sent, deliveries } = deliveryFixture();
+  const rpc = client.rpc;
+  client.rpc = async (name, payload) => name.endsWith('_finish') ? { data:false } : rpc(name, payload);
+  await assert.rejects(runLiveFixture(client, deps), { code:'NOM_B_WEEKLY_OUTCOME_UNVERIFIED' });
+  assert.equal(deliveries.get(A).status, 'Sending');
+  client.rpc = rpc;
+  await runLiveFixture(client, deps);
+  assert.deepEqual(sent.map(mail => mail.to), [roster[0].email]);
+  assert.equal(deliveries.get(B).status, 'Sending');
 });
