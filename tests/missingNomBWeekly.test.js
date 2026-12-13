@@ -484,3 +484,47 @@ test('weekly reminders distinguish a stale checkpoint from caught-up discovery i
   }
   assert.equal(weeklyReminderSummary({ ...snapshot(), remindersCoverageIncomplete: true }).incomplete, true);
 });
+
+test('a recipient of the prior week cannot read a new publication using the prior roster', async () => {
+  const { client, deps } = deliveryFixture();
+  await runLiveFixture(client, deps);
+  const nextWeek = '2026-11-16';
+  const from = client.from.bind(client);
+  let snapshotReads = 0;
+  client.from = table => {
+    const q = from(table);
+    if (table === 'missing_nom_b_weekly_snapshots' && ++snapshotReads === 2) {
+      // A publication commits after roster authorization but before the body read.
+      q.maybeSingle = async () => ({ data:{ week:nextWeek, snapshot:{ week:nextWeek } } });
+    }
+    return q;
+  };
+  const request = { client, profile:{ id:A } };
+  await assert.rejects(getNomBWeeklySnapshot({ week:nextWeek }, request), { status:404 });
+  assert.equal(snapshotReads, 1);
+});
+
+test('latest recipients can read older weeks but the snapshot must match the requested Monday', async () => {
+  const { client, deps } = deliveryFixture();
+  await runLiveFixture(client, deps);
+  const earlier = '2026-11-02';
+  const prior = { week:earlier, snapshot:{ week:earlier } };
+  const from = client.from.bind(client);
+  client.from = table => {
+    const q = from(table);
+    if (table === 'missing_nom_b_weekly_snapshots') {
+      const eq = q.eq;
+      q.eq = (key, value) => {
+        if (key === 'week' && value === earlier) q.maybeSingle = async () => ({ data:prior });
+        return eq(key, value);
+      };
+    }
+    return q;
+  };
+  const request = { client, profile:{ id:A } };
+  const read = () => getNomBWeeklySnapshot({ week:earlier }, request);
+  assert.deepEqual(await read(), { snapshot:prior.snapshot });
+  prior.snapshot = { week };
+  await assert.rejects(read(), { status:404 });
+  assert.deepEqual(await getNomBWeeklySnapshot({}, request), { snapshot:snapshot() });
+});

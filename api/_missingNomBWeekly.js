@@ -408,8 +408,13 @@ export async function getNomBWeeklySnapshot({ week }, context) {
   const allowed = await unwrap(client.from(DELIVERIES).select('user_id').eq('week',latest.week).eq('user_id',account.id)
     .eq('recipient_email',lowerEmail(account.email)).neq('status','Skipped').maybeSingle());
   if (!allowed) throw fail('NOM_B_WEEKLY_DENIED', 'This report is available to authorized buyer traders.', 403);
-  const row = await snapshotRow(client,week || latest.week);
-  if (!row) throw fail('NOM_B_WEEKLY_NOT_FOUND', 'No report was published for this week.', 404);
+  // A new report and its recipients may publish between these reads.
+  // The checked roster covers its own Monday and earlier reports only.
+  const requestedWeek = week || latest.week;
+  const row = requestedWeek > latest.week ? null : await snapshotRow(client,requestedWeek);
+  if (!row || row.week !== requestedWeek || row.snapshot?.week !== requestedWeek) {
+    throw fail('NOM_B_WEEKLY_NOT_FOUND', 'No report was published for this week.', 404);
+  }
   return { snapshot:row.snapshot };
 }
 
