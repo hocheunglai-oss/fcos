@@ -1,4 +1,4 @@
-import { weeklyScoringSummary } from '../shared/nomBWeeklyCoverage.js';
+import { weeklyReminderSummary, weeklyScoringSummary } from '../shared/nomBWeeklyCoverage.js';
 import { randomUUID } from 'node:crypto';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { isExternalActionEnabled } from './_externalActionGates.js';
@@ -309,7 +309,7 @@ export function renderNomBWeeklyMail(snapshot, recipient) {
   const headers = ['Buyer trader','Missing now','Overdue','Overdue (Delivered)','Verified filings this week','On time (scored only)','Reminders this week','Reminders since 1 Nov'];
   const scoring = weeklyScoringSummary(snapshot);
   const scoringNote = scoring ? [scoring.headline, scoring.detail].filter(Boolean).join(' ') : '';
-  const coverage = snapshot.remindersCoverageIncomplete ? 'Reminder scans did not cover the full reporting period. Send counts show confirmed sends only.' : '';
+  const coverage = weeklyReminderSummary(snapshot).text;
   const rosterNote = snapshot.unresolvedRecipients > 0 ? `${snapshot.unresolvedRecipients} buyer-trader assignments could not be matched to a verified active FCOS address.` : '';
   const trendSeries = [['missing','Missing','#236aa2'],['overdue','Overdue','#eab308'],
     ['overdueDelivered','Overdue (Delivered)','#a61124'],['remindersWeek','Reminders sent','#754bab']];
