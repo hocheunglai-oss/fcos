@@ -185,3 +185,43 @@ test('cashflow explanation does not equate due dates to bank evidence or no samp
   assert.deepEqual(changedCashflowRows(before, [{ ...before[0] }]), []);
   assert.deepEqual(changedCashflowRows(before, [{ ...before[0], sampleCount: 3 }])[0].changes, ['sampleCount']);
 });
+
+test('Markets incidents without action evidence never claim that no change was requested', () => {
+  const presentation = systemIncidentPresentation('hedgeMarkets');
+  assert.equal(presentation.severity, 'critical');
+  assert.equal(presentation.outcome, 'Completion not confirmed');
+  assert.match(presentation.actionLabel, /review .* before retrying/i);
+  assert.equal(systemIncidentPresentation('hedgeDeskSalesforceMapping').severity, 'warning');
+});
+
+test('a successful price read cannot resolve an unknown Markets save but read-only mapping recovery works', async () => {
+  const calls = [];
+  const client = {
+    from(table) {
+      assert.equal(table, 'system_error_events');
+      return {
+        select() { return this; },
+        eq(key, signature) {
+          assert.equal(key, 'dedupe_key');
+          const handler = signature === 'a'.repeat(64) ? 'hedgeMarkets' : 'hedgeDeskSalesforceMapping';
+          return { async maybeSingle() { return { data: { handler } }; } };
+        },
+      };
+    },
+  };
+  const verify = createSystemIncidentVerifier({
+    requireAdministratorContext() {},
+    validSystemErrorSignature: () => true,
+    appError: (message, status) => Object.assign(new Error(message), { status }),
+    hedgeMarkets: async () => { calls.push('snapshot'); return {}; },
+    getHedgeSalesforceMapping: async () => { calls.push('mapping'); return {}; },
+    resolveSystemErrorIncident: async (_client, signature) => { calls.push(signature); return { resolved: 1 }; },
+  });
+  await assert.rejects(verify({ incidentSignature: 'a'.repeat(64) }, null, { client }),
+    { status: 400, message: /requires review/ });
+  assert.deepEqual(calls, []);
+  const incidentSignature = 'b'.repeat(64);
+  const result = await verify({ incidentSignature }, null, { client });
+  assert.equal(result.verified, true);
+  assert.deepEqual(calls, ['mapping', incidentSignature]);
+});

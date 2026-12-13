@@ -1,5 +1,6 @@
+// Incidents store only the handler. Mixed handlers such as hedgeMarkets can also save changes.
 const READS = new Set(['dashboardSummary', 'dashboardAnalytics', 'dashboardStemList', 'disputeWorkflowList',
-  'workNotificationsList', 'specialTermsWorkspace', 'hedgeDeskSalesforceMapping', 'hedgeMarkets',
+  'workNotificationsList', 'specialTermsWorkspace', 'hedgeDeskSalesforceMapping',
   'salesforceQuery', 'xeroPortalContactLifecyclePreview', 'workspaceSearch']);
 
 export function systemIncidentPresentation(handler) {
