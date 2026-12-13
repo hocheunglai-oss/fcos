@@ -1,6 +1,6 @@
 import { releaseListDesktopRoute, releaseListReadPath, verifyReleaseListDesktop } from './release-list-smoke.mjs';
 import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.mjs';
-import { isWeeklyOutcomeContinuation, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
+import { requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -144,7 +144,7 @@ export function stagedBrowserRequestAllowed(request, { origin, credentials, norm
     const staticResource = ['script', 'stylesheet', 'image', 'font'].includes(type);
     if (url.origin === origin) {
       if (url.pathname === '/missing-nom-b/weekly' || url.pathname === '/api/functions/missingNomBWeeklySnapshot') {
-        if (!normal || !manifest || !isWeeklyOutcomeContinuation(manifest) || url.search) return false;
+        if (!normal || !manifest || !requiresWeeklyOutcomeSmoke(manifest) || url.search) return false;
         if (url.pathname === '/missing-nom-b/weekly') return method === 'GET' && type === 'document';
         return method === 'POST' && ['fetch', 'xhr'].includes(type) && request.postData() != null
           && !Object.hasOwn(request.headers(), 'x-fcos-function-name') && Boolean(exactKeys(bodyOf(request), []));
@@ -776,9 +776,9 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
     }
     if (releaseListRequired) {
       phase = 'DESKTOP_RELEASE_LIST';
-      releaseList = await checkModule('settings','desktop', () => verifyReleaseListDesktop({ page, origin, releasedInvoices:isWeeklyOutcomeContinuation(manifest) }));
+      releaseList = await checkModule('settings','desktop', () => verifyReleaseListDesktop({ page, origin, releasedInvoices:requiresWeeklyOutcomeSmoke(manifest) }));
     }
-    if (normal && isWeeklyOutcomeContinuation(manifest)) {
+    if (normal && requiresWeeklyOutcomeSmoke(manifest)) {
       phase = 'DESKTOP_WEEKLY_NOM_B';
       weeklyOutcome = await checkModule('dashboard', 'desktop', () => verifyUnpublishedWeeklyDesktop({ page, origin }));
     }
@@ -974,7 +974,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
       desktopHeldVerified: ordinary?.desktopChecks.some(check => check.existingDraftHeld === true) === true,
     } } : {}),
     ...(releaseListRequired ? { releaseList: ordinary?.releaseList } : {}),
-    ...(isWeeklyOutcomeContinuation(manifest) ? { weeklyOutcome: ordinary?.weeklyOutcome } : {}),
+    ...(requiresWeeklyOutcomeSmoke(manifest) ? { weeklyOutcome: ordinary?.weeklyOutcome } : {}),
     ...(monthlyOfficeRequired ? { monthlyOffice: ordinary?.monthlyOfficeVerified } : {}),
     ...(dashboardRequired ? { dashboardGrossProfit: ordinary?.dashboardGrossProfit } : {}),
     ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}),
