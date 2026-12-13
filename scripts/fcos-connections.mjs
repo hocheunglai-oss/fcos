@@ -793,13 +793,34 @@ function readSafeStatus() {
   }
 }
 
+function safePublication(value) {
+  if (value?.status === 'skipped') return { status: 'skipped' };
+  if (value?.status === 'failed') return { status: 'failed', code: 'attestation_publication_failed' };
+  if (value?.status !== 'published' || typeof value.verifiedAt !== 'string' || !Number.isFinite(Date.parse(value.verifiedAt))) return null;
+  return { status: 'published', verifiedAt: new Date(value.verifiedAt).toISOString() };
+}
+
 export function mergeSafeConnectionStatus(current, reports, publication, generatedAt = new Date().toISOString()) {
+  const incoming = new Map(reports.map((report) => [report?.provider, report]));
   const completeSnapshot = reports.length === CONNECTION_TARGETS.length
-    && CONNECTION_TARGETS.every(({ id }) => reports.some((report) => report.provider === id));
-  const existingProviders = completeSnapshot ? {} : (current?.providers || {});
-  const resolvedPublication = completeSnapshot
-    ? (publication ?? null)
-    : (publication ?? current?.publication ?? null);
+    && CONNECTION_TARGETS.every(({ id }) => incoming.has(id));
+  const providers = {};
+  for (const { id } of CONNECTION_TARGETS) {
+    const raw = incoming.get(id) ?? current?.providers?.[id];
+    if (raw?.provider != null && raw.provider !== id) continue;
+    const report = sanitizeConnectionProviderReport(raw, id);
+    if (!report) continue;
+    if (!/^\d+\.\d+\.\d+$/.test(report.cliVersion)) report.cliVersion = null;
+    if (raw.identityStatus === 'cached' || raw.observationMode === 'cached') {
+      report.identityStatus = 'cached';
+      report.identityVerified = false;
+      report.targetPin = 'pending';
+      report.permissionStatus = 'unavailable';
+      report.permissions = [];
+    }
+    providers[id] = report;
+  }
+  const resolvedPublication = safePublication(publication ?? (completeSnapshot ? null : current?.publication));
   return {
     schemaVersion: 2,
     policyVersion: CONNECTION_POLICY_VERSION,
@@ -807,10 +828,7 @@ export function mergeSafeConnectionStatus(current, reports, publication, generat
     generatedAt,
     browserProfile: APPROVED_CONNECTION_BROWSER_PROFILE,
     publication: resolvedPublication,
-    providers: {
-      ...existingProviders,
-      ...Object.fromEntries(reports.map((report) => [report.provider, report])),
-    },
+    providers,
   };
 }
 
