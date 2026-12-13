@@ -241,6 +241,27 @@ test.describe('Dashboard selections and actions', () => {
     await expect(exportButton).toBeEnabled();
   });
 
+  test('clear buyer payment analysis restores the selected desk and ordinary export', async ({ page }) => {
+    await openSelection(page);
+    await expect(page.getByLabel('USD Gross Profit: 101')).toBeVisible();
+    await page.getByRole('button', { name: 'Korea Desk', exact: true }).click();
+    await expect(page.getByLabel('USD Gross Profit: 202')).toBeVisible();
+    await page.getByRole('button', { name: 'AI search', exact: true }).click();
+    await page.getByRole('textbox', { name: 'AI search' }).fill('early buyers');
+    await page.getByRole('button', { name: 'Apply', exact: true }).click();
+    const report = page.getByRole('region', { name: 'Buyer early payment analysis' });
+    await expect(report.getByRole('button', { name: 'Early buyer B' })).toBeVisible();
+    await expect(report.getByRole('cell', { name: '80.0%' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Export XLS' })).toHaveCount(0);
+    const clear = page.getByRole('button', { name: 'Clear AI search', exact: true });
+    await expect(clear).toBeVisible();
+    await clear.press('Enter');
+    await expect(report).toHaveCount(0);
+    await expect(page.getByRole('cell', { name: 'STEM B ordinary' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Export XLS' })).toBeEnabled();
+    expect(await page.evaluate(() => window.dashboardRecovery.requests.filter(r => r.name === 'dashboardAiSearch').length)).toBe(1);
+  });
+
   test('discards a late AI result when the desk changes without aborting a pending finance summary on AI success', async ({ page }) => {
     await openSelection(page);
     await expect(page.getByLabel('USD Gross Profit: 101')).toBeVisible();

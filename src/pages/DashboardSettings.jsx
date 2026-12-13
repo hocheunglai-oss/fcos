@@ -316,6 +316,12 @@ export default function DashboardSettings() {
       </TabsContent>
       <TabsContent value="stems" className="space-y-4">
         {stemError ? <ErrorBlock message={stemError} onRetry={() => aiSearchActive ? runAiSearch(aiPrompt, { force: true }) : loadStems({ force: true })} /> : null}
+        {paymentAnalysis && <div className="hidden items-center justify-between gap-3 md:flex">
+          <p className="text-sm text-muted-foreground">Clear the search to return to your filtered STEMs and export them.</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => changeStemSelection({ search: '' })}>
+            Clear AI search
+          </Button>
+        </div>}
         {paymentAnalysis ? <Suspense fallback={<p role="status">Loading buyer payment analysis…</p>}>
           <BuyerPaymentAnalysis result={paymentAnalysis} periodLabel={aiSearch.dateScope?.label} onAccountClick={(account) => openAccount(account, 'payments')} />
         </Suspense> : <DashboardStemTable

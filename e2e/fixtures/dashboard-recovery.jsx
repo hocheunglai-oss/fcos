@@ -35,6 +35,14 @@ async function selectionResponse(name, body) {
     return { accounts: [{ entityType: 'account', entityId: `${desk}-${body.direction}`, entityKey: `${desk}-${body.direction}`, name: `Directory ${desk} ${body.direction}`, roles: ['buyer'] }] };
   }
   if (name === 'dashboardAccountExposureBatch') return { exposures: [] };
+  if (name === 'dashboardAiSearch' && body.prompt === 'early buyers') return {
+    aiSearch: { status: 'ready', matchedCount: 1, dateScope: { label: 'Synthetic 2026' } },
+    paymentAnalysis: { buyers: [{
+      accountId: desk + '-buyer', name: 'Early buyer ' + desk, currency: 'EUR', invoiceCount: 5,
+      earlyPaidCount: 4, earlyPaymentRate: 0.8, medianDaysPaidBeforeDue: 3, usuallyPaysEarly: true,
+    }] },
+    stems: [],
+  };
   if (name === 'dashboardAiSearch') return { aiSearch: { status: 'ready', matchedCount: 1 }, stems: [rowFor(desk, body.prompt)] };
   if (name === 'salesforceStemDetail') return { record: { Id: body.stemId, Name: `Detail ${body.stemId}` } };
   if (name === 'salesforceStemDocuments') return { documents: [] };
