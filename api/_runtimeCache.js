@@ -9,7 +9,11 @@ import {
 
 export const RUNTIME_CACHE_MAX_BYTES = Math.floor(1.8 * 1024 * 1024);
 
-const localEntries = new Map();
+export const LOCAL_RUNTIME_CACHE_MAX_ENTRIES = 64;
+export const LOCAL_RUNTIME_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+
+// Only the loader that just serialized this entry may supply its measured size.
+const measuredBytes = Symbol('measuredBytes');
 const inFlightLoads = new Map();
 const latestLoadTokens = new Map();
 let vercelAdapterPromise = null;
@@ -81,27 +85,53 @@ export function runtimeCacheJsonSize(value) {
   return Buffer.byteLength(JSON.stringify(value), 'utf8');
 }
 
-export function createMemoryRuntimeCacheAdapter(entries = new Map()) {
+export function createMemoryRuntimeCacheAdapter(entries = new Map(), { maxEntries = LOCAL_RUNTIME_CACHE_MAX_ENTRIES, maxBytes = LOCAL_RUNTIME_CACHE_MAX_BYTES } = {}) {
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || !Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new TypeError('Local cache bounds must be positive integers');
+  // This fallback can outlive thousands of distinct queries in a warm process.
+  // Bound retained values as well as key count; eviction only causes a reload.
+  const sizes = new Map([...entries].map(([key, value]) => [key, runtimeCacheJsonSize(value)]));
+  let bytes = [...sizes.values()].reduce((total, size) => total + size, 0);
+  const remove = (key) => {
+    bytes -= sizes.get(key) || 0;
+    sizes.delete(key);
+    entries.delete(key);
+  };
+  const trim = () => {
+    while (entries.size > maxEntries || bytes > maxBytes) remove(entries.keys().next().value);
+  };
+  trim();
   return {
     async get(key) {
-      return entries.get(key) ?? null;
+      const entry = entries.get(key);
+      if (entry !== undefined && !isDeploymentReadOnly()) {
+        entries.delete(key);
+        entries.set(key, entry);
+      }
+      return entry ?? null;
     },
-    async set(key, value) {
+    async set(key, value, options) {
+      const size = options?.[measuredBytes] ?? runtimeCacheJsonSize(value);
+      remove(key);
+      if (size > maxBytes) return;
       entries.set(key, value);
+      sizes.set(key, size);
+      bytes += size;
+      trim();
     },
     async delete(key) {
-      entries.delete(key);
+      remove(key);
     },
+    clear() { entries.clear(); sizes.clear(); bytes = 0; },
     async expireTags(tags) {
       const tagSet = new Set(normalizeRuntimeCacheTags(tags));
       for (const [key, entry] of entries) {
-        if (entry?.tags?.some((tag) => tagSet.has(tag))) entries.delete(key);
+        if (entry?.tags?.some((tag) => tagSet.has(tag))) remove(key);
       }
     },
   };
 }
 
-const localAdapter = createMemoryRuntimeCacheAdapter(localEntries);
+const localAdapter = createMemoryRuntimeCacheAdapter();
 
 function isVercelRuntime() {
   return process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
@@ -305,10 +335,11 @@ async function loadAndOptionallyCache({ adapter, key, ttl, tags, loader, now, st
     } else if (ttl > 0 && latestLoadTokens.get(key) === loadToken) {
       const entry = { value, fetchedAt, expiresAt: fetchedAt + ttl * 1000, tags, sources };
       try {
-        if (runtimeCacheJsonSize(entry) > RUNTIME_CACHE_MAX_BYTES) {
+        const size = runtimeCacheJsonSize(entry);
+        if (size > RUNTIME_CACHE_MAX_BYTES) {
           finalStatus = 'oversize';
         } else {
-          await adapter.set(key, entry, { ttlSeconds: ttl, tags });
+          await adapter.set(key, entry, adapter === localAdapter ? { [measuredBytes]: size } : { ttlSeconds: ttl, tags });
         }
       } catch (error) {
         finalStatus = 'error';
@@ -346,7 +377,7 @@ export async function expireRuntimeCacheTags(tags, { cacheAdapter } = {}) {
 }
 
 export function resetRuntimeCacheForTests() {
-  localEntries.clear();
+  localAdapter.clear();
   inFlightLoads.clear();
   latestLoadTokens.clear();
   vercelAdapterPromise = null;
