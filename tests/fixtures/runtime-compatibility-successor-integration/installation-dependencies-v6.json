@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 6,
+  "previousSupplementSha256": "2d4f08e67e9847b20adeb3b649d4ed684736ce0dd37793baca899eb6da3bf943",
+  "sourceBindingsSha256": "75207edeeba173c6bee65c72a74ced848da8c8c13d8b476ffda7d8074621fceb",
+  "candidateBaseCommit": "ee5a7f7675ca3943193d204c4d26915cb8d1b210",
+  "sources": [
+    {
+      "path": "package.json",
+      "currentSha256": "2cd2306ca4750159929aaeefe326ea9f4f3a09081026b5eb7499a1311a1ea849",
+      "currentByteLength": 6698,
+      "currentOid": "1cc0aeda54b8c9ba367bc72f6e4e8effa3969e17",
+      "retainedSource": "installation-controls-v1.json"
+    },
+    {
+      "path": "package-lock.json",
+      "currentSha256": "e82a0c5c1ff3331a325dea663d634728d0c742c96390f72813f92c75309e9a63",
+      "currentByteLength": 422844,
+      "currentOid": "4f09e72c223e2ff87d2f133233e2c8bc57d64c35",
+      "retainedSource": "installation-dependencies-v6.pack"
+    }
+  ],
+  "retainedSources": [
+    {
+      "path": "package-lock.json",
+      "type": "blob",
+      "oid": "8d68bcb7d6177f01d4cad53ce263ab343f7bbdc5",
+      "byteLength": 433624,
+      "sha256": "13506d3330b7e82f8280fc04438738c5fe6c776d640eb4d381c3d099a266a71d"
+    }
+  ],
+  "pack": {
+    "path": "installation-dependencies-v6.pack",
+    "count": 1,
+    "byteLength": 94252,
+    "sha256": "53839db2532cf668d49f973042be1c87a5ca8aa6cb00be6be0f18a8f98c2969d"
+  }
+}
