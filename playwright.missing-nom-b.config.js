@@ -4,7 +4,7 @@ const port = 4198;
 const baseURL = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir: './e2e',
-  testMatch: 'missing-nom-b.spec.js',
+  testMatch: ['missing-nom-b.spec.js', 'missing-nom-b-weekly.spec.js'],
   workers: 1,
   timeout: 30_000,
   expect: { timeout: 8_000 },
