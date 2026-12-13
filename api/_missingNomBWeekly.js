@@ -376,10 +376,13 @@ export function createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdm
 }
 
 // Exhausted claims do not prove delivery. Keep the original outcomes immutable.
-async function idleWeeklyResult(client, week, fallback) {
-  const unresolved = await unwrap(client.from(DELIVERIES).select('status').eq('week',week)
+async function weeklyResult(client, result) {
+  if (result.failed || result.uncertain) return { ...result, status:'attention_required' };
+  // A claim can expire another worker’s send while returning new work.
+  // Preserve batch counters, but report unresolved outcomes for the whole week.
+  const unresolved = await unwrap(client.from(DELIVERIES).select('status').eq('week',result.week)
     .in('status',['Failed','Uncertain']).limit(1).maybeSingle());
-  return { status:unresolved ? 'attention_required' : fallback, week, sent:0 };
+  return unresolved ? { ...result, status:'attention_required' } : result;
 }
 
 export async function runNomBWeeklyReport(client, deps = {}) {
@@ -392,7 +395,7 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   let row = await snapshotRow(client,week);
   if (row) {
     const work = await unwrap(client.from(DELIVERIES).select('status').eq('week',week).in('status',['Pending','Sending']).limit(1).maybeSingle());
-    if (!work) return idleWeeklyResult(client, week, 'complete');
+    if (!work) return weeklyResult(client, { status:'complete', week, sent:0 });
   }
   const senderInfo = await sender(client,PURPOSE,{ env });
   const org = await gateway.verify();
@@ -409,7 +412,7 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   const token = randomUUID();
   const claims = await unwrap(client.rpc('missing_nom_b_weekly_claim',{p_week:week,p_token:token,p_limit:8}));
   // The claim RPC can expire a stale Sending row without issuing a new claim.
-  if (!claims.length) return idleWeeklyResult(client, week, 'no_claims');
+  if (!claims.length) return weeklyResult(client, { status:'no_claims', week, sent:0 });
   const roster = new Map(members.roster.map(user => [user.user_id,user.email]));
   const result = { status:'ok', week, sent:0, skipped:0, failed:0, uncertain:0, unresolvedRecipients:members.unresolved };
   for (const claim of claims) {
@@ -432,6 +435,5 @@ export async function runNomBWeeklyReport(client, deps = {}) {
     if (!finished) throw fail('NOM_B_WEEKLY_OUTCOME_UNVERIFIED','The send outcome was not written to the original claim.');
     result[outcome.toLowerCase()] += 1;
   }
-  if (result.failed || result.uncertain) result.status = 'attention_required';
-  return result;
+  return weeklyResult(client, result);
 }
