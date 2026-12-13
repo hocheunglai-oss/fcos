@@ -1,6 +1,6 @@
 import { releaseListDesktopRoute, releaseListReadPath, verifyReleaseListDesktop } from './release-list-smoke.mjs';
 import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.mjs';
-import { requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
+import { isWeeklyOutcomeContinuation, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -118,12 +118,37 @@ function optionalReadExclusion(url, request) {
 }
 // Protected harness policy is independent of candidate dispatch metadata. The
 // two issuer auth routes are the pinned FCUNO source's existing login contract.
+// This candidate precedes the first publication. A generic 404, auth error or new snapshot requires review.
+export async function verifyUnpublishedWeeklyDesktop({ page, origin }) {
+  const route = origin + '/missing-nom-b/weekly';
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url() === origin + '/api/functions/missingNomBWeeklySnapshot'
+      && r.request().method() === 'POST', { timeout:30000 }),
+    page.goto(route, { waitUntil:'domcontentloaded', timeout:30000 }),
+  ]);
+  requireFact(response.status() === 404 && await response.finished() === null && page.url() === route,
+    'SMOKE_WEEKLY_READ_UNVERIFIED');
+  const result = await response.json();
+  requireFact(result?.code === 'NOM_B_WEEKLY_NOT_FOUND' && result.message === 'No weekly report has been published.'
+    && !Object.hasOwn(result, 'snapshot') && !Object.hasOwn(result, 'data'), 'SMOKE_WEEKLY_OUTCOME_UNVERIFIED');
+  await page.getByRole('heading', { name:'Weekly Missing Nom B report', exact:true }).waitFor({ state:'visible', timeout:30000 });
+  await page.getByLabel('Week commencing Monday', { exact:true }).waitFor({ state:'visible', timeout:30000 });
+  await page.getByRole('alert').filter({ hasText:result.message }).waitFor({ state:'visible', timeout:30000 });
+  return { desktopVerified:true, unpublishedVerified:true };
+}
+
 export function stagedBrowserRequestAllowed(request, { origin, credentials, normal = false, monthlyOfficeYear, manifest, releaseListRequired = false }) {
   try {
     const url = new URL(request.url()), method = request.method(), type = request.resourceType();
     if (url.protocol !== 'https:' || url.username || url.password || url.pathname.includes('%')) return false;
     const staticResource = ['script', 'stylesheet', 'image', 'font'].includes(type);
     if (url.origin === origin) {
+      if (url.pathname === '/missing-nom-b/weekly' || url.pathname === '/api/functions/missingNomBWeeklySnapshot') {
+        if (!normal || !manifest || !isWeeklyOutcomeContinuation(manifest) || url.search) return false;
+        if (url.pathname === '/missing-nom-b/weekly') return method === 'GET' && type === 'document';
+        return method === 'POST' && ['fetch', 'xhr'].includes(type) && request.postData() != null
+          && !Object.hasOwn(request.headers(), 'x-fcos-function-name') && Boolean(exactKeys(bodyOf(request), []));
+      }
       if (url.pathname === releaseListReadPath) {
         const headers = request.headers();
         const body = bodyOf(request);
@@ -607,7 +632,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
   let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
   const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
-  let releaseList, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
+  let releaseList, weeklyOutcome, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
   probeFailure.catch(() => {});
   const probeSettled = new Promise(resolve => { resolveProbe = resolve; });
@@ -751,7 +776,11 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
     }
     if (releaseListRequired) {
       phase = 'DESKTOP_RELEASE_LIST';
-      releaseList = await checkModule('settings','desktop', () => verifyReleaseListDesktop({ page, origin }));
+      releaseList = await checkModule('settings','desktop', () => verifyReleaseListDesktop({ page, origin, releasedInvoices:isWeeklyOutcomeContinuation(manifest) }));
+    }
+    if (normal && isWeeklyOutcomeContinuation(manifest)) {
+      phase = 'DESKTOP_WEEKLY_NOM_B';
+      weeklyOutcome = await checkModule('dashboard', 'desktop', () => verifyUnpublishedWeeklyDesktop({ page, origin }));
     }
     if (manifest.paths?.includes('api/release-label.js')) {
       phase = 'BASELINE_RELEASE_LABEL';
@@ -784,7 +813,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
       ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
-      ...(releaseList ? { releaseList } : {}), ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
+      ...(weeklyOutcome ? { weeklyOutcome } : {}), ...(releaseList ? { releaseList } : {}), ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
   } catch (error) {
     const cause = probeError || error;
     // A context deliberately closed by the request gate is a hard failure.
@@ -945,6 +974,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
       desktopHeldVerified: ordinary?.desktopChecks.some(check => check.existingDraftHeld === true) === true,
     } } : {}),
     ...(releaseListRequired ? { releaseList: ordinary?.releaseList } : {}),
+    ...(isWeeklyOutcomeContinuation(manifest) ? { weeklyOutcome: ordinary?.weeklyOutcome } : {}),
     ...(monthlyOfficeRequired ? { monthlyOffice: ordinary?.monthlyOfficeVerified } : {}),
     ...(dashboardRequired ? { dashboardGrossProfit: ordinary?.dashboardGrossProfit } : {}),
     ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}),
