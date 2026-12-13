@@ -102,14 +102,21 @@ test('dynamic read access keeps normal module permission checks and excludes the
 
 test('actual Hedge Desk snapshot returns real book reads without expiry maintenance on staging', async () => {
   const staged = readClient();
-  const snapshot = await scope(true, () => loadHedgeDeskSnapshot({ client: staged.client, capabilities: {} }));
+  const capabilities = Object.freeze({
+    hedge_book_manage: true, hedge_settlement_manage: true, hedge_close_approve: true, hedge_admin: true,
+  });
+  const snapshot = await scope(true, () => loadHedgeDeskSnapshot({ client: staged.client, capabilities }));
+  assert.deepEqual(snapshot.capabilities, {
+    hedge_book_manage: false, hedge_settlement_manage: false, hedge_close_approve: false, hedge_admin: false,
+  });
   assert.equal(snapshot.physicals[0].id, 'physical-1');
   for (const key of ['physicals', 'swaps', 'mops', 'clearing', 'counterparties', 'invoices', 'auditLogs']) assert.ok(Array.isArray(snapshot[key]));
   assert.deepEqual(snapshot.expiryAutomation, { status: 'not_run', reason: 'deployment_read_only', readOnly: true });
   assert.equal(staged.calls.filter(call => call.table === 'hedge_swap_hedges' && call.method === 'eq' && call.args[0] === 'is_expired').length, 0);
   assert.equal(staged.writes.length, 0);
   const canonical = readClient();
-  const live = await scope(false, () => loadHedgeDeskSnapshot({ client: canonical.client, capabilities: {} }));
+  const live = await scope(false, () => loadHedgeDeskSnapshot({ client: canonical.client, capabilities }));
+  assert.equal(live.capabilities, capabilities);
   assert.equal(live.expiryAutomation.checked, 0);
   assert.equal(canonical.calls.filter(call => call.table === 'hedge_swap_hedges' && call.method === 'eq' && call.args[0] === 'is_expired').length, 1, 'canonical expiry evaluator still executes');
 });
