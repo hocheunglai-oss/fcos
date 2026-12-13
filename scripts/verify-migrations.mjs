@@ -10,6 +10,11 @@ import { releaseAuditReplayFixture } from './fixtures/release-audit-migration-re
 const migrationDirectory = new URL('../supabase/migrations/', import.meta.url);
 const names = (await readdir(migrationDirectory)).filter(name => name.endsWith('.sql')).sort();
 const migrationSources = await Promise.all(names.map(async name => ({ name, sql: await readFile(new URL(name, migrationDirectory), 'utf8') })));
+// The protected runner removes this exact outer transaction while retaining
+// the complete file in the ledger. Leading comments also break that contract.
+const destinationChecks = migrationSources.find(row => row.name === '20261213144000_emailrouter_destination_checks.sql');
+assert.match(destinationChecks?.sql ?? '', /^begin;\n([\s\S]+)\ncommit;\n?$/,
+  'Email Router destination checks require the protected migration envelope');
 const recordedBaseline = JSON.parse(await readFile(new URL('../config/migration-verification-baseline.json', import.meta.url), 'utf8'));
 const plan = planMigrationVerification(migrationSources, recordedBaseline);
 const databaseUrl = String(process.env.FCOS_MIGRATION_DATABASE_URL || '').trim();

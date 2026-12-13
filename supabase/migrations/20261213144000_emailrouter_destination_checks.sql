@@ -1,8 +1,8 @@
+begin;
 -- The directory bootstrap runs before the native schema by filename. Its
 -- CREATE TABLE IF NOT EXISTS omits three checks, so the later CREATE cannot
 -- supply them. Preserve the existing table and refuse conflicting definitions.
 -- The constants use PostgreSQL 17 pg_get_expr output for the native checks.
-BEGIN;
 SET LOCAL search_path = pg_catalog;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '30s';
@@ -42,4 +42,4 @@ BEGIN
   END LOOP;
 END
 $reconcile$;
-COMMIT;
+commit;
