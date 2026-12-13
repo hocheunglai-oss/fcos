@@ -65,13 +65,37 @@ export default function MissingNomBWeekly() {
     return () => { active = false; };
   }, [week]);
 
-  const cases = useMemo(() => (snapshot?.cases || []).filter((item) => {
-    const name = typeof item.trader === 'object' ? item.trader?.name : item.trader;
-    const id = typeof item.trader === 'object' ? item.trader?.traderId || item.trader?.id || name : name;
-    const selectedTrader = (snapshot?.traders || []).find((entry) => String(entry.traderId || entry.name) === trader);
-    return (trader === 'all' || String(id || '') === trader || (selectedTrader && name === selectedTrader.name))
-      && (status === 'all' || (status === 'overdue' && item.overdue) || (status === 'delivered' && item.overdueDelivered));
-  }), [snapshot, trader, status]);
+  const { traders, rows } = useMemo(() => {
+    const roster = snapshot?.traders || [];
+    const counts = new Map();
+    for (const { name } of roster) counts.set(name, (counts.get(name) || 0) + 1);
+    const positions = new Map();
+    const traders = roster.map((entry, index) => {
+      const { name, traderId } = entry;
+      const position = (positions.get(name) || 0) + 1;
+      positions.set(name, position);
+      return {
+        ...entry,
+        key: traderId ? String(traderId) : `legacy:${index}`,
+        label: counts.get(name) > 1 ? `${value(name)} (${position})` : value(name),
+      };
+    });
+    const byId = new Map(traders.filter(t => t.traderId).map(t => [t.key, t]));
+    const byName = new Map(traders.filter(t => t.name && counts.get(t.name) === 1).map(t => [t.name, t]));
+    const rows = (snapshot?.cases || []).map(item => {
+      const name = typeof item.trader === 'object' ? item.trader?.name : item.trader;
+      const id = item.trader?.traderId || item.trader?.id;
+      // A legacy name can identify a trader only when unique in this snapshot.
+      const owner = id ? byId.get(String(id)) : byName.get(name);
+      return { ...item, ownerKey: owner?.key, ownerLabel: owner?.label ?? value(name) };
+    });
+    return { traders, rows };
+  }, [snapshot]);
+
+  const cases = rows.filter(item =>
+    (trader === 'all' || item.ownerKey === trader)
+    && (status === 'all' || (status === 'overdue' && item.overdue) || (status === 'delivered' && item.overdueDelivered))
+  );
 
   return <main className="mx-auto max-w-[1600px] space-y-6 p-6">
     <header className="space-y-2"><h1 className="text-2xl font-semibold">Weekly Missing Nom B report</h1>
@@ -83,7 +107,7 @@ export default function MissingNomBWeekly() {
     {snapshot && <>
       <p className="text-sm text-slate-600">Period: {date(snapshot.periodStart)} to {date(snapshot.periodEnd)} · As of: {value(snapshot.asOf)} · Week: {value(snapshot.week)}</p>
       <section aria-labelledby="totals-heading"><h2 id="totals-heading" className="mb-3 text-lg font-semibold">Overall</h2><div className="flex flex-wrap gap-3">{metrics.map(([key, label]) => <div key={key} className={`min-w-36 rounded-lg border p-3 ${tone(key)}`}><div className="text-sm">{label}</div><div className="text-2xl font-semibold">{metricValue(snapshot.totals, key)}</div></div>)}</div></section>
-      <section aria-labelledby="traders-heading"><h2 id="traders-heading" className="mb-3 text-lg font-semibold">By trader</h2><Table><thead><tr><th className={heading}>Trader</th>{metrics.map(([key, label]) => <th key={key} className={`${heading} ${tone(key)}`}>{label}</th>)}</tr></thead><tbody>{(snapshot.traders || []).map((item) => <tr key={item.traderId || item.name}><td className={cell}>{value(item.name)}</td>{metrics.map(([key]) => <td key={key} className={`${cell} ${tone(key)}`}>{metricValue(item, key)}</td>)}</tr>)}</tbody></Table></section>
+      <section aria-labelledby="traders-heading"><h2 id="traders-heading" className="mb-3 text-lg font-semibold">By trader</h2><Table><thead><tr><th className={heading}>Trader</th>{metrics.map(([key, label]) => <th key={key} className={`${heading} ${tone(key)}`}>{label}</th>)}</tr></thead><tbody>{traders.map((item) => <tr key={item.key}><td className={cell}>{item.label}</td>{metrics.map(([key]) => <td key={key} className={`${cell} ${tone(key)}`}>{metricValue(item, key)}</td>)}</tr>)}</tbody></Table></section>
       <section aria-labelledby="trend-heading"><h2 id="trend-heading" className="mb-3 text-lg font-semibold">Overall weekly trend</h2>
         <div role="img" aria-label="Weekly trend chart: Missing, Overdue, Overdue (Delivered), and Reminders this week" className="h-72 w-full rounded-lg border p-3">
           <ResponsiveContainer width="100%" height="100%"><LineChart data={snapshot.trend || []} margin={{ top: 8, right: 20, bottom: 8, left: 0 }}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="week" /><YAxis allowDecimals={false} /><Tooltip /><Legend />
@@ -93,8 +117,8 @@ export default function MissingNomBWeekly() {
             <Line name="Reminders this week" dataKey="remindersWeek" stroke="#6d28d9" strokeWidth={2} connectNulls={false} />
           </LineChart></ResponsiveContainer>
         </div><Table><thead><tr><th className={heading}>Week</th>{trendMetrics.map(([key, label]) => <th key={key} className={`${heading} ${tone(key)}`}>{label}</th>)}</tr></thead><tbody>{(snapshot.trend || []).map((item, index) => <tr key={item?.week || index}><td className={cell}>{value(item?.week)}</td>{trendMetrics.map(([key]) => <td key={key} className={`${cell} ${tone(key)}`}>{value(item?.[key])}</td>)}</tr>)}</tbody></Table><p className="mt-2 text-xs text-slate-500">— indicates an unavailable snapshot or value.</p></section>
-      <section aria-labelledby="cases-heading"><h2 id="cases-heading" className="mb-3 text-lg font-semibold">Cases</h2><div className="mb-3 flex gap-4 text-sm"><label>Trader <select aria-label="Trader" value={trader} onChange={(event) => setTrader(event.target.value)} className="rounded border p-1"><option value="all">All traders</option>{(snapshot.traders || []).map((item) => <option key={item.traderId || item.name} value={item.traderId || item.name}>{item.name}</option>)}</select></label><label>Status <select aria-label="Status" value={status} onChange={(event) => setStatus(event.target.value)} className="rounded border p-1"><option value="all">All cases</option><option value="overdue">Overdue</option><option value="delivered">Overdue (Delivered)</option></select></label></div>
-        <Table><thead><tr>{['Reference', 'Trader', 'Buyer', 'Vessel', 'Port', 'Created', 'Deadline', 'Actual delivery', 'Last reminder', 'Status', 'Reason'].map((label) => <th key={label} className={heading}>{label}</th>)}</tr></thead><tbody>{cases.map((item) => <tr key={item.stemId}><td className={cell}>{value(item.reference)}</td><td className={cell}>{value(typeof item.trader === 'object' ? item.trader?.name : item.trader)}</td><td className={cell}>{value(item.buyer)}</td><td className={cell}>{value(item.vessel)}</td><td className={cell}>{value(item.port)}</td><td className={cell}>{date(item.createdAt)}</td><td className={cell}>{date(item.deadline)}</td><td className={cell}>{date(item.actualDeliveryDate)}</td><td className={cell}>{date(item.lastReminderAt)}</td><td className={`${cell} ${tone(item.overdueDelivered ? 'overdueDelivered' : item.overdue ? 'overdue' : '')}`}>{item.overdueDelivered ? 'Overdue (Delivered)' : item.overdue ? 'Overdue' : '—'}</td><td className="border-b px-3 py-2">{value(item.reason)}</td></tr>)}</tbody></Table>{cases.length === 0 && <p className="py-3 text-sm text-slate-500">No cases match these filters.</p>}</section>
+      <section aria-labelledby="cases-heading"><h2 id="cases-heading" className="mb-3 text-lg font-semibold">Cases</h2><div className="mb-3 flex gap-4 text-sm"><label>Trader <select aria-label="Trader" value={trader} onChange={(event) => setTrader(event.target.value)} className="rounded border p-1"><option value="all">All traders</option>{traders.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label><label>Status <select aria-label="Status" value={status} onChange={(event) => setStatus(event.target.value)} className="rounded border p-1"><option value="all">All cases</option><option value="overdue">Overdue</option><option value="delivered">Overdue (Delivered)</option></select></label></div>
+        <Table><thead><tr>{['Reference', 'Trader', 'Buyer', 'Vessel', 'Port', 'Created', 'Deadline', 'Actual delivery', 'Last reminder', 'Status', 'Reason'].map((label) => <th key={label} className={heading}>{label}</th>)}</tr></thead><tbody>{cases.map((item) => <tr key={item.stemId}><td className={cell}>{value(item.reference)}</td><td className={cell}>{item.ownerLabel}</td><td className={cell}>{value(item.buyer)}</td><td className={cell}>{value(item.vessel)}</td><td className={cell}>{value(item.port)}</td><td className={cell}>{date(item.createdAt)}</td><td className={cell}>{date(item.deadline)}</td><td className={cell}>{date(item.actualDeliveryDate)}</td><td className={cell}>{date(item.lastReminderAt)}</td><td className={`${cell} ${tone(item.overdueDelivered ? 'overdueDelivered' : item.overdue ? 'overdue' : '')}`}>{item.overdueDelivered ? 'Overdue (Delivered)' : item.overdue ? 'Overdue' : '—'}</td><td className="border-b px-3 py-2">{value(item.reason)}</td></tr>)}</tbody></Table>{cases.length === 0 && <p className="py-3 text-sm text-slate-500">No cases match these filters.</p>}</section>
       {snapshot.unresolvedRecipients > 0 && <p className="text-sm text-slate-700">{snapshot.unresolvedRecipients} buyer-trader assignments could not be matched to a verified active FCOS address.</p>}
       {snapshot.remindersCoverageIncomplete && <p role="alert" className="rounded border border-amber-200 bg-amber-50 p-3 text-amber-900">Reminder coverage is incomplete; reminder counts may be understated.</p>}
       {snapshot.unverified != null && <section><h2 className="mb-2 text-lg font-semibold">Unverified</h2><p className="text-sm text-slate-600">{typeof snapshot.unverified === 'object' ? JSON.stringify(snapshot.unverified) : value(snapshot.unverified)}</p></section>}

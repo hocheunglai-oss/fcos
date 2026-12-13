@@ -15,7 +15,7 @@ test.beforeEach(async ({ page, baseURL }) => {
     if (url.origin !== new URL(baseURL).origin) return route.abort();
     if (url.pathname === '/fixture-api/missingNomBWeeklySnapshot') {
       page.requestsSeen.push({ method: route.request().method(), body: route.request().postDataJSON() });
-      return route.fulfill({ json: page.denied ? { error: 'Access denied' } : { snapshot } });
+      return route.fulfill({ json: page.denied ? { error: 'Access denied' } : { snapshot: page.report ?? snapshot } });
     }
     if (url.pathname.startsWith('/api/')) return route.abort();
     return route.continue();
@@ -47,4 +47,26 @@ test('displays access denial without report', async ({ page }) => {
   await page.goto('/e2e/fixtures/missing-nom-b-weekly.html?week=2026-11-23');
   await expect(page.getByRole('alert')).toHaveText('Access denied');
   await expect(page.getByRole('heading', { name: 'Overall', exact: true })).toHaveCount(0);
+});
+
+test('keeps same-name traders separate and leaves ambiguous legacy cases in All traders', async ({ page }) => {
+  page.report = {
+    ...snapshot,
+    traders: snapshot.traders.map(entry => ({ ...entry, name: 'Ada' })),
+    cases: [
+      ...snapshot.cases.map((entry, index) => ({ ...entry, trader: { traderId: snapshot.traders[index].traderId, name: 'Ada' } })),
+      { stemId: '3', reference: 'STEM-003', trader: 'Ada' },
+      { stemId: '4', reference: 'STEM-004', trader: { id: 'other', name: 'Ada' } },
+    ],
+  };
+  await page.goto('/e2e/fixtures/missing-nom-b-weekly.html?week=2026-11-23');
+  const filter = page.getByLabel('Trader', { exact: true });
+  await filter.selectOption('a');
+  await expect(page.getByText(/^STEM-/)).toHaveText(['STEM-001']);
+  await filter.selectOption('b');
+  await expect(page.getByText(/^STEM-/)).toHaveText(['STEM-002']);
+  await expect(filter.locator('option')).toHaveText(['All traders', 'Ada (1)', 'Ada (2)']);
+  await filter.selectOption('all');
+  await expect(page.getByText(/^STEM-/)).toHaveCount(4);
+  await expect(page.getByRole('row').filter({ hasText: 'STEM-002' })).toContainText('Ada (2)');
 });
