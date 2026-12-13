@@ -206,6 +206,16 @@ test('reconcile one saved DEVEE PDF against the journal without releasing the sl
   const verify=({m=JSON.parse(original),i=state.intent,r=result,e=evidence}={})=>comparePilotReadback(m,i,r,e);
   assert.equal(verify(),true);
   assert.equal(verify({e:{...evidence,versions:query({...version,CreatedDate:'1970-01-01T00:00:01.001Z'})}}),true);
+  // A valid later GET must not hide a contradictory or partial original receipt.
+  for (const [field,value] of Object.entries({
+    mock:true,slotVerified:false,receivedVerified:false,receivedStatus:'pending',
+    versionNumber:2,title:'different.pdf',fileName:'other.pdf',mime:'image/png',size:file.size+1,
+  })) {
+    for (const replacement of [value,undefined]) {
+      const initialReceipt={...receipt,[field]:replacement};
+      assert.equal(verify({e:{...evidence,initialReceipt}}),false,field);
+    }
+  }
   for(const createdAt of [undefined,'','1970-02-30T00:00:01Z','1970-01-01T00:00:01+0000',
     '1970-01-01T00:00:01.000Z','1970-01-01T00:00:00Z','1970-01-01T00:00:03Z']){
     const altered={...receipt,createdAt};

@@ -20,7 +20,9 @@ function matchesFilingTime(marker, receipt, version, { initialReceipt, observedA
       || new Date(accepted).toISOString() !== receipt.createdAt.replace(/Z$/, '.000Z')) return false;
   return marker.reservedAt <= created && created < accepted + 1000 && created <= observedAt
     && accepted <= observedAt && ['key', 'salesforceUserId', 'recordId', 'slot', 'contentDocumentId',
-      'contentVersionId', 'sha256', 'snapshotFingerprint', 'createdAt'].every(k => initialReceipt?.[k] === receipt[k]);
+      'contentVersionId', 'sha256', 'snapshotFingerprint', 'createdAt', 'mock', 'slotVerified',
+      'receivedVerified', 'receivedStatus', 'versionNumber', 'title', 'fileName', 'mime', 'size',
+    ].every(k => initialReceipt?.[k] === receipt[k]);
 }
 
 // Local comparison only. The operator supplies the original reservation and
