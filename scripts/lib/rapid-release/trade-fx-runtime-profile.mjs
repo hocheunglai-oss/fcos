@@ -329,6 +329,25 @@ export const WEEKLY_OUTCOME_RELEASE = Object.freeze({
   ]),
 });
 
+export const DASHBOARD_CLEAR_QUALIFICATION_ID = 'rapid-bc1b093643f4-dashboard-clear-qualification';
+export const DASHBOARD_CLEAR_RELEASE = Object.freeze({
+  releaseId: 'rapid-481af9d956ad-dashboard-clear',
+  candidate: Object.freeze({
+    sha: '481af9d956adaca20c85c50c242f5e24853d38da',
+    sourceDigest: '7a40315ed04414d98a7021013142603367386a5dd5dade6c7037165cdc5bd5dc',
+    lockDigest: WEEKLY_OUTCOME_RELEASE.candidate.lockDigest,
+  }),
+  previous: Object.freeze({
+    sha: WEEKLY_OUTCOME_RELEASE.candidate.sha,
+    deploymentId: 'dpl_2AAmeCtCErTiHtZxjUmXWCSkVV2m',
+    configurationDigest: WEEKLY_OUTCOME_RELEASE.previous.configurationDigest,
+    schemaDigest: WEEKLY_OUTCOME_RELEASE.previous.schemaDigest,
+  }),
+  paths: Object.freeze([
+    'e2e/dashboard-recovery.spec.js', 'e2e/fixtures/dashboard-recovery.jsx', 'src/pages/DashboardSettings.jsx',
+  ]),
+});
+
 const backlogModules = Object.freeze([
   'admin', 'brokers', 'buyer_invoices', 'buyers_administrator', 'cashflow_forecast', 'dashboard',
   'disputes', 'email_router', 'hedge_desk', 'incoming_payments', 'markets', 'master_contracts',
@@ -354,6 +373,7 @@ export function isOrdinaryAppReporterContinuation(manifest) {
 }
 
 const reporterHandoverAnchors = new Map([
+  [DASHBOARD_CLEAR_QUALIFICATION_ID, [WEEKLY_OUTCOME_RELEASE.candidate, DASHBOARD_CLEAR_RELEASE.previous, 'DASHBOARD_CLEAR']],
   [WEEKLY_OUTCOME_QUALIFICATION_ID, [BACKLOG_APP_REPORTER_RELEASE.candidate, WEEKLY_OUTCOME_RELEASE.previous, 'WEEKLY_OUTCOME']],
   [BACKLOG_APP_QUALIFICATION_ID, [AUTOMATION_REPORTER_RELEASE.candidate, INVOICE_ACCEPTANCE_LIVE, 'BACKLOG_APP']],
   [ROUTINE_CLEANUP_QUALIFICATION_ID, [AUTOMATION_REPORTER_RELEASE.candidate, INVOICE_ACCEPTANCE_LIVE, 'ROUTINE_CLEANUP']],
@@ -382,7 +402,7 @@ const reporterHandoverAnchors = new Map([
   [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
 ]);
 
-const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE];
+const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -514,8 +534,16 @@ export function isWeeklyOutcomeContinuation(manifest) {
   return matchesReporterContinuation(manifest, WEEKLY_OUTCOME_RELEASE);
 }
 
+export function isDashboardClearContinuation(manifest) {
+  return matchesReporterContinuation(manifest, DASHBOARD_CLEAR_RELEASE);
+}
+
+export function requiresWeeklyOutcomeSmoke(manifest) {
+  return isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest);
+}
+
 export function requiresReleaseListSmoke(manifest, afterPrerequisites) {
-  return isWeeklyOutcomeContinuation(manifest) || isBacklogAppReporterContinuation(manifest) || (afterPrerequisites && isReleaseListReporterContinuation(manifest));
+  return requiresWeeklyOutcomeSmoke(manifest) || isBacklogAppReporterContinuation(manifest) || (afterPrerequisites && isReleaseListReporterContinuation(manifest));
 }
 
 export function isReleaseListAutomation(manifest) {
@@ -531,6 +559,7 @@ export function isReleaseListControllerQualification(manifest) {
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
     || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID
+    || manifest?.releaseId === DASHBOARD_CLEAR_QUALIFICATION_ID
     || manifest?.releaseId === WEEKLY_OUTCOME_QUALIFICATION_ID
     || manifest?.releaseId === BACKLOG_APP_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_CLEANUP_QUALIFICATION_ID
@@ -541,7 +570,7 @@ export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
   return isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
     || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
-    || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest);
+    || isBacklogAppReporterContinuation(manifest) || requiresWeeklyOutcomeSmoke(manifest);
 }
 
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
@@ -639,7 +668,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     const dashboard = pin === DASHBOARD_REPORTER_RELEASE;
     const nomB = pin === NOM_B_WEEKLY_REPORTER_RELEASE;
     const cia = pin === CIA_REPORTER_RELEASE;
-    const backlog = pin === BACKLOG_APP_REPORTER_RELEASE || pin === WEEKLY_OUTCOME_RELEASE;
+    const backlog = pin === BACKLOG_APP_REPORTER_RELEASE || pin === WEEKLY_OUTCOME_RELEASE || pin === DASHBOARD_CLEAR_RELEASE;
     const automation = pin === AUTOMATION_REPORTER_RELEASE;
     const releaseList = automation || pin === RELEASE_LIST_REPORTER_RELEASE;
     const migrationPin = nomB ? nomBWeeklyAdapterPin : automation ? AUTOMATION_MIGRATION_PIN : releaseList ? RELEASE_LIST_MIGRATION_PIN : null;
