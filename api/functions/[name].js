@@ -18368,7 +18368,7 @@ async function marketPulseSnapshot(body = {}, req = null, accessContext = null) 
   const context = accessContext || (await requireActiveUser(req));
   const [snapshot, capabilities] = await Promise.all([
     loadMarketPulseSnapshot(context.client, { ...body, force: requestForcesRefresh(body, req) }),
-    hedgeCapabilities(context),
+    isDeploymentReadOnly() ? {} : hedgeCapabilities(context),
   ]);
   return {
     ...snapshot,

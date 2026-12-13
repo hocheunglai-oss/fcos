@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isReadOnlyCiProfile, requireReadOnlyCiOperation } from './_readOnlyCiAccess.js';
+import { isReadOnlyCiProfile, isReadOnlyMarketAction, requireReadOnlyCiOperation } from './_readOnlyCiAccess.js';
 import { isDeploymentReadOnly, requireDeploymentMutationAllowed } from './_deploymentReadOnly.js';
 import { isReadOnlyHedgeDeskAction } from './_deploymentReadActions.js';
 import { richTextPlainLength, sanitizeRichText } from './_richText.js';
@@ -819,9 +819,11 @@ export async function handleHedgeDeskEntity(body, profile, { client, capabilitie
 
 export async function handleHedgeMarkets(body, profile, { client, capabilities }) {
   requireReadOnlyCiOperation(profile, 'hedgeMarkets', body);
+  requireDeploymentMutationAllowed(!isReadOnlyMarketAction(body));
   const action = String(body?.action || 'snapshot');
   if (action === 'snapshot') {
-    const expiryAutomation = isDeploymentReadOnly()
+    const readOnly = isDeploymentReadOnly();
+    const expiryAutomation = readOnly
       ? { status: 'not_run', reason: 'deployment_read_only', readOnly: true }
       : isReadOnlyCiProfile(profile)
         ? { status: 'not_run', reason: 'read_only_identity' }
@@ -844,8 +846,8 @@ export async function handleHedgeMarkets(body, profile, { client, capabilities }
         forwardSpreadsRevision: Number(settings.fwd_spreads?.revision || 0),
       },
       capabilities: {
-        hedge_book_manage: capabilities?.hedge_book_manage === true,
-        hedge_admin: capabilities?.hedge_admin === true,
+        hedge_book_manage: !readOnly && capabilities?.hedge_book_manage === true,
+        hedge_admin: !readOnly && capabilities?.hedge_admin === true,
       },
       marketIntelligence,
       expiryAutomation,
