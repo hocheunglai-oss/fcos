@@ -49,9 +49,11 @@ test('mark-read filters shape the returned view without changing the mutation sc
   };
   const notificationIds = ['collaboration:fixture-notification'];
   const filtered = await workNotificationsRead({ notificationIds, listState: 'handled', source: 'markets' }, context);
+  const typed = await workNotificationsRead({ notificationIds, listState: 'active', source: 'collaboration', type: 'mention' }, context);
   const legacy = await workNotificationsRead({ notificationIds }, context);
   assert.deepEqual(filtered.filters, { state: 'handled', source: 'markets', type: 'all' });
+  assert.deepEqual(typed.filters, { state: 'active', source: 'collaboration', type: 'mention' });
   assert.deepEqual(legacy.filters, { state: 'active', source: 'all', type: 'all' });
   const write = { table: 'collaboration_notifications', column: 'id', ids: ['fixture-notification'] };
-  assert.deepEqual(writes, [write, write]);
+  assert.deepEqual(writes, [write, write, write]);
 });
