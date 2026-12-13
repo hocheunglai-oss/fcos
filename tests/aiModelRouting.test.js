@@ -13,9 +13,9 @@ import {
 } from '../api/_aiModelRouting.js';
 import { interpretDashboardAiSearch, compileDashboardAiWhere } from '../api/_dashboardAi.js';
 
-const LUNA = 'gpt-5.6-luna';
-const SOL = 'gpt-5.6-sol';
-const ASTRA = 'gpt-6-astra';
+const LUNA = 'gpt-6-luna';
+const SOL = 'gpt-6.2-sol';
+const ASTRA = 'gpt-6.3-astra';
 
 function readyInterpretation() {
   return {
@@ -47,7 +47,8 @@ test('defines automatic routes for the supported server-owned AI tasks', () => {
     ['dashboard_search', SOL, 'medium'],
     ['email_classification', LUNA, 'low'],
     ['email_routing', SOL, 'medium'],
-    ['market_image', SOL, 'medium'],
+    ['market_image', 'gpt-6.1-terra', 'medium'],
+    ['market_assistant', SOL, 'low'],
     ['market_report', SOL, 'medium'],
     ['market_commentary', SOL, 'medium'],
     ['clause_drafting', ASTRA, 'high'],
@@ -68,10 +69,11 @@ test('defines automatic routes for the supported server-owned AI tasks', () => {
 
   const summary = automaticRoutingFor(...cases.map(([task]) => task));
   assert.match(summary.summary, /Usage is recorded against the model that actually runs/);
-  assert.equal(summary.routes.length, cases.length + 1);
+  assert.equal(summary.routes.length, cases.length + 3);
   assert.deepEqual(
     summary.routes.map((route) => [route.modelLabel, route.reasoningEffort]),
-    [['dashboard_simple', LUNA, 'low'], ...cases].map(([, modelId, reasoningEffort]) => [
+    [['dashboard_simple', LUNA, 'low'], ...cases.flatMap(row =>
+      ['market_report', 'market_commentary'].includes(row[0]) ? [row, ['complex', ASTRA, 'high']] : [row])].map(([, modelId, reasoningEffort]) => [
       AI_MODEL_SELECTIONS.find((model) => model.id === modelId).label,
       reasoningEffort,
     ]),

@@ -192,3 +192,28 @@ test('new routes explicitly require Markets or Settings access; saves require he
   assert.match(handler, /marketAssistantSettingsSave: \['settings'\]/);
   assert.match(policy, /marketAssistantSettingsSave: mutationPolicy\(\{[^\n]+"capability":"hedge_admin"/);
 });
+
+test('Market Assistant resolves automatic and manual models before every tool turn', async () => {
+  for (const [selection, model, effort] of [
+    [null, 'gpt-6.2-sol', 'low'], [{ modelId: 'auto' }, 'gpt-6.2-sol', 'low'],
+    ['gpt-6.1-terra', 'gpt-6.1-terra', 'low'], ['gpt-6.3-astra', 'gpt-6.3-astra', 'low'],
+    ['gpt-5-mini-2025-08-07', 'gpt-5-mini-2025-08-07', 'minimal'],
+    ['gpt-4o-mini-2024-07-18', 'gpt-4o-mini-2024-07-18', undefined],
+  ]) {
+    const replies = [callResponse(), finalResponse()];
+    const requests = [];
+    const result = await runMarketAssistant(settingsClient(selection), profile, {
+      messages: [{ role: 'user', content: 'Average Singapore delivered VLSFO in August 2026?' }], modelId: 'client-override',
+    }, {
+      apiKey: 'test-key', fetchImpl: async (_url, options) => { requests.push(JSON.parse(options.body)); return replies.shift(); },
+      executeTool: async () => ({ series: [{ label: 'Singapore VLSFO', stats: { average: 600, numericDateCount: 2 } }] }),
+    });
+    assert.equal(result.model, model);
+    assert.equal(requests.length, 2);
+    for (const request of requests) {
+      assert.equal(request.model, model);
+      assert.equal(request.reasoning?.effort, effort);
+      assert.equal(request.max_output_tokens, 3000);
+    }
+  }
+});

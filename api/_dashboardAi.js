@@ -259,6 +259,7 @@ function roundUsd(value) {
 }
 
 export function dashboardAiUsageFromResponse(response, requestedModelId = DEFAULT_DASHBOARD_AI_MODEL) {
+  if (!isAllowedDashboardAiModel(requestedModelId)) throw new Error('Cannot price an unsupported AI model.');
   const model = dashboardAiModel(requestedModelId);
   const inputTokens = nonNegativeInteger(response?.usage?.input_tokens);
   const reportedCachedTokens = nonNegativeInteger(response?.usage?.input_tokens_details?.cached_tokens);
@@ -277,11 +278,13 @@ export function dashboardAiUsageFromResponse(response, requestedModelId = DEFAUL
   const totalTokens = nonNegativeInteger(response?.usage?.total_tokens) || inputTokens + outputTokens;
   const unit = model.pricing.unitTokens;
   const cacheWriteRate = model.pricing.cacheWritePerMillion ?? model.pricing.inputPerMillion;
+  const long = model.pricing.longContext;
+  const rates = long && inputTokens > long.aboveInputTokens ? long : null;
   const estimatedCostUsd = roundUsd(
-    (uncachedInputTokens * model.pricing.inputPerMillion
+    ((uncachedInputTokens * model.pricing.inputPerMillion
       + cachedInputTokens * model.pricing.cachedInputPerMillion
-      + cacheWriteInputTokens * cacheWriteRate
-      + outputTokens * model.pricing.outputPerMillion) / unit,
+      + cacheWriteInputTokens * cacheWriteRate) * (rates?.inputMultiplier ?? 1)
+      + outputTokens * model.pricing.outputPerMillion * (rates?.outputMultiplier ?? 1)) / unit,
   );
 
   return {

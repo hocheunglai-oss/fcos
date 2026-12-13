@@ -1271,6 +1271,7 @@ export default function SettingsPage({ section = 'my', methodologyAction = null 
                 onRefresh: loadAiSettings,
                 updatedAt: aiSettings?.updatedAt,
                 automaticRouting: aiSettings?.automaticRouting,
+                otherAutomaticRoutes: aiSettings?.otherAutomaticRoutes,
               } : null} />
             </Suspense>
           )}

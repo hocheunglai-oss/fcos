@@ -1,11 +1,11 @@
 import { fetchOpenAiResponses } from './_openAiResponses.js';
 import { createHash } from 'node:crypto';
-import { DASHBOARD_AI_MODELS, DEFAULT_DASHBOARD_AI_MODEL } from './_dashboardAi.js';
+import { AI_MODEL_SELECTIONS, AUTO_AI_MODEL, automaticRoutingFor, resolveAiModel } from './_aiModelRouting.js';
 import { loadMarketReportCatalogue, loadMarketReportFacts } from './_marketReportAnalysis.js';
 import { loadMarketIntelligenceBrief, loadMarketIntelligenceCurve } from './_marketIntelligenceTrading.js';
 
 const SETTING_KEY = 'market_assistant_model';
-export const MARKET_ASSISTANT_MODELS = DASHBOARD_AI_MODELS.map(({ id, label }) => ({ id, label }));
+export const MARKET_ASSISTANT_MODELS = AI_MODEL_SELECTIONS.map(({ id, label, legacy, automatic }) => ({ id, label, legacy, automatic }));
 const allowedModel = (id) => MARKET_ASSISTANT_MODELS.some((model) => model.id === id);
 const pick = (row, keys) => Object.fromEntries(keys.map((key) => [key, row?.[key] ?? null]));
 const finite = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
@@ -32,7 +32,8 @@ function dateRange(start, end) {
 function settingView(row, apiKey) {
   const modelId = typeof row?.value === 'string' ? row.value : row?.value?.modelId;
   return {
-    modelId: modelId || DEFAULT_DASHBOARD_AI_MODEL,
+    modelId: modelId || AUTO_AI_MODEL,
+    automaticRouting: automaticRoutingFor('market_assistant'),
     modelSupported: !modelId || allowedModel(modelId),
     revision: Number(row?.revision || 0), updatedAt: row?.updated_date || null,
     models: MARKET_ASSISTANT_MODELS,
@@ -219,7 +220,7 @@ export async function runMarketAssistant(client, profile, body = {}, dependencie
   if (!String(apiKey || '').trim()) throw fail('The Market Assistant is awaiting its OpenAI connection. An administrator can check Settings → AI Models.', 503, 'OPENAI_NOT_CONFIGURED');
   const settings = await marketAssistantSettings(client, { apiKey });
   if (!settings.modelSupported) throw fail('The saved Market Assistant model is unavailable. Select a supported model in Settings.', 409);
-  const model = settings.modelId; // Never accept a model override from the chat client.
+  const { modelId: model, reasoningEffort } = resolveAiModel({ task: 'market_assistant', selection: settings.modelId }); // Never accept a model override from the chat client.
   const input = messages.map((m) => ({ role: m.role, content: m.content.trim() }));
   const evidence = [];
   const usage = { inputTokens: 0, outputTokens: 0, requests: 0 };
@@ -245,7 +246,7 @@ export async function runMarketAssistant(client, profile, body = {}, dependencie
         body: JSON.stringify({ model, store: false, include: ['reasoning.encrypted_content'], instructions, input, tools: MARKET_ASSISTANT_TOOLS,
           tool_choice: roundIndex === 0 ? 'required' : roundIndex === 5 ? 'none' : 'auto', parallel_tool_calls: false,
           max_output_tokens: 3000, text: { format: { type: 'json_schema', name: 'market_answer', strict: true, schema: answerSchema } },
-          ...(model.startsWith('gpt-5-mini') ? { reasoning: { effort: 'minimal' } } : /^gpt-(5\.6|6)-/.test(model) ? { reasoning: { effort: 'low' } } : {}),
+          ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
           safety_identifier: createHash('sha256').update(profile.id).digest('hex'),
         }),
       });

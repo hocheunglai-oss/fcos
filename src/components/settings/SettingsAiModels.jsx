@@ -19,6 +19,22 @@ export default function SettingsAiModels({ dashboard }) {
       )}
       <MarketAssistantSettings />
       {dashboard && <EmailRouterAdvisorAiSettings />}
+      {dashboard?.otherAutomaticRoutes?.length > 0 && (
+        <section className="rounded-lg border border-border bg-card p-4">
+          <h3 className="text-sm font-semibold">Other automatic model choices</h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            These defaults apply when a task has no override. Changing the selections above does not change these tasks.
+          </p>
+          <dl className="mt-3 divide-y divide-border text-sm">
+            {dashboard.otherAutomaticRoutes.map(route => (
+              <div key={route.label} className="flex justify-between gap-4 py-2">
+                <dt>{route.label}</dt>
+                <dd>{route.modelLabel} · {route.reasoningEffort} reasoning</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
     </div>
   );
 }

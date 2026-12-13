@@ -73,7 +73,9 @@ export default function AiModelSettingsCard({
   const dirty = Boolean(selectedModelId && selectedModelId !== savedModelId);
   const selectedModel = models.find((model) => model.id === selectedModelId);
   const automaticSelected = selectedModel?.automatic === true || selectedModelId === 'auto';
-  const usageModels = models.filter((model) => model.automatic !== true && model.id !== 'auto');
+  const usageModels = models.filter((model) => model.automatic !== true && model.id !== 'auto'
+    && (!model.legacy || model.id === selectedModelId || model.id === savedModelId
+      || Object.values(usageByModel[model.id] || {}).some(Boolean)));
   const totals = usageModels.reduce((sum, model) => ({
     requests: sum.requests + Number(usageByModel[model.id]?.requests || 0),
     cost: sum.cost + Number(usageByModel[model.id]?.estimatedCostUsd || 0),
@@ -110,13 +112,13 @@ export default function AiModelSettingsCard({
             <div className="space-y-1.5">
               <Label className="text-xs">{modelLabel}</Label>
               <Select value={selectedModelId} onValueChange={onModelChange} disabled={!canManage || saving || !storageAvailable}>
-                <SelectTrigger><SelectValue placeholder="Select a model" /></SelectTrigger>
+                <SelectTrigger aria-label={modelLabel}><SelectValue placeholder="Select a model" /></SelectTrigger>
                 <SelectContent>
                   {models.map((model) => (
                     <SelectItem key={model.id} value={model.id}>
                       {model.label}
-                      {model.automatic ? ' · Recommended' : ' · Manual override'}
-                      {!model.automatic && model.costTier ? ` · ${model.costTier}` : ''}
+                      {model.automatic ? ' · Recommended' : model.legacy ? ' · Legacy' : ' · Manual override'}
+                      {!model.automatic && !model.legacy && model.costTier ? ` · ${model.costTier}` : ''}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -181,7 +183,7 @@ export default function AiModelSettingsCard({
                         </div>
                         {model.pricing && (
                           <p className="mt-0.5 text-[11px] text-muted-foreground">
-                            Per 1M: {usd(model.pricing.inputPerMillion)} input · {usd(model.pricing.cachedInputPerMillion)} cached · {usd(model.pricing.outputPerMillion)} output
+                            Standard short context per 1M tokens ({model.pricing.asOf}): {usd(model.pricing.inputPerMillion)} input · {usd(model.pricing.cachedInputPerMillion)} cached · {usd(model.pricing.outputPerMillion)} output
                           </p>
                         )}
                       </td>

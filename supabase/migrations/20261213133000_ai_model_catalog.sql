@@ -1,0 +1,83 @@
+begin;
+set local lock_timeout = '5s';
+-- Extend the catalog without rewriting manual choices, revisions or recorded costs.
+
+alter table public.dashboard_ai_settings drop constraint dashboard_ai_settings_model_id_check;
+alter table public.dashboard_ai_settings add constraint dashboard_ai_settings_model_id_check
+  check (model_id in ('auto', 'gpt-4o-mini-2024-07-18', 'gpt-5-mini-2025-08-07',
+    'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-6-astra',
+    'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra'));
+alter table public.dashboard_ai_usage_events drop constraint dashboard_ai_usage_events_model_id_check;
+alter table public.dashboard_ai_usage_events add constraint dashboard_ai_usage_events_model_id_check
+  check (model_id in ('gpt-4o-mini-2024-07-18', 'gpt-5-mini-2025-08-07',
+    'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-6-astra',
+    'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra'));
+
+create or replace function public.dashboard_ai_usage_summary(p_month_start date)
+returns table (
+  model_id text,
+  month_calls bigint,
+  month_cost_usd numeric,
+  month_input_tokens numeric,
+  month_output_tokens numeric,
+  all_time_calls bigint,
+  all_time_cost_usd numeric,
+  all_time_input_tokens numeric,
+  all_time_output_tokens numeric,
+  last_used_at timestamptz
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with models(model_id) as (
+    values
+      ('gpt-4o-mini-2024-07-18'::text),
+      ('gpt-5-mini-2025-08-07'::text),
+      ('gpt-5.6-luna'::text),
+      ('gpt-5.6-terra'::text),
+      ('gpt-5.6-sol'::text),
+      ('gpt-6-astra'::text),
+      ('gpt-6-luna'::text),
+      ('gpt-6.1-terra'::text),
+      ('gpt-6.2-sol'::text),
+      ('gpt-6.3-astra'::text)
+  )
+  select
+    models.model_id,
+    count(events.openai_response_id) filter (
+      where (events.created_at at time zone 'Asia/Hong_Kong')::date >= p_month_start
+        and (events.created_at at time zone 'Asia/Hong_Kong')::date
+          < (p_month_start + interval '1 month')::date
+    )::bigint as month_calls,
+    coalesce(sum(events.estimated_cost_usd) filter (
+      where (events.created_at at time zone 'Asia/Hong_Kong')::date >= p_month_start
+        and (events.created_at at time zone 'Asia/Hong_Kong')::date
+          < (p_month_start + interval '1 month')::date
+    ), 0)::numeric as month_cost_usd,
+    coalesce(sum(events.input_tokens) filter (
+      where (events.created_at at time zone 'Asia/Hong_Kong')::date >= p_month_start
+        and (events.created_at at time zone 'Asia/Hong_Kong')::date
+          < (p_month_start + interval '1 month')::date
+    ), 0)::numeric as month_input_tokens,
+    coalesce(sum(events.output_tokens) filter (
+      where (events.created_at at time zone 'Asia/Hong_Kong')::date >= p_month_start
+        and (events.created_at at time zone 'Asia/Hong_Kong')::date
+          < (p_month_start + interval '1 month')::date
+    ), 0)::numeric as month_output_tokens,
+    count(events.openai_response_id)::bigint as all_time_calls,
+    coalesce(sum(events.estimated_cost_usd), 0)::numeric as all_time_cost_usd,
+    coalesce(sum(events.input_tokens), 0)::numeric as all_time_input_tokens,
+    coalesce(sum(events.output_tokens), 0)::numeric as all_time_output_tokens,
+    max(events.created_at) as last_used_at
+  from models
+  left join public.dashboard_ai_usage_events as events
+    on events.model_id = models.model_id
+  group by models.model_id
+  order by models.model_id;
+$$;
+
+
+-- Existing server-only grants and RLS remain in force. No new grants or RPCs.
+commit;
