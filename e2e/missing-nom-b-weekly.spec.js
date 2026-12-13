@@ -27,6 +27,8 @@ test('renders snapshot, chart gaps and case filters', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Overall', exact: true }).locator('..')).toContainText('Missing7');
   expect(page.requestsSeen).toEqual([{ method: 'POST', body: { week: '2026-11-23' } }]);
   await expect(page.getByRole('alert')).toContainText('Reminder coverage is incomplete');
+  await expect(page.getByRole('heading', { name: 'Unverified' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'On-time scoring coverage' })).toHaveCount(0);
   const chart = page.getByRole('img', { name: /Weekly trend chart/ });
   await expect(chart).toBeVisible();
   for (const series of ['Missing', 'Overdue', 'Overdue (Delivered)', 'Reminders this week']) await expect(chart.getByText(series, { exact: true })).toBeVisible();
@@ -69,4 +71,19 @@ test('keeps same-name traders separate and leaves ambiguous legacy cases in All 
   await filter.selectOption('all');
   await expect(page.getByText(/^STEM-/)).toHaveCount(4);
   await expect(page.getByRole('row').filter({ hasText: 'STEM-002' })).toContainText('Ada (2)');
+});
+
+test('on-time rate distinguishes excluded due cases and files outside the week', async ({ page }) => {
+  page.report = {
+    ...snapshot, unverified: 187, totals: { ...snapshot.totals, due: 8, onTime: 2 },
+    scoringCoverage: { missingTime: 32, missingOwner: 2, missingBoth: 1, outsidePeriod: 152 },
+  };
+  await page.goto('/e2e/fixtures/missing-nom-b-weekly.html?week=2026-11-23');
+  const coverage = page.getByRole('region', { name: 'On-time scoring coverage' });
+  await expect(coverage).toContainText('Scored 8 of 43 cases due this week.');
+  await expect(coverage).toContainText('Missing filing time only: 32 · Missing deadline owner only: 2 · Both missing: 1');
+  await expect(coverage).toContainText('152 cases have a document without a verified filing time');
+  await expect(page.getByRole('region', { name: 'Overall', exact: true })).toContainText('2/8 (25%)');
+  await expect(page.getByRole('heading', { name: 'Unverified' })).toHaveCount(0);
+  expect(page.requestsSeen).toHaveLength(1);
 });

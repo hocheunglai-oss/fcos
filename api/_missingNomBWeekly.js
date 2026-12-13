@@ -1,3 +1,4 @@
+import { weeklyScoringSummary } from '../shared/nomBWeeklyCoverage.js';
 import { randomUUID } from 'node:crypto';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { isExternalActionEnabled } from './_externalActionGates.js';
@@ -118,7 +119,7 @@ export function buildNomBWeeklySnapshot({ week, asOf, facts, reminders, roster, 
   }
 
   const cases = [];
-  let unverified = 0;
+  const scoringCoverage = { missingTime: 0, missingOwner: 0, missingBoth: 0, outsidePeriod: 0 };
   const eligible = facts.filter(f => !isCancelledStem(f.stem) && windowed(f.stem.CreatedDate, START, asOf));
   // Relevant confirmed sends can outlive an open case, so the source cohort
   // must retain all STEM IDs, including records subsequently cancelled.
@@ -162,7 +163,11 @@ export function buildNomBWeeklySnapshot({ week, asOf, facts, reminders, roster, 
       const deadlineTrader = trader(f.deadlineOwner);
       count(deadlineTrader, 'due');
       if (hasDocument && epoch(f.filedAt) <= epoch(deadline)) count(deadlineTrader, 'onTime');
-    } else if (dueThisWeek || (hasDocument && !f.filedAt)) unverified += 1;
+    } else if (dueThisWeek) {
+      if (!f.deadlineOwner?.id && hasDocument && !f.filedAt) scoringCoverage.missingBoth += 1;
+      else if (!f.deadlineOwner?.id) scoringCoverage.missingOwner += 1;
+      else scoringCoverage.missingTime += 1;
+    } else if (hasDocument && !f.filedAt) scoringCoverage.outsidePeriod += 1;
   }
   if (Object.values(unassigned).some(value => typeof value === 'number' && value > 0)) traders.set('unassigned', unassigned);
 
@@ -178,7 +183,8 @@ export function buildNomBWeeklySnapshot({ week, asOf, facts, reminders, roster, 
       overdueDelivered: measured?.overdueDelivered ?? null, remindersWeek: (weeklySends.get(reportingWeek) || []).length });
   }
   cases.sort((a,b) => Number(b.overdueDelivered) - Number(a.overdueDelivered) || Number(b.overdue) - Number(a.overdue) || a.deadline.localeCompare(b.deadline) || a.stemId.localeCompare(b.stemId));
-  return { week, periodStart, periodEnd, asOf, totals, cases, unverified, trend,
+  const unverified = Object.values(scoringCoverage).reduce((sum, n) => sum + n, 0);
+  return { week, periodStart, periodEnd, asOf, totals, cases, unverified, scoringCoverage, trend,
     remindersScanThrough: scanThrough || null, remindersCoverageIncomplete: !(epoch(scanThrough) >= epoch(to)),
     traders: [...traders.values()].sort((a,b) => a.name.localeCompare(b.name)) };
 }
@@ -300,7 +306,9 @@ export function renderNomBWeeklyMail(snapshot, recipient) {
   const subject = `Nom B weekly | ${totals.missing} missing · ${totals.overdue} overdue | ${week}`;
   const rate = row => row.due ? `${row.onTime}/${row.due} (${Math.round(row.onTime * 100 / row.due)}%)` : '—';
   const cells = row => [row.name,row.missing,row.overdue,row.overdueDelivered,row.filed,rate(row),row.remindersWeek,row.remindersTotal];
-  const headers = ['Buyer trader','Missing now','Overdue','Overdue (Delivered)','Filed this week','Filed on time','Reminders this week','Reminders since 1 Nov'];
+  const headers = ['Buyer trader','Missing now','Overdue','Overdue (Delivered)','Verified filings this week','On time (scored only)','Reminders this week','Reminders since 1 Nov'];
+  const scoring = weeklyScoringSummary(snapshot);
+  const scoringNote = scoring ? [scoring.headline, scoring.detail].filter(Boolean).join(' ') : '';
   const coverage = snapshot.remindersCoverageIncomplete ? 'Reminder scans did not cover the full reporting period. Send counts show confirmed sends only.' : '';
   const rosterNote = snapshot.unresolvedRecipients > 0 ? `${snapshot.unresolvedRecipients} buyer-trader assignments could not be matched to a verified active FCOS address.` : '';
   const trendSeries = [['missing','Missing','#236aa2'],['overdue','Overdue','#eab308'],
@@ -319,13 +327,15 @@ export function renderNomBWeeklyMail(snapshot, recipient) {
   const bodyRows = [...traders, totals].map(row => '<tr>'+cells(row).map((v,i) => '<td style="padding:8px;border-bottom:1px solid #d6dee8;'+(i === 3?'color:#a61124;background-color:#fff0f1;font-weight:bold;':'')+'">'+escape(v)+'</td>').join('')+'</tr>').join('');
   const text = [
     subject, `Reporting period: ${snapshot.periodStart} to ${snapshot.periodEnd} (Hong Kong). Snapshot: ${snapshot.asOf}.`,
-    headers.join(' | '), ...[...traders,totals].map(row => cells(row).join(' | ')),
-    `Unverified filing or ownership evidence: ${snapshot.unverified}.`, coverage, rosterNote, `Open the weekly Nom B snapshot in FCOS: ${link.href}`,
+    scoringNote, headers.join(' | '), ...[...traders,totals].map(row => cells(row).join(' | ')),
+    scoring ? null : `Unverified filing or ownership evidence: ${snapshot.unverified}.`, coverage, rosterNote, `Open the weekly Nom B snapshot in FCOS: ${link.href}`,
   ].filter(Boolean).join('\n\n');
   const html = '<div style="font:14px Arial,sans-serif;color:#172b4d"><h2>Weekly Nom B filing report</h2><p>'+escape(text.split('\n\n')[1])+
-    '</p><p><strong style="color:#a61124">'+totals.overdueDelivered+' Overdue (Delivered)</strong>. Prioritize these cases for follow-up.</p><table cellpadding="0" cellspacing="0"><thead><tr>'+
+    '</p><p><strong style="color:#a61124">'+totals.overdueDelivered+' Overdue (Delivered)</strong>. Prioritize these cases for follow-up.</p>'+
+    (scoringNote ? '<p>'+escape(scoringNote)+'</p>' : '')+'<table cellpadding="0" cellspacing="0"><thead><tr>'+
     headers.map((h,i) => '<th style="text-align:left;padding:8px;background-color:'+(i===3?'#fff0f1;color:#a61124':'#eff3f8')+'">'+escape(h)+'</th>').join('')+
-    '</tr></thead><tbody>'+bodyRows+'</tbody></table><p>Cases with unverified filing or ownership evidence: '+snapshot.unverified+'.</p>'+
+    '</tr></thead><tbody>'+bodyRows+'</tbody></table>'+
+    (scoring ? '' : '<p>Cases with unverified filing or ownership evidence: '+snapshot.unverified+'.</p>')+
     (coverage ? '<p>'+escape(coverage)+'</p>' : '')+(rosterNote ? '<p>'+escape(rosterNote)+'</p>' : '')+trendHtml+'<p><a href="'+escape(link.href)+'">Open the weekly Nom B snapshot in FCOS</a> to see the complete list and trend.</p></div>';
   return { to:recipient, subject, text, html };
 }

@@ -277,6 +277,8 @@ test('weekly collector requires an exact verified filing, stable owner and activ
   // One unverified upload, one wrong document and one late ownership edit remain unscored.
   assert.equal(report.totals.filed, 2);
   assert.equal(report.unverified, 3);
+  assert.equal(report.scoringCoverage.outsidePeriod, 0);
+  assert.match(renderNomBWeeklyMail(report, roster[0].email).text, /Scored 2 of 5 cases due this week/);
   assert.equal(report.totals.due, 2);
   assert.equal(report.totals.onTime, 1);
   assert.deepEqual(report.cases.map(c => c.stemId), [stems[5].Id]);
@@ -369,4 +371,44 @@ test('claim expiry surfaces an uncertain outcome on the same scan without resend
   };
   assert.equal((await runLiveFixture(client, deps)).status, 'attention_required');
   assert.equal(sent.length, 2);
+});
+
+test('weekly coverage separates due cases from undated files outside the period without double counting', () => {
+  const created = '2026-11-02T03:00:00.000Z';
+  const report = buildNomBWeeklySnapshot({ week, asOf, roster, prior: [], reminders: [], facts: [
+    fact('on-time', created, { documents: [{}], filedAt: '2026-11-02T04:00:00Z' }),
+    fact('still-open', created),
+    fact('undated', created, { documents: [{}] }),
+    fact('no-owner', created, { deadlineOwner: null }),
+    fact('both', created, { documents: [{}], deadlineOwner: null }),
+    fact('waived', created, { waived: true }),
+    fact('later', '2026-11-08T07:00:00.000Z', { documents: [{}] }),
+  ] });
+  assert.equal(report.unverified, 4);
+  assert.deepEqual(report.scoringCoverage, { missingTime: 1, missingOwner: 1, missingBoth: 1, outsidePeriod: 1 });
+  assert.deepEqual([report.totals.due, report.totals.onTime, report.totals.filed], [2, 1, 1]);
+  const mail = renderNomBWeeklyMail(report, roster[0].email);
+  for (const body of [mail.text, mail.html]) {
+    assert.match(body, /Scored 2 of 5 cases due this week/);
+    assert.match(body, /Missing filing time only: 1/);
+    assert.match(body, /Missing deadline owner only: 1/);
+    assert.match(body, /Both missing: 1/);
+    assert.match(body, /Outside this week.*1/);
+    assert.match(body, /1\/2 \(50%\)/);
+  }
+  report.scoringCoverage.missingBoth = 2;
+  assert.doesNotMatch(renderNomBWeeklyMail(report, roster[0].email).text, /Scored .* due this week/);
+  delete report.scoringCoverage;
+  assert.doesNotMatch(renderNomBWeeklyMail(report, roster[0].email).text, /Scored .* due this week/);
+});
+
+test('weekly coverage distinguishes no deadlines from all deadlines unverified', () => {
+  for (const facts of [[], [fact('undated', '2026-11-02T03:00:00.000Z', { documents: [{}] })]]) {
+    const report = buildNomBWeeklySnapshot({ week, asOf, roster, prior: [], reminders: [], facts });
+    const mail = renderNomBWeeklyMail(report, roster[0].email);
+    for (const body of [mail.text, mail.html]) {
+      assert.match(body, facts.length ? /Scored 0 of 1 case due this week/ : /No cases were due this week/);
+      assert.doesNotMatch(body, /0\/0|NaN|100% on time/);
+    }
+  }
 });
