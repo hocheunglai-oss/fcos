@@ -35,7 +35,7 @@ export function weeklyReminderSummary(snapshot) {
   const date = known && new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Hong_Kong', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
   }).format(stamp);
-  const status = !known ? 'Reminder scan date unavailable.'
+  const status = !known ? 'Reminder coverage is incomplete. Scan date unavailable.'
     : incomplete ? `Reminder scans did not cover the full reporting period. Last scan through ${date} HKT.`
     : `Scanned through ${date} HKT. This does not verify that every scheduled scan ran.`;
   return { incomplete, text: status + ' Counts include confirmed sends only.' };

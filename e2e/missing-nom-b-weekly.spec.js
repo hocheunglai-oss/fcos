@@ -87,3 +87,16 @@ test('on-time rate distinguishes excluded due cases and files outside the week',
   await expect(page.getByRole('heading', { name: 'Unverified' })).toHaveCount(0);
   expect(page.requestsSeen).toHaveLength(1);
 });
+
+test('distinguishes an overdue scan from a catch-up without claiming continuous coverage', async ({ page }) => {
+  const route = '/e2e/fixtures/missing-nom-b-weekly.html?week=2026-11-23';
+  page.report = { ...snapshot, remindersScanThrough: '2026-11-07T15:05:49.516Z', remindersCoverageIncomplete: false };
+  await page.goto(route);
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText(/7 Nov 2026(,| at) 23:05 HKT/);
+  await expect(alert).toContainText('Counts include confirmed sends only.');
+  page.report = { ...page.report, remindersScanThrough: '2026-11-22T16:00:00Z' };
+  await page.reload();
+  await expect(page.getByText(/does not verify that every scheduled scan ran/)).toBeVisible();
+  await expect(alert).toHaveCount(0);
+});
