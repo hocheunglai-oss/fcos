@@ -385,12 +385,32 @@ async function weeklyResult(client, result) {
   return unresolved ? { ...result, status:'attention_required' } : result;
 }
 
+// The runner publishes a nonempty roster and snapshot in one transaction.
+// A stalled final batch cannot rely on another claim to expire it. Report it
+// without claiming work, fetching addresses or retrying an ambiguous send.
+async function verifyWeeklyCutoff(client, week) {
+  const status = () => client.from(DELIVERIES).select('status');
+  const [current, incomplete, earlier] = await Promise.all([
+    unwrap(status().eq('week',week).limit(1).maybeSingle()),
+    unwrap(status().eq('week',week).neq('status','Sent').limit(1).maybeSingle()),
+    unwrap(status().lt('week',week).in('status',['Pending','Sending','Failed','Uncertain']).limit(1).maybeSingle()),
+  ]);
+  if (!current) throw fail('NOM_B_WEEKLY_PUBLICATION_MISSING','No weekly delivery roster was published.');
+  if (incomplete) throw fail('NOM_B_WEEKLY_DELIVERY_INCOMPLETE','Review weekly delivery outcomes before taking any action.');
+  if (earlier) throw fail('NOM_B_WEEKLY_PRIOR_UNRESOLVED','An earlier weekly delivery needs review.');
+  return { status:'delivery_verified', week };
+}
+
 export async function runNomBWeeklyReport(client, deps = {}) {
   const { env = process.env, now = () => new Date(), gateway = createMissingNomBGateway(),
     sender = resolveGraphEmailSender, sendMail = sendOperationalMail, rosterFor = loadRoster,
     collect = collectWeekly, loadProfiles = profiles } = deps;
   if (env.VERCEL_ENV !== 'production' || env.FCOS_ENABLE_MISSING_NOM_B_WEEKLY !== 'true' || !isExternalActionEnabled('email_delivery',env)) return { status:'disabled' };
   const observed = now(), week = nomBToday(observed);
+  // Two read-only checks at 13:20 and 13:25 HKT, after the 15-minute claim timeout.
+  if (monday(week) && observed >= new Date(instant(week,'13:20:00')) && observed < new Date(instant(week,'13:30:00'))) {
+    return verifyWeeklyCutoff(client, week);
+  }
   if (!monday(week) || observed < new Date(instant(week,'11:00:00')) || observed >= new Date(instant(week,'13:00:00'))) return { status:'outside_window' };
   let row = await snapshotRow(client,week);
   if (row) {
