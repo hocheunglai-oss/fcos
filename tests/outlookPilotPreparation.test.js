@@ -190,7 +190,7 @@ test('reconcile one saved DEVEE PDF against the journal without releasing the sl
   const documentId='069000000000001AAA', versionId='068000000000001AAA';
   const common={salesforceUserId:actor,recordId,slot:'NOM B',versionNumber:1,receivedStatus:'🟢'};
   const title='Synthetic - NOM B.pdf';
-  const receipt={...common,key:marker.requestKey,mock:false,slotVerified:true,receivedVerified:true,
+  const receipt={...common,createdAt:'1970-01-01T00:00:01Z',key:marker.requestKey,mock:false,slotVerified:true,receivedVerified:true,
     contentDocumentId:documentId,contentVersionId:versionId,snapshotFingerprint:snapshot,
     title,fileName:file.name,mime:file.mime,size:file.size,sha256:file.sha256};
   const current={...common,documentId,versionId,fingerprint:snapshot,ownerId:actor,
@@ -199,15 +199,22 @@ test('reconcile one saved DEVEE PDF against the journal without releasing the sl
   const query=(...records)=>({done:true,records,totalSize:records.length});
   const link={ContentDocumentId:documentId,LinkedEntityId:recordId,ShareType:'V',Visibility:'AllUsers'};
   const version={ContentDocumentId:documentId,Id:versionId,CreatedById:actor,ContentSize:file.size,
-    Title:title,VersionNumber:'1',IsLatest:true,PathOnClient:file.name};
+    CreatedDate:'1970-01-01T00:00:01.999+0000',PublishStatus:'P',Title:title,VersionNumber:'1',IsLatest:true,PathOnClient:file.name};
   const result={receipt,snapshot:current,requestHash:marker.planHash};
   const evidence={orgId:env.orgId,instanceUrl:env.instanceUrl,isSandbox:true,documentId,bytes,
-    links:query(link),versions:query(version),distributions:query()};
+    initialReceipt:{...receipt},observedAt:2050,links:query(link),versions:query(version),distributions:query()};
   const verify=({m=JSON.parse(original),i=state.intent,r=result,e=evidence}={})=>comparePilotReadback(m,i,r,e);
   assert.equal(verify(),true);
+  assert.equal(verify({e:{...evidence,versions:query({...version,CreatedDate:'1970-01-01T00:00:01.001Z'})}}),true);
+  for(const createdAt of [undefined,'','1970-02-30T00:00:01Z','1970-01-01T00:00:01+0000',
+    '1970-01-01T00:00:01.000Z','1970-01-01T00:00:00Z','1970-01-01T00:00:03Z']){
+    const altered={...receipt,createdAt};
+    assert.equal(verify({r:{...result,receipt:altered},e:{...evidence,initialReceipt:altered}}),false);
+  }
   const owner={...link,LinkedEntityId:actor,ShareType:'I'};
   assert.equal(verify({e:{...evidence,links:query(owner,link)}}),true);
   for(const change of [
+    {m:{...marker,reservedAt:2000}},{m:{...marker,reservedAt:undefined}},
     {m:null},{m:{...marker,slot:'0'.repeat(64)}},{i:{...state.intent,expectedSnapshot:snapshot}},
     {r:null},{r:{...result,requestHash:'f'.repeat(64)}},
     ...[{mock:true},{key:'stale'},{slotVerified:false},{salesforceUserId:'other'},{recordId:'other'},
@@ -216,7 +223,11 @@ test('reconcile one saved DEVEE PDF against the journal without releasing the sl
     ...[{versionId:'new'},{ownerId:'other'},{recordTypeDeveloperName:'Supplier'},{sharingPrivacy:'P'},
       {recordAudience:'AllUsers:C'},{currentMime:'image/png'},{latestName:'other.pdf'}]
       .map(delta=>({r:{...result,snapshot:{...current,...delta}}})),
-    ...[{orgId:'other'},{isSandbox:false},{instanceUrl:'other'},{documentId:'other'},
+    ...[{initialReceipt:null},{initialReceipt:{...receipt,createdAt:'1970-01-01T00:00:02Z'}},
+      {initialReceipt:{...receipt,key:'another'}},{observedAt:1998},{observedAt:undefined},
+      ...[undefined,'bad','1970-01-01T00:00:02.000Z','1970-01-01T00:00:00.001Z']
+        .map(CreatedDate=>({versions:query({...version,CreatedDate})})),
+      {versions:query({...version,PublishStatus:'D'})},{orgId:'other'},{isSandbox:false},{instanceUrl:'other'},{documentId:'other'},
       {bytes:Buffer.alloc(bytes.length)},{versions:query(version,version)},{versions:query({...version,IsLatest:false})},
       {distributions:query({})},{distributions:{...query(),done:false}},{links:query()},
       {links:query({...link,ShareType:'C'})},{links:query(link,link)},{links:query(link,owner,owner)},

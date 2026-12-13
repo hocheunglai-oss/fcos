@@ -5,8 +5,27 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const digest = value => hash(JSON.stringify(value));
 const sha = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 
+// Salesforce returns the receipt at whole-second precision and ContentVersion
+// at millisecond precision. Round-trip UTC to reject normalized invalid dates.
+function matchesFilingTime(marker, receipt, version, { initialReceipt, observedAt }) {
+  if (!Number.isSafeInteger(marker.reservedAt) || marker.reservedAt < 0
+      || !Number.isSafeInteger(observedAt) || observedAt > Date.now()
+      || typeof receipt.createdAt !== 'string' || typeof version.CreatedDate !== 'string'
+      || version.PublishStatus !== 'P') return false;
+  const utc = version.CreatedDate.replace(/\+0000$/, 'Z');
+  const created = Date.parse(utc);
+  const accepted = Date.parse(receipt.createdAt);
+  if (!Number.isFinite(created) || !Number.isFinite(accepted)
+      || new Date(created).toISOString() !== utc
+      || new Date(accepted).toISOString() !== receipt.createdAt.replace(/Z$/, '.000Z')) return false;
+  return marker.reservedAt <= created && created < accepted + 1000 && created <= observedAt
+    && accepted <= observedAt && ['key', 'salesforceUserId', 'recordId', 'slot', 'contentDocumentId',
+      'contentVersionId', 'sha256', 'snapshotFingerprint', 'createdAt'].every(k => initialReceipt?.[k] === receipt[k]);
+}
+
 // Local comparison only. The operator supplies the original reservation and
-// preparation, authenticated GET /receipt, and independent, unfiltered-by-actor
+// preparation, original receipt, authenticated GET /receipt, local observation
+// time (epoch ms), and independent, unfiltered-by-actor
 // admin reads for that one DEVEE document. Never accept this evidence from HTTP.
 // The pilot request must use the reserved plan hash as its Request_Hash__c.
 // Missing or uncertain evidence never unlocks a retry or removes the marker.
@@ -48,7 +67,7 @@ export function comparePilotReadback(marker, intent, result, evidence) {
     }
     if (evidence.documentId !== doc || distributions.totalSize !== 0 || versions.totalSize !== 1) return false;
     const [v] = versions.records;
-    if (v.Id !== version || v.ContentDocumentId !== doc || v.VersionNumber !== '1'
+    if (!matchesFilingTime(marker, r, v, evidence) || v.Id !== version || v.ContentDocumentId !== doc || v.VersionNumber !== '1'
         || v.IsLatest !== true || v.CreatedById !== actor || v.ContentSize !== file.size
         || v.PathOnClient !== file.name || v.Title !== r.title) return false;
     const parent = links.records.filter(x => x.LinkedEntityId === recordId);
