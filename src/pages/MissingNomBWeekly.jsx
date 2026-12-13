@@ -1,3 +1,4 @@
+import { weeklyScoringSummary } from '../../shared/nomBWeeklyCoverage.js';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { appClient } from '@/api/appClient';
@@ -5,7 +6,7 @@ import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, X
 
 const metrics = [
   ['missing', 'Missing'], ['overdue', 'Overdue'], ['overdueDelivered', 'Overdue (Delivered)'],
-  ['filed', 'Filed'], ['onTime', 'On time'], ['due', 'Due'],
+  ['filed', 'Verified filings'], ['onTime', 'On time'], ['due', 'Scored cases'],
   ['remindersWeek', 'Reminders this week'], ['remindersTotal', 'Reminders total'],
 ];
 const trendMetrics = metrics.filter(([key]) => ['missing', 'overdue', 'overdueDelivered', 'remindersWeek'].includes(key));
@@ -97,6 +98,7 @@ export default function MissingNomBWeekly() {
     && (status === 'all' || (status === 'overdue' && item.overdue) || (status === 'delivered' && item.overdueDelivered))
   );
 
+  const scoring = weeklyScoringSummary(snapshot);
   return <main className="mx-auto max-w-[1600px] space-y-6 p-6">
     <header className="space-y-2"><h1 className="text-2xl font-semibold">Weekly Missing Nom B report</h1>
       <p className="text-sm text-slate-600">Snapshot for the cohort created from 1 November 2026. Weeks use Hong Kong dates.</p>
@@ -106,6 +108,12 @@ export default function MissingNomBWeekly() {
     {error && <p role="alert" className="rounded border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
     {snapshot && <>
       <p className="text-sm text-slate-600">Period: {date(snapshot.periodStart)} to {date(snapshot.periodEnd)} · As of: {value(snapshot.asOf)} · Week: {value(snapshot.week)}</p>
+      {scoring && (
+        <section aria-label="On-time scoring coverage" className={`rounded border px-4 py-3 text-sm ${scoring.excluded ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-slate-200 text-slate-700'}`}>
+          <strong>{scoring.headline}</strong>
+          {scoring.detail && <p className="mt-1">{scoring.detail}</p>}
+        </section>
+      )}
       <section aria-labelledby="totals-heading"><h2 id="totals-heading" className="mb-3 text-lg font-semibold">Overall</h2><div className="flex flex-wrap gap-3">{metrics.map(([key, label]) => <div key={key} className={`min-w-36 rounded-lg border p-3 ${tone(key)}`}><div className="text-sm">{label}</div><div className="text-2xl font-semibold">{metricValue(snapshot.totals, key)}</div></div>)}</div></section>
       <section aria-labelledby="traders-heading"><h2 id="traders-heading" className="mb-3 text-lg font-semibold">By trader</h2><Table><thead><tr><th className={heading}>Trader</th>{metrics.map(([key, label]) => <th key={key} className={`${heading} ${tone(key)}`}>{label}</th>)}</tr></thead><tbody>{traders.map((item) => <tr key={item.key}><td className={cell}>{item.label}</td>{metrics.map(([key]) => <td key={key} className={`${cell} ${tone(key)}`}>{metricValue(item, key)}</td>)}</tr>)}</tbody></Table></section>
       <section aria-labelledby="trend-heading"><h2 id="trend-heading" className="mb-3 text-lg font-semibold">Overall weekly trend</h2>
@@ -121,7 +129,7 @@ export default function MissingNomBWeekly() {
         <Table><thead><tr>{['Reference', 'Trader', 'Buyer', 'Vessel', 'Port', 'Created', 'Deadline', 'Actual delivery', 'Last reminder', 'Status', 'Reason'].map((label) => <th key={label} className={heading}>{label}</th>)}</tr></thead><tbody>{cases.map((item) => <tr key={item.stemId}><td className={cell}>{value(item.reference)}</td><td className={cell}>{item.ownerLabel}</td><td className={cell}>{value(item.buyer)}</td><td className={cell}>{value(item.vessel)}</td><td className={cell}>{value(item.port)}</td><td className={cell}>{date(item.createdAt)}</td><td className={cell}>{date(item.deadline)}</td><td className={cell}>{date(item.actualDeliveryDate)}</td><td className={cell}>{date(item.lastReminderAt)}</td><td className={`${cell} ${tone(item.overdueDelivered ? 'overdueDelivered' : item.overdue ? 'overdue' : '')}`}>{item.overdueDelivered ? 'Overdue (Delivered)' : item.overdue ? 'Overdue' : '—'}</td><td className="border-b px-3 py-2">{value(item.reason)}</td></tr>)}</tbody></Table>{cases.length === 0 && <p className="py-3 text-sm text-slate-500">No cases match these filters.</p>}</section>
       {snapshot.unresolvedRecipients > 0 && <p className="text-sm text-slate-700">{snapshot.unresolvedRecipients} buyer-trader assignments could not be matched to a verified active FCOS address.</p>}
       {snapshot.remindersCoverageIncomplete && <p role="alert" className="rounded border border-amber-200 bg-amber-50 p-3 text-amber-900">Reminder coverage is incomplete; reminder counts may be understated.</p>}
-      {snapshot.unverified != null && <section><h2 className="mb-2 text-lg font-semibold">Unverified</h2><p className="text-sm text-slate-600">{typeof snapshot.unverified === 'object' ? JSON.stringify(snapshot.unverified) : value(snapshot.unverified)}</p></section>}
+      {!scoring && snapshot.unverified != null && <section><h2 className="mb-2 text-lg font-semibold">Unverified</h2><p className="text-sm text-slate-600">{typeof snapshot.unverified === 'object' ? JSON.stringify(snapshot.unverified) : value(snapshot.unverified)}</p></section>}
     </>}
   </main>;
 }
