@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 
@@ -27,6 +28,20 @@ export function createPilotPreparation({ enrollment, plan, verifyMailbox, guardO
     || scope.slot !== 'NOM B' || scope.file.sourceId !== 'FCOS-OUTLOOK-PILOT-' + snapshot
     || Object.entries(fixture).some(([key, value]) => scope.file[key] !== value)) denied();
 
+  const { origin, environment: target, orgId, instanceUrl, fcosUserId, email, recordId, slot, expectedSnapshot } = scope;
+  if (![fcosUserId,email,recordId,expectedSnapshot].every(v => typeof v === 'string' && v.trim())
+    || !/^[a-zA-Z0-9]{18}$/.test(recordId) || !/^[a-f0-9]{64}$/.test(expectedSnapshot)) denied();
+  // Reconstruct the approved plan and stable request identity independently of
+  // the guard result. Do not pass through extra fields from an adapter.
+  const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex');
+  const expected = {
+    planHash: digest([origin,target,orgId,instanceUrl,username,fcosUserId,email,userId,recordId,slot,
+      expectedSnapshot,fixture.name,fixture.mime,fixture.size,fixture.sha256,scope.file.sourceId]),
+    requestKey: digest([fcosUserId,orgId,recordId,slot,fixture.name,fixture.sha256]),
+    destination: { environment:target, recordId, slot },
+    salesforceUserId:userId, expectedSnapshot, file:{ ...fixture, sourceId:scope.file.sourceId },
+    requiresDurableIntentBeforeCommit:true,
+  };
   return async function prepare({ handle, token, file, origin }) {
     if (origin !== scope.origin || expiresAt <= now() || file.sourceId !== snapshot
       || file.name !== fixture.name || file.mime !== fixture.mime || file.sha256 !== fixture.sha256
@@ -40,7 +55,7 @@ export function createPilotPreparation({ enrollment, plan, verifyMailbox, guardO
     }
     checkLifetime();
     const guard = createGuard({
-      ...guardOptions, plan: scope, now,
+      ...guardOptions, plan: structuredClone(scope), now,
       canonicalEnvironment: { ...environment, username },
       principal: async () => {
         const principal = await guardOptions.principal();
@@ -50,7 +65,7 @@ export function createPilotPreparation({ enrollment, plan, verifyMailbox, guardO
     });
     const intent = await guard.prepare(handle, origin, bytes);
     checkLifetime();
-    if (intent?.requiresDurableIntentBeforeCommit !== true) denied();
-    return intent;
+    if (!isDeepStrictEqual(intent, expected)) denied();
+    return structuredClone(expected);
   };
 }
