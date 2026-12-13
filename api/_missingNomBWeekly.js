@@ -253,6 +253,57 @@ function deadlineAssignment(fact, rows) {
   return fact.assignment.profile;
 }
 
+// Salesforce uploads outside FCOS have no operation receipt. Only credit a
+// direct first publication to this buyer confirmation, never a later link.
+export function directNomBFilingTime(fact, confirmation, versions, asOf) {
+  if (!fact.deadlineOwner?.id || fact.waived !== false || fact.filedAt != null ||
+      fact.documents.length !== 1 || versions.length !== 1 || isCancelledStem(fact.stem) ||
+      !activeNomBConfirmation(confirmation) || confirmation.IsDeleted !== false ||
+      confirmation.Id !== fact.nomination?.Id || confirmation.STEM__c !== fact.stem.Id) return null;
+  const [link] = fact.documents;
+  const [version] = versions;
+  const doc = link.ContentDocument;
+  if (![confirmation.Id, fact.stem.Id, doc?.Id, version?.Id].every(id => ID.test(id || '')) ||
+      link.LinkedEntityId !== confirmation.Id || doc.Id !== link.ContentDocumentId || doc.IsDeleted !== false ||
+      doc.LatestPublishedVersionId !== version.Id || version.ContentDocumentId !== doc.Id ||
+      version.FirstPublishLocationId !== confirmation.Id || version.VersionNumber !== '1' ||
+      version.IsLatest !== true || version.PublishStatus !== 'P') return null;
+  const times = [fact.stem.CreatedDate, confirmation.CreatedDate, version.CreatedDate, asOf].map(value =>
+    typeof value === 'string' && nomBDate(value.slice(0, 10)) &&
+    /^.{10}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? epoch(value) : NaN);
+  if (!times.every((t, i) => Number.isFinite(t) && (!i || t >= times[i - 1]))) return null;
+  return new Date(times[2]).toISOString();
+}
+
+async function addDirectFilings({ facts, byStem, byUploadStem, org, client, gateway, asOf }) {
+  const candidates = facts.filter(f => f.documents.length === 1 && f.deadlineOwner?.id &&
+    !f.filedAt && !f.waived && !isCancelledStem(f.stem) && !byUploadStem.has(f.stem.Id));
+  if (!candidates.length) return;
+
+  // A pending, failed or unverified FCOS operation is never a direct upload.
+  const blocked = new Set();
+  for (const group of groupIds(candidates.map(f => f.stem.Id))) {
+    const rows = await allRows(() => client.from('missing_nom_b_upload_operations')
+      .select('stem_id').eq('source_org_id', org).in('stem_id', group).order('operation_id'));
+    for (const row of rows) {
+      if (!group.includes(row.stem_id)) throw fail('NOM_B_WEEKLY_INVALID_SOURCE', 'Unexpected upload operation in weekly report.');
+      blocked.add(row.stem_id);
+    }
+  }
+  const direct = candidates.filter(f => !blocked.has(f.stem.Id));
+  const versions = [];
+  for (const group of groupIds([...new Set(direct.map(f => f.documents[0].ContentDocumentId))])) {
+    versions.push(...await gateway.query('SELECT Id,ContentDocumentId,CreatedDate,FirstPublishLocationId,VersionNumber,IsLatest,PublishStatus FROM ContentVersion WHERE ContentDocumentId IN ('
+      + group.map(id => "'" + id + "'").join(',') + ')'));
+  }
+  const byDocument = indexed(versions, v => v.ContentDocumentId);
+  for (const f of direct) {
+    const confirmations = byStem.get(f.stem.Id).filter(activeNomBConfirmation);
+    if (confirmations.length !== 1) continue;
+    f.filedAt = directNomBFilingTime(f, confirmations[0], byDocument.get(f.documents[0].ContentDocumentId) || [], asOf);
+  }
+}
+
 async function collectWeekly({ client, gateway, org, week, asOf, directory, members }) {
   const stems = await gateway.query(`SELECT Id, CreatedDate FROM STEM__c WHERE CreatedDate >= ${START} AND CreatedDate < ${asOf} ORDER BY Id`);
   const stemIds = stems.map(s => s.Id);
@@ -294,6 +345,7 @@ async function collectWeekly({ client, gateway, org, week, asOf, directory, memb
     f.deadlineOwner = deadlineAssignment(f,byStem.get(f.stem.Id) || []);
     f.waived = waivers.has(f.stem.Id) && !f.documents.length;
   }
+  await addDirectFilings({ facts, byStem, byUploadStem, org, client, gateway, asOf });
   const directoryById = new Map(directory.map(x => [x.id,x]));
   return { ...buildNomBWeeklySnapshot({ week, asOf, facts, reminders, roster: members.roster, prior: prior.map(row => ({ week:row.week, snapshot:{ totals:row.totals } })), scanThrough:scan?.completed_through,
     profileForReminder: userId => reportDisplayProfile(directoryById.get(userId)) }), unresolvedRecipients: members.unresolved };

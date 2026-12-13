@@ -208,9 +208,9 @@ test('weekly collector requires an exact verified filing, stable owner and activ
   const created = '2026-11-02T03:00:00.000Z';
   const filed = '2026-11-03T03:00:00.000Z';
   const id = (prefix, i) => prefix + String(i).padStart(15, '0');
-  const stems = Array.from({ length: 6 }, (_, i) => ({ Id:id('a0H', i), CreatedDate:created }));
+  const stems = Array.from({ length: 9 }, (_, i) => ({ Id:id('a0H', i), CreatedDate:created }));
   const confirmations = stems.map((stem, i) => ({
-    Id:id('a0N', i), STEM__c:stem.Id, CreatedDate:created, Deprecated__c:false,
+    Id:id('a0N', i), STEM__c:stem.Id, CreatedDate:created, Deprecated__c:false, IsDeleted:false,
     RecordType:{ DeveloperName:'Buyer' }, SystemModstamp:i === 3 ? asOf : created,
   }));
   const uploads = stems.slice(0, 4).map((stem, i) => ({
@@ -232,6 +232,11 @@ test('weekly collector requires an exact verified filing, stable owner and activ
     q.gte = q.lt = () => q;
     q.range = async (start, end) => {
       if (table === 'missing_nom_b_upload_operations') {
+        if (!filters.status) {
+          assert.deepEqual(filters, { source_org_id:'fixture-org' });
+          // An unresolved FCOS operation blocks an otherwise eligible native file.
+          return { data:[{ stem_id:stems[8].Id }] };
+        }
         assert.deepEqual(filters, { source_org_id:'fixture-org', status:'Completed' });
       }
       if (table === 'missing_nom_b_reminders') {
@@ -254,13 +259,25 @@ test('weekly collector requires an exact verified filing, stable owner and activ
     if (query.includes('FROM User ')) return roster.map(r => ({ Name:r.name, Email:r.email, IsActive:r.user_id === A }));
     if (query.includes('FROM STEM__c ')) return stems;
     if (query.includes('FROM Nomination__c ')) return confirmations;
+    if (query.includes('FROM ContentVersion ')) {
+      assert.match(query, /FirstPublishLocationId,VersionNumber,IsLatest,PublishStatus/);
+      assert.equal(query.split(' IN ')[1], "('" + id('069',6) + "','" + id('069',7) + "')");
+      return [6,7].map(i => ({
+        Id:id('068',i), ContentDocumentId:id('069',i), FirstPublishLocationId:confirmations[i].Id,
+        VersionNumber:'1', IsLatest:true, PublishStatus:'P',
+        CreatedDate:i === 6 ? '2026-11-05T15:59:59.999Z' : '2026-11-05T16:00:00.000Z',
+      }));
+    }
     throw Error('Unexpected weekly query');
   };
   deps.gateway.facts = async ids => {
     assert.deepEqual(ids, stems.map(s => s.Id));
     return stems.map((stem, i) => fact(stem.Id, created, {
       nomination:confirmations[i], assignment:{ profile:{ id:A, full_name:roster[0].name } },
-      documents:i < 4 ? [{ ContentDocumentId:id('069', i) }] : [],
+      documents:i < 4 ? [{ ContentDocumentId:id('069', i) }] : i < 6 ? [] : [{
+        ContentDocumentId:id('069',i), LinkedEntityId:confirmations[i].Id,
+        ContentDocument:{ Id:id('069',i), IsDeleted:false, LatestPublishedVersionId:id('068',i) },
+      }],
     }));
   };
   deps.gateway.byIds = async (object, fields, ids) => {
@@ -274,14 +291,14 @@ test('weekly collector requires an exact verified filing, stable owner and activ
   assert.deepEqual(sent.map(m => m.to), [roster[0].email]);
   assert.match(sent[0].html, /Reminder scans did not cover/);
   const { snapshot:report } = await getNomBWeeklySnapshot({ week }, { client, profile:{ id:A } });
-  // Two dated files. Only the unchanged confirmation can be scored on time.
-  // One unverified upload, one wrong document and one late ownership edit remain unscored.
-  assert.equal(report.totals.filed, 2);
-  assert.equal(report.unverified, 3);
+  // Two FCOS filings and two Salesforce filings. Only one of each was verifiably on time.
+  // One unverified upload, one wrong document one late ownership edit and one pending upload remain unscored.
+  assert.equal(report.totals.filed, 4);
+  assert.equal(report.unverified, 4);
   assert.equal(report.scoringCoverage.outsidePeriod, 0);
-  assert.match(renderNomBWeeklyMail(report, roster[0].email).text, /Scored 2 of 5 cases due this week/);
-  assert.equal(report.totals.due, 2);
-  assert.equal(report.totals.onTime, 1);
+  assert.match(renderNomBWeeklyMail(report, roster[0].email).text, /Scored 4 of 8 cases due this week/);
+  assert.equal(report.totals.due, 4);
+  assert.equal(report.totals.onTime, 2);
   assert.deepEqual(report.cases.map(c => c.stemId), [stems[5].Id]);
   assert.equal((await runLiveFixture(client, deps)).status, 'complete');
   assert.equal(sent.length, 1);
