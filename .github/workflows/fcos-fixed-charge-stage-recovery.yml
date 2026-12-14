@@ -26,6 +26,7 @@ jobs:
           node-version: 24.18.0
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install eslint scripts/verify-fixed-extra-cost-stage.mjs scripts/lib/rapid-release/fixed-extra-cost-smoke.mjs tests/rapidReleaseFixedExtraCostSmoke.test.js
       - run: npm install --global vercel@68.2.0 --ignore-scripts --no-audit --no-fund
       - run: bash scripts/rapid-release-browser.sh
         timeout-minutes: 4

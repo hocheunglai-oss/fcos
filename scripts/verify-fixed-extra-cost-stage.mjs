@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { digest, requireCondition, targets, validateManifest } from './lib/rapid-release/contract.mjs';
+import { requireCondition, targets, validateManifest } from './lib/rapid-release/contract.mjs';
 import { assertNativeHandoverState, nativeCompatibilityReader } from './lib/rapid-release/compatibility.mjs';
 import { assertSmokeProof } from './lib/rapid-release/engine.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
