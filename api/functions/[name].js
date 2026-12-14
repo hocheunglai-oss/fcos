@@ -320,7 +320,7 @@ import {
 } from '../_emailRouterHandlers.js';
 import { createEmailRouterServiceClient, currentEmailRouterMailbox, emailRouterGraphFetch, maintainEmailRouterSubscriptions, processEmailRouterOutbox, recordEmailRouterAlert, resolveEmailRouterAlert, syncEmailRouterFolderFromStoredCursor } from '../_emailRouterCore.js';
 import { processEmailRouterLearningJobs } from '../_emailRouterLearning.js';
-import { createNomBWeeklyHandlers, readNomBWeeklyRuntimeProof } from '../_missingNomBWeekly.js';
+import { createNomBWeeklyHandlers } from '../_missingNomBWeekly.js';
 import { missingNomBList as missingNomBListService, missingNomBUpload as missingNomBUploadService, runMissingNomBReminders, missingNomBStatus } from '../_missingNomB.js';
 import {
   importCashflowBankStatement as importCashflowBankStatementService,
@@ -19100,13 +19100,7 @@ const handlers = {
   missingNomBList,
   missingNomBUpload,
   missingNomBReminderCron,
-  ...createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdminClient }),
-  missingNomBWeeklyRuntimeProof(body, req, context) {
-    if (!isAdministratorUserType(context?.profile?.user_type)) {
-      throw appError('Administrator or General Manager access required.', 403);
-    }
-    return readNomBWeeklyRuntimeProof(body, req);
-  },
+  ...createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdminClient, isAdministratorUserType }),
   authContext,
   portalApplicationsList,
   portalApplicationLaunch,

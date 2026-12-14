@@ -437,7 +437,7 @@ export async function getNomBWeeklySnapshot({ week }, context) {
   return { snapshot:row.snapshot };
 }
 
-export function readNomBWeeklyRuntimeProof(body, request, env = process.env) {
+function readNomBWeeklyRuntimeProof(body, request, env = process.env) {
   if (request?.method !== 'POST') throw fail('NOM_B_WEEKLY_PROOF_METHOD','Use POST for the weekly runtime check.',405);
   if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 2 || !Object.hasOwn(body,'deploymentId') || !Object.hasOwn(body,'rosterDigest')
     || typeof body.deploymentId !== 'string' || !/^dpl_[A-Za-z0-9]+$/u.test(body.deploymentId)
@@ -462,8 +462,14 @@ export function readNomBWeeklyRuntimeProof(body, request, env = process.env) {
   };
 }
 
-export function createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdminClient }) {
+export function createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdminClient, isAdministratorUserType }) {
   return {
+    missingNomBWeeklyRuntimeProof(body, request, context) {
+      if (!isAdministratorUserType?.(context?.profile?.user_type)) {
+        throw fail('NOM_B_WEEKLY_PROOF_DENIED','Administrator or General Manager access required.',403);
+      }
+      return readNomBWeeklyRuntimeProof(body, request);
+    },
     missingNomBWeeklySnapshot: (body, _request, context) => getNomBWeeklySnapshot(body, context),
     async missingNomBWeeklyCron(_body, request) {
       requireCronAuthorization(request);
