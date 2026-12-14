@@ -474,6 +474,13 @@ export const REVIEWED_ROSTER_RELEASE = Object.freeze({
   ]),
 });
 
+export const ROUTINE_APP_HANDOVER_QUALIFICATION_ID = 'rapid-b1471db205ca-routine-app-handover-qualification';
+export const ROUTINE_APP_HANDOVER_BASELINE = Object.freeze({
+  ...REVIEWED_ROSTER_RELEASE.previous,
+  sha: REVIEWED_ROSTER_RELEASE.candidate.sha,
+  deploymentId: 'dpl_2PVRPty67WXvx9Gm7WD8tf9hu2Z2',
+});
+
 const backlogModules = Object.freeze([
   'admin', 'brokers', 'buyer_invoices', 'buyers_administrator', 'cashflow_forecast', 'dashboard',
   'disputes', 'email_router', 'hedge_desk', 'incoming_payments', 'markets', 'master_contracts',
@@ -505,6 +512,7 @@ export function isRoutineAppReporterContinuation(manifest) {
 }
 
 const reporterHandoverAnchors = new Map([
+  [ROUTINE_APP_HANDOVER_QUALIFICATION_ID, [REVIEWED_ROSTER_RELEASE.candidate, ROUTINE_APP_HANDOVER_BASELINE, 'ROUTINE_APP']],
   [REVIEWED_ROSTER_QUALIFICATION_ID, [FIXED_EXTRA_COST_RELEASE.candidate, REVIEWED_ROSTER_RELEASE.previous, 'REVIEWED_ROSTER']],
   [FIXED_EXTRA_COST_QUALIFICATION_ID, [DIRECT_FILING_RELEASE.candidate, FIXED_EXTRA_COST_RELEASE.previous, 'FIXED_EXTRA_COST']],
   [DIRECT_FILING_QUALIFICATION_ID, [WEEKLY_CUTOFF_RELEASE.candidate, DIRECT_FILING_RELEASE.previous, 'DIRECT_FILING']],
@@ -726,6 +734,7 @@ export function isReleaseListControllerQualification(manifest) {
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
     || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID
     || manifest?.releaseId === REVIEWED_ROSTER_QUALIFICATION_ID
+    || manifest?.releaseId === ROUTINE_APP_HANDOVER_QUALIFICATION_ID
     || manifest?.releaseId === FIXED_EXTRA_COST_QUALIFICATION_ID
     || manifest?.releaseId === DIRECT_FILING_QUALIFICATION_ID
     || manifest?.releaseId === WEEKLY_CUTOFF_QUALIFICATION_ID
