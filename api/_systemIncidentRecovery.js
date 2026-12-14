@@ -1,4 +1,4 @@
-export function createSystemIncidentVerifier({ requireActiveUser, requireAdministratorContext, appError, validSystemErrorSignature, loadFinancialReportSettings, resolveGraphEmailSender, salesforceObjectFields, disputeWorkflowList, listSpecialTerms, getHedgeSalesforceMapping, hedgeMarkets, createEmailRouterServiceClient, currentEmailRouterMailbox, resolveSystemErrorIncident, isLegacyQueryRegistered }) {
+export function createSystemIncidentVerifier({ requireActiveUser, requireAdministratorContext, appError, validSystemErrorSignature, loadFinancialReportSettings, resolveGraphEmailSender, salesforceObjectFields, disputeWorkflowList, listSpecialTerms, getHedgeSalesforceMapping, createEmailRouterServiceClient, currentEmailRouterMailbox, resolveSystemErrorIncident, isLegacyQueryRegistered }) {
 async function verifyFinancialReportIncident(client, purposeKey) {
   await loadFinancialReportSettings(client, purposeKey, { required: true });
   await resolveGraphEmailSender(client, purposeKey);
@@ -46,9 +46,6 @@ return async function systemErrorVerify(body = {}, req = null, accessContext = n
       break;
     case 'hedgeDeskSalesforceMapping':
       await getHedgeSalesforceMapping(context.client);
-      break;
-    case 'hedgeMarkets':
-      await hedgeMarkets({ action: 'snapshot' }, req, context);
       break;
     case 'emailRouterMaintenanceCron': {
       const serviceClient = createEmailRouterServiceClient();

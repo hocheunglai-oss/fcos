@@ -201,8 +201,7 @@ test('system error storage is service-only and integrated into unified notificat
   assert.match(recovery, /async function systemErrorVerify/);
   assert.match(recovery, /case 'specialTermsWorkspace'/);
   assert.match(recovery, /case 'hedgeDeskSalesforceMapping'/);
-  assert.match(recovery, /case 'hedgeMarkets'/);
-  assert.match(recovery, /hedgeMarkets\(\{ action: 'snapshot' \}, req, context\)/);
+  assert.doesNotMatch(recovery, /case 'hedgeMarkets'/);
   assert.match(recovery, /case 'emailRouterMaintenanceCron'/);
   assert.match(recovery, /EMAIL_ROUTER_SYNCHRONIZATION_STALE/);
   assert.match(recovery, /expectedFolders = \['inbox', 'sentitems', 'archive'\]/);
