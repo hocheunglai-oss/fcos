@@ -468,7 +468,16 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   if (monday(week) && observed >= new Date(instant(week,'13:20:00')) && observed < new Date(instant(week,'13:30:00'))) {
     return verifyWeeklyCutoff(client, week);
   }
-  if (!monday(week) || observed < new Date(instant(week,'11:00:00')) || observed >= new Date(instant(week,'13:00:00'))) return { status:'outside_window' };
+  const opens = Date.parse(instant(week,'11:00:00'));
+  const closes = Date.parse(instant(week,'13:00:00'));
+  const inWindow = ms => ms >= opens && ms < closes;
+  if (!monday(week) || !inWindow(observed.getTime())) return { status:'outside_window' };
+  // Collection, publication and earlier recipients can each outlast the window.
+  function requireWindow() {
+    const ms = now().getTime();
+    if (!inWindow(ms)) throw fail('NOM_B_WEEKLY_WINDOW_CLOSED','The weekly delivery window closed before the next operation.');
+    return ms;
+  }
   let row = await snapshotRow(client,week);
   if (row) {
     const work = await unwrap(client.from(DELIVERIES).select('status').eq('week',week).in('status',['Pending','Sending']).limit(1).maybeSingle());
@@ -481,12 +490,15 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   if (!members.roster.length) throw fail('NOM_B_WEEKLY_ROSTER_EMPTY','No verified buyer-trader recipients were found.');
   if (!row) {
     const snapshot = await collect({ client,gateway,org,week,asOf:observed.toISOString(),directory,members });
+    requireWindow();
     await unwrap(client.rpc('missing_nom_b_weekly_publish',{ p_week:week,p_snapshot:snapshot,
       p_recipients:members.roster.map(({ user_id,email }) => ({ user_id,email })) }));
     row = await snapshotRow(client,week);
   }
   if (row?.snapshot?.week !== week) throw fail('NOM_B_WEEKLY_SNAPSHOT_MISSING','The immutable weekly snapshot could not be verified.');
   const token = randomUUID();
+  // Use the start of the RPC as a conservative bound on the database's 15-minute lease.
+  const claimStarted = requireWindow();
   const claims = await unwrap(client.rpc('missing_nom_b_weekly_claim',{p_week:week,p_token:token,p_limit:8}));
   // The claim RPC can expire a stale Sending row without issuing a new claim.
   if (!claims.length) return weeklyResult(client, { status:'no_claims', week, sent:0 });
@@ -501,6 +513,10 @@ export async function runNomBWeeklyReport(client, deps = {}) {
         code = 'RECIPIENT_REVOKED';
       } else {
         const mail = renderNomBWeeklyMail(row.snapshot,claim.recipient_email);
+        const elapsed = requireWindow() - claimStarted;
+        if (elapsed < 0 || elapsed >= 15 * 60 * 1000) {
+          throw fail('NOM_B_WEEKLY_CLAIM_EXPIRED','The weekly delivery claim can no longer be verified.');
+        }
         attempted = true;
         await sendMail(mail,{ client,env,purposeKey:PURPOSE,mailboxSnapshot:{ id:senderInfo.mailboxId,emailAddress:senderInfo.emailAddress } });
       }

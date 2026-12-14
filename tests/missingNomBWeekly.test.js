@@ -528,3 +528,59 @@ test('latest recipients can read older weeks but the snapshot must match the req
   await assert.rejects(read(), { status:404 });
   assert.deepEqual(await getNomBWeeklySnapshot({}, request), { snapshot:snapshot() });
 });
+
+test('weekly collection crossing 13:00 HKT cannot publish or claim a report', async () => {
+  const {client,deps,sent,deliveries} = deliveryFixture();
+  let time = '04:59:59.999';
+  deps.now = () => new Date(week + 'T' + time + 'Z');
+  const collect = deps.collect;
+  deps.collect = async args => {
+    const data = await collect(args);
+    time = '05:00:00.000';
+    return data;
+  };
+  await assert.rejects(runLiveFixture(client,deps),{code:'NOM_B_WEEKLY_WINDOW_CLOSED'});
+  assert.equal(deliveries.size,0);
+  assert.equal(sent.length,0);
+});
+
+test('weekly publication crossing cutoff leaves pending rows unclaimed', async () => {
+  const {client,deps,sent,deliveries} = deliveryFixture();
+  let time = '04:59:59.999';
+  deps.now = () => new Date(week + 'T' + time + 'Z');
+  const rpc = client.rpc;
+  client.rpc = async (name,args) => {
+    const result = await rpc(name,args);
+    if (name.endsWith('_publish')) time = '05:00:00.000';
+    return result;
+  };
+  await assert.rejects(runLiveFixture(client,deps),{code:'NOM_B_WEEKLY_WINDOW_CLOSED'});
+  assert.deepEqual([...deliveries.values()].map(r=>r.status), ['Pending','Pending']);
+  assert.equal(sent.length,0);
+});
+
+for (const [description,initial,late,code] of [
+  ['13:00 HKT cutoff','04:59:59.999','05:00:00.000','NOM_B_WEEKLY_WINDOW_CLOSED'],
+  ['claim timeout','03:00:00.000','03:15:00.000','NOM_B_WEEKLY_CLAIM_EXPIRED'],
+  ['clock reversal','03:15:00.000','03:14:59.999','NOM_B_WEEKLY_CLAIM_EXPIRED'],
+]) test('weekly transport refuses a second recipient after ' + description, async () => {
+  const {client,deps,sent,deliveries} = deliveryFixture();
+  let time = initial;
+  deps.now = () => new Date(week + 'T' + time + 'Z');
+  const capture = deps.sendMail;
+  deps.sendMail = async mail => { await capture(mail); time = late; };
+  const rpc = client.rpc;
+  const finishes = [];
+  client.rpc = async (name,args) => {
+    if (name.endsWith('_finish')) finishes.push([args.p_status,args.p_code]);
+    return rpc(name,args);
+  };
+  const result = await runLiveFixture(client,deps);
+  assert.equal(result.status,'attention_required');
+  assert.equal(deliveries.get(A).status,'Sent');
+  assert.equal(deliveries.get(B).status,'Failed');
+  assert.deepEqual(finishes,[['Sent',null],['Failed',code]]);
+  time = initial;
+  await runLiveFixture(client,deps);
+  assert.deepEqual(sent.map(mail=>mail.to),[roster[0].email]);
+});
