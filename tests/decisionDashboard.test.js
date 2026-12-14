@@ -7,6 +7,8 @@ import {
   dashboardFinancialBuckets,
   dashboardMonthlyComparison,
   dashboardMonthlyFinancialTrend,
+  dashboardInvoiceFinancialBuckets,
+  dashboardRowsInSelectedMonths,
   dashboardMonthlyInvoiceAmounts,
   dashboardMonthlyInvoiceFinancials,
   dashboardMonthlyInvoiceSelectFields,
@@ -469,4 +471,63 @@ test('the monthly invoice-based trend rounds each component after aggregation', 
   ], { invoiceBasis: true });
   assert.deepEqual(trend.map(({ currency, buyer, supplier, brokerCommissions, netPnl }) =>
     [currency, buyer, supplier, brokerCommissions, netPnl]), [['HKD',70,50,0,20],['USD',20.01,4.01,0.02,15.98]]);
+});
+
+
+test('invoice-first tile reconciles actual and expected December for each currency with selected dates', () => {
+  const rows = [
+    { deliveryDate: '2026-11-15', deliveryDateSource: 'delivery', currency: 'USD', buyer: 300, supplier: 250, brokerCommissions: 0, netPnl: 50 },
+    { deliveryDate: '2026-12-03', deliveryDateSource: 'delivery', currency: 'USD', buyer: 200.004, supplier: 125.004, brokerCommissions: 10.008, netPnl: 64.992 },
+    { deliveryDate: '2026-12-14', deliveryDateSource: 'expected', currency: 'USD', buyer: 100.004, supplier: 70.004, brokerCommissions: 0.008, netPnl: 29.992 },
+    { deliveryDate: '2026-12-18', deliveryDateSource: 'expected', currency: 'USD', buyer: 80, supplier: 100, brokerCommissions: 0, netPnl: -20 },
+    { deliveryDate: '2026-12-21', deliveryDateSource: 'expected', currency: 'EUR', buyer: 60, supplier: 70, brokerCommissions: 0, netPnl: -10 },
+    { deliveryDate: '2026-12-28', deliveryDateSource: 'delivery', currency: 'USD', buyer: 500, supplier: 100, brokerCommissions: 0, netPnl: 400 },
+  ];
+  const windows = [{ startDate: '2026-12-01', endDate: '2026-12-21' }];
+  const selected = rows.filter(row => row.deliveryDate >= windows[0].startDate && row.deliveryDate <= windows[0].endDate);
+  const chartRows = dashboardRowsInSelectedMonths(rows, windows);
+  assert.equal(chartRows.some(row => row.deliveryDate === '2026-11-15'), true);
+  assert.equal(chartRows.some(row => row.deliveryDate === '2026-12-28'), false);
+  const trend = dashboardMonthlyFinancialTrend(chartRows, { invoiceBasis: true });
+  const tile = dashboardInvoiceFinancialBuckets(selected);
+  const chart = dashboardMonthlyComparison({ currentFinancial: trend, calendarYear: '2026' });
+  for (const total of tile) {
+    const december = chart.find(row => row.month === '2026-12' && row.currency === total.currency);
+    assert.equal(december.currentGrossProfit, total.netPnl);
+    assert.equal(Math.round((december.currentActualGrossProfit + december.currentExpectedGrossProfit) * 100), Math.round(total.netPnl * 100));
+  }
+  const usd = chart.find(row => row.month === '2026-12' && row.currency === 'USD');
+  assert.equal(usd.currentGrossProfit, 74.98);
+  assert.equal(usd.currentGrossMarginPct, 74.98 / 380.01 * 100);
+  const eur = chart.find(row => row.month === '2026-12' && row.currency === 'EUR');
+  assert.equal(eur.currentActualGrossProfit, 0);
+  assert.equal(eur.currentExpectedGrossProfit, -10);
+});
+
+test('undelivered fallback uses calculated fixed charges while issued amounts including zero take precedence', () => {
+  const stem = { Id: 's', QLIK_STEM_Line_Item_Total_Price__c: 10, QLIK_STEM_Line_Item_Total_Cost__c: 2 };
+  const fallback = { buyer: 120000, supplier: 114000, brokerCommissions: 0 };
+  const amounts = dashboardMonthlyInvoiceAmounts({
+    buyerInvoices: [], supplierInvoices: [], commissionInvoices: [],
+    extraCosts: [{ STEM__c: 's', Line_Total_Buy__c: 5000 }],
+  });
+  assert.deepEqual(dashboardMonthlyInvoiceFinancials(stem, amounts, fallback),
+    { buyer: 120000, supplier: 119000, brokerCommissions: 0, netPnl: 1000 });
+  const invoiced = dashboardMonthlyInvoiceAmounts({
+    buyerInvoices: [{ STEM__c: 's', Amount__c: 0 }],
+    supplierInvoices: [{ Id: 'i', STEM__c: 's', Invoice_Amount__c: 0 }],
+    commissionInvoices: [{ STEM__c: 's', Invoice_Amount__c: 0 }],
+    extraCosts: [{ STEM__c: 's', Supplier_Invoice__c: 'i', Line_Total_Buy__c: 5000 }],
+  });
+  assert.deepEqual(dashboardMonthlyInvoiceFinancials(stem, invoiced, fallback),
+    { buyer: 0, supplier: 0, brokerCommissions: 0, netPnl: 0 });
+});
+
+test('new invoice totals avoid older server caches and suppress incomplete chart scopes', async () => {
+  const api = await readFile(new URL('../api/functions/[name].js', import.meta.url), 'utf8');
+  assert.match(api, /decision-dashboard-v10-summary/);
+  assert.match(api, /decision-dashboard-v11-analytics-calendar-year/);
+  assert.match(api, /const chartRows = calendarYear\.completeness\.complete\s*\? dashboardRowsInSelectedMonths\(calendarYear\.rows, body\.dateWindows\)\s*:\s*\[\]/);
+  assert.match(api, /financials: scope\.completeness\.complete\s*\? dashboardInvoiceFinancialBuckets/);
+  assert.match(api, /financials: summary\.complete \? dashboardInvoiceFinancialBuckets/);
 });

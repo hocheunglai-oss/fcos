@@ -200,9 +200,11 @@ export function dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices
   };
 }
 
-export function dashboardMonthlyInvoiceFinancials(stem, amounts) {
+export function dashboardMonthlyInvoiceFinancials(stem, amounts, expectedFallback = null) {
   const choose = field => amounts[field].get(stem.Id)
-    ?? DASHBOARD_MONTHLY_CALCULATED_FIELDS[field].reduce((sum, key) => sum + finite(stem[key]), 0);
+    ?? (expectedFallback?.[field] != null
+      ? expectedFallback[field]
+      : DASHBOARD_MONTHLY_CALCULATED_FIELDS[field].reduce((sum, key) => sum + finite(stem[key]), 0));
   const buyer = choose('buyer');
   const supplier = choose('supplier') + (amounts.uncoveredExtraCosts.get(stem.Id) ?? 0);
   const brokerCommissions = choose('brokerCommissions');
@@ -228,8 +230,13 @@ export function dashboardMonthlyFinancialTrend(rows = [], { invoiceBasis = false
       brokerCommissions: 0,
       netPnl: 0,
       stemCount: 0,
+      ...(invoiceBasis ? { actualNetPnl: 0, expectedNetPnl: 0 } : {}),
     };
     for (const field of ['buyer', 'supplier', 'brokerCommissions', 'netPnl']) current[field] += finite(row?.[field]);
+    if (invoiceBasis) {
+      const key = row.deliveryDateSource === 'expected' ? 'expectedNetPnl' : 'actualNetPnl';
+      current[key] += finite(row.netPnl);
+    }
     current.stemCount += 1;
     byMonth.set(key, current);
   }
@@ -237,6 +244,17 @@ export function dashboardMonthlyFinancialTrend(rows = [], { invoiceBasis = false
     if (invoiceBasis) {
       for (const field of Object.keys(DASHBOARD_MONTHLY_CALCULATED_FIELDS)) row[field] = dashboardCents(row[field]);
       row.netPnl = dashboardCents(row.buyer - row.supplier - row.brokerCommissions);
+      // Preserve the existing aggregate rounding. Assign the rounding difference
+      // to a present side so the displayed portions equal the total exactly.
+      const roundedActual = dashboardCents(row.actualNetPnl);
+      const roundedExpected = dashboardCents(row.expectedNetPnl);
+      if (row.expectedNetPnl !== 0) {
+        row.actualNetPnl = roundedActual;
+        row.expectedNetPnl = dashboardCents(row.netPnl - roundedActual);
+      } else {
+        row.expectedNetPnl = roundedExpected;
+        row.actualNetPnl = dashboardCents(row.netPnl - roundedExpected);
+      }
     }
     return {
       ...row,
@@ -245,6 +263,47 @@ export function dashboardMonthlyFinancialTrend(rows = [], { invoiceBasis = false
       grossMarginPct: row.buyer === 0 ? null : (row.netPnl / row.buyer) * 100,
     };
   }).sort((left, right) => left.month.localeCompare(right.month) || left.currency.localeCompare(right.currency));
+}
+
+
+export function dashboardInvoiceFinancialBuckets(rows = []) {
+  const totals = new Map();
+  for (const row of dashboardMonthlyFinancialTrend(rows, { invoiceBasis: true })) {
+    const current = totals.get(row.currency) || {
+      currency: row.currency, buyer: 0, supplier: 0, costs: 0,
+      brokerCommissions: 0, netPnl: 0, stemCount: 0,
+    };
+    for (const field of ['buyer', 'supplier', 'brokerCommissions', 'netPnl']) {
+      current[field] = dashboardCents(current[field] + row[field]);
+    }
+    current.stemCount += row.stemCount;
+    totals.set(row.currency, current);
+  }
+  for (const row of rows) {
+    const total = totals.get(dashboardCurrency(row.currency || row.CurrencyIsoCode));
+    if (total) total.costs += finite(row.costs);
+  }
+  return [...totals.values()].map(row => ({
+    ...row, grossMarginPct: row.buyer === 0 ? null : row.netPnl / row.buyer * 100,
+  })).sort((left, right) => left.currency.localeCompare(right.currency));
+}
+
+// Keep the calendar-year context while applying a selected partial period to
+// the months that selection intersects.
+export function dashboardRowsInSelectedMonths(rows, windows) {
+  const ranges = (Array.isArray(windows) ? windows : []).map(window => ({
+    start: window?.startDate || window?.start,
+    end: window?.endDate || window?.end,
+  })).filter(window => /^\d{4}-\d{2}-\d{2}$/.test(window.start || '')
+    && /^\d{4}-\d{2}-\d{2}$/.test(window.end || '') && window.start <= window.end);
+  if (!ranges.length) return rows;
+  return rows.filter(row => {
+    const date = String(row.deliveryDate || '').slice(0, 10);
+    const month = date.slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(month)) return false;
+    const selectedMonth = ranges.some(range => range.start.slice(0, 7) <= month && range.end.slice(0, 7) >= month);
+    return !selectedMonth || ranges.some(range => range.start <= date && date <= range.end);
+  });
 }
 
 export function priorEquivalentDateWindows(dateWindows = []) {
@@ -354,6 +413,9 @@ export function dashboardMonthlyComparison({
       currency,
       unitOfMeasure: 'MT',
       currentGrossProfit: current ? finite(current.netPnl) : null,
+      ...(current && Object.hasOwn(current, 'actualNetPnl')
+        ? { currentActualGrossProfit: current.actualNetPnl, currentExpectedGrossProfit: current.expectedNetPnl }
+        : normalizedCalendarYear ? { currentActualGrossProfit: null, currentExpectedGrossProfit: null } : {}),
       priorGrossProfit: prior ? finite(prior.netPnl) : null,
       currentGrossMarginPct: current?.grossMarginPct == null ? null : finite(current.grossMarginPct),
       priorGrossMarginPct: prior?.grossMarginPct == null ? null : finite(prior.grossMarginPct),
