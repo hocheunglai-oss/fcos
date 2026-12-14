@@ -1,3 +1,4 @@
+import { githubRequestDiagnostic } from './github-request-diagnostic.mjs';
 import { assertDashboardExpectedProfitDesktopReceipt } from './dashboard-expected-profit-smoke.mjs';
 import { assertFixedExtraCostDesktopReceipt } from './fixed-extra-cost-smoke.mjs';
 import { assertDashboardGrossProfitChartReceipt } from './dashboard-gross-profit-smoke.mjs';
@@ -227,7 +228,10 @@ export async function publishCompletedLabel({ manifest, journal, staged, publish
     const verified = events(await journal.read()).some(event => event.event === 'label.published' && digest(event.data) === digest(stamp));
     requireCondition(verified, 'LABEL_PUBLICATION_JOURNAL_UNVERIFIED');
     return { status: 'published' };
-  } catch { return { status: 'pending', code: 'RELEASE_LABEL_PUBLICATION_PENDING' }; }
+  } catch (error) {
+    const github = githubRequestDiagnostic(error);
+    return { status: 'pending', code: 'RELEASE_LABEL_PUBLICATION_PENDING', ...(github ? { github } : {}) };
+  }
 }
 export async function recordProductionActivation({ manifest, journal, provider, staged }) {
   const chain = events(await journal.read());
