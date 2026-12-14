@@ -66,6 +66,8 @@ export default function WorkNotifications() {
   const [unavailableSources, setUnavailableSources] = useState([]);
   const [stateFilter, setStateFilter] = useState("active");
   const [sourceFilter, setSourceFilter] = useState("all");
+  const actionPending = useRef(false);
+  const panelRevision = useRef(0);
   const currentFilters = useRef(null);
   const latestListRequest = useRef(null);
 
@@ -152,65 +154,63 @@ export default function WorkNotifications() {
     applyResponse(data);
   }, [applyResponse, loadNotifications]);
 
-  const markRead = useCallback(
-    async (notificationIds) => {
-      const filters = currentFilters.current;
-      if (!filters) return;
-      const listRequestAtStart = latestListRequest.current;
-      setUpdating(true);
-      try {
-        const response = await appClient.functions.invoke("workNotificationsRead", {
-          ...(notificationIds && { notificationIds }),
-          listState: filters.state,
-          source: filters.source,
-          limit: NOTIFICATION_LIMIT,
-        }, { force: true });
-        await applyMutationResponse(response.data, filters, listRequestAtStart);
-      } finally {
-        setUpdating(false);
+  const mutateNotifications = useCallback(async (action, params) => {
+    const filters = currentFilters.current;
+    if (!filters || actionPending.current) return false;
+    const listRequestAtStart = latestListRequest.current;
+    actionPending.current = true;
+    setUpdating(true);
+    setVerificationMessage('');
+    try {
+      const response = await appClient.functions.invoke(action, {
+        ...params,
+        listState: filters.state,
+        source: filters.source,
+        limit: NOTIFICATION_LIMIT,
+      }, { force: true });
+      const data = response?.data;
+      if (!Array.isArray(data?.notifications) || data.error || data.cancelled) {
+        throw new Error('Unconfirmed notification update');
       }
-    },
-    [applyMutationResponse],
-  );
+      await applyMutationResponse(data, filters, listRequestAtStart);
+      return filters === currentFilters.current;
+    } catch {
+      // A lost response may follow a successful write. Re-read without replaying it.
+      if (currentFilters.current) {
+        setVerificationMessage('Could not confirm the notification update. Check the latest status before trying again.');
+        await loadNotifications({ quiet: true });
+      }
+      return false;
+    } finally {
+      actionPending.current = false;
+      if (currentFilters.current) setUpdating(false);
+    }
+  }, [applyMutationResponse, loadNotifications]);
+
+  const markRead = (notificationIds) => mutateNotifications("workNotificationsRead", {
+    ...(notificationIds && { notificationIds }),
+  });
 
   const openNotification = async (notification) => {
-    if (!notification.readAt) await markRead(notification.notificationIds || [notification.id]);
+    if (actionPending.current) return;
+    const revision = panelRevision.current;
+    if (!notification.readAt && !(await markRead(notification.notificationIds || [notification.id]))) return;
+    if (revision !== panelRevision.current || !currentFilters.current) return;
     setOpen(false);
     if (typeof notification.link === "string" && notification.link) {
       navigate(notification.link);
     }
   };
 
-  const updateNotification = useCallback(
-    async (notification, state) => {
-      const filters = currentFilters.current;
-      if (!filters) return;
-      const listRequestAtStart = latestListRequest.current;
-      setUpdating(true);
-      try {
-        const snoozedUntil = state === "snoozed" ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : undefined;
-        const response = await appClient.functions.invoke(
-          "workNotificationsState",
-          {
-            notificationIds: notification.notificationIds || [notification.id],
-            state,
-            snoozedUntil,
-            listState: filters.state,
-            source: filters.source,
-            limit: NOTIFICATION_LIMIT,
-          },
-          { force: true },
-        );
-        await applyMutationResponse(response.data, filters, listRequestAtStart);
-      } finally {
-        setUpdating(false);
-      }
-    },
-    [applyMutationResponse],
-  );
+  const updateNotification = (notification, state) => mutateNotifications("workNotificationsState", {
+    notificationIds: notification.notificationIds || [notification.id],
+    state,
+    snoozedUntil: state === "snoozed" ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : undefined,
+  });
 
   const verifySystemIncident = useCallback(async (notification) => {
-    if (!notification?.incidentSignature) return;
+    if (!notification?.incidentSignature || actionPending.current) return;
+    actionPending.current = true;
     setUpdating(true);
     setVerificationMessage('');
     try {
@@ -223,7 +223,8 @@ export default function WorkNotifications() {
     } catch {
       setVerificationMessage('This incident could not be verified. Its unresolved status has been retained.');
     } finally {
-      setUpdating(false);
+      actionPending.current = false;
+      if (currentFilters.current) setUpdating(false);
     }
   }, [loadNotifications]);
 
@@ -235,6 +236,7 @@ export default function WorkNotifications() {
     <Popover
       open={open}
       onOpenChange={(next) => {
+        panelRevision.current += 1;
         setOpen(next);
         if (next) loadNotifications();
       }}
@@ -308,7 +310,7 @@ export default function WorkNotifications() {
             <div className="divide-y divide-border">
               {visibleNotifications.map((notification) => (
                 <div key={notification.groupKey || notification.id} className={cn("flex items-start gap-1 px-2 py-1.5 transition-colors hover:bg-muted/60", !notification.readAt && "bg-blue-50/70 dark:bg-blue-950/35")}>
-                  <button type="button" className="flex min-w-0 flex-1 items-start gap-3 px-2 py-1.5 text-left" disabled={updating && !notification.readAt} onClick={() => openNotification(notification)}>
+                  <button type="button" className="flex min-w-0 flex-1 items-start gap-3 px-2 py-1.5 text-left" disabled={updating} onClick={() => openNotification(notification)}>
                     <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", notification.readAt ? "bg-muted-foreground/40" : "bg-blue-600")} />
                     <span className="min-w-0 flex-1">
                       <span className="mb-1 flex flex-wrap items-center gap-2">
