@@ -15,6 +15,12 @@ export const workNotificationActionPaths = Object.freeze([
   'tests/workNotificationActions.test.js',
 ]);
 
+export const dashboardGpAxisPaths = Object.freeze([
+  'src/components/dashboard/DashboardAnalytics.jsx',
+  'src/components/dashboard/monthlyGrossProfitAxis.js',
+  'tests/dashboardAnalyticsChart.test.js',
+]);
+
 const scopes = Object.freeze([
   ['nom-b-document-signature', 'api/_missingNomB.js', ['tests/missingNomBBackend.test.js']],
   ['markets', 'api/_marketIntelligenceTrading.js', ['tests/marketFallbackCalendarParity.test.js', 'tests/marketYearBoundaryFallback.test.js']],
@@ -26,6 +32,8 @@ export function routineReporterScope(paths) {
     && dashboardExpectedProfitPaths.every(path => paths.includes(path))) return 'dashboard-expected-profit';
   if (paths.length === workNotificationActionPaths.length
     && workNotificationActionPaths.every(path => paths.includes(path))) return 'work-notification-actions';
+  if (paths.length === dashboardGpAxisPaths.length
+    && dashboardGpAxisPaths.every(path => paths.includes(path))) return 'dashboard-gp-axis';
   for (const [scope, app, tests] of scopes) {
     if (paths.includes(app) && paths.every(path => path === app || tests.includes(path))) return scope;
   }
