@@ -21,8 +21,9 @@ export async function verifyFixedExtraCostDesktop({ page, origin }) {
 
   const title = page.getByRole('heading', { name: record.Name, exact: true });
   await title.waitFor({ state: 'visible', timeout: 30000 });
-  const label = page.getByText('Gross Profit', { exact: true });
-  const detail = page.locator('section').filter({ has: title }).filter({ has: label });
+  // The embedded header and detail are nested inside the outer workspace section.
+  const detail = title.locator('xpath=ancestor::section[2]');
+  const label = detail.getByText('Gross Profit', { exact: true });
   await label.waitFor({ state: 'visible', timeout: 30000 });
   const amount = label.locator('..').locator('span').nth(1);
   requireCondition(await title.count() === 1 && await label.count() === 1 && await detail.count() === 1 && await amount.isVisible()
