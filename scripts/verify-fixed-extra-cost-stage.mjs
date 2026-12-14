@@ -23,6 +23,8 @@ const env = process.env;
 check(env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === pins.repository && env.GITHUB_ACTOR === pins.account
   && env.GITHUB_RUN_ATTEMPT === '1' && env.GITHUB_REF === 'refs/heads/main'
   && env.GITHUB_WORKFLOW_REF === pins.repository + '/' + workflow + '@refs/heads/main');
+check(env.FCOS_RAPID_RELEASE_ENABLED === 'true' && env.FCOS_RAPID_RELEASE_HANDOVER_ID === '8524824753',
+  'FIXED_CHARGE_PROTECTED_OWNER_NOT_BOUND');
 const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: candidate });
 const { user, repo: repository } = await github.identity();
 check(user.id === 41898282 && repository.id === 1278654816);
@@ -38,10 +40,12 @@ const journal = new DeploymentJournal({ github, releaseId: manifest.releaseId, m
 const provider = vercelProvider({ manifest, github, env });
 const compatibility = nativeCompatibilityReader({ provider, env });
 async function verifyBaseline() {
-  const [branch, pointer, enabled] = await Promise.all([github.read(repo + '/branches/main'),
-    github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'), github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_ENABLED')]);
-  check(branch.protected && branch.commit.sha === env.GITHUB_SHA && enabled.value === 'true' && pointer.value === '8524824753');
-  const handover = assertPermanentHandover(await github.read(repo + '/deployments/' + pointer.value), manifest, repository.owner.id);
+  const branch = await github.read(repo + '/branches/main');
+  check(branch.protected && branch.commit.sha === env.GITHUB_SHA);
+  // The protected job supplies the pointer. The current finalized database owner
+  // must still match that immutable handover before smoke or receipt publication.
+  const handover = assertPermanentHandover(
+    await github.read(repo + '/deployments/' + env.FCOS_RAPID_RELEASE_HANDOVER_ID), manifest, repository.owner.id);
   check(handover.databaseReceiptId === 244);
   await assertNativeHandoverState({ handover, env });
   await journal.assertNoUnresolvedOtherRelease();

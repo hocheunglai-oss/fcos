@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { chromium } from '@playwright/test';
 import { fixedExtraCostStemId, verifyFixedExtraCostDesktop } from '../scripts/lib/rapid-release/fixed-extra-cost-smoke.mjs';
@@ -34,4 +34,15 @@ test('the fixed-charge witness verifies the amount inside the nested STEM worksp
   } finally {
     await browser.close();
   }
+});
+
+test('stage recovery binds protected owner variables without a repository-variable API permission', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/fcos-fixed-charge-stage-recovery.yml', import.meta.url), 'utf8');
+  const script = readFileSync(new URL('../scripts/verify-fixed-extra-cost-stage.mjs', import.meta.url), 'utf8');
+  for (const name of ['FCOS_RAPID_RELEASE_ENABLED', 'FCOS_RAPID_RELEASE_HANDOVER_ID']) {
+    assert.match(workflow, new RegExp(name + ': \\$\{\{ vars\.' + name + ' \}\}'));
+    assert.ok(script.includes('env.' + name));
+  }
+  assert.doesNotMatch(script, /actions\/variables/);
+  assert.match(script, /FIXED_CHARGE_PROTECTED_OWNER_NOT_BOUND/);
 });

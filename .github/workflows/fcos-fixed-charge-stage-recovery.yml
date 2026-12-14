@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   verify-existing-stage:
-    if: github.repository == 'hocheunglai-oss/fcos' && github.actor == 'hocheunglai-oss' && github.ref == 'refs/heads/main' && vars.FCOS_RAPID_RELEASE_HANDOVER_ID == '8524824753'
+    if: github.repository == 'hocheunglai-oss/fcos' && github.actor == 'hocheunglai-oss' && github.ref == 'refs/heads/main' && vars.FCOS_RAPID_RELEASE_ENABLED == 'true' && vars.FCOS_RAPID_RELEASE_HANDOVER_ID == '8524824753'
     runs-on: ubuntu-24.04
     environment: fcos-hosted-preview
     timeout-minutes: 22
@@ -45,6 +45,8 @@ jobs:
         run: node scripts/verify-fixed-extra-cost-stage.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
           VERCEL_TOKEN: ${{ secrets.FCOS_RAPID_VERCEL_STAGE_TOKEN || secrets.FCOS_HOSTED_VERCEL_TOKEN }}
           FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
           FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/rapid-database-ca.pem
