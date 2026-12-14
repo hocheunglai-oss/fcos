@@ -8,6 +8,7 @@ import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 
 export default class FcbInvoiceOverview extends LightningElement {
     rows = []; loading = false; error; tab = 'all'; search = ''; account = ''; expected = ''; actual = ''; due = ''; expanded = '';
+    recentOnly = false; recentFrom = ''; desktopSort = 'why'; desktopDirection = 'asc';
     methodology = false; previewOpen = false; previewLoading = false; sending = false; selectedStem = ''; selectedSupplier = ''; preview; supplierOptions = [];
     legacy = FORM_FACTOR !== 'Large';
     connectedCallback() { if (this.legacy) this.loadLegacy(); else this.load(); }
@@ -26,49 +27,106 @@ export default class FcbInvoiceOverview extends LightningElement {
     async load() {
         this.loading = true; this.error = undefined;
         try {
-            let afterId = null; const rows = []; const seen = new Set();
+            let afterId = null;
+            let recentFrom = '';
+            const rows = [];
+            const seen = new Set();
             do {
                 const page = JSON.parse(await getQueuePage({ afterId }));
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(page.recentFrom) || (recentFrom && recentFrom !== page.recentFrom)) {
+                    throw new Error('The recent delivery cutoff changed. Refresh the overview.');
+                }
+                recentFrom = page.recentFrom;
                 rows.push(...page.rows);
                 afterId = page.nextId;
                 if (afterId && seen.has(afterId)) throw new Error('Repeated page cursor');
                 if (afterId) seen.add(afterId);
             } while (afterId);
-            this.rows = rows.sort((a,b) => Number(b.bdnUrgent || b.buyerUrgent) - Number(a.bdnUrgent || a.buyerUrgent)
-                || (a.due || '9999').localeCompare(b.due || '9999') || (b.age || 0) - (a.age || 0));
+            this.rows = rows;
+            this.recentFrom = recentFrom;
         } catch (e) { this.error = e?.body?.message || e.message || 'Unable to load the overview.'; }
         finally { this.loading = false; }
     }
     get filtered() {
-        const search = this.search.trim().toLowerCase(), account = this.account.trim().toLowerCase();
+        const tokens = this.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
         return this.rows.filter(r => {
+            const delivery = r.actual || r.expected;
+            if (delivery && delivery < '2026-01-01') return false;
+            if (this.recentOnly && (!delivery || !this.recentFrom || delivery < this.recentFrom)) return false;
+            if (this.due && (!r.due || r.due < this.due)) return false;
+            if (!tokens.length) return true;
             const suppliers = r.suppliers || [];
-            return (!search || [r.name,r.vessel,r.port,r.buyer,...suppliers.map(s => s.name)].some(v => (v || '').toLowerCase().includes(search))) &&
-                (!account || [r.buyer,...suppliers.map(s => s.name)].some(v => (v || '').toLowerCase().includes(account))) &&
-                (!this.expected || r.expected >= this.expected) && (!this.actual || r.actual >= this.actual) && (!this.due || r.due >= this.due);
+            const dates = [r.actual, r.expected, r.recordedDue, r.due].filter(Boolean);
+            const values = [r.name, r.vessel, r.port, r.buyer, r.term, r.buyerAction, r.supplierAction,
+                r.bdn ? 'check BDN' : 'uploaded', r.cancelled ? 'cancelled' : '',
+                r.buyerUrgent || r.bdnUrgent ? 'urgent' : '', r.age == null ? '' : `day ${r.age}`,
+                r.estimated ? 'estimated est due' : 'due', ...(r.products || []),
+                ...suppliers.flatMap(s => [s.name, ...(s.pending || []), ...(s.covered || [])]),
+                ...dates, ...dates.map(d => this.date(d))];
+            const haystack = values.filter(Boolean).join(' ').toLowerCase();
+            return tokens.every(token => haystack.includes(token));
         });
     }
+    get headers() {
+        return [['urgency', 'Priority / Age'], ['name', 'STEM'], ['delivery', 'Delivery'],
+            ['buyer', 'Buyer invoice'], ['bdn', 'Supplier BDNs'], ['why', 'Why it’s here']]
+            .map(([id, label]) => ({id, label, sort: this.desktopSort === id ? (this.desktopDirection === 'asc' ? 'ascending' : 'descending') : undefined,
+                marker: this.desktopSort === id ? (this.desktopDirection === 'asc' ? ' ↑' : ' ↓') : ''}));
+    }
+    sortValue(r, key) {
+        switch (key) {
+            case 'urgency': return r.age == null || r.cancelled ? null : r.age;
+            case 'name': return r.name || '';
+            case 'delivery': return r.actual || r.expected || '';
+            case 'buyer': return r.buyerAction || r.buyer || '';
+            case 'bdn': return r.bdn ? (r.bdnUrgent ? 'Urgent · Check BDN' : 'Check BDN') : (r.cancelled ? 'Not required' : 'Uploaded');
+            case 'why': return r.recordedDue || r.expected || '';
+            default: return '';
+        }
+    }
+    compareRows(a, b) {
+        const left = this.sortValue(a, this.desktopSort), right = this.sortValue(b, this.desktopSort);
+        const blank = value => value == null || value === '';
+        if (blank(left) !== blank(right)) return blank(left) ? 1 : -1;
+        const comparison = blank(left) ? 0 : typeof left === 'number' && typeof right === 'number'
+            ? left - right : String(left).localeCompare(String(right), undefined, {numeric:true, sensitivity:'base'});
+        return (this.desktopDirection === 'asc' ? comparison : -comparison) ||
+            String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric:true, sensitivity:'base'}) || String(a.id).localeCompare(String(b.id));
+    }
+    handleDesktopSort(e) {
+        const key = e.currentTarget.dataset.id;
+        this.desktopDirection = this.desktopSort === key && this.desktopDirection === 'asc' ? 'desc' : 'asc';
+        this.desktopSort = key;
+    }
+    handleRecent(e) { this.recentOnly = e.target.checked; }
     get tabs() {
         const rows = this.filtered;
         return [['all','All open',rows.length],['buyer','Buyer invoicing',rows.filter(r => r.buyerAction).length],['bdn','Supplier BDNs',rows.filter(r => r.bdn).length],['supplier','Awaiting supplier invoice',rows.filter(r => r.supplierAction).length]].map(([id,label,count]) => ({id,label,count,css: id === this.tab ? 'active' : ''}));
     }
+    get tabRows() {
+        return this.filtered.filter(r => this.tab === 'all' || (this.tab === 'buyer' && r.buyerAction)
+            || (this.tab === 'bdn' && r.bdn) || (this.tab === 'supplier' && r.supplierAction));
+    }
     get visibleRows() {
-        return this.filtered.filter(r => this.tab === 'all' || (this.tab === 'buyer' && r.buyerAction) || (this.tab === 'bdn' && r.bdn) || (this.tab === 'supplier' && r.supplierAction)).map(r => {
+        return this.tabRows.sort((a, b) => this.compareRows(a, b)).map(r => {
             const suppliers = (r.suppliers || []).map(s => ({...s, key:s.id || 'unknown', pendingText: (s.pending || []).join(', '), coveredText: (s.covered || []).join(', ')}));
             return {...r, suppliers, open: this.expanded === r.id, rowClass: this.expanded === r.id ? 'open' : '', arrow: this.expanded === r.id ? '▾' : '▸', url: '/' + r.id,
                 priority: r.cancelled ? '—' : r.age === null || r.age === undefined ? '—' : `${r.buyerUrgent || r.bdnUrgent ? 'Urgent · ' : ''}Day ${r.age}`,
                 priorityClass: r.buyerUrgent || r.bdnUrgent ? 'tag late' : 'tag', delivery: r.cancelled ? 'Cancelled' : r.actual ? `Actual ${this.date(r.actual)}` : r.expected ? `Expected ${this.date(r.expected)}` : '—',
                 dueText: r.cancelled ? 'Cancellation charges' : r.due ? `${r.estimated ? 'Est. due' : 'Due'} ${this.date(r.due)}` : 'Due date unavailable',
+                whyDate: r.recordedDue ? `Due ${this.date(r.recordedDue)}` : r.expected ? `Expected delivery ${this.date(r.expected)}` : 'Date unavailable',
+                whyReason: r.buyerAction || r.supplierAction || (r.bdn ? 'Check BDN' : ''),
                 bdnText: r.bdn ? (r.bdnUrgent ? 'Urgent · Check BDN' : 'Check BDN') : (r.cancelled ? 'Not required' : 'Uploaded'),
                 buyerText: (r.buyerUrgent ? 'Urgent · ' : '') + (r.buyerAction || 'No buyer action'), canChase: r.bdn && suppliers.some(s => s.bdn && s.id)};
         });
     }
     date(value) { const parts = String(value).slice(0,10).split('-'); return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : value; }
-    get count() { return this.visibleRows.length; }
+    get count() { return this.tabRows.length; }
+    get empty() { return !this.loading && !this.error && this.count === 0; }
     handleTab(e) { this.tab = e.currentTarget.dataset.id; }
     handleFilter(e) { this[e.target.name] = e.target.value; }
     toggle(e) { const id = e.currentTarget.dataset.id; this.expanded = this.expanded === id ? '' : id; }
-    reset() { this.tab = 'all'; this.search = ''; this.account = ''; this.expected = ''; this.actual = ''; this.due = ''; this.expanded = ''; }
+    reset() { this.tab = 'all'; this.search = ''; this.account = ''; this.expected = ''; this.actual = ''; this.due = ''; this.expanded = ''; this.recentOnly = false; this.desktopSort = 'why'; this.desktopDirection = 'asc'; }
     openMethod(e) { this.opener = e.currentTarget; this.methodology = true; } closeMethod() { this.methodology = false; }
     async openPreview(e) {
         this.opener = e.currentTarget; const row = this.rows.find(r => r.id === e.currentTarget.dataset.id); if (!row) return;

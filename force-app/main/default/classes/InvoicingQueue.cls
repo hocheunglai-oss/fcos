@@ -1,5 +1,6 @@
 public with sharing class InvoicingQueue {
     private static final Integer PAGE_SIZE = 200;
+    private static final Date DELIVERY_FLOOR = Date.newInstance(2026, 1, 1);
     public static String page(Id afterId) {
         return fetch(afterId, null);
     }
@@ -17,12 +18,12 @@ public with sharing class InvoicingQueue {
         return false;
     }
     private static String fetch(Id afterId, Id onlyId) {
-        Date cutoff = Date.newInstance(2025, 1, 1);
+        Date cutoff = DELIVERY_FLOOR;
         String query = 'SELECT Id, Name, Account__r.Name, Vessel__r.Name, Port__r.Name, '
             + 'Expected_Delivery_Date__c, Delivery_Date__c, Invoice_Date__c, Invoice_Due_Date__c, '
             + 'Payment_Term__c, Invoice_Status__c FROM STEM__c WHERE RecordType.Name = \'Originated\' '
-            + 'AND (Expected_Delivery_Date__c >= :cutoff OR Delivery_Date__c >= :cutoff OR Invoice_Date__c >= :cutoff '
-            + 'OR (Expected_Delivery_Date__c = null AND Delivery_Date__c = null AND Invoice_Date__c = null)) ';
+            + 'AND (Delivery_Date__c >= :cutoff OR (Delivery_Date__c = null AND '
+            + '(Expected_Delivery_Date__c >= :cutoff OR Expected_Delivery_Date__c = null))) ';
         if (afterId != null) query += 'AND Id > :afterId ';
         if (onlyId != null) query += 'AND Id = :onlyId ';
         query += 'ORDER BY Id LIMIT :PAGE_SIZE';
@@ -59,7 +60,12 @@ public with sharing class InvoicingQueue {
             if (row != null) rows.add(row);
         }
         return JSON.serialize(new Map<String, Object>{'rows' => rows,
-            'nextId' => stems.size() == PAGE_SIZE ? stems[stems.size() - 1].Id : null});
+            'nextId' => stems.size() == PAGE_SIZE ? stems[stems.size() - 1].Id : null,
+            'recentFrom' => recentFrom(System.now())});
+    }
+    @TestVisible private static String recentFrom(Datetime instant) {
+        Date hongKongToday = Date.valueOf(instant.format('yyyy-MM-dd', 'Asia/Hong_Kong'));
+        return String.valueOf(hongKongToday.addDays(-14));
     }
     @TestVisible private static Map<String, Object> build(STEM__c stem, List<STEM_Line_Item__c> lines,
             List<STEM_Extra_Cost__c> extras, Date today) {
@@ -67,6 +73,8 @@ public with sharing class InvoicingQueue {
     }
     private static Map<String, Object> buildRow(STEM__c stem, List<STEM_Line_Item__c> lines,
             List<STEM_Extra_Cost__c> extras, Date today, Boolean allLinesCancelled) {
+        Date delivery = stem.Delivery_Date__c == null ? stem.Expected_Delivery_Date__c : stem.Delivery_Date__c;
+        if (delivery != null && delivery < DELIVERY_FLOOR) return null;
         if (!allLinesCancelled && stem.Invoice_Status__c != 'Cancelled' && stem.Delivery_Date__c != null && stem.Delivery_Date__c > today) return null;
         if (lines == null) lines = new List<STEM_Line_Item__c>();
         if (extras == null) extras = new List<STEM_Extra_Cost__c>();
@@ -81,10 +89,12 @@ public with sharing class InvoicingQueue {
         Boolean nearDue = due != null && due <= today.addDays(1);
         Boolean bdn = !cancelled && actual == null && expected != null &&
             (today > expected || (today >= expected && nearDue));
+        Set<String> productNames = new Set<String>();
         Boolean buyerPending = false;
         Boolean buyerProforma = false;
         Map<String, Map<String, Object>> suppliers = new Map<String, Map<String, Object>>();
         for (STEM_Line_Item__c line : lines) {
+            if (line.Product__r != null && String.isNotBlank(line.Product__r.Name)) productNames.add(line.Product__r.Name.trim());
             if (!cancelled && !finalBuyer(line.Buyer_Invoice__c, line.Buyer_Invoice__r)) {
                 buyerPending = true;
                 if (line.Buyer_Invoice__r != null && line.Buyer_Invoice__r.Proforma__c == true) buyerProforma = true;
@@ -98,6 +108,8 @@ public with sharing class InvoicingQueue {
                 line.Supplier_Invoice__c, line.Supplier_Invoice__r);
         }
         for (STEM_Extra_Cost__c extra : extras) {
+            String chargeLabel = extra.Product2Id__r == null ? extra.Description__c : extra.Product2Id__r.Name;
+            if (String.isNotBlank(chargeLabel)) productNames.add(chargeLabel.trim());
             if (nonzero(extra.Line_Total__c) && !finalBuyer(extra.Buyer_Invoice__c, extra.Buyer_Invoice__r)) buyerPending = true;
             if (nonzero(extra.Line_Total__c) && extra.Buyer_Invoice__r != null && extra.Buyer_Invoice__r.Proforma__c == true) buyerProforma = true;
             if (nonzero(extra.Line_Total_Buy__c)) addSupplier(suppliers, extra.Supplier__c,
@@ -115,12 +127,15 @@ public with sharing class InvoicingQueue {
         }
         Boolean supplierActionable = supplierPending && (cancelled || actual != null);
         if (!buyerActionable && !supplierActionable && !bdn) return null;
+        List<String> products = new List<String>(productNames);
+        products.sort();
         Integer age = actual == null ? (expected == null ? null : expected.daysBetween(today)) : actual.daysBetween(today);
         return new Map<String, Object>{'id'=>stem.Id, 'name'=>stem.Name,
             'vessel'=>stem.Vessel__r == null ? null : stem.Vessel__r.Name,
             'port'=>stem.Port__r == null ? null : stem.Port__r.Name,
             'buyer'=>stem.Account__r == null ? null : stem.Account__r.Name,
-            'expected'=>expected, 'actual'=>actual, 'due'=>due, 'estimated'=>estimated,
+            'expected'=>expected, 'actual'=>actual, 'recordedDue'=>stem.Invoice_Due_Date__c,
+            'due'=>due, 'estimated'=>estimated, 'products'=>products,
             'term'=>stem.Payment_Term__c, 'age'=>age, 'cancelled'=>cancelled,
             'buyerAction'=>buyerActionable ? (actual == null && !cancelled ? 'Issue buyer invoice · Awaiting BDN' : (buyerProforma ? 'Issue final buyer invoice' : 'Issue buyer invoice')) : null,
             'bdn'=>bdn, 'buyerUrgent'=>buyerActionable && (nearDue || (actual != null && actual.daysBetween(today) >= 4)),

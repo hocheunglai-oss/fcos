@@ -38,3 +38,24 @@ td{line-height:1.4}
 
 
 .slds-modal__content strong{color:#a52c2c}
+
+/* Desktop queue: inherit the user's type size and allow the table and controls to wrap. */
+.overview{font:inherit;padding:1.5rem;}
+.overview .bar{gap:1rem;flex-wrap:wrap}
+.overview h1{font-size:1.7rem}
+.overview small{font-size:.875rem}
+.overview .filters{gap:.75rem;padding:1rem;align-items:end}
+.overview .filters b{font-size:1rem}
+.overview .filters lightning-input{min-width:12rem;flex:1 1 12rem}
+.overview .table-scroll{overflow:auto;max-width:100%}
+.overview table{min-width:58rem;table-layout:auto}
+.overview th,.overview td{padding:.8rem;overflow-wrap:anywhere}
+.overview th{font-size:inherit}
+.overview .sort{border:0;padding:0;background:transparent;text-align:left;font-weight:bold;color:inherit}
+.overview .ref{white-space:normal;text-align:left;overflow-wrap:anywhere}
+.overview .tag{font-size:.875rem;white-space:normal}
+.overview .row-actions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
+.overview .box{grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:1rem}
+.overview .box>div{border:0}
+.overview footer{font-size:.875rem}
+.overview button:focus-visible,.overview .table-scroll:focus-visible{outline:2px solid #075699;outline-offset:2px}

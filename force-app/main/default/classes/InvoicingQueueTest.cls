@@ -62,4 +62,45 @@ private class InvoicingQueueTest {
         System.assertEquals('Awaiting supplier invoice',row.get('supplierAction'));
         System.assertEquals(null, InvoicingQueue.build(stem, lines, null, start));
     }
+    @IsTest static void deliveryFloorAndPrecedence() {
+        Date today = Date.newInstance(2026, 12, 14);
+        Date floor = Date.newInstance(2026, 1, 1);
+        STEM_Line_Item__c line = new STEM_Line_Item__c(Unit_Buy_At__c=10);
+        List<STEM_Line_Item__c> lines = new List<STEM_Line_Item__c>{line};
+        STEM__c stem = new STEM__c(Delivery_Date__c=floor.addDays(-1), Expected_Delivery_Date__c=today, Invoice_Date__c=today);
+        System.assertEquals(null, InvoicingQueue.build(stem, lines, null, today), 'Actual delivery takes precedence over expected and invoice dates');
+        stem.Delivery_Date__c = floor;
+        stem.Expected_Delivery_Date__c = floor.addDays(-1);
+        System.assertNotEquals(null, InvoicingQueue.build(stem, lines, null, today), 'Floor is inclusive');
+        stem.Delivery_Date__c = null;
+        System.assertEquals(null, InvoicingQueue.build(stem, lines, null, today), 'Old expected delivery is excluded');
+        stem.Expected_Delivery_Date__c = floor;
+        System.assertNotEquals(null, InvoicingQueue.build(stem, lines, null, today));
+        stem.Expected_Delivery_Date__c = null;
+        System.assertEquals(null, InvoicingQueue.build(stem, lines, null, today), 'Undated and unactionable is excluded');
+        stem.Invoice_Status__c = 'Cancelled';
+        STEM_Extra_Cost__c charge = new STEM_Extra_Cost__c(Line_Total__c=10);
+        System.assertNotEquals(null, InvoicingQueue.build(stem, null, new List<STEM_Extra_Cost__c>{charge}, today), 'Undated actionable rows remain');
+    }
+    @IsTest static void recordedDueProductsAndHongKongDate() {
+        Date today = Date.newInstance(2026, 12, 14);
+        STEM__c stem = new STEM__c(Expected_Delivery_Date__c=today, Payment_Term__c='2');
+        STEM_Line_Item__c line = new STEM_Line_Item__c(Unit_Buy_At__c=10);
+        line.Product__r = new Product2(Name='VLSFO', Family='VLSFO');
+        STEM_Extra_Cost__c charge = new STEM_Extra_Cost__c(Description__c='Agency', Line_Total__c=10);
+        List<STEM_Line_Item__c> lines = new List<STEM_Line_Item__c>{line};
+        List<STEM_Extra_Cost__c> charges = new List<STEM_Extra_Cost__c>{charge};
+        Map<String,Object> row = InvoicingQueue.build(stem, lines, charges, today);
+        System.assertEquals(null, row.get('recordedDue'));
+        System.assertEquals(today.addDays(1), row.get('due'));
+        System.assertEquals(true, row.get('estimated'));
+        System.assertEquals(new List<String>{'Agency', 'VLSFO'}, (List<String>)row.get('products'));
+        stem.Invoice_Due_Date__c = today;
+        row = InvoicingQueue.build(stem, lines, charges, today);
+        System.assertEquals(today, row.get('recordedDue'));
+        System.assertEquals(today, row.get('due'));
+        System.assertEquals(false, row.get('estimated'));
+        System.assertEquals('2026-11-30', InvoicingQueue.recentFrom(Datetime.newInstanceGmt(2026, 12, 14, 15, 59, 59)));
+        System.assertEquals('2026-12-01', InvoicingQueue.recentFrom(Datetime.newInstanceGmt(2026, 12, 14, 16, 0, 0)));
+    }
 }
