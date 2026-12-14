@@ -1,0 +1,39 @@
+<template>
+    <lightning-card>
+        <div class="slds-grid slds-gutters slds-wrap slds-p-horizontal_x-small">
+            <lightning-input class="slds-size_1-of-5" label="STEM Search" type="text" variant="label-stacked" value={keywordFilter}
+                onchange={handleChangeKeywordFilter}>
+            </lightning-input>
+            <lightning-input class="slds-size_1-of-5" label="Account Search" type="text" variant="label-stacked"
+                value={keywordAccountFilter} onchange={handleChangeKeywordAccountFilter}></lightning-input>
+            <lightning-input class="slds-size_1-of-5" label="Expected Delivery Date" type="date" date-style="short" variant="label-stacked"
+                value={expectedDeliveryDateFilter} onchange={handleChangeExpectedDeliveryDateFilter}></lightning-input>
+            <lightning-input class="slds-size_1-of-5" label="Delivery Date" type="date" date-style="short" variant="label-stacked"
+                value={deliveryDateFilter} onchange={handleChangeDeliveryDateFilter}></lightning-input>
+            <lightning-input class="slds-size_1-of-5" label="Invoice Due Date" type="date" date-style="short" variant="label-stacked"
+                value={invoiceDueDateFilter} onchange={handleChangeInvoiceDueDateFilter}></lightning-input>
+        </div>
+        
+        <lightning-datatable
+            key-field="Id"
+            data={data}
+            columns={columns}
+            onrowaction={handleRowAction}
+            hide-checkbox-column
+            sorted-by={sortedBy}
+            sorted-direction={sortedDirection}
+            onsort={handleSort}>
+        </lightning-datatable>
+
+        <template if:true={hasMoreData}>
+            <div class="slds-m-top_medium slds-align_absolute-center">
+                <lightning-button
+                    label="Load More"
+                    onclick={handleLoadMore}
+                    disabled={isLoading}>
+                </lightning-button>
+            </div>
+        </template>
+    </lightning-card>
+    <c-fcb-email-invoice-chasing-modal></c-fcb-email-invoice-chasing-modal>
+</template>
