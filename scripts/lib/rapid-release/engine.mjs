@@ -1,10 +1,11 @@
+import { assertDashboardExpectedProfitDesktopReceipt } from './dashboard-expected-profit-smoke.mjs';
 import { assertFixedExtraCostDesktopReceipt } from './fixed-extra-cost-smoke.mjs';
 import { assertDashboardGrossProfitChartReceipt } from './dashboard-gross-profit-smoke.mjs';
 import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-payment-cutover-policy.mjs';
 import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBuild, stemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation, isDashboardExpectedProfitContinuation } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -82,7 +83,7 @@ export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites =
     requireCondition(proof?.releaseList?.administratorReadVerified === true && proof.releaseList.releasedEvidenceVerified === true
       && proof.releaseList.desktopVerified === true && proof.weeklyOutcome?.desktopVerified === true
       && proof.weeklyOutcome.unpublishedVerified === true, 'SMOKE_WEEKLY_OUTCOME_UNVERIFIED');
-  } else if (isFixedExtraCostContinuation(manifest)) {
+  } else if (isFixedExtraCostContinuation(manifest) || isDashboardExpectedProfitContinuation(manifest)) {
     requireCondition(proof?.releaseList?.administratorReadVerified === true && proof.releaseList.releasedEvidenceVerified === true
       && proof.releaseList.desktopVerified === true, 'SMOKE_RELEASED_INVOICE_EVIDENCE_UNVERIFIED');
   } else if (requiresReleaseListSmoke(manifest, afterPrerequisites)) {
@@ -107,6 +108,7 @@ export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites =
   requireCondition(existingDraftSmokeVerified(proof, manifest), 'SMOKE_EXISTING_DRAFT_BOUNDARY_REQUIRED');
   if (isDashboardReporterContinuation(manifest)) assertDashboardGrossProfitChartReceipt(proof?.dashboardGrossProfit);
   if (isFixedExtraCostContinuation(manifest)) assertFixedExtraCostDesktopReceipt(proof?.fixedExtraCost);
+  if (isDashboardExpectedProfitContinuation(manifest)) assertDashboardExpectedProfitDesktopReceipt(proof?.dashboardExpectedProfit);
   if (requiresMonthlyOfficeWorkbookSmoke(manifest)) {
     const report = proof?.monthlyOffice;
     requireCondition(report?.downloadVerified === true && report.tabsVerified === true && report.monthlyRowsVerified === true

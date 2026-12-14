@@ -4,6 +4,7 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { readVerifiedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
+  DASHBOARD_EXPECTED_PROFIT_QUALIFICATION_ID, DASHBOARD_EXPECTED_PROFIT_RELEASE, isDashboardExpectedProfitContinuation,
   REVIEWED_ROSTER_QUALIFICATION_ID, REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation,
   FIXED_EXTRA_COST_QUALIFICATION_ID, FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation,
   DIRECT_FILING_QUALIFICATION_ID, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
@@ -26,6 +27,7 @@ const common = {
 };
 const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
 for (const [name, release, prior, qualification, matches] of [
+  ['Dashboard expected profit', DASHBOARD_EXPECTED_PROFIT_RELEASE, REVIEWED_ROSTER_RELEASE, DASHBOARD_EXPECTED_PROFIT_QUALIFICATION_ID, isDashboardExpectedProfitContinuation],
   ['Reviewed roster', REVIEWED_ROSTER_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_QUALIFICATION_ID, isReviewedRosterContinuation],
   ['Fixed extra costs', FIXED_EXTRA_COST_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_QUALIFICATION_ID, isFixedExtraCostContinuation],
   ['Direct filing', DIRECT_FILING_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_QUALIFICATION_ID, isDirectFilingContinuation],
@@ -67,8 +69,9 @@ for (const [name, release, prior, qualification, matches] of [
       url: () => origin + '/api/functions/' + name, method: () => 'POST',
       resourceType: () => 'fetch', postData: () => body, headers: () => ({}),
     }, { origin, normal, manifest: m });
-    assert.equal(requiresWeeklyOutcomeSmoke(m), release !== FIXED_EXTRA_COST_RELEASE);
-    assert.equal(allowed(true, 'missingNomBWeeklySnapshot'), release !== FIXED_EXTRA_COST_RELEASE);
+    const checksUnpublishedWeekly = ![FIXED_EXTRA_COST_RELEASE, DASHBOARD_EXPECTED_PROFIT_RELEASE].includes(release);
+    assert.equal(requiresWeeklyOutcomeSmoke(m), checksUnpublishedWeekly);
+    assert.equal(allowed(true, 'missingNomBWeeklySnapshot'), checksUnpublishedWeekly);
     assert.equal(allowed(false, 'missingNomBWeeklySnapshot'), false);
     assert.equal(allowed(true, 'missingNomBWeeklySnapshot', '{"action":"send"}'), false);
     assert.equal(allowed(true, 'missingNomBWeeklyCron'), false);

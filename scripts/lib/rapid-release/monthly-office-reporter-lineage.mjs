@@ -2,6 +2,7 @@ import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets
 import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
+  DASHBOARD_EXPECTED_PROFIT_RELEASE, isDashboardExpectedProfitContinuation,
   REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation,
   FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
@@ -104,7 +105,7 @@ function usesOrdinaryReporterLineage(manifest) {
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
     || isWeeklyCutoffContinuation(manifest)
     || isDirectFilingContinuation(manifest) || isFixedExtraCostContinuation(manifest)
-    || isReviewedRosterContinuation(manifest);
+    || isReviewedRosterContinuation(manifest) || isDashboardExpectedProfitContinuation(manifest);
 }
 
 export async function readMonthlyOfficeReporterPredecessor({ github, manifest }) {
@@ -221,6 +222,9 @@ export async function readVerifiedReporterPredecessor({ github, manifest, curren
     && current.currentDeploymentId === deploymentId && current.schemaDigest === schemaDigest
     && current.configurationDigest === configurationDigest
     && isDigest(current.tradeFxRuntimeDigest) && isDigest(current.tradeFxReporterDigest), error);
+  if (manifest.releaseId === DASHBOARD_EXPECTED_PROFIT_RELEASE.releaseId || manifest.candidate?.sha === DASHBOARD_EXPECTED_PROFIT_RELEASE.candidate.sha) {
+    requireCondition(isDashboardExpectedProfitContinuation(manifest), error);
+  }
   if (manifest.releaseId === REVIEWED_ROSTER_RELEASE.releaseId || manifest.candidate?.sha === REVIEWED_ROSTER_RELEASE.candidate.sha) {
     requireCondition(isReviewedRosterContinuation(manifest), error);
   }
@@ -275,6 +279,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const atAnchor = sha === ROUTINE_SPEED_LIVE.sha && deploymentId === ROUTINE_SPEED_LIVE.deploymentId;
     // Only a verified edge may select its predecessor. The dependency lock
     // changes once, at the backlog release, regardless of the entry point.
+    const requiresReviewedRoster = isDashboardExpectedProfitContinuation(successor);
     const requiresFixedExtraCost = isReviewedRosterContinuation(successor);
     const requiresDirectFiling = isFixedExtraCostContinuation(successor);
     const requiresCutoff = isDirectFilingContinuation(successor);
@@ -291,6 +296,9 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     seenDeployments.add(deploymentId);
     const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
     const pin = findCompletedReporterPin({ records, deploymentId, error });
+    if (requiresReviewedRoster) requireCondition(pin.releaseId === REVIEWED_ROSTER_RELEASE.releaseId
+      && pin.prepared === 8528912084
+      && pin.manifestHash === '087ed7863d65e0814c60849733d694799dbe2d6c8861bf04ee504e5b36b17f6f', error);
     if (requiresFixedExtraCost) requireCondition(Object.entries(fixedExtraCostAnchor).every(([key, value]) => pin[key] === value), error);
     if (requiresDirectFiling) requireCondition(Object.entries(directFilingAnchor).every(([key, value]) => pin[key] === value), error);
     if (requiresCutoff) requireCondition(Object.entries(weeklyCutoffAnchor).every(([key, value]) => pin[key] === value), error);
@@ -307,7 +315,8 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       && original.previous.configurationDigest === configurationDigest
       && new Set(chain.map(row => row.id)).size === chain.length
       && chain.every(row => Number.isSafeInteger(row.id) && row.id > 0), error);
-    if (requiresFixedExtraCost) requireCondition(isFixedExtraCostContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    if (requiresReviewedRoster) requireCondition(isReviewedRosterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    else if (requiresFixedExtraCost) requireCondition(isFixedExtraCostContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresDirectFiling) requireCondition(isDirectFilingContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresCutoff) requireCondition(isWeeklyCutoffContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresBuyerScope) requireCondition(isBuyerScopeContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
