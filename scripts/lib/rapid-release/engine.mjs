@@ -4,7 +4,7 @@ import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-
 import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBuild, stemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -137,6 +137,7 @@ export function assertPreBootstrapProof(proof, manifest, staged) {
 export async function stageRelease({ manifest, journal, provider, build, smoke, beforeBootstrap, verifyStageBaseline,
   withStageOwnership = work => work(), verifyTradeFxRuntimeAdmission, readStemStageAdoption, handoverQualification = false }) {
   validateManifest(manifest); assertBuildReceipt(build, manifest);
+  requireCondition(!isNomBWeeklyActivationContinuation(manifest),'NOM_B_WEEKLY_PROTECTED_WORKFLOW_REQUIRED');
   const phase = handoverQualification && isReleaseListControllerQualification(manifest) ? 'handover-qualification' : 'stage';
   await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest), phase, verify:verifyTradeFxRuntimeAdmission });
   requireCondition(typeof verifyStageBaseline === 'function', 'STAGE_BASELINE_VERIFIER_REQUIRED');
@@ -201,7 +202,7 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
     conditionalPrerequisites: manifest.selection.salesforce || manifest.selection.database };
 }
 // The publisher must be idempotent for this identity and resolve uncertain writes by readback.
-async function publishCompletedLabel({ manifest, journal, staged, publishReleaseLabel }) {
+export async function publishCompletedLabel({ manifest, journal, staged, publishReleaseLabel }) {
   const chain = events(await journal.read());
   const completion = chain.find(event => event.event === 'release.complete' && event.data.deploymentId === staged.id);
   const live = chain.find(event => event.event === 'live.passed' && event.data.passed === true
@@ -226,7 +227,7 @@ async function publishCompletedLabel({ manifest, journal, staged, publishRelease
     return { status: 'published' };
   } catch { return { status: 'pending', code: 'RELEASE_LABEL_PUBLICATION_PENDING' }; }
 }
-async function recordProductionActivation({ manifest, journal, provider, staged }) {
+export async function recordProductionActivation({ manifest, journal, provider, staged }) {
   const chain = events(await journal.read());
   const stamps = chain.filter(event => event.event === 'production.activated');
   requireCondition(stamps.length <= 1, 'LABEL_ACTIVATION_EVIDENCE_INVALID');
@@ -254,6 +255,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   requireCondition(!staffPayment || typeof preflightStaffPaymentCutover === 'function' && typeof verifyStaffPaymentCutover === 'function',
     'STAFF_PAYMENT_PREALIAS_VERIFIER_REQUIRED');
   validateManifest(manifest);
+  requireCondition(!isNomBWeeklyActivationContinuation(manifest),'NOM_B_WEEKLY_PROTECTED_WORKFLOW_REQUIRED');
   requireCondition(!isReleaseListControllerQualification(manifest), 'RELEASE_LIST_HANDOVER_QUALIFICATION_ONLY');
   const runtimeContinuation = usesTradeFxRuntimeContinuation(manifest);
   const dedicatedReporter = usesTradeFxDedicatedReporter(manifest);

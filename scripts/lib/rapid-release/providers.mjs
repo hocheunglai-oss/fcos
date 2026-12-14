@@ -13,7 +13,7 @@ export const RAPID_VERCEL_CLI_VERSION = '68.2.0';
 
 export const nativeWorkflowPath = run => String(run?.path || '').split('@')[0];
 export async function assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path = '.github/workflows/fcos-rapid-release.yml' }) {
-  requireCondition(isSha(controllerSha) && isSha(dispatcherSha) && ['.github/workflows/fcos-rapid-release.yml','.github/workflows/fcos-rapid-handover.yml','.github/workflows/fcos-rapid-trading-fx-signing-setup.yml', '.github/workflows/fcos-salesforce-metadata-release.yml'].includes(path), 'FROZEN_WORKFLOW_IDENTITY_REQUIRED');
+  requireCondition(isSha(controllerSha) && isSha(dispatcherSha) && ['.github/workflows/fcos-rapid-release.yml','.github/workflows/fcos-rapid-handover.yml','.github/workflows/fcos-rapid-trading-fx-signing-setup.yml', '.github/workflows/fcos-rapid-nom-b-weekly-activation.yml', '.github/workflows/fcos-salesforce-metadata-release.yml'].includes(path), 'FROZEN_WORKFLOW_IDENTITY_REQUIRED');
   const lookup = async ref => github.read(`/repos/${targets().repository}/contents/${path}?ref=${ref}`);
   const [frozen,current] = controllerSha === dispatcherSha ? await lookup(controllerSha).then(value => [value,value]) : await Promise.all([lookup(controllerSha),lookup(dispatcherSha)]);
   requireCondition(frozen.type === 'file' && current.type === 'file' && isSha(frozen.sha) && frozen.sha === current.sha, 'DISPATCHER_WORKFLOW_CHANGED');
@@ -311,10 +311,14 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       }
       throw Error('DEPLOYMENT_READY_DEADLINE');
     },
-    async currentProduction() {
+    async productionAliasFacts() {
       const a = get(`/v4/aliases/${new URL(pins.origin).hostname}?projectId=${pins.projectId}`);
       requireCondition(a.projectId === pins.projectId && a.alias === new URL(pins.origin).hostname && !a.redirect, 'PRODUCTION_ALIAS_MISMATCH');
-      return inspect(a.deploymentId);
+      return {deploymentId:a.deploymentId,updatedAt:a.updatedAt};
+    },
+    async currentProduction() {
+      const alias=await provider.productionAliasFacts();
+      return inspect(alias.deploymentId);
     },
     async verifyApproval(receipt, context) {
       const actual = await nativeApproval({ github, manifest, staged: context.staged, env });

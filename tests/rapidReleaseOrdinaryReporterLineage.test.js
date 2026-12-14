@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
+import { stageRelease } from '../scripts/lib/rapid-release/engine.mjs';
+import { MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
+import { closeWeeklyConfigurationTransition } from '../scripts/lib/rapid-release/nom-b-weekly-activation/configuration-lineage.mjs';
+import { deriveWeeklyIntents } from '../scripts/lib/rapid-release/nom-b-weekly-activation/operation-journal.mjs';
 import {
   readStemFixedReporterPredecessor, readVerifiedReporterPredecessor,
 } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
@@ -8,6 +12,7 @@ import {
   FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE, ordinaryAppReporterPaths, ordinaryAppReporterReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, ROUTINE_SPEED_LIVE,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
+  weeklyActivationPaths, weeklyActivationReleaseId,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 import { routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
@@ -289,4 +294,76 @@ test('routine lineage follows a complete v1 predecessor but rejects lock or sche
   const schemaMismatch = graph();
   await assert.rejects(shadow(schemaMismatch, routineCandidate(2, { ...previous, schemaDigest: 'e'.repeat(64) })), refused);
   assert.deepEqual(schemaMismatch.reads, [first.candidate.sha]);
+});
+
+async function weeklyTransitionFixture() {
+  const first=routineCandidate(407,ROUTINE_SPEED_LIVE);
+  const liveDeployment='dpl_WordAnchor';
+  const old={...first.previous,sha:first.candidate.sha,deploymentId:liveDeployment};
+  const sha='e'.repeat(40);
+  const manifest=routineCandidate(408,old,{releaseId:weeklyActivationReleaseId(sha),paths:weeklyActivationPaths,
+    candidate:{sha,sourceDigest:digest({sha}),lockDigest:first.candidate.lockDigest}});
+  const deploymentId='dpl_WeeklyActive';
+  const updatedConfig='f'.repeat(64);
+  const entries=journalEvents(manifest,deploymentId);
+  const build=entries.find(([event])=>event==='build.passed')[1];
+  const plan={runId:123,attempt:1,manifestDigest:digest(manifest),sourceCommit:sha,
+    baselineDeployment:old.deploymentId,configurationDigest:old.configurationDigest,
+    artifactDigest:build.artifactDigest,rosterDigest:'1'.repeat(64)};
+  const planDigest=digest(plan);
+  const activation={operationId:planDigest,planDigest,manifestDigest:plan.manifestDigest,runId:123,attempt:1};
+  const [priorStageIntent,priorPromoteIntent]=['stage.intent','promote.intent'].map(n=>entries.find(([event])=>event===n)[1]);
+  const smoke=entries.find(([event])=>event==='smoke.passed')[1];
+  smoke.weeklyRuntime={deploymentId,buildId:build.buildId,scopeDigest:'2'.repeat(64),weeklyConfigurationVerified:true,
+    rosterVerified:true,readOnlyVerified:true,outboundDenied:true};
+  const proof={manifestDigest:activation.manifestDigest,planDigest,runId:123,attempt:1,deploymentId,buildId:build.buildId,
+    artifactDigest:build.artifactDigest,previousConfigurationDigest:old.configurationDigest,resultingConfigurationDigest:updatedConfig,
+    verifiedRecipientCount:3,smokeDigest:digest(smoke),runtimeSmokeDigest:digest(smoke.weeklyRuntime)};
+  const live=entries.find(([event])=>event==='live.passed')[1];
+  const liveProof={planDigest,manifestDigest:activation.manifestDigest,deploymentId,buildId:build.buildId,
+    observationMs:live.observationMs,reporterEvidence:live.tradeFxDedicatedReporter,
+    reporterProofDigest:digest(live.tradeFxDedicatedReporter),stageDigest:digest(proof)};
+  const stageRequest={...priorStageIntent.request,configurationDigest:updatedConfig};
+  const promoteRequest={...priorPromoteIntent.request,configurationDigest:updatedConfig,stageEvidenceDigest:digest(proof),planDigest};
+  const settings=deriveWeeklyIntents(plan).flatMap((intent,i)=>[
+    ['nom_b_weekly_setting.intent',intent],
+    ['nom_b_weekly_setting.result',{...intent,kind:'applied',rowId:'row'+i,updatedAt:i+1,providerOperationId:'req'+i}],
+  ]);
+  const nativeJournal=new MemoryJournal();
+  const sequence=[...entries.slice(0,2),['nom_b_weekly_activation.intent',activation],...settings,
+    ['stage.intent',{...priorStageIntent,request:stageRequest,requestHash:digest(stageRequest)}],
+    entries.find(([event])=>event==='stage.result'),['nom_b_weekly_stage.verified',{proof,stagedSmoke:smoke}],
+    ['promote.intent',{...priorPromoteIntent,request:promoteRequest,requestHash:digest(promoteRequest)}],
+    entries.find(([event])=>event==='promote.result'),
+    ['nom_b_weekly_observation.verified',liveProof],['nom_b_weekly_live.verified',liveProof],
+  ];
+  for(const [event,data] of sequence) await nativeJournal.append(event,data);
+  await closeWeeklyConfigurationTransition({manifest,plan,journal:nativeJournal,
+    authorizeNativeReview:async proof=>proof,now:()=>Date.parse(capturedAt),
+    readLiveCompatibility:async()=>({sha,currentDeploymentId:deploymentId,configurationDigest:updatedConfig,
+      schemaDigest:old.schemaDigest,observedAt:capturedAt,...tradeFxRuntimeProfileBinding(manifest)})});
+  const closed=(await nativeJournal.read()).map(({payload})=>[payload.event,payload.data]);
+  const next=routineCandidate(409,{...old,sha,deploymentId,configurationDigest:updatedConfig});
+  return {first,liveDeployment,manifest,next,closed,build};
+}
+
+test('the next routine release can verify one closed weekly configuration edge and continue to the earlier anchor',async()=>{
+  const fixture=await weeklyTransitionFixture();
+  const base=journal(fixture.first,journalEvents(fixture.first,fixture.liveDeployment));
+  const history=githubHistory(new Map([
+    [fixture.manifest.candidate.sha,journal(fixture.manifest,fixture.closed)],
+    [fixture.first.candidate.sha,base],
+  ]));
+  await assert.rejects(shadow(history,fixture.next),error=>error===anchorReached);
+  assert.deepEqual(history.reads,[fixture.manifest.candidate.sha,fixture.first.candidate.sha,ROUTINE_SPEED_LIVE.sha]);
+  const forged=structuredClone(fixture.closed);
+  forged.find(([event])=>event==='nom_b_weekly_configuration.verified')[1].configurationDigest='0'.repeat(64);
+  const rejected=githubHistory(new Map([[fixture.manifest.candidate.sha,journal(fixture.manifest,forged)]]));
+  await assert.rejects(shadow(rejected,fixture.next),refused);
+  assert.deepEqual(rejected.reads,[fixture.manifest.candidate.sha]);
+});
+
+test('ordinary app staging refuses the typed weekly activation manifest before provider work',async()=>{
+  const fixture=await weeklyTransitionFixture();
+  await assert.rejects(stageRelease({manifest:fixture.manifest,build:fixture.build}),{code:'NOM_B_WEEKLY_PROTECTED_WORKFLOW_REQUIRED'});
 });

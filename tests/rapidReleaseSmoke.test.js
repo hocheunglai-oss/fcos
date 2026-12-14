@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
@@ -9,7 +9,17 @@ import { APP_MODULES } from '../src/lib/authModules.js';
 import { MODULE_READERS, MODULE_SURFACES, moduleReadBody, moduleReaderPayloadVerified } from '../scripts/lib/rapid-release/normal-role-readers.mjs';
 import { isSafeSmokeBrowserDiagnostic } from '../scripts/lib/rapid-release/smoke-policy.mjs';
 import { FCOS_READ_ONLY_CI as ci } from '../config/fcosCiIdentity.js';
-import { diagnoseStagedSmoke, runPreBootstrapSmoke, runStagedSmoke, observeLive, stagedBrowserRequestAllowed, verifyMonthlyOfficeDownload, TRADING_FX_STAGED_DENIAL_HANDLERS } from '../scripts/lib/rapid-release/smoke.mjs';
+import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
+import { artifactDigest } from '../scripts/lib/rapid-release/build.mjs';
+import { publishCompletedLabel } from '../scripts/lib/rapid-release/engine.mjs';
+import { MemoryJournal, pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
+import { prepareWeeklyActivationStage } from '../scripts/lib/rapid-release/nom-b-weekly-activation/prepare-stage.mjs';
+import { promoteWeeklyActivation, verifyWeeklyPromotionTime } from '../scripts/lib/rapid-release/nom-b-weekly-activation/promote-stage.mjs';
+import { closeWeeklyConfigurationTransition, verifyWeeklyConfigurationLineage } from '../scripts/lib/rapid-release/nom-b-weekly-activation/configuration-lineage.mjs';
+import { deriveWeeklyIntents } from '../scripts/lib/rapid-release/nom-b-weekly-activation/operation-journal.mjs';
+import { verifyWeeklyConfigurationEvidence, weeklyEnabledKey, weeklyRosterKey } from '../scripts/lib/rapid-release/nom-b-weekly-activation/configuration-evidence.mjs';
+import { weeklyRuntimeScopeDigest } from '../scripts/lib/rapid-release/nom-b-weekly-activation/runtime-smoke-evidence.mjs';
+import { diagnoseStagedSmoke, runPreBootstrapSmoke, runStagedSmoke, runNomBWeeklyActivationSmoke, observeLive, stagedBrowserRequestAllowed, verifyMonthlyOfficeDownload, TRADING_FX_STAGED_DENIAL_HANDLERS } from '../scripts/lib/rapid-release/smoke.mjs';
 
 const origin = 'https://fcos-a1b2c3d4e-hocheunglai-6535s-projects.vercel.app';
 const issuer = new URL(FCOS_CONNECTION_POLICY.integrations.fcunoIdentityFederation.issuer).origin;
@@ -52,7 +62,7 @@ const readPayloads = {
 
 // Fixtures replace browser/provider transports. They simulate the app-owned
 // bootstrap response and actual response events; they never establish live proof.
-function browserFixture({ badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, existingDraftActionVisible = false, existingDraftRouteRegression = false, marketReadTimeouts = 0, marketResponseStatus = 200, marketNavigationError = null, marketPageClosed = false, closeFirstMarketsFor = null, nativeGateFailure = false, runtimeFailure = false, websocketFailure = false, failContextCleanup = false, moduleReadTimeouts = {} } = {}) {
+function browserFixture({ badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, existingDraftActionVisible = false, existingDraftRouteRegression = false, marketReadTimeouts = 0, marketResponseStatus = 200, marketNavigationError = null, marketPageClosed = false, closeFirstMarketsFor = null, nativeGateFailure = false, runtimeFailure = false, websocketFailure = false, failContextCleanup = false, moduleReadTimeouts = {}, weeklyRuntimeResponse } = {}) {
   const observations = { launches: [], reads: [], contextsClosed: 0, browsersClosed: 0, nativeAborts: 0 };
   const remainingTimeouts = { ...moduleReadTimeouts };
   let firstClosure = Boolean(closeFirstMarketsFor);
@@ -81,6 +91,14 @@ function browserFixture({ badIdentity = false, badRead = false, badDenial = fals
           const url = overrides.url || request.url();
           observations.reads.push({ url, method: overrides.method || request.method(), body: overrides.postData, timeout: overrides.timeout });
           if (url.endsWith('/authContext')) return apiResponse(url, auth(), 200, request);
+          if (weeklyRuntimeResponse && url.endsWith('/missingNomBWeeklyRuntimeProof')) {
+            observations.weeklyRuntimeRole = auth().user.user_type;
+            assert.equal(overrides.maxRedirects,0);
+            assert.equal(overrides.maxRetries,0);
+            return { ...apiResponse(url,weeklyRuntimeResponse), headers: () => ({
+              'cache-control':'no-store','x-fcos-handler-mutation':'0','x-fcos-external-action':'0',
+            }) };
+          }
           if (url.endsWith('/companyFxHistoryGet')) return apiResponse(url, { canSave: true, rows: companyFxRows });
           if (groupedBoundaryRegression && url.endsWith('/xeroFinancialDocumentPreservationRun')) return apiResponse(url, {});
           if (tradingFxRouteRegression && email !== ci.email && url.endsWith('/xeroNativeDocumentApply')) return apiResponse(url, {});
@@ -773,4 +791,331 @@ test('Monthly Office smoke validates the downloaded workbook and reports bounded
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+function weeklyActivationFixture(overrides = {}) {
+  const base = manifest({modules:['dashboard','markets','admin'],normalRole:true,broad:true,database:false,salesforce:false});
+  const shape = { ...base, controllerSha:'1'.repeat(40), prerequisites:null,
+    candidate:{...base.candidate,lockDigest:'2'.repeat(64)},
+    previous:{sha:'4'.repeat(40),deploymentId:'dpl_Previous',configurationDigest:'3'.repeat(64)} };
+  const {candidate,controllerSha} = shape;
+  const build = { candidateSha:candidate.sha,controllerSha,sourceDigest:candidate.sourceDigest,lockDigest:candidate.lockDigest,
+    buildId:staged.buildId,artifactDigest:'5'.repeat(64),qualityPassed:true,performancePassed:true };
+  const plan = { runId:100,attempt:1,manifestDigest:digest(shape),sourceCommit:candidate.sha,
+    baselineDeployment:shape.previous.deploymentId,configurationDigest:shape.previous.configurationDigest,
+    reporterDigest:'6'.repeat(64),rosterDigest:'7'.repeat(64),artifactDigest:build.artifactDigest };
+  const reviewed = { runId:plan.runId,attempt:plan.attempt,manifestDigest:plan.manifestDigest,
+    planDigest:digest(plan),decision:'approved' };
+  const runtime = {deploymentId:staged.id,weeklyConfigured:true,rosterMatches:true,readOnly:true,outboundAllowed:false,
+    ...overrides};
+  const fixture = browserFixture({role:'general_manager',weeklyRuntimeResponse:runtime});
+  const options = {manifest:shape,staged:{...staged,state:'READY',aliasAssigned:false,artifactDigest:build.artifactDigest,
+    tradeFxReporterDigest:plan.reporterDigest,manifestHash:plan.manifestDigest},
+    env:{...env,FCOS_HOSTED_NORMAL_EXPECTED_ROLE:'general_manager'},fetchImpl:publicFetch(),browserFactory:fixture.browserFactory};
+  return {options,activation:{plan,reviewed,build},fixture};
+}
+
+test('Nom B activation borrows only the verified GM session for a single unaliased runtime read',async()=>{
+  const {options,activation,fixture}=weeklyActivationFixture();
+  const proof=await runNomBWeeklyActivationSmoke(options,activation);
+  const reads=fixture.observations.reads.filter(read=>read.url.endsWith('/missingNomBWeeklyRuntimeProof'));
+  assert.equal(reads.length,1);
+  assert.equal(fixture.observations.weeklyRuntimeRole,'general_manager');
+  assert.deepEqual(JSON.parse(reads[0].body),{deploymentId:staged.id,rosterDigest:activation.plan.rosterDigest});
+  assert.equal(proof.weeklyRuntime.scopeDigest,weeklyRuntimeScopeDigest({deploymentId:staged.id,buildId:staged.buildId,
+    rosterDigest:activation.plan.rosterDigest,stageMode:'activation'}));
+  assert.equal(proof.weeklyRuntime.outboundDenied,true);
+  assert.equal(proof.businessWrites,0);
+  assert.equal(JSON.stringify(proof).includes(activation.plan.rosterDigest),false);
+});
+
+test('ordinary smoke does not accept a Nom B runtime callback in its options',async()=>{
+  const {options,activation,fixture}=weeklyActivationFixture();
+  const proof=await runStagedSmoke({...options,weeklyActivation:activation});
+  assert.equal(proof.weeklyRuntime,undefined);
+  assert.equal(fixture.observations.reads.some(read=>read.url.endsWith('/missingNomBWeeklyRuntimeProof')),false);
+});
+
+test('Nom B activation refuses a non-GM or an aliased deployment before launching a browser',async()=>{
+  const {options,activation,fixture}=weeklyActivationFixture();
+  await assert.rejects(runNomBWeeklyActivationSmoke({...options,env:{...options.env,FCOS_HOSTED_NORMAL_EXPECTED_ROLE:'manager'}},activation),
+    {code:'SMOKE_NOM_B_WEEKLY_ADMIN_REQUIRED'});
+  await assert.rejects(runNomBWeeklyActivationSmoke({...options,staged:{...options.staged,aliasAssigned:true}},activation),
+    {code:'SMOKE_NOM_B_WEEKLY_STAGE_BINDING_INVALID'});
+  assert.equal(fixture.observations.launches.length,0);
+});
+
+test('Nom B activation refuses a response with outbound delivery open and no retry',async()=>{
+  const {options,activation,fixture}=weeklyActivationFixture({outboundAllowed:true});
+  await assert.rejects(runNomBWeeklyActivationSmoke(options,activation),{code:'SMOKE_NOM_B_WEEKLY_RUNTIME_UNVERIFIED'});
+  assert.equal(fixture.observations.reads.filter(read=>read.url.endsWith('/missingNomBWeeklyRuntimeProof')).length,1);
+  assert.equal(fixture.observations.contextsClosed,2);
+});
+
+async function preparedWeeklyStage(t) {
+  const pin=targets();
+  const {projectId,teamId:accountId}=pin;
+  const project={id:projectId,accountId,autoAssignCustomDomains:false,nodeVersion:'24.x'};
+  const oldRow={id:'baseline-the-only-entry',key:'FCOS_EXISTING_SETTING',updatedAt:1,target:['production'],type:'encrypted'};
+  const previous={sha:'2'.repeat(40),schemaDigest:'3'.repeat(64),deploymentId:'dpl_WeeklyBaseline',
+    configurationDigest:digest({projectId,accountId,nodeVersion:'24.x',environment:[oldRow]})};
+  const candidate={sha:staged.sha,sourceDigest:'b'.repeat(64),lockDigest:'5'.repeat(64)};
+  const m=createManifest({candidate,controllerSha:'6'.repeat(40),previous,paths:['api/_missingNomBWeekly.js'],
+    moduleInventory:['dashboard','markets','admin'].map(id=>({id,path:MODULE_READERS[id].route || MODULE_SURFACES[id].route})),
+    publicEnvironment:{VITE_SUPABASE_URL:supabase,VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_'+ 'p'.repeat(26)},
+    releaseId:'rapid-nom-b-activation-test'});
+  const directory=await mkdtemp(join(tmpdir(),'weekly-stage-test-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const output=join(directory,'.vercel','output');
+  await mkdir(join(output,'static'),{recursive:true});
+  await writeFile(join(output,'config.json'),'{"version":3}');
+  await writeFile(join(output,'static','app-version.json'),JSON.stringify({commit:candidate.sha,
+    buildId:m.build.buildId,sourceDigest:candidate.sourceDigest}));
+  const build={schemaVersion:1,candidateSha:candidate.sha,controllerSha:m.controllerSha,sourceDigest:candidate.sourceDigest,
+    lockDigest:candidate.lockDigest,node:m.build.node,buildId:m.build.buildId,artifactDigest:artifactDigest(output),
+    qualityPassed:true,performancePassed:true};
+  const hashes=['c','d','e'].map(letter=>letter.repeat(64));
+  const plan={runId:123,attempt:1,manifestDigest:digest(m),sourceCommit:candidate.sha,baselineDeployment:previous.deploymentId,
+    configurationDigest:previous.configurationDigest,reporterDigest:'7'.repeat(64),rosterDigest:digest(hashes),artifactDigest:build.artifactDigest,
+    promotionDeadline:'2026-12-14T12:00:00.000Z'};
+  const journal=new MemoryJournal();
+  await journal.append('release.prepared',{manifest:m});
+  await journal.append('build.passed',build);
+  await journal.append('nom_b_weekly_activation.intent',{operationId:digest(plan),planDigest:digest(plan),manifestDigest:digest(m),runId:123,attempt:1});
+  const environment=[oldRow];
+  for(const [index,intent] of deriveWeeklyIntents(plan).entries()) {
+    const id='setting-'+index;
+    environment.push({id,key:intent.key,target:['production'],type:'encrypted',updatedAt:2+index});
+    await journal.append('nom_b_weekly_setting.intent',intent);
+    await journal.append('nom_b_weekly_setting.result',{...intent,kind:'applied',rowId:id,updatedAt:2+index,providerOperationId:'request-'+id});
+  }
+  const common={project,catalogComplete:true,linkedSharedEnvironment:[],liveCommit:previous.sha,liveDeployment:previous.deploymentId};
+  const baseline={...common,environment:[oldRow]};
+  const observed={...common,environment};
+  const values={[weeklyRosterKey]:hashes.join(','),[weeklyEnabledKey]:'true'};
+  const configuration=verifyWeeklyConfigurationEvidence({baseline,observed,values,plan:{
+    liveCommit:previous.sha,liveDeployment:previous.deploymentId,approvedRosterDigest:plan.rosterDigest,
+    configurationDigest:plan.configurationDigest,
+  }});
+  const ready = {...staged,state:'READY',buildId:build.buildId,artifactDigest:build.artifactDigest,manifestHash:digest(m),
+    operationId:m.releaseId+'-stage',tradeFxReporterDigest:plan.reporterDigest};
+  const runtime={deploymentId:staged.id,weeklyConfigured:true,rosterMatches:true,readOnly:true,outboundAllowed:false};
+  const fixture=browserFixture({role:'general_manager',weeklyRuntimeResponse:runtime});
+  const counts={stage:0,auth:0,discovery:0,absence:0,ready:0,promotions:0,promotionDiscovery:0,observation:0};
+  const simulate={unknown:false,observed:false,alias:false,promotionAckLost:false,promoted:false,reporterUnverified:false};
+  const provider={
+    async assertOwnership({phase}) { assert.ok(['stage','promote'].includes(phase)); },
+    async assertStageOperationAbsent(id) { counts.absence++; assert.equal(id,ready.operationId); },
+    async stage(context) {
+      counts.stage++;
+      assert.equal(context.operationId,ready.operationId);
+      assert.equal(context.manifestHash,ready.manifestHash);
+      assert.equal(context.request.configurationDigest,configuration.resultingConfigurationDigest);
+      if(simulate.unknown) throw Error('fixture provider ACK lost');
+      return ready;
+    },
+    async discover(context) {
+      if (context.phase==='promote') {
+        counts.promotionDiscovery++;
+        return simulate.promoted?{outcome:'applied',result:ready}:{outcome:'unknown'};
+      }
+      counts.discovery++;
+      assert.equal(context.operationId,ready.operationId);
+      return simulate.observed?{outcome:'applied',result:ready}:{outcome:'unknown'};
+    },
+    async ready(id) { counts.ready++; assert.equal(id,staged.id); return ready; },
+    async rawDeployment(id) { assert.equal(id,staged.id); return {id,aliasAssigned:simulate.alias||simulate.promoted}; },
+    async currentProduction() { return simulate.promoted?ready:{id:previous.deploymentId,sha:previous.sha,tradeFxReporterDigest:plan.reporterDigest}; },
+    async promote(context) {
+      ++counts.promotions;
+      assert.equal(context.staged.id,ready.id);
+      simulate.promoted=true;
+      if (simulate.promotionAckLost) throw Error('fixture alias acknowledgement lost');
+      return ready;
+    },
+  };
+  const options={plan,manifest:m,build,baseline,journal,provider,artifactDirectory:directory,
+    settingsReceipt:{state:'settings_verified',planDigest:digest(plan),configuration},
+    authorizeNativeReview:async expected=>{ counts.auth++;return expected; },
+    readConfiguration:async()=>({observed,values}),
+    smokeOptions:{env:{...env,FCOS_HOSTED_NORMAL_EXPECTED_ROLE:'general_manager'},browserFactory:fixture.browserFactory,
+      fetchImpl:url=>String(url).endsWith('/app-version.json')
+        ? jsonResponse(url,{buildId:build.buildId,commit:candidate.sha,sourceDigest:candidate.sourceDigest})
+        : String(url).endsWith('/api/release-identity')
+          ? jsonResponse(url,{schemaVersion:1,buildId:build.buildId,commit:candidate.sha,sourceDigest:candidate.sourceDigest})
+          : publicFetch()(url)},
+  };
+  const promotion={stageOptions:options,now:()=>Date.parse('2026-12-14T10:00:00.000Z'),
+    async observe({staged,durationMs}) {
+      counts.observation++;
+      assert.equal(durationMs,300000);
+      return {passed:true,deploymentId:staged.id,buildId:staged.buildId,observationMs:durationMs,businessWrites:0};
+    },
+    async verifyReporter({manifest,staged}) {
+      return {manifestHash:digest(manifest),deploymentId:staged.id,buildId:staged.buildId,signedReadVerified:true,
+        candidateSha:manifest.candidate.sha,actorHash:'8'.repeat(64),permissionScopeDigest:'9'.repeat(64),
+        observedAt:'2026-12-14T10:05:00.000Z',permissionsReadOnlyVerified:!simulate.reporterUnverified,reportReadComplete:true,businessWrites:0};
+    },
+    async readLiveConfiguration(proof) {
+      assert.equal(proof.deploymentId,ready.id);
+      return {observed:{...observed,liveDeployment:ready.id,liveCommit:ready.sha},values};
+    },
+  };
+  return {options,promotion,ready,simulate,counts,fixture,output};
+}
+
+test('records a verified stage for the exact build and reuses smoke only after fresh provider readback',async t=>{
+  const scene=await preparedWeeklyStage(t);
+  const result=await prepareWeeklyActivationStage(scene.options);
+  assert.equal(result.state,'weekly_stage_verified');
+  assert.equal(result.stage.deploymentId,scene.ready.id);
+  assert.deepEqual(pendingOperations(await scene.options.journal.read()).map(item=>item.event),['nom_b_weekly_activation.intent']);
+  assert.equal(scene.counts.stage,1);
+  assert.equal(scene.fixture.observations.launches.length,2);
+  assert.deepEqual(await prepareWeeklyActivationStage(scene.options),result);
+  assert.equal(scene.counts.stage,1);
+  assert.equal(scene.fixture.observations.launches.length,2);
+  scene.simulate.alias=true;
+  await assert.rejects(prepareWeeklyActivationStage(scene.options));
+});
+
+test('an unknown stage acknowledgement only reconciles the original immutable operation',async t=>{
+  const scene=await preparedWeeklyStage(t);
+  scene.simulate.unknown=true;
+  const first=await prepareWeeklyActivationStage(scene.options);
+  assert.equal(first.waiting,true);
+  assert.deepEqual(await prepareWeeklyActivationStage(scene.options),first);
+  assert.equal(scene.counts.stage,1);
+  assert.equal(scene.counts.absence,1);
+  assert.equal(scene.counts.discovery,1);
+  scene.simulate.observed=true;
+  assert.equal((await prepareWeeklyActivationStage(scene.options)).state,'weekly_stage_verified');
+  assert.equal(scene.counts.stage,1);
+});
+
+test('refuses a changed artifact before upload or browser login',async t=>{
+  const scene=await preparedWeeklyStage(t);
+  await writeFile(join(scene.output,'static','tampered.json'),'{}');
+  await assert.rejects(prepareWeeklyActivationStage(scene.options),{code:'ARTIFACT_DIGEST_CHANGED'});
+  assert.equal(scene.counts.stage,0);
+  assert.equal(scene.fixture.observations.launches.length,0);
+});
+
+test('promotes once and verifies five-minute observation, reporter, settings and exact alias',async t=>{
+  const scene=await preparedWeeklyStage(t);
+  const result=await promoteWeeklyActivation(scene.promotion);
+  assert.equal(result.state,'weekly_live_verified_pending_closeout');
+  assert.equal(result.live.observationMs,300000);
+  assert.equal(scene.counts.promotions,1);
+  assert.equal(scene.counts.observation,1);
+  const chain=await scene.options.journal.read();
+  assert.deepEqual(pendingOperations(chain).map(row=>row.event),['nom_b_weekly_activation.intent']);
+  assert.equal(chain.filter(row=>row.payload.event==='nom_b_weekly_live.verified').length,1);
+});
+
+test('an uncertain alias acknowledgement only reads the original promotion',async t=>{
+  const scene=await preparedWeeklyStage(t);
+  scene.simulate.promotionAckLost=true;
+  assert.equal((await promoteWeeklyActivation(scene.promotion)).waiting,true);
+  assert.equal(scene.counts.promotions,1);
+  assert.equal(scene.counts.observation,0);
+  const recovered=await promoteWeeklyActivation(scene.promotion);
+  assert.equal(recovered.state,'weekly_live_verified_pending_closeout');
+  assert.equal(scene.counts.promotionDiscovery,1);
+  assert.equal(scene.counts.promotions,1);
+});
+
+test('a failed reporter proof keeps closeout pending without attempting another alias write',async t=>{
+  const scene=await preparedWeeklyStage(t);
+  scene.simulate.reporterUnverified=true;
+  const blocked=await promoteWeeklyActivation(scene.promotion);
+  assert.equal(blocked.state,'weekly_live_readback_required');
+  assert.equal(blocked.pendingCheck,'reporter');
+  assert.equal(scene.counts.promotions,1);
+  assert.equal((await scene.options.journal.read()).some(row=>row.payload.event==='nom_b_weekly_live.verified'),false);
+  scene.simulate.reporterUnverified=false;
+  assert.equal((await promoteWeeklyActivation(scene.promotion)).state,'weekly_live_verified_pending_closeout');
+  assert.equal(scene.counts.promotions,1);
+});
+
+test('promotion is refused when its observation could overlap the Monday Hong Kong send window',()=>{
+  const deadline='2026-12-14T14:00:00.000Z';
+  for(const time of ['2026-12-14T02:56:00.000Z','2026-12-14T03:45:00.000Z','2026-12-14T05:25:00.000Z']) {
+    assert.throws(()=>verifyWeeklyPromotionTime({now:Date.parse(time),deadline}),/NOM_B_WEEKLY_PROMOTION_WINDOW_CLOSED/);
+  }
+  verifyWeeklyPromotionTime({now:Date.parse('2026-12-14T10:00:00.000Z'),deadline});
+});
+
+test('a catalog timeout preserves the verified observation for read-only recovery',async t=>{
+  const scene=await preparedWeeklyStage(t);
+  const readLiveConfiguration=scene.promotion.readLiveConfiguration;
+  let failRead=true;
+  scene.promotion.readLiveConfiguration=async proof=>{
+    if(failRead) throw Error('fixture catalog timeout');
+    return readLiveConfiguration(proof);
+  };
+  const pending=await promoteWeeklyActivation(scene.promotion);
+  assert.equal(pending.pendingCheck,'configuration');
+  assert.equal(scene.counts.observation,1);
+  assert.equal(scene.counts.promotions,1);
+  failRead=false;
+  const recovered=await promoteWeeklyActivation(scene.promotion);
+  assert.equal(recovered.state,'weekly_live_verified_pending_closeout');
+  assert.deepEqual(await promoteWeeklyActivation(scene.promotion),recovered);
+  assert.equal(scene.counts.observation,1);
+  assert.equal(scene.counts.promotions,1);
+  const chain=await scene.options.journal.read();
+  assert.equal(chain.filter(row=>row.payload.event==='nom_b_weekly_observation.verified').length,1);
+  assert.equal(chain.filter(row=>row.payload.event==='nom_b_weekly_live.verified').length,1);
+});
+
+test('weekly closeout makes one exact configuration edge available to the next release',async t=>{
+  const scene=await preparedWeeklyStage(t);
+  assert.equal((await promoteWeeklyActivation(scene.promotion)).state,'weekly_live_verified_pending_closeout');
+  const {manifest,plan,journal,settingsReceipt}=scene.options;
+  const current={sha:manifest.candidate.sha,currentDeploymentId:scene.ready.id,schemaDigest:manifest.previous.schemaDigest,
+    configurationDigest:settingsReceipt.configuration.resultingConfigurationDigest,observedAt:'2026-12-14T10:09:20.000Z'};
+  const close={manifest,plan,journal,authorizeNativeReview:scene.options.authorizeNativeReview,
+    readLiveCompatibility:async()=>current,now:()=>Date.parse('2026-12-14T10:10:00.000Z')};
+  const rejected={...close,readLiveCompatibility:async()=>({...current,configurationDigest:'1'.repeat(64)})};
+  await assert.rejects(closeWeeklyConfigurationTransition(rejected));
+  assert.equal(pendingOperations(await journal.read()).length,1);
+  const result=await closeWeeklyConfigurationTransition(close);
+  assert.equal(result.state,'weekly_activation_closed');
+  const chain=await journal.read();
+  assert.equal(chain.at(-1).payload.event,'nom_b_weekly_activation.result');
+  assert.deepEqual(pendingOperations(chain),[]);
+  const successorPrevious={sha:current.sha,deploymentId:current.currentDeploymentId,configurationDigest:current.configurationDigest,
+    schemaDigest:current.schemaDigest};
+  const transition=verifyWeeklyConfigurationLineage({manifest,chain,successorPrevious});
+  assert.equal(result.transitionDigest,digest(transition));
+  assert.equal(transition.previousConfigurationDigest,manifest.previous.configurationDigest);
+  assert.equal(transition.configurationDigest,successorPrevious.configurationDigest);
+  assert.equal(JSON.stringify(transition).includes(plan.rosterDigest),false);
+  assert.throws(()=>verifyWeeklyConfigurationLineage({manifest,chain,successorPrevious:{...successorPrevious,schemaDigest:'9'.repeat(64)}}));
+  assert.throws(()=>verifyWeeklyConfigurationLineage({manifest,chain:chain.slice(0,-1),successorPrevious}));
+  const forged=structuredClone(chain);
+  forged.find(row=>row.payload.event==='nom_b_weekly_configuration.verified').payload.data.settingsDigest='1'.repeat(64);
+  assert.throws(()=>verifyWeeklyConfigurationLineage({manifest,chain:forged,successorPrevious}));
+  assert.deepEqual(await closeWeeklyConfigurationTransition(close),result);
+  assert.equal((await journal.read()).filter(row=>row.payload.event==='release.complete').length,1);
+});
+
+test('the weekly label reuses the first verified live stamp after closeout',async t=>{
+  const scene=await preparedWeeklyStage(t);
+  const result=await promoteWeeklyActivation(scene.promotion);
+  assert.equal(result.state,'weekly_live_verified_pending_closeout');
+  const {manifest,plan,journal,settingsReceipt}=scene.options;
+  const stamp=(await journal.read()).find(row=>row.payload.event==='production.activated')?.payload.data;
+  assert.equal(stamp.deploymentId,scene.ready.id);
+  assert.equal(stamp.manifestHash,digest(manifest));
+  const observedAt=new Date().toISOString();
+  await closeWeeklyConfigurationTransition({manifest,plan,journal,authorizeNativeReview:scene.options.authorizeNativeReview,
+    readLiveCompatibility:async()=>({sha:manifest.candidate.sha,currentDeploymentId:scene.ready.id,
+      configurationDigest:settingsReceipt.configuration.resultingConfigurationDigest,schemaDigest:manifest.previous.schemaDigest,observedAt})});
+  const calls=[];
+  const label=()=>publishCompletedLabel({manifest,journal,staged:scene.ready,publishReleaseLabel:async value=>calls.push(value)});
+  assert.deepEqual(await label(),{status:'published'});
+  assert.deepEqual(await label(),{status:'published'});
+  assert.deepEqual(calls,[{manifest,...stamp}]);
 });

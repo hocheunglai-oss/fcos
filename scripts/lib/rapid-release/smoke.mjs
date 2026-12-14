@@ -1,5 +1,7 @@
 import { releaseListDesktopRoute, releaseListReadPath, verifyReleaseListDesktop } from './release-list-smoke.mjs';
 import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.mjs';
+import { assertWeeklyActivationStage } from './nom-b-weekly-activation/activation-stage-admission.mjs';
+import { verifyStagedWeeklyRuntime } from './nom-b-weekly-activation/runtime-smoke-evidence.mjs';
 import { fixedExtraCostStemId, fixedExtraCostStemRoute, verifyFixedExtraCostDesktop } from './fixed-extra-cost-smoke.mjs';
 import { requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
@@ -622,7 +624,7 @@ async function verifyWriteDenials(route, origin, normal, handlers, failureCode) 
 }
 
 async function browserRun({ origin, manifest, credentials, normal, modules, env, browserFactory, diagnostic,
-  historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired, releaseListRequired }) {
+  historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired, releaseListRequired, weeklyActivation }) {
   async function checkModule(module, surface, check) {
     const start = performance.now();
     let receipt, code;
@@ -640,7 +642,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
   let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
   const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
-  let fixedExtraCost, releaseList, weeklyOutcome, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
+  let fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
   probeFailure.catch(() => {});
   const probeSettled = new Promise(resolve => { resolveProbe = resolve; });
@@ -666,6 +668,10 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
         requireFact(actual.url() === `${origin}/api/functions/authContext` && actual.status() === 200, 'SMOKE_LOGIN_NOT_PROVEN');
         const authorization = await actual.json();
         assertIdentity(authorization, credentials, normal, modules);
+        if (weeklyActivation) {
+          try { weeklyRuntime = await verifyStagedWeeklyRuntime({ route, ...weeklyActivation }); }
+          catch { throw fail('SMOKE_NOM_B_WEEKLY_RUNTIME_UNVERIFIED'); }
+        }
         requireFact(!normal || authorization.workspacePreferences?.initialized !== false, 'NORMAL_ROLE_PREFERENCES_REQUIRE_INITIALIZATION');
         if (supplierBucketRequired) supplierBucketVerified = await verifySupplierBucketRoutes(route, origin, normal);
         if (groupedPetroleumRequired) groupedPetroleumVerified = await verifyGroupedPetroleumRoutes(route, origin, normal);
@@ -825,7 +831,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
       ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
-      ...(weeklyOutcome ? { weeklyOutcome } : {}), ...(releaseList ? { releaseList } : {}), ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
+      ...(weeklyRuntime ? { weeklyRuntime } : {}), ...(weeklyOutcome ? { weeklyOutcome } : {}), ...(releaseList ? { releaseList } : {}), ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
   } catch (error) {
     const cause = probeError || error;
     // A context deliberately closed by the request gate is a hard failure.
@@ -855,6 +861,17 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
 
 export function runStagedSmoke(options) {
   return stagedSmoke(options);
+}
+
+// The protected activation executor supplies fresh native review, build and
+// stage evidence. The ordinary smoke entry point has no activation request.
+export async function runNomBWeeklyActivationSmoke(options, { plan, reviewed, build } = {}) {
+  const { manifest, staged } = options;
+  try { assertWeeklyActivationStage({ plan, manifest, reviewed, build, staged }); }
+  catch { throw fail('SMOKE_NOM_B_WEEKLY_STAGE_BINDING_INVALID'); }
+  const deployment = { id: staged.id, url: staged.url, buildId: staged.buildId, aliasAssigned: staged.aliasAssigned };
+  const review = { deploymentId: staged.id, buildId: staged.buildId, stageMode: 'activation', rosterDigest: plan.rosterDigest, rosterNonce: plan.rosterNonce };
+  return stagedSmoke(options, undefined, [], { deployment, review });
 }
 
 export async function runPreBootstrapSmoke(options, verifiedBootstrapFingerprint) {
@@ -900,7 +917,7 @@ function isClosedMarketsNavigation(error) {
     && error.smokeSurface === 'read' && error.smokeNavigationCategory === 'context_closed';
 }
 
-async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fetch, browserFactory, afterPrerequisites = false, requireNormalRole = false } = {}, diagnostic, deferredModules = []) {
+async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fetch, browserFactory, afterPrerequisites = false, requireNormalRole = false } = {}, diagnostic, deferredModules = [], weeklyActivation) {
   const origin = binding(manifest, staged);
   const selected = unique(manifest.selection?.modules || []).filter(module => !deferredModules.includes(module));
   const expanded = String(env.FCOS_RAPID_NORMAL_REQUIRED_MODULES || '').split(',').map(value => value.trim())
@@ -927,6 +944,8 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   const normal = normalRoleRequired ? credentialsFor(env, true) : null;
   const dashboardRequired = isDashboardReporterContinuation(manifest);
   requireFact(!dashboardRequired || normal?.role === 'general_manager', 'SMOKE_DASHBOARD_GROSS_PROFIT_ROLE_REQUIRED');
+  requireFact(!weeklyActivation || normal?.role === 'general_manager' && normalModules.includes('admin'),
+    'SMOKE_NOM_B_WEEKLY_ADMIN_REQUIRED');
   const releaseListRequired = requiresReleaseListSmoke(manifest, afterPrerequisites);
   requireFact(!releaseListRequired || normal?.role === 'general_manager', 'SMOKE_RELEASE_LIST_ADMIN_REQUIRED');
   const historyRequired = afterPrerequisites && requiresCompanyFxHistorySmoke(manifest);
@@ -964,7 +983,9 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   const restricted = await runRole({ origin, manifest, credentials: ci, normal: false, modules: baselineModules, env, browserFactory: launch,
     supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired });
   const ordinary = normal ? await runRole({ origin, manifest, credentials: normal, normal: true, modules: normalModules, env, browserFactory: launch,
-    diagnostic, historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired, releaseListRequired }) : null;
+    diagnostic, historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired,
+    releaseListRequired, weeklyActivation }) : null;
+  if (weeklyActivation) requireFact(ordinary?.weeklyRuntime, 'SMOKE_NOM_B_WEEKLY_RUNTIME_UNVERIFIED');
   const tradeFxStagedDenials = await collectTradeFxStagedDenials({ manifest, staged, fetchImpl, bypass:env.FCOS_E2E_VERCEL_BYPASS });
   return { passed: true, deploymentId: staged.id, buildId: staged.buildId, login: true, restrictedAccess: true, businessWrites: 0,
     modules: unique([...restricted.modules, ...(ordinary?.modules || [])]), restrictedEvidence: restricted,
@@ -986,6 +1007,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
       desktopHeldVerified: ordinary?.desktopChecks.some(check => check.existingDraftHeld === true) === true,
     } } : {}),
     ...(releaseListRequired ? { releaseList: ordinary?.releaseList } : {}),
+    ...(weeklyActivation ? { weeklyRuntime: ordinary.weeklyRuntime } : {}),
     ...(requiresWeeklyOutcomeSmoke(manifest) ? { weeklyOutcome: ordinary?.weeklyOutcome } : {}),
     ...(monthlyOfficeRequired ? { monthlyOffice: ordinary?.monthlyOfficeVerified } : {}),
     ...(dashboardRequired ? { dashboardGrossProfit: ordinary?.dashboardGrossProfit } : {}),
