@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { routineReporterScope, routineReporterReleaseId, workNotificationActionPaths } from './routine-reporter-scope.mjs';
+import {
+  reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths,
+} from './routine-reporter-scope.mjs';
 import { isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
 
@@ -90,7 +92,8 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
     }
   }
   const permitted = v1 ? new Set(manifest.paths) : allowed;
-  const requiredApp = routineApp[scope] ?? app;
+  const reviewedBlobs = reviewedRoutineReporterBlobs[scope];
+  const requiredApp = reviewedBlobs?.[0][0] ?? routineApp[scope] ?? app;
   const changes = [];
   for (const path of new Set([...before.keys(), ...after.keys()])) {
     const a = before.get(path), b = after.get(path);
@@ -107,6 +110,10 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const paths = changes.map(row => row.path).sort();
   check(Array.isArray(manifest.paths) && manifest.paths.length === paths.length
     && [...manifest.paths].sort().every((path, index) => path === paths[index]), fail);
+  if (reviewedBlobs) {
+    check(reviewedBlobs.every(([path, oldSha, newSha]) =>
+      (before.get(path)?.sha ?? null) === oldSha && after.get(path)?.sha === newSha), fail);
+  }
   if (v1 && scope === 'nom-b-document-signature') {
     const readBlob = async entry => {
       const blob = await github.read(`${route}/git/blobs/${entry.sha}`);
