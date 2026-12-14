@@ -1,5 +1,5 @@
 import { weeklyReminderSummary, weeklyScoringSummary } from '../shared/nomBWeeklyCoverage.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { isExternalActionEnabled } from './_externalActionGates.js';
 import { createMissingNomBGateway, isCancelledStem, resolveMissingNomBOwner } from './_missingNomB.js';
@@ -213,6 +213,20 @@ function groupIds(ids, size = 100) {
   const result = [];
   for (let i = 0; i < ids.length; i += size) result.push(ids.slice(i, i + size));
   return result;
+}
+
+// A Salesforce identity match alone cannot grant team-wide report history.
+function reviewedRecipients(members, env) {
+  const hashes = (env.FCOS_NOM_B_WEEKLY_RECIPIENT_HASHES || '').split(',').map(v => v.trim());
+  const approved = new Set(hashes);
+  if (approved.size !== hashes.length || hashes.some(h => !/^[a-f0-9]{64}$/.test(h))) {
+    throw fail('NOM_B_WEEKLY_REVIEW_REQUIRED','Verify the approved weekly recipient list.');
+  }
+  const roster = members.roster.filter(({user_id,email}) => approved.has(
+    createHash('sha256').update(JSON.stringify([user_id,lowerEmail(email)])).digest('hex')
+  ));
+  if (!roster.length) throw fail('NOM_B_WEEKLY_REVIEW_REQUIRED','No current trader matches the approved weekly recipient list.');
+  return { ...members, roster, held:members.roster.length - roster.length };
 }
 
 async function loadRoster(gateway, directory) {
@@ -486,10 +500,11 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   const senderInfo = await sender(client,PURPOSE,{ env });
   const org = await gateway.verify();
   const directory = await loadProfiles(client);
-  const members = await rosterFor(gateway,directory);
-  if (!members.roster.length) throw fail('NOM_B_WEEKLY_ROSTER_EMPTY','No verified buyer-trader recipients were found.');
+  const eligible = await rosterFor(gateway,directory);
+  if (!eligible.roster.length) throw fail('NOM_B_WEEKLY_ROSTER_EMPTY','No verified buyer-trader recipients were found.');
+  const members = reviewedRecipients(eligible,env);
   if (!row) {
-    const snapshot = await collect({ client,gateway,org,week,asOf:observed.toISOString(),directory,members });
+    const snapshot = await collect({ client,gateway,org,week,asOf:observed.toISOString(),directory,members:eligible });
     requireWindow();
     await unwrap(client.rpc('missing_nom_b_weekly_publish',{ p_week:week,p_snapshot:snapshot,
       p_recipients:members.roster.map(({ user_id,email }) => ({ user_id,email })) }));
@@ -504,6 +519,7 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   if (!claims.length) return weeklyResult(client, { status:'no_claims', week, sent:0 });
   const roster = new Map(members.roster.map(user => [user.user_id,user.email]));
   const result = { status:'ok', week, sent:0, skipped:0, failed:0, uncertain:0, unresolvedRecipients:members.unresolved };
+  if (members.held) result.heldRecipients = members.held;
   for (const claim of claims) {
     let outcome = 'Sent', code = null, attempted = false;
     try {
