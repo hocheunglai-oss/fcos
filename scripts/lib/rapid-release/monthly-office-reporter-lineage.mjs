@@ -1,6 +1,7 @@
 import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets, validateManifest } from './contract.mjs';
 import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
+import { verifyWeeklyConfigurationLineage } from './nom-b-weekly-activation/configuration-lineage.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
   REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation,
   FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
@@ -11,7 +12,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
+  isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
@@ -99,7 +100,7 @@ const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest)
+  return isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
@@ -270,7 +271,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
   const seenShas = new Set([manifest.candidate.sha]);
   const seenDeployments = new Set();
   let successor = manifest;
-  let immediate;
+  let immediate, crossedWeeklyActivation = false;
   for (let depth = 0; depth <= maximumOrdinaryPredecessors; depth += 1) {
     const { sha, deploymentId, configurationDigest, schemaDigest } = successor.previous;
     const atAnchor = sha === ROUTINE_SPEED_LIVE.sha && deploymentId === ROUTINE_SPEED_LIVE.deploymentId;
@@ -305,9 +306,20 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     requireCondition(original.runtimeProfile === manifest.runtimeProfile
       && original.candidate.lockDigest === (crossesBacklogLock
         ? AUTOMATION_REPORTER_RELEASE.candidate.lockDigest : successor.candidate.lockDigest)
-      && original.previous.configurationDigest === configurationDigest
       && new Set(chain.map(row => row.id)).size === chain.length
       && chain.every(row => Number.isSafeInteger(row.id) && row.id > 0), error);
+    if (isNomBWeeklyActivationContinuation(original)) {
+      requireCondition(isRoutineAppReporterContinuation(successor) && !crossedWeeklyActivation && !migrationAnchor
+        && !requiresFixedExtraCost && !requiresDirectFiling && !requiresCutoff && !requiresBuyerScope && !requiresCoverage
+        && !requiresDashboard && !requiresWeekly && !requiresBacklog,error);
+      try { verifyWeeklyConfigurationLineage({chain,manifest:original,successorPrevious:successor.previous}); }
+      catch { throw Object.assign(new Error(error),{code:error}); }
+      crossedWeeklyActivation = true;
+      immediate ??= original;
+      successor = original;
+      continue;
+    }
+    requireCondition(original.previous.configurationDigest === configurationDigest,error);
     if (requiresFixedExtraCost) requireCondition(isFixedExtraCostContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresDirectFiling) requireCondition(isDirectFilingContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresCutoff) requireCondition(isWeeklyCutoffContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
@@ -318,7 +330,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     else if (requiresBacklog) requireCondition(isBacklogAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (crossesBacklogLock) requireCondition(isReleaseListAutomation(original), error);
     else if (atAnchor) requireCondition(isReleaseListReporterContinuation(original), error);
-    else if (isRoutineAppReporterContinuation(successor)) {
+    else if (isRoutineAppReporterContinuation(successor) || isNomBWeeklyActivationContinuation(successor)) {
       requireCondition(original.previous.schemaDigest === schemaDigest
         && (isRoutineAppReporterContinuation(original) || isFixedExtraCostContinuation(original)
           || isReviewedRosterContinuation(original)), error);
@@ -339,7 +351,7 @@ function verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, sch
   const error = ordinaryLineageError;
   const { releaseId, manifestHash } = pin;
   requireCondition(!chain.some(row =>
-    /^(?:rollback\.|salesforce\.|staff_payment\.|trade_fx\.|signing_(?:setup|provider)\.|release\.terminated$|approval\.reconfirmed$)/u.test(row.payload.event)
+    /^(?:rollback\.|salesforce\.|staff_payment\.|trade_fx\.|nom_b_weekly_|signing_(?:setup|provider)\.|release\.terminated$|approval\.reconfirmed$)/u.test(row.payload.event)
     || (!migrationAnchor && row.payload.event.startsWith('prerequisites.'))), error);
   const event = (name, id) => {
     const matches = chain.filter(row => row.payload.event === name);

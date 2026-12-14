@@ -1,0 +1,159 @@
+name: FCOS Nom B weekly activation
+run-name: ${{ inputs.original_run_id != '' && format('FCOS Nom B weekly recovery {0} {1} {2} {3}', inputs.original_run_id, inputs.original_journal_head, inputs.proposal_hash, fromJSON(inputs.proposal_json).candidateSha) || format('FCOS Nom B weekly activation {0} {1}', inputs.proposal_hash, fromJSON(inputs.proposal_json).candidateSha) }}
+on:
+  workflow_dispatch:
+    inputs:
+      proposal_json:
+        description: Exact credential-free Nom B activation proposal
+        required: true
+        type: string
+      proposal_hash:
+        description: Canonical SHA-256 of the activation proposal
+        required: true
+        type: string
+
+      original_run_id:
+        description: Terminal original run for readback-only recovery and exact release-label closeout
+        required: false
+        type: string
+      original_journal_head:
+        description: Exact original journal record SHA-256 for recovery
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+  deployments: read
+
+concurrency:
+  group: fcos-production-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  preflight:
+    if: github.repository == 'hocheunglai-oss/fcos' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'hocheunglai-oss' && github.triggering_actor == 'hocheunglai-oss'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      controller: ${{ steps.bind.outputs.controller }}
+      quality_run: ${{ steps.bind.outputs.quality_run }}
+    steps:
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        id: bind
+        env:
+          PROPOSAL_JSON: ${{ inputs.proposal_json }}
+          PROPOSAL_HASH: ${{ inputs.proposal_hash }}
+          ACTIVE_CONTROLLER_DEPLOYMENT: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+        with:
+          script: |
+            const { createHash } = require('node:crypto');
+            const requireFact = value => { if (!value) throw Error('NOM_B_WEEKLY_PREFLIGHT_IDENTITY'); };
+            const proposal = JSON.parse(process.env.PROPOSAL_JSON);
+            const hash = createHash('sha256').update(JSON.stringify(proposal, (_, value) =>
+              value && typeof value === 'object' && !Array.isArray(value)
+                ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))) : value)).digest('hex');
+            requireFact(/^[a-f0-9]{40}$/.test(proposal.controllerSha) && /^[a-f0-9]{40}$/.test(proposal.candidateSha)
+              && hash === process.env.PROPOSAL_HASH && Number.isSafeInteger(proposal.qualityRunId) && proposal.qualityRunId > 0
+              && /^[1-9][0-9]*$/.test(process.env.ACTIVE_CONTROLLER_DEPLOYMENT));
+            const path = '.github/workflows/fcos-rapid-nom-b-weekly-activation.yml';
+            const [active, current, frozen] = await Promise.all([
+              github.rest.repos.getDeployment({...context.repo, deployment_id: Number(process.env.ACTIVE_CONTROLLER_DEPLOYMENT)}),
+              github.rest.repos.getContent({...context.repo, path, ref: context.sha}),
+              github.rest.repos.getContent({...context.repo, path, ref: proposal.controllerSha}),
+            ]);
+            requireFact(active.data.creator.login === context.repo.owner && active.data.payload?.kind === 'fcos_rapid_release_handover'
+              && active.data.payload.controllerSha === proposal.controllerSha && active.data.payload.hostedQualificationPassed === true
+              && current.data.type === 'file' && frozen.data.type === 'file' && current.data.sha === frozen.data.sha);
+            core.setOutput('controller', proposal.controllerSha);
+            core.setOutput('quality_run', String(proposal.qualityRunId));
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.bind.outputs.controller }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.bind.outputs.quality_run }}
+          name: rapid-build-${{ steps.bind.outputs.quality_run }}
+          path: artifact
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefix controller
+      - name: Verify native quality and exact artifact
+        run: node controller/scripts/rapid-release-nom-b-weekly-activation.mjs preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_NOM_B_PROPOSAL_JSON: ${{ inputs.proposal_json }}
+          FCOS_NOM_B_PROPOSAL_HASH: ${{ inputs.proposal_hash }}
+          FCOS_NOM_B_ORIGINAL_RUN_ID: ${{ inputs.original_run_id }}
+          FCOS_NOM_B_ORIGINAL_JOURNAL_HEAD: ${{ inputs.original_journal_head }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+
+  activate:
+    needs: preflight
+    environment: fcos-production-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.preflight.outputs.controller }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.preflight.outputs.quality_run }}
+          name: rapid-build-${{ needs.preflight.outputs.quality_run }}
+          path: artifact
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - name: Install trusted controller, CLI and browser
+        working-directory: controller
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm install -g vercel@68.2.0 @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
+          bash scripts/rapid-release-browser.sh
+      - name: Prepare pinned read-only database CA
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+        run: node --input-type=module -e 'import fs from "node:fs";fs.writeFileSync(process.env.RUNNER_TEMP+"/nom-b-activation-ca.pem",process.env.FCOS_CA,{mode:0o600,flag:"wx"})'
+      - name: Apply only the reviewed Nom B weekly activation
+        run: node controller/scripts/rapid-release-nom-b-weekly-activation.mjs activate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_NOM_B_PROPOSAL_JSON: ${{ inputs.proposal_json }}
+          FCOS_NOM_B_PROPOSAL_HASH: ${{ inputs.proposal_hash }}
+          FCOS_NOM_B_ORIGINAL_RUN_ID: ${{ inputs.original_run_id }}
+          FCOS_NOM_B_ORIGINAL_JOURNAL_HEAD: ${{ inputs.original_journal_head }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_NOM_B_OWNER_TOKEN: ${{ secrets.FCOS_RAPID_HANDOVER_GITHUB_TOKEN || secrets.FCOS_RELEASE_GH_TOKEN }}
+          FCOS_NOM_B_WEEKLY_ROSTER_INPUT: ${{ secrets.FCOS_NOM_B_WEEKLY_ROSTER_INPUT }}
+          VERCEL_TOKEN: ${{ secrets.FCOS_RELEASE_VERCEL_TOKEN }}
+          FCOS_RAPID_RELEASE_LABELS_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_LABELS_ENABLED }}
+          FCOS_RAPID_RELEASE_LABELS_DB_ACCESS_TOKEN: ${{ vars.FCOS_RAPID_RELEASE_LABELS_ENABLED == 'true' && secrets.FCOS_RAPID_SUPABASE_ACCESS_TOKEN || '' }}
+          FCOS_RAPID_RELEASE_LABELS_GH_OWNER_TOKEN: ${{ vars.FCOS_RAPID_RELEASE_LABELS_ENABLED == 'true' && (secrets.FCOS_RAPID_HANDOVER_GITHUB_TOKEN || secrets.FCOS_RELEASE_GH_TOKEN) || '' }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/nom-b-activation-ca.pem
+          FCOS_AUTH_E2E_ENABLED: 'true'
+          FCOS_E2E_EMAIL: ${{ secrets.FCOS_E2E_EMAIL }}
+          FCOS_E2E_PASSWORD: ${{ secrets.FCOS_E2E_PASSWORD }}
+          FCOS_E2E_VERCEL_BYPASS: ${{ secrets.FCOS_E2E_VERCEL_BYPASS }}
+          FCOS_RAPID_NORMAL_EMAIL: ${{ secrets.FCOS_HOSTED_NORMAL_EMAIL }}
+          FCOS_RAPID_NORMAL_PASSWORD: ${{ secrets.FCOS_HOSTED_NORMAL_PASSWORD }}
+          FCOS_NORMAL_ROLE_APPROVED_EMAIL: ${{ vars.FCOS_NORMAL_ROLE_APPROVED_EMAIL }}
+          FCOS_HOSTED_NORMAL_EXPECTED_ROLE: ${{ vars.FCOS_HOSTED_NORMAL_EXPECTED_ROLE }}
+          FCOS_TRADE_FX_DEDICATED_REPORTER_ACTOR_ID: ${{ vars.FCOS_TRADE_FX_DEDICATED_REPORTER_ACTOR_ID }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY }}

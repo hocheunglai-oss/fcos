@@ -511,6 +511,23 @@ export function isRoutineAppReporterContinuation(manifest) {
     && manifest.releaseId === routineReporterReleaseId(sha);
 }
 
+export const weeklyActivationPaths = Object.freeze([
+  'api/_handlerPolicyRegistry.js',
+  'api/_missingNomBWeekly.js',
+  'api/functions/[name].js',
+  'tests/missingNomBWeeklyRuntimeProof.test.js',
+]);
+
+export function weeklyActivationReleaseId(sha) {
+  return `rapid-${sha.slice(0,12)}-nom-b-weekly-activation-v1`;
+}
+
+export function isNomBWeeklyActivationContinuation(manifest) {
+  const sha = manifest?.candidate?.sha;
+  return manifest?.runtimeProfile === TRADE_FX_DEDICATED_REPORTER_PROFILE && /^[a-f0-9]{40}$/u.test(sha || '')
+    && manifest.releaseId === weeklyActivationReleaseId(sha);
+}
+
 const reporterHandoverAnchors = new Map([
   [ROUTINE_APP_HANDOVER_QUALIFICATION_ID, [REVIEWED_ROSTER_RELEASE.candidate, ROUTINE_APP_HANDOVER_BASELINE, 'ROUTINE_APP']],
   [REVIEWED_ROSTER_QUALIFICATION_ID, [FIXED_EXTRA_COST_RELEASE.candidate, REVIEWED_ROSTER_RELEASE.previous, 'REVIEWED_ROSTER']],
@@ -751,7 +768,7 @@ export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
   return isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
     || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
-    || isRoutineAppReporterContinuation(manifest)
+    || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isFixedExtraCostContinuation(manifest) || requiresWeeklyOutcomeSmoke(manifest);
 }
 
@@ -771,7 +788,7 @@ export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, pre
 }
 
 export function inheritsStemFixedReporter(manifest) {
-  return isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest)
+  return isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || appReporterReleases.some(pin => matchesReporterContinuation(manifest, pin));
 }
 
@@ -826,6 +843,21 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && Object.entries(liveDeployment).every(([key, value]) => previous?.[key] === value)
       && selection?.salesforce === false && selection.database === false && selection.broad === false,
     `${name}_CONTROLLER_QUALIFICATION_SCOPE_INVALID`);
+    return;
+  }
+  if (/^rapid-[a-f0-9]{12}-nom-b-weekly-activation-v1$/u.test(releaseId || '')) {
+    const needed = ['admin','cashflow_forecast','dashboard','markets','settings','buyer_invoices'];
+    enforce(isNomBWeeklyActivationContinuation({runtimeProfile:profile,releaseId,candidate})
+      && /^[a-f0-9]{40}$/u.test(previous?.sha || '') && previous.sha!==candidate.sha
+      && /^dpl_[A-Za-z0-9]+$/u.test(previous.deploymentId || '')
+      && [previous.schemaDigest,previous.configurationDigest,candidate.lockDigest]
+        .every(value=>/^[a-f0-9]{64}$/u.test(value || ''))
+      && prerequisites===null && reportingActorHash===STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest===STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce===false && selection.database===false && selection.broad===true && selection.normalRole===true
+      && Array.isArray(selection.modules) && needed.every(id=>selection.modules.includes(id))
+      && Array.isArray(paths) && paths.length===weeklyActivationPaths.length && weeklyActivationPaths.every(path=>paths.includes(path)),
+    'NOM_B_WEEKLY_ACTIVATION_SCOPE_INVALID');
     return;
   }
   if (/^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
