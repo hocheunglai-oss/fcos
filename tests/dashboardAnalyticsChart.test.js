@@ -4,8 +4,13 @@ import test from 'node:test';
 
 const component = await readFile(new URL('../src/components/dashboard/DashboardAnalytics.jsx', import.meta.url), 'utf8');
 
-test('unified chart uses paired actual bars and a distinctive earth-tone palette', () => {
-  assert.match(component, /dataKey="currentGrossProfit" name="Current gross profit" fill="#a94f2d"/);
+test('unified chart stacks actual and expected gross profit with volume and prior-year bars', () => {
+  assert.match(component, /<ComposedChart data=\{rows\} stackOffset="sign"/);
+  assert.match(component, /dataKey="currentActualGrossProfit" name="Actual delivery gross profit" stackId="current-profit" fill="#a94f2d"/);
+  assert.match(component, /dataKey="currentExpectedGrossProfit" name="Expected delivery gross profit" stackId="current-profit" fill="#27698a"/);
+  assert.match(component, /Number\(row\.currentActualGrossProfit \?\? 0\) >= 0 \? '#a94f2d' : '#b91c1c'/);
+  assert.match(component, /Number\(row\.currentExpectedGrossProfit \?\? 0\) >= 0 \? '#27698a' : '#164e63'/);
+  assert.match(component, /amount\(row\.currentGrossProfit\)/);
   assert.match(component, /dataKey="priorGrossProfit" name="Prior-year gross profit" fill="#d8a47f"/);
   assert.match(component, /dataKey="currentVolume" name="Current volume" fill="#4f6b4f"/);
   assert.match(component, /dataKey="priorVolume" name="Prior-year volume" fill="#a8b69a"/);
@@ -44,9 +49,10 @@ test('prior-year chart data can be hidden and restored from an in-chart label bu
 test('chart provides methodology, an accessible scroll container, and complete account names', () => {
   assert.match(component, /aria-label="How monthly chart values are calculated"/);
   assert.match(component, /Monthly chart methodology/);
-  assert.match(component, /Missing or incomplete values remain unavailable rather than being shown as zero/);
+  assert.match(component, /actual delivery dates and expected delivery dates when actual dates are missing/);
   assert.match(component, /overflow-x-auto[^>]+tabIndex=\{0\}[^>]+aria-label=\{`\$\{currency\} monthly gross profit/);
-  assert.match(component, /Current gross profit · \{currency\}/);
+  assert.match(component, /Gross profit · Actual delivery · \{currency\}/);
+  assert.match(component, /Gross profit · Expected delivery · \{currency\}/);
   assert.match(component, /Prior-year gross margin %/);
   assert.doesNotMatch(component, /title=\{row\.name\}/);
   assert.match(component, /break-words text-left/);
