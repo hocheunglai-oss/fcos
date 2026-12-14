@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { routineReporterScope, routineReporterReleaseId } from './routine-reporter-scope.mjs';
+import { routineReporterScope, routineReporterReleaseId, workNotificationActionPaths } from './routine-reporter-scope.mjs';
 import { isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
 
@@ -7,6 +7,7 @@ const app = 'api/_marketIntelligenceTrading.js';
 const routineApp = {
   'nom-b-document-signature': 'api/_missingNomB.js',
   'dashboard-expected-profit': 'api/_decisionDashboard.js',
+  'work-notification-actions': workNotificationActionPaths[0],
 };
 const allowed = new Set(ordinaryAppReporterPaths);
 const fail = 'ORDINARY_REPORTER_SOURCE_INVALID';

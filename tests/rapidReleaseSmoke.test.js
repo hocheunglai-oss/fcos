@@ -19,7 +19,7 @@ import { closeWeeklyConfigurationTransition, verifyWeeklyConfigurationLineage } 
 import { deriveWeeklyIntents } from '../scripts/lib/rapid-release/nom-b-weekly-activation/operation-journal.mjs';
 import { verifyWeeklyConfigurationEvidence, weeklyEnabledKey, weeklyRosterKey } from '../scripts/lib/rapid-release/nom-b-weekly-activation/configuration-evidence.mjs';
 import { weeklyRuntimeScopeDigest } from '../scripts/lib/rapid-release/nom-b-weekly-activation/runtime-smoke-evidence.mjs';
-import { diagnoseStagedSmoke, runPreBootstrapSmoke, runStagedSmoke, runNomBWeeklyActivationSmoke, observeLive, stagedBrowserRequestAllowed, verifyMonthlyOfficeDownload, TRADING_FX_STAGED_DENIAL_HANDLERS } from '../scripts/lib/rapid-release/smoke.mjs';
+import { diagnoseStagedSmoke, runPreBootstrapSmoke, runStagedSmoke, runNomBWeeklyActivationSmoke, observeLive, stagedBrowserRequestAllowed, verifyMonthlyOfficeDownload, verifyWorkNotificationsDesktop, TRADING_FX_STAGED_DENIAL_HANDLERS } from '../scripts/lib/rapid-release/smoke.mjs';
 
 const origin = 'https://fcos-a1b2c3d4e-hocheunglai-6535s-projects.vercel.app';
 const issuer = new URL(FCOS_CONNECTION_POLICY.integrations.fcunoIdentityFederation.issuer).origin;
@@ -1118,4 +1118,40 @@ test('the weekly label reuses the first verified live stamp after closeout',asyn
   assert.deepEqual(await label(),{status:'published'});
   assert.deepEqual(await label(),{status:'published'});
   assert.deepEqual(calls,[{manifest,...stamp}]);
+});
+
+test('notification desktop smoke opens the panel and requires a valid read-only list response', async () => {
+  let status = 200, payload = { notifications: [], unreadCount: 0 };
+  const observed = [];
+  const response = {
+    url: () => origin + '/api/work-notifications',
+    request: () => ({ method: () => 'POST', headers: () => ({ 'x-fcos-function-name': 'workNotificationsList' }) }),
+    status: () => status, finished: async () => null, json: async () => payload,
+  };
+  const page = {
+    url: () => origin + '/settings',
+    waitForResponse: async predicate => {
+      assert.equal(predicate(response), true);
+      assert.equal(predicate({ ...response, request: () => ({
+        method: () => 'POST', headers: () => ({ 'x-fcos-function-name': 'workNotificationsRead' }),
+      }) }), false);
+      return response;
+    },
+    getByRole: (role, selector) => {
+      if (role === 'button') {
+        assert(selector.name.test('3 unread work notifications'));
+        return { click: async () => observed.push('open') };
+      }
+      assert.equal(role, 'combobox');
+      assert.equal(selector.name, 'Filter notification source');
+      return { waitFor: async ({ state }) => observed.push(state) };
+    },
+  };
+  assert.deepEqual(await verifyWorkNotificationsDesktop({ page, origin }), { desktopVerified: true, listReadVerified: true });
+  assert.deepEqual(observed, ['open', 'visible']);
+  payload = { notifications: [], unreadCount: -1 };
+  await assert.rejects(verifyWorkNotificationsDesktop({ page, origin }), /SMOKE_WORK_NOTIFICATIONS_READ_UNVERIFIED/);
+  status = 403;
+  payload = { notifications: [], unreadCount: 0 };
+  await assert.rejects(verifyWorkNotificationsDesktop({ page, origin }), /SMOKE_WORK_NOTIFICATIONS_READ_UNVERIFIED/);
 });
