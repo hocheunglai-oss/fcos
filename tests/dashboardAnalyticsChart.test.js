@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { monthlyGrossProfitAxis } from '../src/components/dashboard/monthlyGrossProfitAxis.js';
 
 const component = await readFile(new URL('../src/components/dashboard/DashboardAnalytics.jsx', import.meta.url), 'utf8');
 
-test('unified chart stacks actual and expected gross profit with volume and prior-year bars', () => {
-  assert.match(component, /<ComposedChart data=\{rows\} stackOffset="sign"/);
-  assert.match(component, /dataKey="currentActualGrossProfit" name="Actual delivery gross profit" stackId="current-profit" fill="#a94f2d"/);
-  assert.match(component, /dataKey="currentExpectedGrossProfit" name="Expected delivery gross profit" stackId="current-profit" fill="#27698a"/);
-  assert.match(component, /Number\(row\.currentActualGrossProfit \?\? 0\) >= 0 \? '#a94f2d' : '#b91c1c'/);
-  assert.match(component, /Number\(row\.currentExpectedGrossProfit \?\? 0\) >= 0 \? '#27698a' : '#164e63'/);
+test('chart draws combined gross profit and keeps both delivery amounts in the tooltip', () => {
+  assert.match(component, /dataKey="currentGrossProfit" name="Current gross profit"/);
+  assert.doesNotMatch(component, /dataKey="current(?:Actual|Expected)GrossProfit"|stackOffset="sign"/);
   assert.match(component, /amount\(row\.currentGrossProfit\)/);
+  assert.match(component, /amount\(row\.currentActualGrossProfit,/);
+  assert.match(component, /amount\(row\.currentExpectedGrossProfit,/);
+  assert.match(component, /domain=\{profitAxis.domain\} ticks=\{profitAxis.ticks\} allowDataOverflow/);
   assert.match(component, /dataKey="priorGrossProfit" name="Prior-year gross profit" fill="#d8a47f"/);
   assert.match(component, /dataKey="currentVolume" name="Current volume" fill="#4f6b4f"/);
   assert.match(component, /dataKey="priorVolume" name="Prior-year volume" fill="#a8b69a"/);
@@ -51,9 +52,35 @@ test('chart provides methodology, an accessible scroll container, and complete a
   assert.match(component, /Monthly chart methodology/);
   assert.match(component, /actual delivery dates and expected delivery dates when actual dates are missing/);
   assert.match(component, /overflow-x-auto[^>]+tabIndex=\{0\}[^>]+aria-label=\{`\$\{currency\} monthly gross profit/);
-  assert.match(component, /Gross profit · Actual delivery · \{currency\}/);
-  assert.match(component, /Gross profit · Expected delivery · \{currency\}/);
+  assert.match(component, /Current gross profit · \{currency\}/);
   assert.match(component, /Prior-year gross margin %/);
   assert.doesNotMatch(component, /title=\{row\.name\}/);
   assert.match(component, /break-words text-left/);
+});
+
+test('profitable combined months start at zero even with loss-making components', () => {
+  const rows = [
+    { currentGrossProfit: 320210.76, currentExpectedGrossProfit: -2126.58 },
+    { currentGrossProfit: 568601.90, currentExpectedGrossProfit: -2574.88 },
+  ];
+  const { domain, ticks } = monthlyGrossProfitAxis(rows, false);
+  assert.equal(domain[0], 0);
+  assert.ok(domain[1] >= 568601.90);
+  assert.equal(ticks[0], 0);
+});
+
+test('only displayed years can set the exact negative minimum', () => {
+  const rows = [{ currentGrossProfit: 100, priorGrossProfit: -750.32 }, { currentGrossProfit: -3.42 }];
+  assert.equal(monthlyGrossProfitAxis(rows, false).domain[0], -3.42);
+  const { domain, ticks } = monthlyGrossProfitAxis(rows, true);
+  assert.equal(domain[0], -750.32);
+  assert.equal(ticks[0], -750.32);
+  assert.ok(ticks.every((tick, index) => index === 0 || tick > ticks[index - 1]));
+});
+
+test('all-loss, zero, and missing totals keep a usable domain', () => {
+  assert.deepEqual(monthlyGrossProfitAxis([{currentGrossProfit: -19.22}], false).domain, [-19.22, 0]);
+  assert.deepEqual(monthlyGrossProfitAxis([{currentGrossProfit: 0, priorGrossProfit: null}, {currentGrossProfit: undefined}], true), {
+    domain: [0, 1], ticks: [0, 1],
+  });
 });
