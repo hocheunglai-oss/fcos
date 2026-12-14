@@ -62,3 +62,63 @@ test('requires the independently compared paths in the manifest', async () => {
   f.manifest.paths.push('tests/marketFallbackCalendarParity.test.js');
   await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
 });
+
+import { createHash } from 'node:crypto';
+import { routineReporterScope, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+
+function v1Fixture() {
+  const f = fixture();
+  const path = 'api/_missingNomB.js';
+  const blob = text => {
+    const bytes = Buffer.from(text);
+    const id = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    return { sha: id, size: bytes.length, encoding: 'base64', content: bytes.toString('base64') };
+  };
+  const a = blob("const x = Buffer.from('d0cf11e0a1b11e1','hex');\n");
+  const b = blob("const x = Buffer.from('d0cf11e0a1b11ae1','hex');\n");
+  const file = (name, id) => ({ path: name, sha: id, mode: '100644', type: 'blob' });
+  f.data.pr.base.ref = 'main';
+  f.data.baseTree.tree = [file(path, a.sha), file('package.json', '1'.repeat(40)), file('package-lock.json', '2'.repeat(40))];
+  f.data.newTree.tree = [file(path, b.sha), file('package.json', '1'.repeat(40)), file('package-lock.json', '2'.repeat(40))];
+  f.data.compare.files = [{ filename: path, status: 'modified' }];
+  f.manifest.paths = [path]; f.manifest.releaseId = routineReporterReleaseId(sha);
+  const original = f.github.read;
+  const data = { a, b, ref: { ref: 'refs/heads/main', object: { type: 'commit', sha: old } } };
+  f.github.read = async route => {
+    if (route.endsWith('/git/ref/heads/main')) return data.ref;
+    if (route.endsWith(`/git/blobs/${data.a.sha}`)) return data.a;
+    if (route.endsWith(`/git/blobs/${data.b.sha}`)) return data.b;
+    return original(route);
+  };
+  return { ...f, blobs: data };
+}
+
+test('v1 accepts the exact document signature correction', async () => {
+  const f = v1Fixture();
+  assert.equal(routineReporterScope(f.manifest.paths), 'nom-b-document-signature');
+  assert.equal((await verifyOrdinaryReporterSource(f)).candidate, sha);
+});
+test('v1 scope rejects unrelated, duplicate and test-only paths', () => {
+  assert.equal(routineReporterScope(['tests/missingNomBBackend.test.js']), null);
+  assert.equal(routineReporterScope(['api/_missingNomB.js', 'api/functions/[name].js']), null);
+  assert.equal(routineReporterScope(['api/_missingNomB.js', 'api/_missingNomB.js']), null);
+  assert.equal(routineReporterScope(['api/_marketIntelligenceTrading.js', 'tests/marketYearBoundaryFallback.test.js']), 'markets');
+});
+for (const [name, mutate] of Object.entries({
+  'changed base ref': f => { f.blobs.ref.object.sha = '9'.repeat(40); },
+  'changed lock': f => { f.data.newTree.tree[2].sha = '9'.repeat(40); },
+  'changed manifest': f => { f.data.newTree.tree[1].sha = '9'.repeat(40); },
+  'corrupt blob': f => { f.blobs.b.content = Buffer.from('bad').toString('base64'); },
+  'mode change': f => { f.data.newTree.tree[0].mode = '100755'; },
+  'wrong release id': f => { f.manifest.releaseId = 'rapid-000000000000-routine-app-v1'; },
+})) test(`v1 rejects ${name}`, async () => {
+  const f = v1Fixture(); mutate(f); await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+test('v1 rejects a valid blob containing an additional source change', async () => {
+  const f = v1Fixture();
+  const bytes = Buffer.from("const x = Buffer.from('d0cf11e0a1b11ae1','hex');\nextra();\n");
+  const hash = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  f.blobs.b = { sha: hash, size: bytes.length, encoding: 'base64', content: bytes.toString('base64') };
+  f.data.newTree.tree[0].sha = hash;
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});

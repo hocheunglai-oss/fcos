@@ -11,7 +11,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  isOrdinaryAppReporterContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
+  isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
@@ -99,7 +99,8 @@ const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isOrdinaryAppReporterContinuation(manifest) || isReleaseListAutomation(manifest)
+  return isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest)
+    || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
     || isWeeklyCutoffContinuation(manifest)
@@ -317,6 +318,14 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     else if (requiresBacklog) requireCondition(isBacklogAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (crossesBacklogLock) requireCondition(isReleaseListAutomation(original), error);
     else if (atAnchor) requireCondition(isReleaseListReporterContinuation(original), error);
+    else if (isRoutineAppReporterContinuation(successor)) {
+      requireCondition(original.previous.schemaDigest === schemaDigest
+        && (isRoutineAppReporterContinuation(original) || isFixedExtraCostContinuation(original)
+          || isReviewedRosterContinuation(original)), error);
+      if (isFixedExtraCostContinuation(original)) {
+        requireCondition(Object.entries(fixedExtraCostAnchor).every(([key, value]) => pin[key] === value), error);
+      }
+    }
     else requireCondition(isOrdinaryAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, schemaDigest, migrationAnchor });
     if (atAnchor) return { immediate: immediate ?? original, anchor: original };

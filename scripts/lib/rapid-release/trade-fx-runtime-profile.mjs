@@ -4,6 +4,7 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
+import { routineReporterReleaseId, routineReporterScope } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
 export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
@@ -473,6 +474,13 @@ export const REVIEWED_ROSTER_RELEASE = Object.freeze({
   ]),
 });
 
+export const ROUTINE_APP_HANDOVER_QUALIFICATION_ID = 'rapid-b1471db205ca-routine-app-handover-qualification';
+export const ROUTINE_APP_HANDOVER_BASELINE = Object.freeze({
+  ...REVIEWED_ROSTER_RELEASE.previous,
+  sha: REVIEWED_ROSTER_RELEASE.candidate.sha,
+  deploymentId: 'dpl_2PVRPty67WXvx9Gm7WD8tf9hu2Z2',
+});
+
 const backlogModules = Object.freeze([
   'admin', 'brokers', 'buyer_invoices', 'buyers_administrator', 'cashflow_forecast', 'dashboard',
   'disputes', 'email_router', 'hedge_desk', 'incoming_payments', 'markets', 'master_contracts',
@@ -497,7 +505,14 @@ export function isOrdinaryAppReporterContinuation(manifest) {
     && manifest.releaseId === ordinaryAppReporterReleaseId(sha);
 }
 
+export function isRoutineAppReporterContinuation(manifest) {
+  const sha = manifest?.candidate?.sha;
+  return usesTradeFxDedicatedReporter(manifest) && /^[a-f0-9]{40}$/u.test(sha || '')
+    && manifest.releaseId === routineReporterReleaseId(sha);
+}
+
 const reporterHandoverAnchors = new Map([
+  [ROUTINE_APP_HANDOVER_QUALIFICATION_ID, [REVIEWED_ROSTER_RELEASE.candidate, ROUTINE_APP_HANDOVER_BASELINE, 'ROUTINE_APP']],
   [REVIEWED_ROSTER_QUALIFICATION_ID, [FIXED_EXTRA_COST_RELEASE.candidate, REVIEWED_ROSTER_RELEASE.previous, 'REVIEWED_ROSTER']],
   [FIXED_EXTRA_COST_QUALIFICATION_ID, [DIRECT_FILING_RELEASE.candidate, FIXED_EXTRA_COST_RELEASE.previous, 'FIXED_EXTRA_COST']],
   [DIRECT_FILING_QUALIFICATION_ID, [WEEKLY_CUTOFF_RELEASE.candidate, DIRECT_FILING_RELEASE.previous, 'DIRECT_FILING']],
@@ -719,6 +734,7 @@ export function isReleaseListControllerQualification(manifest) {
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
     || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID
     || manifest?.releaseId === REVIEWED_ROSTER_QUALIFICATION_ID
+    || manifest?.releaseId === ROUTINE_APP_HANDOVER_QUALIFICATION_ID
     || manifest?.releaseId === FIXED_EXTRA_COST_QUALIFICATION_ID
     || manifest?.releaseId === DIRECT_FILING_QUALIFICATION_ID
     || manifest?.releaseId === WEEKLY_CUTOFF_QUALIFICATION_ID
@@ -735,6 +751,7 @@ export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
   return isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
     || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
+    || isRoutineAppReporterContinuation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isFixedExtraCostContinuation(manifest) || requiresWeeklyOutcomeSmoke(manifest);
 }
 
@@ -754,7 +771,8 @@ export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, pre
 }
 
 export function inheritsStemFixedReporter(manifest) {
-  return isOrdinaryAppReporterContinuation(manifest) || appReporterReleases.some(pin => matchesReporterContinuation(manifest, pin));
+  return isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest)
+    || appReporterReleases.some(pin => matchesReporterContinuation(manifest, pin));
 }
 
 export function requiresStaffPaymentStageBinding(manifest) {
@@ -808,6 +826,22 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && Object.entries(liveDeployment).every(([key, value]) => previous?.[key] === value)
       && selection?.salesforce === false && selection.database === false && selection.broad === false,
     `${name}_CONTROLLER_QUALIFICATION_SCOPE_INVALID`);
+    return;
+  }
+  if (/^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
+    const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
+    // Stage and promotion bind the schema and lock to the independently verified live reporter receipt.
+    enforce(isRoutineAppReporterContinuation({ runtimeProfile: profile, releaseId, candidate })
+      && /^[a-f0-9]{40}$/u.test(previous?.sha || '') && previous.sha !== candidate.sha
+      && /^dpl_[A-Za-z0-9]+$/u.test(previous.deploymentId || '')
+      && [previous.schemaDigest, previous.configurationDigest, candidate.lockDigest]
+        .every(value => /^[a-f0-9]{64}$/u.test(value || ''))
+      && prerequisites === null && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === false && selection.broad === true && selection.normalRole === true
+      && Array.isArray(selection.modules) && needed.every(id => selection.modules.includes(id))
+      && routineReporterScope(paths) !== null,
+    'ROUTINE_APP_REPORTER_SCOPE_INVALID');
     return;
   }
   if (/^rapid-[a-f0-9]{12}-ordinary-app$/u.test(releaseId || '')) {
