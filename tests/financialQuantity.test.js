@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import vm from 'node:vm';
+import { isFinalBuyerInvoice, resolveBuyerFinancialAmount } from '../api/_buyerFinancialAmount.js';
 import {
   financialQuantityLabel,
   financialQuantityValue,
@@ -90,4 +92,64 @@ test('Broker Commissions keeps native Salesforce UOM in quantities and per-unit 
   assert.match(server, /`\$\{money\(item\.value\)\} \/ \$\{item\.unit\}`/);
   assert.doesNotMatch(table, /\$\{fmtMoney\(number\)\} \/ MT/);
   assert.match(table, /UOM not set/);
+});
+
+
+test('STEM P&L uses fixed extra-cost totals before delivery and keeps ordered pricing for unit charges', async () => {
+  const server = await readFile(new URL('../api/functions/[name].js', import.meta.url), 'utf8');
+  const section = (start, end) => server.slice(server.indexOf(start), server.indexOf(end, server.indexOf(start)));
+  const id = 'a0H000000000001AAA';
+  let delivery = null;
+  let charges = [
+    { Fixed__c: true, Unit_Price__c: 0, Unit_Cost__c: 0, Line_Total__c: 2500, Line_Total_Buy__c: 0, Quantity__c: 1 },
+    { Fixed__c: true, Unit_Price__c: 0, Unit_Cost__c: 0, Line_Total__c: 0, Line_Total_Buy__c: 5000, Quantity__c: 1 },
+  ];
+  const report = vm.runInNewContext([
+    section('function numericValue(', 'function dashboardProductFamily('),
+    section('function lineSellAmount(', 'function formatStemName('),
+    section('async function stemPnlFull(', 'async function salesforceBuyerInvoicesSnapshot('),
+    'stemPnlFull',
+  ].join('\n'), {
+    financialQuantity: financialQuantityValue,
+    isFinalBuyerInvoice,
+    resolveBuyerFinancialAmount,
+    salesforceObjectFields: async () => ({ fields: [] }),
+    buildDashboardDateScopeWhere: () => '',
+    interofficeStemAccessCondition: async () => '',
+    combineWhereConditions: () => '',
+    chunkIds: ids => [ids],
+    queryRows: async soql => {
+      if (/FROM stem__c\b/u.test(soql)) {
+        return [{ Id: id, Delivery_Date__c: delivery, Total_Invoice_Amount__c: 0, Total_Invoiced_Amount_From_Suppliers__c: 0 }];
+      }
+      if (/FROM STEM_Line_Item__c\b/u.test(soql)) {
+        return [{ STEM__c: id, Quantity__c: 100, Unit_Sell_At__c: 1175, Unit_Buy_At__c: 1140, Total_Price__c: 117500, Total_Cost__c: 114000 }];
+      }
+      if (/FROM STEM_Extra_Cost__c\b/u.test(soql)) {
+        // Project the selected fields so omitting Fixed__c reproduces the production bug.
+        const selected = new Set(soql.match(/SELECT([\s\S]*?)FROM/u)[1].match(/\b\w+__c\b/gu));
+        return charges.map(charge => Object.fromEntries(
+          Object.entries({ STEM__c: id, ...charge }).filter(([field]) => selected.has(field)),
+        ));
+      }
+      return [];
+    },
+  });
+  const check = async (buyer, supplier, profit) => {
+    const { rows, totals } = await report({ dateWindows: [] });
+    assert.equal(rows[0].Net_Profit, profit);
+    assert.equal(rows[0].Buyer_Invoice, buyer);
+    assert.equal(rows[0].Supplier_Invoice, supplier);
+    assert.equal(totals.Net_Profit, profit);
+  };
+  await check(120000, 119000, 1000);
+  delivery = '2026-12-11';
+  await check(120000, 119000, 1000);
+
+  delivery = null;
+  charges = [{
+    Fixed__c: false, Unit_Price__c: 8, Unit_Cost__c: 10, Quantity__c: 100, Quantity_Range_Max__c: 120,
+    Is_Quantity_Range__c: true, Quantity_Delivered_Per_BDN__c: 50, Line_Total__c: 400, Line_Total_Buy__c: 500,
+  }];
+  await check(118380, 115100, 3280);
 });

@@ -7138,14 +7138,14 @@ function lineBuyAmount(item, stemHasDelivery) {
 }
 
 function extraSellAmount(item, stemHasDelivery) {
-  if (stemHasDelivery) return item.Line_Total__c ?? 0;
+  if (stemHasDelivery || item.Fixed__c === true) return item.Line_Total__c ?? 0;
   const unit = firstNumber(item.Unit_Price__c);
   const qty = financialQuantity(item, false, 'Quantity_Range_Max__c');
   return unit != null ? unit * qty : (item.Line_Total__c ?? 0);
 }
 
 function extraBuyAmount(item, stemHasDelivery) {
-  if (stemHasDelivery) return item.Line_Total_Buy__c ?? 0;
+  if (stemHasDelivery || item.Fixed__c === true) return item.Line_Total_Buy__c ?? 0;
   const unit = firstNumber(item.Unit_Cost__c);
   const qty = financialQuantity(item, false, 'Quantity_Range_Max__c');
   return unit != null ? unit * qty : (item.Line_Total_Buy__c ?? 0);
@@ -8250,7 +8250,7 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
     if (productUomField) lineSelect.push(`Product__r.${productUomField}`);
   }
   const extraProductLookup = (extraCostDescribe.fields || []).find((field) => ['Product2Id__c', 'Product__c'].includes(field.name) && field.relationshipName);
-  const extraSelect = ['Id', 'CreatedDate', 'Name', 'Description__c', 'STEM__c', 'Cancelled__c', 'Supplier_Invoice__c', 'Supplier_Name__c', 'Quantity__c', 'Quantity_Delivered_Per_BDN__c', 'Line_Total__c', 'Line_Total_Buy__c', 'Unit_Price__c', 'Unit_Cost__c'].filter((field) => extraFields.has(field));
+  const extraSelect = ['Id', 'CreatedDate', 'Name', 'Description__c', 'STEM__c', 'Cancelled__c', 'Fixed__c', 'Supplier_Invoice__c', 'Supplier_Name__c', 'Quantity__c', 'Quantity_Delivered_Per_BDN__c', 'Line_Total__c', 'Line_Total_Buy__c', 'Unit_Price__c', 'Unit_Cost__c'].filter((field) => extraFields.has(field));
   if (extraProductLookup) extraSelect.push(`${extraProductLookup.relationshipName}.Name`);
   if (extraSupplier.valid) extraSelect.push(extraSupplier.fieldName);
   if (extraSupplier.valid && extraSupplier.relationshipName) extraSelect.push(`${extraSupplier.relationshipName}.Name`);
@@ -9008,7 +9008,7 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
           const inList = chunk.map((id) => `'${id}'`).join(',');
           const identityFields = [extraCostFieldNames.has('Name') ? 'Name' : '', extraCostFieldNames.has('Description__c') ? 'Description__c' : '', extraCostProductLookup ? `${extraCostProductLookup.relationshipName}.Name` : '', extraCostSupplierLookup.valid ? extraCostSupplierField : '', extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Name` : '', extraCostSupplierLookup.valid && extraCostSupplierRelationship && accountFieldNameSet.has('Company_Code__c') ? `${extraCostSupplierRelationship}.Company_Code__c` : '', extraCostSupplierLookup.valid && extraCostSupplierRelationship && accountFieldNameSet.has('Inactive_Suspended__c') ? `${extraCostSupplierRelationship}.Inactive_Suspended__c` : ''].filter(Boolean);
           return {
-            soql: `SELECT Id, STEM__c, Supplier_Name__c, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Unit_Price__c, Unit_Cost__c, Line_Total__c, Line_Total_Buy__c, Supplier_Invoice__c, Cancelled__c${identityFields.length ? `, ${identityFields.join(', ')}` : ''} FROM STEM_Extra_Cost__c WHERE STEM__c IN (${inList}) LIMIT 2000`,
+            soql: `SELECT Id, STEM__c, Supplier_Name__c, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Fixed__c, Unit_Price__c, Unit_Cost__c, Line_Total__c, Line_Total_Buy__c, Supplier_Invoice__c, Cancelled__c${identityFields.length ? `, ${identityFields.join(', ')}` : ''} FROM STEM_Extra_Cost__c WHERE STEM__c IN (${inList}) LIMIT 2000`,
             limit: 2000,
             softFail: true,
           };
@@ -9842,7 +9842,7 @@ async function stemPnlFull(body, req = null, accessContext = null) {
         return queryRows(
           `
         SELECT STEM__c, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_in_MT__c,
-               Quantity_Range_Max__c, Is_Quantity_Range__c,
+               Quantity_Range_Max__c, Is_Quantity_Range__c, Fixed__c,
                Unit_Price__c, Unit_Cost__c, Line_Total__c, Line_Total_Buy__c,
                Supplier_Invoice__c, Cancelled__c
         FROM STEM_Extra_Cost__c
@@ -11756,7 +11756,7 @@ async function incomingBuyerCiaInvoices({ thresholdState, accessContext = null }
         return {
           soql: `
         SELECT STEM__c, Line_Total__c, Cancelled__c, Quantity__c, Quantity_Delivered_Per_BDN__c,
-               Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Unit_Price__c
+               Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Fixed__c, Unit_Price__c
         FROM STEM_Extra_Cost__c
         WHERE STEM__c IN (${inList})
         LIMIT 5000
@@ -11997,7 +11997,7 @@ async function incomingPaymentsListSnapshot(body, req = null, accessContext = nu
           return {
             soql: `
           SELECT Id, STEM__c, Cancelled__c, Quantity__c, Quantity_Delivered_Per_BDN__c,
-                 Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c,
+                 Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Fixed__c,
                  Unit_Cost__c, Line_Total_Buy__c, Supplier_Invoice__c
           FROM STEM_Extra_Cost__c
           WHERE STEM__c IN (${inList})
@@ -14840,7 +14840,7 @@ async function salesforceDisputeStems(body, req = null, accessContext = null) {
       compositeQueryRows(
         chunkIds(stemIds).map((chunk) => {
           const inList = chunk.map((id) => `'${escapeSoql(id)}'`).join(',');
-          const extraCostSelectFields = ['Id', 'STEM__c', 'Supplier_Name__c', 'Quantity__c', 'Quantity_Delivered_Per_BDN__c', 'Quantity_in_MT__c', 'Quantity_Range_Max__c', 'Is_Quantity_Range__c', 'Unit_Price__c', 'Unit_Cost__c', 'Line_Total__c', 'Line_Total_Buy__c', 'Supplier_Invoice__c', 'Cancelled__c', extraCostFieldNames.has('Payment_Term__c') ? 'Payment_Term__c' : null, extraCostFieldNames.has('Product2Id__c') ? 'Product2Id__r.Name' : null, extraCostSupplierLookup.valid ? extraCostSupplierField : null, extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Name` : null, extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Inactive_Suspended__c` : null].filter(Boolean);
+          const extraCostSelectFields = ['Id', 'STEM__c', 'Supplier_Name__c', 'Quantity__c', 'Quantity_Delivered_Per_BDN__c', 'Quantity_in_MT__c', 'Quantity_Range_Max__c', 'Is_Quantity_Range__c', 'Unit_Price__c', 'Unit_Cost__c', 'Line_Total__c', 'Line_Total_Buy__c', 'Supplier_Invoice__c', 'Cancelled__c', extraCostFieldNames.has('Fixed__c') ? 'Fixed__c' : null, extraCostFieldNames.has('Payment_Term__c') ? 'Payment_Term__c' : null, extraCostFieldNames.has('Product2Id__c') ? 'Product2Id__r.Name' : null, extraCostSupplierLookup.valid ? extraCostSupplierField : null, extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Name` : null, extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Inactive_Suspended__c` : null].filter(Boolean);
           return {
             soql: `
           SELECT ${[...new Set(extraCostSelectFields)].join(', ')}
@@ -17625,7 +17625,7 @@ async function salesforceStemDetailUncached(body, req = null, accessContext = nu
         },
       })).value,
     }),
-    queryRows(`SELECT Id, Name, Description__c, Product2Id__c, Product2Id__r.Name, Product2Id__r.Family, Supplier_Name__c, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Unit_Price__c, Unit_Cost__c, Line_Total__c, Line_Total_Buy__c, Supplier_Invoice__c, Supplier_Issued__c, Payment_Term__c, Cancelled__c FROM STEM_Extra_Cost__c WHERE STEM__c = '${actualStemId}' ORDER BY CreatedDate ASC`, { softFail: false }),
+    queryRows(`SELECT Id, Name, Description__c, Product2Id__c, Product2Id__r.Name, Product2Id__r.Family, Supplier_Name__c, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Fixed__c, Unit_Price__c, Unit_Cost__c, Line_Total__c, Line_Total_Buy__c, Supplier_Invoice__c, Supplier_Issued__c, Payment_Term__c, Cancelled__c FROM STEM_Extra_Cost__c WHERE STEM__c = '${actualStemId}' ORDER BY CreatedDate ASC`, { softFail: false }),
     queryRows(`SELECT Id, STEM__c, Buyer_Broker__c, Refcode_Index__c, Exported__c FROM STEM_Buyer_Broker__c WHERE STEM__c = '${actualStemId}' ORDER BY CreatedDate ASC`, { softFail: false }),
     queryRows(`SELECT Id, Name, STEM__c, Proforma__c, Deprecated__c, Amount__c FROM Invoice__c WHERE STEM__c = '${actualStemId}' ORDER BY CreatedDate ASC`, { softFail: false }),
   ]);
