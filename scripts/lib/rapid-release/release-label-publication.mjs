@@ -6,10 +6,10 @@ import { githubClient } from './providers.mjs';
 const identitySql = "select session_user,current_user,current_database() as database,current_setting('transaction_read_only') as read_only";
 const fields = 'deployment_id,build_id,commit_sha,artifact_digest,activated_at,released_at';
 const readSql = notes => `select ${fields}${notes ? ',notes' : ''} from public.fcos_release_labels where deployment_id=$1`;
-const insertSql = notes => `insert into public.fcos_release_labels (${fields}${notes ? ',notes' : ''})
-  values ($1,$2,$3,$4,$5,coalesce((select min(released_at)
+const insertSql = (notes, preserveOriginal) => `insert into public.fcos_release_labels (${fields}${notes ? ',notes' : ''})
+  values ($1,$2,$3,$4,$5,${preserveOriginal ? '$5' : `coalesce((select min(released_at)
     from public.fcos_release_labels where build_id=$2 and commit_sha=$3
-      and released_at <= $5),$5)${notes ? ',$6::jsonb' : ''})
+      and released_at <= $5),$5)`}${notes ? ',$6::jsonb' : ''})
   on conflict (deployment_id) do nothing`;
 
 // Keep the unchanged INSERT available during the short interval before the additive migration.
@@ -42,29 +42,32 @@ export function releaseAuditNotes(receipt, manifest) {
   return { title: 'FCOS update', changes: changes.length ? changes : ['Updated the FCOS application.'] };
 }
 
-function verifyRecord(row, expected, hasNotes) {
+function verifyRecord(row, expected, hasNotes, preserveOriginal) {
   requireCondition(row.deployment_id === expected[0] && row.build_id === expected[1]
     && row.commit_sha === expected[2] && row.artifact_digest === expected[3]
     && new Date(row.activated_at).toISOString() === expected[4]
-    && Number.isFinite(Date.parse(row.released_at)) && Date.parse(row.released_at) <= Date.parse(expected[4])
+    && Number.isFinite(Date.parse(row.released_at)) && (preserveOriginal
+      ? new Date(row.released_at).toISOString() === expected[4]
+      : Date.parse(row.released_at) <= Date.parse(expected[4]))
     && (!hasNotes || digest(row.notes) === digest(expected[5])), 'RELEASE_LABEL_RECORD_CONFLICT');
 }
 
-export async function publishReleaseLabelRecord({ db, expected, assertWrite, notes }) {
+export async function publishReleaseLabelRecord({ db, expected, assertWrite, notes, preserveOriginal = false }) {
   const hasNotes = notes !== undefined;
-  if (hasNotes) {
+  if (hasNotes && !preserveOriginal) {
     const { rows: [prior] } = await db.query(`select notes from public.fcos_release_labels
       where build_id=$1 and commit_sha=$2 and deployment_id<>$3 and notes is not null
       order by released_at, deployment_id limit 1`, [expected[1], expected[2], expected[0]]);
-    expected = [...expected, prior?.notes ?? notes];
+    notes = prior?.notes ?? notes;
   }
+  if (hasNotes) expected = [...expected, notes];
   const select = readSql(hasNotes);
   const [existing] = (await db.query(select, [expected[0]])).rows;
-  if (existing) return verifyRecord(existing, expected, hasNotes);
+  if (existing) return verifyRecord(existing, expected, hasNotes, preserveOriginal);
   await assertWrite();
   let submissionFailed = false;
   try {
-    await db.query(insertSql(hasNotes),
+    await db.query(insertSql(hasNotes, preserveOriginal),
       hasNotes ? [...expected.slice(0, 5), JSON.stringify(expected[5])] : expected);
   } catch {
     submissionFailed = true;
@@ -72,7 +75,7 @@ export async function publishReleaseLabelRecord({ db, expected, assertWrite, not
   // A lost acknowledgement permits exact readback, never a repeated insert here.
   const [observed] = (await db.query(select, [expected[0]])).rows;
   requireCondition(observed, submissionFailed ? 'RELEASE_LABEL_SUBMISSION_UNCERTAIN' : 'RELEASE_LABEL_READBACK_MISSING');
-  return verifyRecord(observed, expected, hasNotes);
+  return verifyRecord(observed, expected, hasNotes, preserveOriginal);
 }
 
 export function releaseLabelPublisher({ manifest, approval, staged, journal, provider, controllerDirectory, env, fetchImpl = fetch }) {

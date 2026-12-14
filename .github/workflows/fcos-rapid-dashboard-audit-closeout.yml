@@ -1,0 +1,95 @@
+name: FCOS Dashboard audit closeout
+run-name: Close Dashboard audit label 49312726928
+on: workflow_dispatch
+
+permissions:
+  actions: read
+  contents: read
+  deployments: read
+
+concurrency:
+  group: fcos-production-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  preflight:
+    if: github.repository == 'hocheunglai-oss/fcos' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'hocheunglai-oss' && github.triggering_actor == 'hocheunglai-oss' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      controller: ${{ steps.bind.outputs.controller }}
+    steps:
+      - name: Bind workflow to the active controller
+        id: bind
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        env:
+          HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+        with:
+          script: |
+            const pointer = process.env.HANDOVER_ID;
+            if (!/^[1-9][0-9]*$/.test(pointer)) throw Error('DASHBOARD_AUDIT_CONTROLLER_CHANGED');
+            const handover = (await github.rest.repos.getDeployment({...context.repo,deployment_id:Number(pointer)})).data;
+            const sha = handover.payload?.controllerSha;
+            if (handover.creator?.login !== context.repo.owner || handover.payload?.kind !== 'fcos_rapid_release_handover' ||
+                handover.payload?.hostedQualificationPassed !== true || !/^[a-f0-9]{40}$/.test(sha || '')) {
+              throw Error('DASHBOARD_AUDIT_CONTROLLER_CHANGED');
+            }
+            const path = '.github/workflows/fcos-rapid-dashboard-audit-closeout.yml';
+            const [frozen,dispatch] = await Promise.all([sha,context.sha].map(ref=>github.rest.repos.getContent({...context.repo,path,ref})));
+            if (frozen.data.type !== 'file' || dispatch.data.type !== 'file' || frozen.data.sha !== dispatch.data.sha) {
+              throw Error('DASHBOARD_AUDIT_WORKFLOW_CHANGED');
+            }
+            core.setOutput('controller',sha);
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.bind.outputs.controller }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefix controller
+      - name: Verify the original completed release
+        run: node controller/scripts/rapid-dashboard-audit-closeout.mjs preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+
+  publish:
+    needs: preflight
+    environment: fcos-production-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.preflight.outputs.controller }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefix controller
+      - run: npm install --global vercel@68.2.0 --ignore-scripts --no-audit --no-fund
+      - name: Install pinned database CA
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+        run: node --input-type=module -e 'import fs from "node:fs";fs.writeFileSync(process.env.RUNNER_TEMP+"/dashboard-audit-ca.pem",process.env.FCOS_CA,{mode:0o600,flag:"wx"})'
+      - name: Publish and verify only the original Dashboard release label
+        run: node controller/scripts/rapid-dashboard-audit-closeout.mjs publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_RAPID_RELEASE_LABELS_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_LABELS_ENABLED }}
+          FCOS_RAPID_RELEASE_LABELS_DB_ACCESS_TOKEN: ${{ secrets.FCOS_RAPID_SUPABASE_ACCESS_TOKEN }}
+          FCOS_RAPID_RELEASE_LABELS_GH_OWNER_TOKEN: ${{ secrets.FCOS_RAPID_HANDOVER_GITHUB_TOKEN || secrets.FCOS_RELEASE_GH_TOKEN }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/dashboard-audit-ca.pem
+          VERCEL_TOKEN: ${{ secrets.FCOS_RELEASE_VERCEL_TOKEN }}
