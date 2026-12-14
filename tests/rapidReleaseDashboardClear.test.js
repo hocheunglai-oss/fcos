@@ -4,6 +4,7 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { readVerifiedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
+  REVIEWED_ROSTER_QUALIFICATION_ID, REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation,
   FIXED_EXTRA_COST_QUALIFICATION_ID, FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation,
   DIRECT_FILING_QUALIFICATION_ID, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_QUALIFICATION_ID, WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
@@ -25,6 +26,7 @@ const common = {
 };
 const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
 for (const [name, release, prior, qualification, matches] of [
+  ['Reviewed roster', REVIEWED_ROSTER_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_QUALIFICATION_ID, isReviewedRosterContinuation],
   ['Fixed extra costs', FIXED_EXTRA_COST_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_QUALIFICATION_ID, isFixedExtraCostContinuation],
   ['Direct filing', DIRECT_FILING_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_QUALIFICATION_ID, isDirectFilingContinuation],
   ['Weekly cutoff', WEEKLY_CUTOFF_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_QUALIFICATION_ID, isWeeklyCutoffContinuation],
@@ -155,4 +157,46 @@ test('fixed extra cost witness admits only the pinned STEM route and bounded act
   assert.equal(allowed(true, activity, { method: 'POST', body: { stemId, action: 'update' } }), false);
   assert.equal(allowed(true, activity, { method: 'POST', body: { stemId: 'a0Hfu00000JNonZEAT' } }), false);
   assert.equal(allowed(true, '/api/functions/collaborationCreate', { method: 'POST', body: { stemId } }), false);
+});
+
+test('reviewed roster requires each reviewed path and refuses same-size substitutions', () => {
+  const release = REVIEWED_ROSTER_RELEASE;
+  const input = { ...common, ...release, reportingActorHash, reporterConfigDigest,
+    runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE };
+  assert.equal(release.paths.length, 3);
+  assert.equal(new Set(release.paths).size, release.paths.length);
+  assert.deepEqual(release.paths, ['api/_missingNomBWeekly.js', 'docs/missing-nom-b-weekly.md', 'tests/missingNomBWeekly.test.js']);
+  assert.ok(release.paths.includes('api/_missingNomBWeekly.js'));
+  for (const path of release.paths) {
+    const remainder = release.paths.filter(value => value !== path);
+    assert.throws(() => createManifest({ ...input, paths: remainder }));
+    assert.throws(() => createManifest({ ...input, paths: [...remainder, 'api/_missingNomB.js'] }));
+  }
+  assert.throws(() => createManifest({ ...input, previous: FIXED_EXTRA_COST_RELEASE.previous }));
+});
+
+
+test('reviewed weekly smoke cannot inherit the fixed-charge desktop path, request a write, or open historical reports using a supplied date', () => {
+  const manifest = createManifest({ ...common, ...REVIEWED_ROSTER_RELEASE, reportingActorHash,
+    reporterConfigDigest, runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE });
+  const origin = 'https://candidate.example.com';
+  const allowed = (path, body, normal = true, headers = {}) => stagedBrowserRequestAllowed({
+    url: () => origin + path, method: () => body ? 'POST' : 'GET', resourceType: () => body ? 'fetch' : 'document',
+    postData: () => body && JSON.stringify(body), headers: () => headers,
+  }, { origin, normal, manifest });
+  const snapshot = '/api/functions/missingNomBWeeklySnapshot';
+  const page = '/missing-nom-b/weekly';
+  const stemId = 'a0Hfu00000Ms9KzEAJ';
+  assert.equal(allowed(page), true);
+  assert.equal(allowed(snapshot, {}), true);
+  for (const normal of [true, false]) {
+    assert.equal(allowed('/stems/' + stemId, null, normal), false);
+    assert.equal(allowed('/api/functions/stemWorkspaceActivity', { stemId }, normal), false);
+    assert.equal(allowed(page + '?week=2026-12-14', null, normal), false);
+    assert.equal(allowed(snapshot, { week: '2026-12-14' }, normal), false);
+    assert.equal(allowed(snapshot, {}, normal, { 'x-fcos-function-name': 'missingNomBWeeklyCron' }), false);
+    assert.equal(allowed('/api/functions/missingNomBWeeklyCron', {}, normal), false);
+  }
+  assert.equal(allowed(page, null, false), false);
+  assert.equal(allowed(snapshot, {}, false), false);
 });

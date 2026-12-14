@@ -453,6 +453,26 @@ export const FIXED_EXTRA_COST_RELEASE = Object.freeze({
   paths: Object.freeze(['api/functions/[name].js', 'tests/financialQuantity.test.js']),
 });
 
+export const REVIEWED_ROSTER_QUALIFICATION_ID = 'rapid-226cfb8a5b09-reviewed-roster-qualification';
+export const REVIEWED_ROSTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-b1471db205ca-reviewed-roster',
+  candidate: Object.freeze({
+    sha: 'b1471db205ca1e09bf69b7ee9fde120dcc3b16ca',
+    sourceDigest: '76c72587e05be0dbc254633ec54560fb5ee3e2ffbb08f77cb715b58efa9f739c',
+    lockDigest: FIXED_EXTRA_COST_RELEASE.candidate.lockDigest,
+  }),
+  previous: Object.freeze({
+    ...FIXED_EXTRA_COST_RELEASE.previous,
+    sha: FIXED_EXTRA_COST_RELEASE.candidate.sha,
+    deploymentId: 'dpl_H2RwQX5CbEnDv1W3JqUGjGgwBetM',
+  }),
+  paths: Object.freeze([
+    'api/_missingNomBWeekly.js',
+    'docs/missing-nom-b-weekly.md',
+    'tests/missingNomBWeekly.test.js',
+  ]),
+});
+
 const backlogModules = Object.freeze([
   'admin', 'brokers', 'buyer_invoices', 'buyers_administrator', 'cashflow_forecast', 'dashboard',
   'disputes', 'email_router', 'hedge_desk', 'incoming_payments', 'markets', 'master_contracts',
@@ -478,6 +498,7 @@ export function isOrdinaryAppReporterContinuation(manifest) {
 }
 
 const reporterHandoverAnchors = new Map([
+  [REVIEWED_ROSTER_QUALIFICATION_ID, [FIXED_EXTRA_COST_RELEASE.candidate, REVIEWED_ROSTER_RELEASE.previous, 'REVIEWED_ROSTER']],
   [FIXED_EXTRA_COST_QUALIFICATION_ID, [DIRECT_FILING_RELEASE.candidate, FIXED_EXTRA_COST_RELEASE.previous, 'FIXED_EXTRA_COST']],
   [DIRECT_FILING_QUALIFICATION_ID, [WEEKLY_CUTOFF_RELEASE.candidate, DIRECT_FILING_RELEASE.previous, 'DIRECT_FILING']],
   [WEEKLY_CUTOFF_QUALIFICATION_ID, [BUYER_SCOPE_RELEASE.candidate, WEEKLY_CUTOFF_RELEASE.previous, 'WEEKLY_CUTOFF']],
@@ -512,7 +533,7 @@ const reporterHandoverAnchors = new Map([
   [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
 ]);
 
-const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE];
+const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -648,6 +669,10 @@ export function isDashboardClearContinuation(manifest) {
   return matchesReporterContinuation(manifest, DASHBOARD_CLEAR_RELEASE);
 }
 
+export function isReviewedRosterContinuation(manifest) {
+  return matchesReporterContinuation(manifest, REVIEWED_ROSTER_RELEASE);
+}
+
 export function isFixedExtraCostContinuation(manifest) {
   return matchesReporterContinuation(manifest, FIXED_EXTRA_COST_RELEASE);
 }
@@ -671,7 +696,8 @@ export function isWeeklyCoverageContinuation(manifest) {
 export function requiresWeeklyOutcomeSmoke(manifest) {
   return isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest) || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
     || isWeeklyCutoffContinuation(manifest)
-    || isDirectFilingContinuation(manifest);
+    || isDirectFilingContinuation(manifest)
+    || isReviewedRosterContinuation(manifest);
 }
 
 export function requiresReleaseListSmoke(manifest, afterPrerequisites) {
@@ -692,6 +718,7 @@ export function isReleaseListControllerQualification(manifest) {
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
     || manifest?.releaseId === AUTOMATION_QUALIFICATION_ID
+    || manifest?.releaseId === REVIEWED_ROSTER_QUALIFICATION_ID
     || manifest?.releaseId === FIXED_EXTRA_COST_QUALIFICATION_ID
     || manifest?.releaseId === DIRECT_FILING_QUALIFICATION_ID
     || manifest?.releaseId === WEEKLY_CUTOFF_QUALIFICATION_ID
@@ -808,7 +835,8 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     const cia = pin === CIA_REPORTER_RELEASE;
     const backlog = pin === BACKLOG_APP_REPORTER_RELEASE || pin === WEEKLY_OUTCOME_RELEASE || pin === DASHBOARD_CLEAR_RELEASE || pin === WEEKLY_COVERAGE_RELEASE || pin === BUYER_SCOPE_RELEASE
       || pin === WEEKLY_CUTOFF_RELEASE
-      || pin === DIRECT_FILING_RELEASE || pin === FIXED_EXTRA_COST_RELEASE;
+      || pin === DIRECT_FILING_RELEASE || pin === FIXED_EXTRA_COST_RELEASE
+      || pin === REVIEWED_ROSTER_RELEASE;
     const automation = pin === AUTOMATION_REPORTER_RELEASE;
     const releaseList = automation || pin === RELEASE_LIST_REPORTER_RELEASE;
     const migrationPin = nomB ? nomBWeeklyAdapterPin : automation ? AUTOMATION_MIGRATION_PIN : releaseList ? RELEASE_LIST_MIGRATION_PIN : null;

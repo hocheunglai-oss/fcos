@@ -2,6 +2,7 @@ import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets
 import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
+  REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation,
   FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
   BUYER_SCOPE_RELEASE, isBuyerScopeContinuation,
@@ -57,6 +58,11 @@ const backlogAnchor = Object.freeze({
   manifestHash: 'd0f5dd2bb207852709e29e065de95978df4328705163a2e65fcf7b86f02e51ec',
   prepared: 8501701281, promotion: 8501819670, live: 8501890559, completed: 8501890828,
 });
+const fixedExtraCostAnchor = Object.freeze({
+  releaseId: FIXED_EXTRA_COST_RELEASE.releaseId,
+  manifestHash: '91cfaf0dc7ac012115781db621e190c13621f4b29351416598a2ca0cacab8ee5',
+  prepared: 8524882588, promotion: 8525683293, live: 8525764589, completed: 8525764740,
+});
 const directFilingAnchor = Object.freeze({
   releaseId: DIRECT_FILING_RELEASE.releaseId,
   manifestHash: 'acfae32717f0a70d61f4699df26f9f349d9d3f1749df6c5a501690f6bf2002bb',
@@ -97,7 +103,8 @@ function usesOrdinaryReporterLineage(manifest) {
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
     || isWeeklyCutoffContinuation(manifest)
-    || isDirectFilingContinuation(manifest) || isFixedExtraCostContinuation(manifest);
+    || isDirectFilingContinuation(manifest) || isFixedExtraCostContinuation(manifest)
+    || isReviewedRosterContinuation(manifest);
 }
 
 export async function readMonthlyOfficeReporterPredecessor({ github, manifest }) {
@@ -214,6 +221,9 @@ export async function readVerifiedReporterPredecessor({ github, manifest, curren
     && current.currentDeploymentId === deploymentId && current.schemaDigest === schemaDigest
     && current.configurationDigest === configurationDigest
     && isDigest(current.tradeFxRuntimeDigest) && isDigest(current.tradeFxReporterDigest), error);
+  if (manifest.releaseId === REVIEWED_ROSTER_RELEASE.releaseId || manifest.candidate?.sha === REVIEWED_ROSTER_RELEASE.candidate.sha) {
+    requireCondition(isReviewedRosterContinuation(manifest), error);
+  }
   if (manifest.releaseId === FIXED_EXTRA_COST_RELEASE.releaseId || manifest.candidate?.sha === FIXED_EXTRA_COST_RELEASE.candidate.sha) {
     requireCondition(isFixedExtraCostContinuation(manifest), error);
   }
@@ -265,6 +275,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const atAnchor = sha === ROUTINE_SPEED_LIVE.sha && deploymentId === ROUTINE_SPEED_LIVE.deploymentId;
     // Only a verified edge may select its predecessor. The dependency lock
     // changes once, at the backlog release, regardless of the entry point.
+    const requiresFixedExtraCost = isReviewedRosterContinuation(successor);
     const requiresDirectFiling = isFixedExtraCostContinuation(successor);
     const requiresCutoff = isDirectFilingContinuation(successor);
     const requiresBuyerScope = isWeeklyCutoffContinuation(successor);
@@ -280,6 +291,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     seenDeployments.add(deploymentId);
     const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
     const pin = findCompletedReporterPin({ records, deploymentId, error });
+    if (requiresFixedExtraCost) requireCondition(Object.entries(fixedExtraCostAnchor).every(([key, value]) => pin[key] === value), error);
     if (requiresDirectFiling) requireCondition(Object.entries(directFilingAnchor).every(([key, value]) => pin[key] === value), error);
     if (requiresCutoff) requireCondition(Object.entries(weeklyCutoffAnchor).every(([key, value]) => pin[key] === value), error);
     if (requiresBuyerScope) requireCondition(Object.entries(buyerScopeAnchor).every(([key, value]) => pin[key] === value), error);
@@ -295,7 +307,8 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       && original.previous.configurationDigest === configurationDigest
       && new Set(chain.map(row => row.id)).size === chain.length
       && chain.every(row => Number.isSafeInteger(row.id) && row.id > 0), error);
-    if (requiresDirectFiling) requireCondition(isDirectFilingContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    if (requiresFixedExtraCost) requireCondition(isFixedExtraCostContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    else if (requiresDirectFiling) requireCondition(isDirectFilingContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresCutoff) requireCondition(isWeeklyCutoffContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresBuyerScope) requireCondition(isBuyerScopeContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresCoverage) requireCondition(isWeeklyCoverageContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
