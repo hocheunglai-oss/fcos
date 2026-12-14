@@ -1,67 +1,6 @@
-public with sharing class InvoiceOverviewController {
-    @AuraEnabled
-    public static String getQueuePage(Id afterId) {
-        return InvoicingQueue.page(afterId);
-    }
-
-    @AuraEnabled
-    public static Map<String, String> getBdnPreview(Id stemId, Id supplierId) {
-        if (!InvoicingQueue.canChase(stemId, supplierId)) {
-            throw new AuraHandledException('This supplier no longer needs a BDN reminder. Refresh the overview.');
-        }
-        STEM__c stem = [SELECT Name, Vessel__r.Name, Port__r.Name, Expected_Delivery_Date__c
-                        FROM STEM__c WHERE Id = :stemId WITH USER_MODE];
-        Account supplier = [SELECT Name, Accounts_Email__c FROM Account WHERE Id = :supplierId WITH USER_MODE];
-        return composeBdn(stem, supplier);
-    }
-
-    @TestVisible private static Map<String, String> composeBdn(STEM__c stem, Account supplier) {
-        if (String.isBlank(supplier.Accounts_Email__c)) {
-            throw new AuraHandledException('Please add the supplier accounts email address before sending.');
-        }
-        List<String> recipients = new List<String>();
-        for (String address : supplier.Accounts_Email__c.split('[,;]')) {
-            if (String.isBlank(address)) continue;
-            if (!Pattern.matches('^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$', address.trim())) {
-                throw new AuraHandledException('Check the supplier accounts email address before sending.');
-            }
-            recipients.add(address.trim());
-        }
-        if (recipients.isEmpty()) throw new AuraHandledException('No supplier email address available.');
-        String delivery = stem.Name;
-        if (stem.Vessel__r != null && stem.Port__r != null) {
-            delivery = 'M/V ' + stem.Vessel__r.Name + ' at ' + stem.Port__r.Name;
-        }
-        return new Map<String, String>{
-            'recipient' => String.join(recipients, ', '),
-            'subject' => 'Bunker Delivery Note request - ' + delivery + ' - ' + String.valueOf(stem.Expected_Delivery_Date__c),
-            'body' => 'Dear ' + supplier.Name + ',\n\nIf delivery is complete, please send the signed Bunker Delivery Note (BDN) for '
-                + delivery + ', expected on ' + String.valueOf(stem.Expected_Delivery_Date__c)
-                + '.\n\nThank you.\n\nBest regards,\nFratelli Cosulich Bunkers (HK) Ltd'
-        };
-    }
-
-    @AuraEnabled
-    public static void sendBdnReminder(Id stemId, Id supplierId, String recipient, String subject, String body) {
-        Map<String, String> current = getBdnPreview(stemId, supplierId);
-        sendReviewed(current, recipient, subject, body);
-    }
-
-    @TestVisible private static void sendReviewed(Map<String, String> current, String recipient, String subject, String body) {
-        if (!current.get('recipient').equals(recipient) || !current.get('subject').equals(subject)
-            || !current.get('body').equals(body)) {
-            throw new AuraHandledException('The reminder changed. Please reopen the preview before sending.');
-        }
-        EmailData reminder = new EmailData();
-        reminder.toAddress = current.get('recipient').replace(', ', ',');
-        reminder.subject = current.get('subject');
-        reminder.textBody = current.get('body');
-        sendEmail(reminder);
-    }
-
-
+public class InvoiceOverviewController {
 	@AuraEnabled
-    public static List<STEM__c> getStems(String keyWord, String keywordAccount, Date expectedDeliveryDateFilter,
+    public static List<STEM__c> getStems(String keyWord, String keywordAccount, Date expectedDeliveryDateFilter, 
     Date deliveryDateFilter, Date invoiceDueDateFilter, Integer limitSize, Integer offsetValue) {
 		String keyWordFilter = keyWord != null ? '%' + keyWord + '%' : '%%';
         String keyWordAccountFilter = keywordAccount != null ? '%' + keywordAccount + '%' : '%%';
@@ -69,44 +8,44 @@ public with sharing class InvoiceOverviewController {
         Set<String> stemIds = new Set<String>();
 		Date fourteenDayBefore =  Date.today().addDays(-14);
         for (STEM_Line_Item__c lineItem : [
-            SELECT STEM__c FROM STEM_Line_Item__c
-            WHERE Payment_Term__c = 'CIA' AND STEM__r.Invoice_Date__c >= 2025-01-01
+            SELECT STEM__c FROM STEM_Line_Item__c 
+            WHERE Payment_Term__c = 'CIA' AND STEM__r.Invoice_Date__c >= 2025-01-01 
             AND STEM__r.Invoice_Status__c = 'Invoiced' AND STEM__r.Delivery_Date__c <=: fourteenDayBefore
         ]) {
             if (lineItem.STEM__c != null) {
                 stemIds.add('\'' + String.valueOf(lineItem.STEM__c) + '\'');
             }
         }
-
+        
         for (STEM_Extra_Cost__c extraCost : [
             SELECT STEM__c FROM STEM_Extra_Cost__c
-            WHERE RecordType.Name = 'STEM Charge' AND Payment_Term__c = 'CIA' AND STEM__r.Invoice_Date__c >= 2025-01-01
+            WHERE RecordType.Name = 'STEM Charge' AND Payment_Term__c = 'CIA' AND STEM__r.Invoice_Date__c >= 2025-01-01 
             AND STEM__r.Invoice_Status__c = 'Invoiced' AND STEM__r.Delivery_Date__c <=: fourteenDayBefore
         ]) {
             if (extraCost.STEM__c != null) {
                 stemIds.add('\'' + String.valueOf(extraCost.STEM__c) + '\'');
             }
         }
-
+        
         Set<String> supplierMatchingStemIds = new Set<String>();
         for (STEM_Line_Item__c item : [
-            SELECT STEM__c FROM STEM_Line_Item__c
+            SELECT STEM__c FROM STEM_Line_Item__c 
             WHERE Original_Supplier__r.Name LIKE :keyWordAccountFilter
         ]) {
             if (item.STEM__c != null) {
                 supplierMatchingStemIds.add('\'' + String.valueOf(item.STEM__c) + '\'');
             }
         }
-
+    
         for (STEM_Extra_Cost__c extraCost : [
-            SELECT STEM__c FROM STEM_Extra_Cost__c
+            SELECT STEM__c FROM STEM_Extra_Cost__c 
             WHERE Supplier__r.Name LIKE :keyWordAccountFilter
         ]) {
             if (extraCost.STEM__c != null) {
                 supplierMatchingStemIds.add('\'' + String.valueOf(extraCost.STEM__c) + '\'');
             }
         }
-
+    
         String query = 'SELECT Id, Name, Account__c, Account__r.Name, Expected_Delivery_Date__c, Expected_Delivery_Date_Payment_Term__c, ' +
                        'Delivery_Date__c, Payment_Term__c, Invoice_Due_Date__c, ' +
                        '(SELECT Id, Payment_Term__c, Original_Supplier__c, Original_Supplier__r.Name FROM STEM_Line_Items__r), ' +
@@ -114,21 +53,21 @@ public with sharing class InvoiceOverviewController {
                        '(SELECT Id, Payment_Term__c, Supplier__c, Supplier__r.Name, Invoice_Due_Date__c FROM Supplier_Invoices__r) ' +
                        'FROM STEM__c WHERE RecordType.Name = \'Originated\' AND Invoice_Date__c >= 2025-01-01 ' +
                        'AND (Name LIKE \'' + keyWordFilter + '\' AND (Account__r.Name LIKE \'' + keyWordAccountFilter + '\'';
-
+        
         if (!supplierMatchingStemIds.isEmpty()) {
             query += ' OR Id IN (' + String.join(supplierMatchingStemIds, ',') + ')';
         }
-
+        
         query += ')) ';
-
+        
         Date sevenDayBefore = Date.today().addDays(-7);
 		String sevenDayBeforeStr = DateTime.newInstance(sevenDayBefore, Time.newInstance(0, 0, 0, 0)).format('yyyy-MM-dd');
         Date sevenDayAfter = Date.today().addDays(7);
 		String sevenDayAfterStr = DateTime.newInstance(sevenDayAfter, Time.newInstance(0, 0, 0, 0)).format('yyyy-MM-dd');
-		Date oneDayAfter = Date.today().addDays(1);
+		Date oneDayAfter = Date.today().addDays(1); 
 		String oneDayAfterStr = DateTime.newInstance(oneDayAfter, Time.newInstance(0, 0, 0, 0)).format('yyyy-MM-dd');
 
-
+        
         query += 'AND (' +
          '(Invoice_Status__c != \'Invoiced\' AND Expected_Delivery_Date__c <= ' + sevenDayBeforeStr + ') ' +
          ' OR ' +
@@ -139,9 +78,9 @@ public with sharing class InvoiceOverviewController {
         if (!stemIds.isEmpty()) {
             query += ' OR (Id IN (' + String.join(stemIds, ',') + ')) ';
         }
-
+        
         query += ') ';
-
+        
         if (expectedDeliveryDateFilter != null) {
             String expectedDeliveryDateFilterStr = DateTime.newInstance(expectedDeliveryDateFilter, Time.newInstance(0, 0, 0, 0)).format('yyyy-MM-dd');
             query += 'AND Expected_Delivery_Date__c >= ' + expectedDeliveryDateFilterStr + ' ';
@@ -154,12 +93,12 @@ public with sharing class InvoiceOverviewController {
             String invoiceDueDateFilterStr = DateTime.newInstance(invoiceDueDateFilter, Time.newInstance(0, 0, 0, 0)).format('yyyy-MM-dd');
             query += 'AND Invoice_Due_Date__c >= ' + invoiceDueDateFilterStr + ' ';
         }
-
+        
         query += 'ORDER BY Name LIMIT ' + limitSize + ' OFFSET ' + offsetValue;
-
+        
         return Database.query(query);
     }
-
+    
     @AuraEnabled
 	public static EmailData getEmailData(String stemId, String supplierId) {
         STEM__c stem = [SELECT Id, Enquiry__c, Account__r.Name, KeyStem__c, Vessel__r.Name, Port__r.Name, Expected_Delivery_Date__c
@@ -185,7 +124,7 @@ public with sharing class InvoiceOverviewController {
 		emailData.textBody += 'Office: +852 25299138 | Email: accounts@cosulich.com.hk' + '\n';
 		return emailData;
 	}
-
+    
     @AuraEnabled
 	public static void sendEmail(EmailData emailData) {
 		Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
@@ -209,12 +148,12 @@ public with sharing class InvoiceOverviewController {
 		mail.setPlainTextBody(emailData.textBody);
 		Messaging.sendEmail(new Messaging.SingleEmailMessage[] { mail });
 	}
-
+    
     private static String getOrgWideEmail() {
         try {
             Email_Configuration__mdt emailConfig = [
-                SELECT Email_Address__c
-                FROM Email_Configuration__mdt
+                SELECT Email_Address__c 
+                FROM Email_Configuration__mdt  
                 LIMIT 1
             ];
             return emailConfig.Email_Address__c;
@@ -223,7 +162,7 @@ public with sharing class InvoiceOverviewController {
             return null;
         }
     }
-
+    
     public class EmailData {
 		@AuraEnabled public String toAddress{get;set;}
 		@AuraEnabled public String toCCAddress{get;set;}
