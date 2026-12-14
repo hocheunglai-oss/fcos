@@ -37,12 +37,16 @@ test('weekly runtime proof uses the real read-only dispatcher and discloses only
   const calls = [];
   let profileType = 'administrator';
   let active = true;
+  let profileAvailable = true;
   t.mock.method(globalThis,'fetch', async (input, options) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
     assert.equal(url.origin,origin,'No provider other than the stubbed auth server may be reached');
     calls.push(url.pathname);
     if (url.pathname === '/auth/v1/user') return Response.json(user);
-    if (url.pathname === '/rest/v1/user_profiles') return Response.json({...user,user_type:profileType,active});
+    if (url.pathname === '/rest/v1/user_profiles') {
+      if (!profileAvailable) return Response.json({message:'Unavailable'},{status:500});
+      return Response.json({...user,user_type:profileType,active});
+    }
     assert.equal(url.pathname,'/rest/v1/rpc/fcos_effective_access');
     assert.equal(options.method,'POST');
     return Response.json({user_id:user.id,permissions:{admin:true},capabilities:{}});
@@ -92,4 +96,9 @@ test('weekly runtime proof uses the real read-only dispatcher and discloses only
   assert.equal(calls.at(-1),'/rest/v1/rpc/fcos_effective_access');
   active=false;
   assert.equal((await invoke()).statusCode,403);
+
+  profileAvailable=false;
+  calls.length=0;
+  assert.equal((await invoke({host:liveHost})).statusCode,500);
+  assert.deepEqual(calls,['/auth/v1/user','/rest/v1/user_profiles']);
 });

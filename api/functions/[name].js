@@ -19572,7 +19572,7 @@ async function handler(req, res) {
         if (error?.code === 'FCOS_DEPLOYMENT_READ_ONLY' && process.env.FCOS_ENABLE_READ_ONLY_CI === 'true') error.code = 'FCOS_CI_READ_ONLY';
         const status = error.status || error.statusCode || 500;
         recordRequestFailure(error, status);
-        if (shouldNotifySystemError(status)) {
+        if (name !== 'missingNomBWeeklyRuntimeProof' && shouldNotifySystemError(status)) {
           try {
             await reportSystemError(safeSupabaseAdminClient(), {
               handler: name,
