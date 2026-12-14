@@ -64,7 +64,7 @@ test('requires the independently compared paths in the manifest', async () => {
 });
 
 import { createHash } from 'node:crypto';
-import { dashboardExpectedProfitPaths, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { dashboardExpectedProfitPaths, dashboardGpAxisPaths, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
 function v1Fixture() {
   const f = fixture();
@@ -154,5 +154,25 @@ test('notification v1 admits both reviewed paths and refuses a server or test-on
   assert.equal(routineReporterScope([workNotificationActionPaths[1]]), null);
   assert.equal(routineReporterScope([...f.manifest.paths, 'api/_workNotifications.js']), null);
   f.data.newTree.tree.push(file('api/_workNotifications.js', '9'.repeat(40)));
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+
+test('Dashboard GP axis admission binds the complete UI-only delta to the reviewed PR', async () => {
+  const f = v1Fixture();
+  const unchanged = f.data.baseTree.tree.slice(1);
+  const file = (path, sha) => ({ path, sha, mode: '100644', type: 'blob' });
+  const [component, helper, testPath] = dashboardGpAxisPaths;
+  f.data.baseTree.tree = [...unchanged, file(component, '7'.repeat(40)), file(testPath, '7'.repeat(40))];
+  f.data.newTree.tree = [...unchanged, ...dashboardGpAxisPaths.map(path => file(path, '8'.repeat(40)))];
+  f.data.compare.files = dashboardGpAxisPaths.map(filename => ({ filename, status: filename === helper ? 'added' : 'modified' }));
+  f.manifest.paths = [...dashboardGpAxisPaths].reverse();
+  assert.equal(routineReporterScope(f.manifest.paths), 'dashboard-gp-axis');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...dashboardGpAxisPaths].sort());
+  assert.equal(routineReporterScope(f.manifest.paths.slice(1)), null);
+  for (const extra of ['api/_decisionDashboard.js', 'vercel.json', 'package-lock.json']) {
+    assert.equal(routineReporterScope([...f.manifest.paths, extra]), null);
+  }
+  f.data.baseTree.tree = f.data.baseTree.tree.filter(entry => entry.path !== component);
+  f.data.compare.files.find(entry => entry.filename === component).status = 'added';
   await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
 });

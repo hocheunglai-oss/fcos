@@ -8,6 +8,7 @@ const routineApp = {
   'nom-b-document-signature': 'api/_missingNomB.js',
   'dashboard-expected-profit': 'api/_decisionDashboard.js',
   'work-notification-actions': workNotificationActionPaths[0],
+  'dashboard-gp-axis': 'src/components/dashboard/DashboardAnalytics.jsx',
 };
 const allowed = new Set(ordinaryAppReporterPaths);
 const fail = 'ORDINARY_REPORTER_SOURCE_INVALID';
