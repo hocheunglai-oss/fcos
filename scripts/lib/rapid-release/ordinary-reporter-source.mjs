@@ -4,6 +4,10 @@ import { isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
 
 const app = 'api/_marketIntelligenceTrading.js';
+const routineApp = {
+  'nom-b-document-signature': 'api/_missingNomB.js',
+  'dashboard-expected-profit': 'api/_decisionDashboard.js',
+};
 const allowed = new Set(ordinaryAppReporterPaths);
 const fail = 'ORDINARY_REPORTER_SOURCE_INVALID';
 
@@ -84,7 +88,7 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
     }
   }
   const permitted = v1 ? new Set(manifest.paths) : allowed;
-  const requiredApp = v1 && scope === 'nom-b-document-signature' ? 'api/_missingNomB.js' : app;
+  const requiredApp = routineApp[scope] ?? app;
   const changes = [];
   for (const path of new Set([...before.keys(), ...after.keys()])) {
     const a = before.get(path), b = after.get(path);
