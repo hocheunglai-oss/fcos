@@ -4,6 +4,7 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { readVerifiedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
+  REVIEWED_ROSTER_QUALIFICATION_ID, REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation,
   DIRECT_FILING_QUALIFICATION_ID, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_QUALIFICATION_ID, WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
   BUYER_SCOPE_QUALIFICATION_ID, BUYER_SCOPE_RELEASE, isBuyerScopeContinuation,
@@ -24,6 +25,7 @@ const common = {
 };
 const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
 for (const [name, release, prior, qualification, matches] of [
+  ['Reviewed roster', REVIEWED_ROSTER_RELEASE, DIRECT_FILING_RELEASE, REVIEWED_ROSTER_QUALIFICATION_ID, isReviewedRosterContinuation],
   ['Direct filing', DIRECT_FILING_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_QUALIFICATION_ID, isDirectFilingContinuation],
   ['Weekly cutoff', WEEKLY_CUTOFF_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_QUALIFICATION_ID, isWeeklyCutoffContinuation],
   ['Buyer scope', BUYER_SCOPE_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_QUALIFICATION_ID, isBuyerScopeContinuation],
@@ -129,4 +131,20 @@ test('direct filing requires each reviewed path and refuses same-size substituti
     assert.throws(() => createManifest({ ...input, paths: [...remainder, 'api/_missingNomB.js'] }));
   }
   assert.throws(() => createManifest({ ...input, previous: WEEKLY_CUTOFF_RELEASE.previous }));
+});
+
+test('reviewed roster requires each reviewed path and refuses same-size substitutions', () => {
+  const release = REVIEWED_ROSTER_RELEASE;
+  const input = { ...common, ...release, reportingActorHash, reporterConfigDigest,
+    runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE };
+  assert.equal(release.paths.length, 3);
+  assert.equal(new Set(release.paths).size, release.paths.length);
+  assert.deepEqual(release.paths, ['api/_missingNomBWeekly.js', 'docs/missing-nom-b-weekly.md', 'tests/missingNomBWeekly.test.js']);
+  assert.ok(release.paths.includes('api/_missingNomBWeekly.js'));
+  for (const path of release.paths) {
+    const remainder = release.paths.filter(value => value !== path);
+    assert.throws(() => createManifest({ ...input, paths: remainder }));
+    assert.throws(() => createManifest({ ...input, paths: [...remainder, 'api/_missingNomB.js'] }));
+  }
+  assert.throws(() => createManifest({ ...input, previous: DIRECT_FILING_RELEASE.previous }));
 });
