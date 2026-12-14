@@ -1,6 +1,7 @@
 import { releaseListDesktopRoute, releaseListReadPath, verifyReleaseListDesktop } from './release-list-smoke.mjs';
 import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.mjs';
-import { requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation } from './trade-fx-runtime-profile.mjs';
+import { fixedExtraCostStemId, fixedExtraCostStemRoute, verifyFixedExtraCostDesktop } from './fixed-extra-cost-smoke.mjs';
+import { requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -157,8 +158,15 @@ export function stagedBrowserRequestAllowed(request, { origin, credentials, norm
       }
       if (url.pathname + url.search === releaseListDesktopRoute) return releaseListRequired && normal
         && method === 'GET' && type === 'document';
+      if (url.pathname === fixedExtraCostStemRoute) {
+        return normal && isFixedExtraCostContinuation(manifest) && method === 'GET' && type === 'document' && !url.search;
+      }
       if (url.pathname.startsWith('/api/functions/')) {
         const name = url.pathname.split('/').pop(), body = bodyOf(request);
+        if (name === 'stemWorkspaceActivity') {
+          return normal && isFixedExtraCostContinuation(manifest) && method === 'POST' && !url.search
+            && ['fetch', 'xhr'].includes(type) && exactKeys(body, ['stemId']) && body.stemId === fixedExtraCostStemId;
+        }
         if (name === 'dashboardMonthlyOfficeReportExport') return normal && method === 'POST' && !url.search
           && ['fetch', 'xhr'].includes(type) && requiresMonthlyOfficeWorkbookSmoke(manifest) && Number.isInteger(monthlyOfficeYear)
           && exactKeys(body, ['year']) && body.year === monthlyOfficeYear;
@@ -632,7 +640,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
   let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
   const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
-  let releaseList, weeklyOutcome, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
+  let fixedExtraCost, releaseList, weeklyOutcome, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
   probeFailure.catch(() => {});
   const probeSettled = new Promise(resolve => { resolveProbe = resolve; });
@@ -765,6 +773,10 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       const receipt = await checkModule(module, 'desktop', () => verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }));
       if (receipt) desktopChecks.push(receipt);
     }
+    if (normal && isFixedExtraCostContinuation(manifest)) {
+      phase = 'DESKTOP_DASHBOARD';
+      fixedExtraCost = await checkModule('dashboard', 'desktop', () => verifyFixedExtraCostDesktop({ page, origin }));
+    }
     if (normal && isDashboardReporterContinuation(manifest)) {
       phase = 'DESKTOP_DASHBOARD';
       dashboardGrossProfit = await checkModule('dashboard', 'desktop', () =>
@@ -776,7 +788,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
     }
     if (releaseListRequired) {
       phase = 'DESKTOP_RELEASE_LIST';
-      releaseList = await checkModule('settings','desktop', () => verifyReleaseListDesktop({ page, origin, releasedInvoices:requiresWeeklyOutcomeSmoke(manifest) }));
+      releaseList = await checkModule('settings','desktop', () => verifyReleaseListDesktop({ page, origin, releasedInvoices:requiresWeeklyOutcomeSmoke(manifest) || isFixedExtraCostContinuation(manifest) }));
     }
     if (normal && requiresWeeklyOutcomeSmoke(manifest)) {
       phase = 'DESKTOP_WEEKLY_NOM_B';
@@ -808,7 +820,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       requireFact(denialReceipts.length === CI_DENIAL_PROBES.length, 'SMOKE_RESTRICTED_ACCESS_NOT_PROVEN');
     }
     gate.assertHealthy();
-    return { role: credentials.role, requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
+    return { role: credentials.role, ...(fixedExtraCost ? { fixedExtraCost } : {}), requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
       ...gate.summary(), candidateSha: manifest.candidate.sha, ...(manifest.paths?.includes('api/release-label.js') ? { releaseLabelStagingVerified: true } : {}), ...(companyFxHistory ? { companyFxHistory } : {}),
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
@@ -977,6 +989,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
     ...(requiresWeeklyOutcomeSmoke(manifest) ? { weeklyOutcome: ordinary?.weeklyOutcome } : {}),
     ...(monthlyOfficeRequired ? { monthlyOffice: ordinary?.monthlyOfficeVerified } : {}),
     ...(dashboardRequired ? { dashboardGrossProfit: ordinary?.dashboardGrossProfit } : {}),
+    ...(isFixedExtraCostContinuation(manifest) ? { fixedExtraCost: ordinary?.fixedExtraCost } : {}),
     ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}),
     ...(ordinary?.signingRateDigest ? { signingRateDigest: ordinary.signingRateDigest } : {}) };
 }
