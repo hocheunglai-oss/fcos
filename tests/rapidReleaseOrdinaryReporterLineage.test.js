@@ -5,9 +5,12 @@ import {
   readStemFixedReporterPredecessor, readVerifiedReporterPredecessor,
 } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
-  ordinaryAppReporterPaths, ordinaryAppReporterReleaseId, RELEASE_LIST_REPORTER_RELEASE, ROUTINE_SPEED_LIVE,
+  FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE, ordinaryAppReporterPaths, ordinaryAppReporterReleaseId,
+  RELEASE_LIST_REPORTER_RELEASE, ROUTINE_SPEED_LIVE,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+
+import { routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
 const { repository, account, supabaseProject } = targets();
 const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
@@ -225,4 +228,65 @@ test('ordinary lineage bounds traversal and rejects candidate cycles without re-
   await assert.rejects(shadow(longGitHub, candidate(66, previous)), refused);
   assert.equal(longGitHub.reads.length, 64);
   assert.equal(new Set(longGitHub.reads).size, 64);
+});
+
+const routinePaths = ['api/_missingNomB.js', 'tests/missingNomBBackend.test.js'];
+const currentLock = REVIEWED_ROSTER_RELEASE.candidate.lockDigest;
+const currentPnl = REVIEWED_ROSTER_RELEASE.previous;
+
+function routineCandidate(number, previous = currentPnl, overrides = {}) {
+  const sha = number.toString(16).padStart(12, '0') + '5'.repeat(28);
+  return createManifest({
+    controllerSha: 'a'.repeat(40), candidate: { sha, sourceDigest: digest({ sha }), lockDigest: currentLock },
+    previous, paths: routinePaths, publicEnvironment, releaseId: routineReporterReleaseId(sha),
+    runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE, reportingActorHash, reporterConfigDigest, ...overrides,
+  });
+}
+
+test('routine reporter admits the current schema and lock without changing historical policy', () => {
+  const manifest = routineCandidate(1);
+  assert.notEqual(manifest.previous.schemaDigest, ROUTINE_SPEED_LIVE.schemaDigest);
+  assert.notEqual(manifest.candidate.lockDigest, RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest);
+  assert.equal(manifest.selection.salesforce, false);
+  assert.equal(manifest.selection.database, false);
+  assert.equal(manifest.selection.normalRole, true);
+  assert.equal(manifest.selection.broad, true);
+  assert.deepEqual(tradeFxRuntimeProfileBinding(manifest), tradeFxRuntimeProfileBinding(candidate(2)));
+  for (const overrides of [
+    { paths: [...routinePaths, 'api/functions/[name].js'] },
+    { paths: [...routinePaths, 'package-lock.json'] },
+    { paths: [routinePaths[1]] },
+    { paths: [...routinePaths, routinePaths[0]] },
+    { reporterConfigDigest: 'e'.repeat(64) },
+  ]) assert.throws(() => routineCandidate(1, currentPnl, overrides), /ROUTINE_APP_REPORTER_SCOPE_INVALID/u);
+});
+
+test('routine lineage follows a complete v1 predecessor but rejects lock or schema mismatch before walking older releases', async () => {
+  const first = routineCandidate(1);
+  const deployment = 'dpl_RoutineFirst';
+  const previous = { ...currentPnl, sha: first.candidate.sha, deploymentId: deployment };
+  const finished = journal(first, journalEvents(first, deployment));
+  const reachedPnl = new Error('Exact P&L predecessor reached');
+  const graph = () => {
+    const reads = [];
+    return { reads, pages: async path => {
+      const sha = new URL(path, 'https://api.github.com').searchParams.get('sha');
+      reads.push(sha);
+      if (sha === FIXED_EXTRA_COST_RELEASE.candidate.sha) throw reachedPnl;
+      assert.equal(sha, first.candidate.sha);
+      return finished;
+    } };
+  };
+  const coherent = graph();
+  await assert.rejects(shadow(coherent, routineCandidate(2, previous)), error => error === reachedPnl);
+  assert.deepEqual(coherent.reads, [first.candidate.sha, FIXED_EXTRA_COST_RELEASE.candidate.sha]);
+
+  const lockMismatch = graph(), second = routineCandidate(2, previous);
+  const withWrongLock = routineCandidate(2, previous, { candidate: { ...second.candidate, lockDigest: 'f'.repeat(64) } });
+  await assert.rejects(shadow(lockMismatch, withWrongLock), refused);
+  assert.deepEqual(lockMismatch.reads, [first.candidate.sha]);
+
+  const schemaMismatch = graph();
+  await assert.rejects(shadow(schemaMismatch, routineCandidate(2, { ...previous, schemaDigest: 'e'.repeat(64) })), refused);
+  assert.deepEqual(schemaMismatch.reads, [first.candidate.sha]);
 });

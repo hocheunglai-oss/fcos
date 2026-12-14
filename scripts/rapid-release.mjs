@@ -24,20 +24,21 @@ import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-
 import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
 import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE, TRADE_FX_DEDICATED_REPORTER_PROFILE,
   usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, retainsStaffPaymentReporter, stemFixedPaymentLayoutReleaseId, STEM_FIXED_STAFF_PAYMENT_BASELINE, staffPaymentReleaseSuffix,
-  tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity, inheritsStemFixedReporter,
+  tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity, assertTradeFxRuntimeDeployment, inheritsStemFixedReporter,
   appReporterReleaseForCandidate, dedicatedReporterSchemaDigest, isReleaseListReporterContinuation,
-  isOrdinaryAppReporterContinuation, ordinaryAppReporterReleaseId } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
+  isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, ordinaryAppReporterReleaseId } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
 import { tradeFxReportingReadinessVerifier, collectTradeFxProductionEntrySettings } from './lib/rapid-release/trade-fx-reporting-readiness.mjs';
 import { isStaffPaymentStageRecovery, staffPaymentStageRecovery, isStaffPaymentBootstrapSuccessor, staffPaymentBootstrapPin } from './lib/rapid-release/staff-payment-cutover-policy.mjs';
 import { readStaffPaymentBootstrapAdoption } from './lib/rapid-release/staff-payment-bootstrap-adoption.mjs';
+import { routineReporterReleaseId } from './lib/rapid-release/routine-reporter-scope.mjs';
 
 const read = path => JSON.parse(readFileSync(resolve(path), 'utf8'));
 const write = (path, value) => { mkdirSync(resolve(path, '..'), { recursive: true }); writeFileSync(resolve(path), `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 }); };
 function options(args) {
   const [command = 'status', ...rest] = args, opts = {};
-  const allowed = new Set(['manifest', 'candidate', 'controller', 'baseline', 'public-environment', 'output', 'build', 'artifact-directory', 'incident', 'registry', 'approach', 'prerequisites', 'run-id', 'build-run-id', 'runtime-profile', 'reporting-actor-hash', 'reporter-config-digest', 'reviewed-fx-rate-cases', 'reviewed-fx-staff', 'ordinary-app']);
+  const allowed = new Set(['manifest', 'candidate', 'controller', 'baseline', 'public-environment', 'output', 'build', 'artifact-directory', 'incident', 'registry', 'approach', 'prerequisites', 'run-id', 'build-run-id', 'runtime-profile', 'reporting-actor-hash', 'reporter-config-digest', 'reviewed-fx-rate-cases', 'reviewed-fx-staff', 'ordinary-app', 'routine-app']);
   for (let index = 0; index < rest.length; index += 2) {
     const key = rest[index]?.replace(/^--/, '');
     requireCondition(rest[index]?.startsWith('--') && allowed.has(key) && !opts[key] && rest[index + 1] && !rest[index + 1].startsWith('--'), 'CLI_OPTION_INVALID');
@@ -124,9 +125,10 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const candidate = resolve(opts.candidate), baseline = read(opts.baseline), snapshot = sourceSnapshot(candidate);
     const prerequisites = opts.prerequisites ? read(opts.prerequisites) : null;
     const appReporter = appReporterReleaseForCandidate(snapshot.sha);
-    const ordinaryReporter = opts['ordinary-app'] === 'true';
-    if (ordinaryReporter) requireCondition(!appReporter && !prerequisites, 'ORDINARY_APP_REPORTER_SCOPE_INVALID');
-    if (appReporter || ordinaryReporter) requireCondition(opts['runtime-profile'] === TRADE_FX_DEDICATED_REPORTER_PROFILE
+    const ordinaryReporter = opts['ordinary-app'] === 'true', routineReporter = opts['routine-app'] === 'true';
+    requireCondition(!(ordinaryReporter && routineReporter), 'APP_REPORTER_PREPARE_LANE_CONFLICT');
+    if (ordinaryReporter || routineReporter) requireCondition(!appReporter && !prerequisites, 'ORDINARY_APP_REPORTER_SCOPE_INVALID');
+    if (appReporter || ordinaryReporter || routineReporter) requireCondition(opts['runtime-profile'] === TRADE_FX_DEDICATED_REPORTER_PROFILE
       && isDigest(baseline.tradeFxRuntimeDigest) && isDigest(baseline.tradeFxReporterDigest), 'APP_REPORTER_BASELINE_REQUIRED');
     const staffPaymentReleaseId = prerequisites?.plan?.staffPaymentPrerequisitesAdoptionReceiptId
       ? staffPaymentStageRecovery.releaseId : prerequisites?.plan?.deveeBootstrapAdoption
@@ -136,12 +138,13 @@ async function rapidReleaseCommand(argv, env, runtime) {
       runtimeProfile: opts['runtime-profile'], reportingActorHash: opts['reporting-actor-hash'], reporterConfigDigest: opts['reporter-config-digest'],
       staffAccessDigest: opts['reviewed-fx-staff'] ? bindTradeFxStaffAccess(read(opts['reviewed-fx-staff'])) : undefined,
       reviewedRateCases:opts['reviewed-fx-rate-cases'] ? bindReviewedTradeFxRates(read(opts['reviewed-fx-rate-cases'])) : undefined,
-      releaseId: ordinaryReporter ? ordinaryAppReporterReleaseId(snapshot.sha) : appReporter ? appReporter.releaseId : opts['runtime-profile'] === TRADE_FX_CONTINUATION_RUNTIME_PROFILE
+      releaseId: routineReporter ? routineReporterReleaseId(snapshot.sha)
+        : ordinaryReporter ? ordinaryAppReporterReleaseId(snapshot.sha) : appReporter ? appReporter.releaseId : opts['runtime-profile'] === TRADE_FX_CONTINUATION_RUNTIME_PROFILE
         ? 'rapid-61b883c04f0e-fx-runtime-continuation'
         : opts['runtime-profile'] === TRADE_FX_DEDICATED_REPORTER_PROFILE
           ? (prerequisites?.plan?.staffPaymentCarryForward === true ? STEM_FIXED_STAFF_PAYMENT_BASELINE.releaseId
             : prerequisites?.plan?.staffPaymentOption1 ? staffPaymentReleaseId : 'rapid-36a13b88687d-fx-dedicated-reporter') : `rapid-${snapshot.sha.slice(0,12)}-${Date.now().toString(36)}` });
-    if (appReporter || ordinaryReporter) assertTradeFxRuntimeContinuity(manifest, baseline);
+    if (appReporter || ordinaryReporter || routineReporter) assertTradeFxRuntimeContinuity(manifest, baseline);
     write(opts.output, manifest); return { state: 'prepared', releaseId: manifest.releaseId, selection: manifest.selection, manifestHash: digest(manifest) };
   }
   if (command === 'handover-audit') {
@@ -256,7 +259,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
     } : undefined;
   const dedicatedReporter = usesTradeFxDedicatedReporter(manifest);
   const verifyDedicatedAdmission = dedicatedReporter ? async ({ phase, manifestHash, staged: target }) => {
-    if (isOrdinaryAppReporterContinuation(manifest)) {
+    if (isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest)) {
       const { verifyOrdinaryReporterSource } = await import('./lib/rapid-release/ordinary-reporter-source.mjs');
       await verifyOrdinaryReporterSource({ github, manifest });
     }
@@ -273,6 +276,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
       'TRADE_FX_DEDICATED_REPORTER_CONFIG_CHANGED');
     const current = await readCompatibility({ manifest });
     assertTradeFxRuntimeContinuity(manifest, current);
+    if (isRoutineAppReporterContinuation(manifest)) assertTradeFxRuntimeDeployment(manifest, current);
     const previous = current.currentDeploymentId === manifest.previous.deploymentId && current.sha === manifest.previous.sha;
     const admissionRecords = await journal.read();
     const promoted = phase !== 'stage' && target?.id === current.currentDeploymentId && current.sha === manifest.candidate.sha
