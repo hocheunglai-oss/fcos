@@ -25,6 +25,25 @@ function matchesFilingTime(marker, receipt, version, { initialReceipt, observedA
     ].every(k => initialReceipt?.[k] === receipt[k]);
 }
 
+// Compare the private ActivePilot row captured before filing to an independent
+// administrator read of the nomination after filing. A receipt can be replayed
+// after the original parent changes. Never derive the enrollment from the PDF.
+function matchesEnrolledParent(scope, parent, snapshot, orgId, actor, file) {
+  const stem = parent.STEM__c;
+  const ref = parent.STEM__r?.RefCode__c;
+  if (typeof stem !== 'string' || !/^[a-zA-Z0-9]{18}$/.test(stem)
+      || typeof ref !== 'string' || !ref.trim() || ref.includes(' - ')) return false;
+  const reference = ref.trim().toUpperCase();
+  return scope.Name === 'ActivePilot' && scope.Organization_Id__c === orgId
+    && scope.Actor_Id__c === actor && scope.File_SHA256__c === file.sha256
+    && scope.Nomination_Id__c === snapshot.recordId && parent.Id === snapshot.recordId
+    && parent.OwnerId === actor && parent.RecordType?.DeveloperName === 'Buyer'
+    && parent.Deprecated__c === false && parent.Received__c === snapshot.receivedStatus
+    && parent.STEM__r.Name === snapshot.stemName
+    && snapshot.stemName.toUpperCase().startsWith(reference + ' - ')
+    && scope.Stem_Digest__c === hash(stem + '|' + reference);
+}
+
 // Local comparison only. The operator supplies the original reservation and
 // preparation, original receipt, authenticated GET /receipt, local observation
 // time (epoch ms), and independent, unfiltered-by-actor
@@ -62,11 +81,13 @@ export function comparePilotReadback(marker, intent, result, evidence) {
         || r.sha256 !== file.sha256 || !(evidence.bytes instanceof Uint8Array)
         || evidence.bytes.length !== file.size || hash(evidence.bytes) !== file.sha256) return false;
 
-    const { documents, links, versions, distributions } = evidence;
-    for (const query of [documents,links,versions,distributions]) {
+    const { documents, links, versions, distributions, enrolledScope, nomination } = evidence;
+    for (const query of [documents,links,versions,distributions,enrolledScope,nomination]) {
       if (query.done !== true || !Array.isArray(query.records)
           || query.totalSize !== query.records.length || query.nextRecordsUrl) return false;
     }
+    if (enrolledScope.totalSize !== 1 || nomination.totalSize !== 1
+        || !matchesEnrolledParent(enrolledScope.records[0], nomination.records[0], s, org.orgId, actor, file)) return false;
     if (evidence.documentId !== doc || distributions.totalSize !== 0 || versions.totalSize !== 1) return false;
     // The pilot first publishes privately to the actor, then links to the nomination.
     if (documents.totalSize !== 1) return false;

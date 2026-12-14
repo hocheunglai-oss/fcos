@@ -189,24 +189,53 @@ test('reconcile one saved DEVEE PDF against the journal without releasing the sl
   const actor=options.enrollment.userId, recordId=options.plan.recordId;
   const documentId='069000000000001AAA', versionId='068000000000001AAA';
   const common={salesforceUserId:actor,recordId,slot:'NOM B',versionNumber:1,receivedStatus:'🟢'};
-  const title='Synthetic - NOM B.pdf';
+  const stemId='a0H000000000001AAA', reference='HK2600001T';
+  const stemName=reference+' - FCOSFILINGBuyer';
+  const title=stemName+' - NOM B.pdf';
   const receipt={...common,createdAt:'1970-01-01T00:00:01Z',key:marker.requestKey,mock:false,slotVerified:true,receivedVerified:true,
     contentDocumentId:documentId,contentVersionId:versionId,snapshotFingerprint:snapshot,
     title,fileName:file.name,mime:file.mime,size:file.size,sha256:file.sha256};
   const current={...common,documentId,versionId,fingerprint:snapshot,ownerId:actor,
     recordAudience:'AllUsers:V',sharingPrivacy:'N',sharingOption:'A',recordTypeDeveloperName:'Buyer',
-    stemName:'Synthetic',slotBase:'Synthetic - NOM B',latestName:file.name,currentMime:file.mime};
+    stemName,slotBase:stemName+' - NOM B',latestName:file.name,currentMime:file.mime};
   const query=(...records)=>({done:true,records,totalSize:records.length});
   const link={ContentDocumentId:documentId,LinkedEntityId:recordId,ShareType:'V',Visibility:'AllUsers'};
   const document={Id:documentId,OwnerId:actor,LatestPublishedVersionId:versionId,SharingPrivacy:'N',SharingOption:'A'};
   const version={ContentDocumentId:documentId,Id:versionId,CreatedById:actor,FirstPublishLocationId:actor,ContentSize:file.size,
     CreatedDate:'1970-01-01T00:00:01.999+0000',PublishStatus:'P',Title:title,VersionNumber:'1',IsLatest:true,PathOnClient:file.name};
   const result={receipt,snapshot:current,requestHash:marker.planHash};
-  const evidence={orgId:env.orgId,instanceUrl:env.instanceUrl,isSandbox:true,documentId,bytes,
+  const scope={Name:'ActivePilot',Organization_Id__c:env.orgId,Actor_Id__c:actor,
+    File_SHA256__c:file.sha256,Nomination_Id__c:recordId,
+    Stem_Digest__c:createHash('sha256').update(stemId+'|'+reference).digest('hex')};
+  const parent={Id:recordId,OwnerId:actor,Deprecated__c:false,Received__c:'🟢',
+    RecordType:{DeveloperName:'Buyer'},STEM__c:stemId,STEM__r:{Name:stemName,RefCode__c:reference}};
+  const evidence={enrolledScope:query(scope),nomination:query(parent),orgId:env.orgId,instanceUrl:env.instanceUrl,isSandbox:true,documentId,bytes,
     initialReceipt:{...receipt},observedAt:2050,links:query(link),documents:query(document),versions:query(version),distributions:query()};
   const verify=({m=JSON.parse(original),i=state.intent,r=result,e=evidence}={})=>comparePilotReadback(m,i,r,e);
   assert.equal(verify(),true);
   assert.equal(verify({e:{...evidence,versions:query({...version,CreatedDate:'1970-01-01T00:00:01.001Z'})}}),true);
+  for(const change of [
+    {nomination:query({...parent,STEM__c:'a0H000000000002AAA'})},
+    {nomination:undefined},{nomination:query()},{nomination:query(parent,parent)},
+    {nomination:{...query(parent),done:false}},{nomination:{...query(parent),nextRecordsUrl:'next'}},
+    {enrolledScope:undefined},{enrolledScope:query()},{enrolledScope:query(scope,scope)},
+    ...[{Id:actor},{OwnerId:recordId},{Deprecated__c:true},{Received__c:'🔴'},
+      {RecordType:{DeveloperName:'Supplier'}},{STEM__r:{Name:stemName,RefCode__c:'HK2600002T'}},
+      {STEM__r:{Name:'different',RefCode__c:reference}}].map(diff=>({nomination:query({...parent,...diff})})),
+    ...[{Name:'other'},{Organization_Id__c:'other'},{Nomination_Id__c:actor},{Actor_Id__c:recordId},
+      {File_SHA256__c:snapshot},{Stem_Digest__c:undefined},{Stem_Digest__c:snapshot}]
+      .map(diff=>({enrolledScope:query({...scope,...diff})})),
+  ])assert.equal(verify({e:{...evidence,...change}}),false);
+  // Even consistent receipt, title, snapshot and administrator data must
+  // still agree with the private enrollment captured before the pilot.
+  const otherStem='HK2600002T - FCOSFILINGBuyer';
+  const otherTitle=otherStem+' - NOM B.pdf';
+  const otherReceipt={...receipt,title:otherTitle};
+  assert.equal(verify({
+    r:{...result,receipt:otherReceipt,snapshot:{...current,stemName:otherStem,slotBase:otherStem+' - NOM B'}},
+    e:{...evidence,initialReceipt:otherReceipt,versions:query({...version,Title:otherTitle}),
+      nomination:query({...parent,STEM__c:'a0H000000000002AAA',STEM__r:{Name:otherStem,RefCode__c:'HK2600002T'}})},
+  }),false);
   // A valid later GET must not hide a contradictory or partial original receipt.
   for (const [field,value] of Object.entries({
     mock:true,slotVerified:false,receivedVerified:false,receivedStatus:'pending',
