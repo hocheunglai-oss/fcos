@@ -21,7 +21,14 @@ function currencyRows(summary) {
 
 function FinancialCard({ label, field, rows, percent = false, formula, asOf, warnings = [], complete, action }) {
   const available = complete && rows.some((row) => number(row[field]) != null);
-  const display = (value) => number(value) == null ? 'Unavailable' : percent ? `${number(value).toFixed(1)}%` : money(value);
+  const display = (value) => {
+    const amount = number(value);
+    if (amount == null) return 'Unavailable';
+    if (percent) return `${amount.toFixed(1)}%`;
+    return field === 'netPnl'
+      ? amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : money(amount);
+  };
   const evidenceValue = rows.map((row) => `${row.currency || 'Unspecified'}${percent ? ' basis' : ''}: ${complete ? display(row[field]) : 'Unavailable'}`).join(' · ');
   return <KpiCard>
     <div className="flex items-start justify-between gap-2"><h2 className="text-[13px] font-medium text-muted-foreground">{label}</h2><div className="flex items-center gap-2">{action}<CalculationEvidence title={label} value={evidenceValue} complete={available} formula={formula} sources={EVIDENCE_SOURCES} warnings={warnings} asOf={asOf} /></div></div>
@@ -48,7 +55,7 @@ function EbitToggle({ enabled, onChange }) {
 
 function GrossProfitCard({ summary, rows, complete, warnings, asOf, ebitEnabled, onEbitChange, financeLoading, financeError }) {
   if (!ebitEnabled) {
-    return <FinancialCard label="Gross Profit" field="netPnl" rows={rows} complete={complete} warnings={warnings} asOf={asOf} action={<EbitToggle enabled={false} onChange={onEbitChange} />} formula="Buyer value − supplier cost and STEM adjustments, by currency." />;
+    return <FinancialCard label="Gross Profit" field="netPnl" rows={rows} complete={complete} warnings={warnings} asOf={asOf} action={<EbitToggle enabled={false} onChange={onEbitChange} />} formula="Invoice-first revenue less supplier costs and commission, by currency. Calculated amounts fill gaps in invoice coverage." />;
   }
 
   const finance = summary?.finance;
