@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
-import { stageRelease } from '../scripts/lib/rapid-release/engine.mjs';
+import { assertSmokeProof, stageRelease } from '../scripts/lib/rapid-release/engine.mjs';
 import { MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
 import { closeWeeklyConfigurationTransition } from '../scripts/lib/rapid-release/nom-b-weekly-activation/configuration-lineage.mjs';
 import { deriveWeeklyIntents } from '../scripts/lib/rapid-release/nom-b-weekly-activation/operation-journal.mjs';
@@ -15,7 +15,7 @@ import {
   weeklyActivationPaths, weeklyActivationReleaseId,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
-import { routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { dashboardExpectedProfitPaths, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
 const { repository, account, supabaseProject } = targets();
 const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
@@ -366,4 +366,28 @@ test('the next routine release can verify one closed weekly configuration edge a
 test('ordinary app staging refuses the typed weekly activation manifest before provider work',async()=>{
   const fixture=await weeklyTransitionFixture();
   await assert.rejects(stageRelease({manifest:fixture.manifest,build:fixture.build}),{code:'NOM_B_WEEKLY_PROTECTED_WORKFLOW_REQUIRED'});
+});
+
+test('Dashboard can follow the exact Nom B settings transition and needs its desktop receipt', async () => {
+  const fixture = await weeklyTransitionFixture();
+  const moduleInventory = fixture.next.moduleInventory.filter(module => module.id !== 'xero_portal');
+  const dashboard = routineCandidate(409, fixture.next.previous, { paths: dashboardExpectedProfitPaths, moduleInventory });
+  const history = githubHistory(new Map([
+    [fixture.manifest.candidate.sha, journal(fixture.manifest, fixture.closed)],
+    [fixture.first.candidate.sha, journal(fixture.first, journalEvents(fixture.first, fixture.liveDeployment))],
+  ]));
+  await assert.rejects(shadow(history, dashboard), error => error === anchorReached);
+  assert.deepEqual(history.reads, [fixture.manifest.candidate.sha, fixture.first.candidate.sha, ROUTINE_SPEED_LIVE.sha]);
+  assert.throws(() => routineCandidate(409, fixture.next.previous, {
+    paths: dashboardExpectedProfitPaths,
+    moduleInventory: moduleInventory.filter(module => module.id !== 'dashboard'),
+  }), /DASHBOARD_CLEAR_REGISTRY_INVALID/u);
+
+  const staged = { id: 'dpl_DashboardReceipt' };
+  const smoke = journalEvents(dashboard, staged.id).find(([event]) => event === 'smoke.passed')[1];
+  smoke.releaseList = { administratorReadVerified: true, releasedEvidenceVerified: true, desktopVerified: true };
+  assert.throws(() => assertSmokeProof(smoke, dashboard, staged), /SMOKE_DASHBOARD_RECEIPT_INVALID/u);
+  const desktop = { period: '2026-12', currenciesVerified: 2, reconciled: true, tileVerified: true,
+    tooltipVerified: true, priorToggleVerified: true };
+  assert.doesNotThrow(() => assertSmokeProof({ ...smoke, dashboardExpectedProfit: desktop }, dashboard, staged));
 });

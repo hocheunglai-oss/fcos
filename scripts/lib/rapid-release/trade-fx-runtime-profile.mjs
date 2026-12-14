@@ -511,6 +511,10 @@ export function isRoutineAppReporterContinuation(manifest) {
     && manifest.releaseId === routineReporterReleaseId(sha);
 }
 
+export function requiresDashboardExpectedProfitSmoke(manifest) {
+  return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'dashboard-expected-profit';
+}
+
 export const weeklyActivationPaths = Object.freeze([
   'api/_handlerPolicyRegistry.js',
   'api/_missingNomBWeekly.js',
@@ -734,7 +738,8 @@ export function requiresWeeklyOutcomeSmoke(manifest) {
 
 export function requiresReleaseListSmoke(manifest, afterPrerequisites) {
   return requiresWeeklyOutcomeSmoke(manifest) || isBacklogAppReporterContinuation(manifest)
-    || isFixedExtraCostContinuation(manifest) || (afterPrerequisites && isReleaseListReporterContinuation(manifest));
+    || isFixedExtraCostContinuation(manifest) || requiresDashboardExpectedProfitSmoke(manifest)
+    || (afterPrerequisites && isReleaseListReporterContinuation(manifest));
 }
 
 export function isReleaseListAutomation(manifest) {
