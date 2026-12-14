@@ -104,3 +104,50 @@ test('FCUNO provider proof is sent only to authContext with a paired access toke
     globalThis.fetch = previousFetch;
   }
 });
+
+for (const outcome of ['success', 'network error', 'body error']) {
+  for (const save of [false, true]) {
+    test(`delayed refresh (${outcome}) ${save ? 'cannot publish after a save' : 'still publishes without invalidation'}`, async () => {
+      const pending = Promise.withResolvers();
+      const updates = [];
+      let reads = 0;
+      globalThis.fetch = async url => {
+        if (url.endsWith('/snapshot')) {
+          reads += 1;
+          if (reads === 2) return pending.promise;
+          return response(async () => ({ saved: reads === 1 ? 'old' : 'new' }));
+        }
+        const saved = response(async () => ({ ok: true }));
+        saved.headers.set('x-fcos-handler-mutation', '1');
+        return saved;
+      };
+      await appClient.functions.invoke('snapshot', {}, { cache: true });
+      const initial = Date.now;
+      try {
+        Date.now = () => initial() + 500;
+        const refresh = await appClient.functions.invoke('snapshot', {}, {
+          cache: true, cacheTtlMs: 1, maxStaleMs: 10000, navigationAware: true,
+          onBackgroundUpdate: result => updates.push(result.data.saved),
+        });
+        assert.equal(refresh.meta.cacheStatus, 'STALE');
+      } finally {
+        Date.now = initial;
+      }
+      assert.equal(reads, 2);
+      if (save) {
+        assert.equal((await appClient.functions.invoke('save')).data.ok, true);
+        assert.equal((await appClient.functions.invoke('snapshot', {}, { cache: true })).data.saved, 'new');
+      }
+      if (outcome === 'network error') pending.reject(new Error('synthetic transport failure'));
+      else pending.resolve(response(async () => {
+        if (outcome === 'body error') throw new Error('synthetic body failure');
+        return { saved: 'refreshed' };
+      }));
+      await new Promise(resolve => setImmediate(resolve));
+      const expected = outcome === 'success' ? 'refreshed' : 'old';
+      assert.equal((await appClient.functions.invoke('snapshot', {}, { cache: true })).data.saved, save ? 'new' : expected);
+      assert.deepEqual(updates, save ? [] : [expected]);
+      assert.equal(reads, save ? 3 : 2);
+    });
+  }
+}
