@@ -14,6 +14,7 @@ export const workNotificationActionPaths = Object.freeze([
   'src/components/WorkNotifications.jsx',
   'tests/workNotificationActions.test.js',
 ]);
+export const workNotificationSidebarPath = 'src/components/Layout.jsx';
 
 export const dashboardGpAxisPaths = Object.freeze([
   'src/components/dashboard/DashboardAnalytics.jsx',
@@ -30,10 +31,13 @@ export function routineReporterScope(paths) {
   if (!Array.isArray(paths) || new Set(paths).size !== paths.length) return null;
   if (paths.length === dashboardExpectedProfitPaths.length
     && dashboardExpectedProfitPaths.every(path => paths.includes(path))) return 'dashboard-expected-profit';
-  if (paths.length === workNotificationActionPaths.length
-    && workNotificationActionPaths.every(path => paths.includes(path))) return 'work-notification-actions';
   if (paths.length === dashboardGpAxisPaths.length
     && dashboardGpAxisPaths.every(path => paths.includes(path))) return 'dashboard-gp-axis';
+  if (workNotificationActionPaths.every(path => paths.includes(path))
+    && (paths.length === workNotificationActionPaths.length
+      || paths.length === workNotificationActionPaths.length + 1 && paths.includes(workNotificationSidebarPath))) {
+    return 'work-notification-actions';
+  }
   for (const [scope, app, tests] of scopes) {
     if (paths.includes(app) && paths.every(path => path === app || tests.includes(path))) return scope;
   }
