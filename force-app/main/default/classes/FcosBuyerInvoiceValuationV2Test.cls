@@ -415,6 +415,15 @@ private class FcosBuyerInvoiceValuationV2Test {
             details.lineIds = new List<Id>{selected.Id, charge.Id};
             Test.setMock(HttpCalloutMock.class, new MixedChargeRate());
             Test.startTest();
+            // Opening the invoice form checks existing proformas before reviewing a new document.
+            System.assertEquals(true, FcosTradeDocumentValuationV2.buyerProformaSelectionAvailable(
+                details.stemId, details.lineIds, false, false), 'Both types of selected lines must be readable.');
+            System.assertEquals(null, InvoiceController.getSavedBuyerProformaV2(details.stemId, details.lineIds),
+                'A valid mixed selection with no existing proforma should return no match.');
+            System.assertEquals(false, FcosTradeDocumentValuationV2.buyerProformaSelectionAvailable(
+                details.stemId, new List<Id>{selected.Id, charge.Id, charge.Id}, false, false));
+            System.assertEquals(0, Limits.getDmlStatements(), 'Looking for a saved proforma must be read-only.');
+
             FcosBuyerInvoiceValuationV2.Review review = FcosBuyerInvoiceValuationV2.review(details);
             String operation = '00000000-abcd-4123-8123-000000000005';
             Id invoiceId = FcosBuyerInvoiceValuationV2.record(details, review.fxFingerprint, review.intentFingerprint, operation);

@@ -62,7 +62,9 @@ public with sharing class FcosTradeDocumentValuationV2 {
     public static Boolean buyerProformaSelectionAvailable(Id stemId, List<Id> lineIds, Boolean requireUnissued, Boolean lockScope) {
         if (lineIds == null || lineIds.isEmpty() || lineIds.contains(null)
             || lineIds.size() != new Set<Id>(lineIds).size()) return false;
-        List<SObject> visible = readLines(stemId, null, 'Sell', lineIds, true, lockScope);
+        // Dynamic SOQL returns a list typed to the queried object at runtime.
+        List<SObject> visible = new List<SObject>();
+        visible.addAll(readLines(stemId, null, 'Sell', lineIds, true, lockScope));
         visible.addAll(readLines(stemId, null, 'Sell', lineIds, false, lockScope));
         if (visible.size() != lineIds.size()) return false;
         if (requireUnissued) {
