@@ -5,6 +5,7 @@ import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.m
 import { readVerifiedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
   REVIEWED_ROSTER_QUALIFICATION_ID, REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation,
+  ROUTINE_APP_HANDOVER_BASELINE, ROUTINE_APP_HANDOVER_QUALIFICATION_ID,
   FIXED_EXTRA_COST_QUALIFICATION_ID, FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation,
   DIRECT_FILING_QUALIFICATION_ID, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_QUALIFICATION_ID, WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
@@ -199,4 +200,39 @@ test('reviewed weekly smoke cannot inherit the fixed-charge desktop path, reques
   }
   assert.equal(allowed(page, null, false), false);
   assert.equal(allowed(snapshot, {}, false), false);
+});
+
+
+test('routine app controller handover qualifies only the exact unchanged Nom B build', async () => {
+  const options = { ...common, releaseId: ROUTINE_APP_HANDOVER_QUALIFICATION_ID,
+    candidate: REVIEWED_ROSTER_RELEASE.candidate, previous: ROUTINE_APP_HANDOVER_BASELINE, paths: [] };
+  const manifest = createManifest(options);
+  assert.deepEqual(manifest.candidate, REVIEWED_ROSTER_RELEASE.candidate);
+  assert.equal(manifest.previous.sha, manifest.candidate.sha);
+  assert.equal(validateManifest(manifest).length, 64);
+  assert.deepEqual([manifest.selection.salesforce, manifest.selection.database, manifest.selection.broad, manifest.prerequisites],
+    [false, false, false, null]);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+
+  for (const phase of ['stage', 'promote', 'reporting-readiness']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase }), /QUALIFICATION_ONLY/u);
+  }
+
+  for (const previous of [REVIEWED_ROSTER_RELEASE.previous,
+    { ...options.previous, deploymentId: 'dpl_OtherNomBDeployment' },
+    { ...options.previous, schemaDigest: 'f'.repeat(64) },
+    { ...options.previous, configurationDigest: 'f'.repeat(64) }]) {
+    assert.throws(() => createManifest({ ...options, previous }), /ROUTINE_APP_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+  }
+  for (const candidate of [FIXED_EXTRA_COST_RELEASE.candidate,
+    { ...options.candidate, sourceDigest: 'f'.repeat(64) },
+    { ...options.candidate, lockDigest: 'f'.repeat(64) }]) {
+    assert.throws(() => createManifest({ ...options, candidate }), /ROUTINE_APP_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+  }
+  assert.throws(() => createManifest({ ...options, paths: ['api/_missingNomB.js'] }),
+    /ROUTINE_APP_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+  assert.throws(() => createManifest({ ...options, moduleInventory: DEFAULT_MODULE_INVENTORY }),
+    /DASHBOARD_CLEAR_REGISTRY_INVALID/u);
+  assert.throws(() => createManifest({ ...options, releaseId: 'rapid-b1471db205ca-unreviewed-qualification' }),
+    /BACKLOG_APP_REPORTER_CONTINUITY_SCOPE_INVALID/u);
 });
