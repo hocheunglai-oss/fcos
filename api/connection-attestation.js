@@ -8,6 +8,7 @@ import {
   CONNECTION_ATTESTATION_POLICY,
   canonicalConnectionAttestation,
   sanitizeConnectionAttestation,
+  validConnectionWindow,
 } from '../src/lib/connectionChecklist.js';
 
 const MAX_BODY_BYTES = 96 * 1024;
@@ -51,8 +52,7 @@ function validatedEnvelope(value, now = new Date(), publicKeySpkiBase64 = CONNEC
   const verifiedMs = new Date(attestation.verifiedAt).getTime();
   const expiresMs = new Date(attestation.expiresAt).getTime();
   const skewMs = CONNECTION_ATTESTATION_POLICY.maxClockSkewSeconds * 1000;
-  const maximumLifetimeMs = CONNECTION_ATTESTATION_POLICY.staleSeconds * 1000;
-  if (Math.abs(nowMs - verifiedMs) > skewMs || expiresMs <= nowMs || expiresMs - verifiedMs > maximumLifetimeMs + skewMs) {
+  if (!validConnectionWindow(verifiedMs, expiresMs, nowMs) || nowMs - verifiedMs > skewMs || expiresMs <= nowMs) {
     throw Object.assign(new Error('Connection attestation timestamp is outside the accepted window.'), { status: 400 });
   }
 
