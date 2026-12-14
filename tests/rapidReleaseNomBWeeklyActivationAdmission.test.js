@@ -155,3 +155,55 @@ for (const [name,mutate] of [
   await assert.rejects(admitWeeklyPromotionRecovery(f.options));
   assert.deepEqual(f.results,[]);
 });
+
+test('a fresh approved recovery can resume the same promotion after the earlier recovery stopped',async()=>{
+  const f=recoveryFixture();
+  await admitWeeklyPromotionRecovery(f.options);
+  const first=f.chain.find(row=>row.payload.event==='nom_b_weekly_recovery.admitted');
+  f.options.recovery={...f.options.recovery,runId:125,reviewDigest:'5'.repeat(64)};
+  await admitWeeklyPromotionRecovery(f.options);
+  const newer=f.chain.at(-1);
+  assert.equal(newer.payload.event,'nom_b_weekly_recovery.admitted');
+  assert.deepEqual([first.payload.data.runId,newer.payload.data.runId,newer.payload.data.reviewDigest],[124,125,'5'.repeat(64)]);
+  assert.deepEqual(newer.payload.data.originalHead,first.payload.data.originalHead);
+  assert.deepEqual(f.results,['nom_b_weekly_recovery.admitted','production.activated','nom_b_weekly_recovery.admitted']);
+  await admitWeeklyPromotionRecovery(f.options);
+  assert.equal(f.results.length,3);
+});
+
+test('fresh recovery completes a missing activation stamp after the first admission was written',async()=>{
+  const f=recoveryFixture();
+  const append=f.options.journal.append;
+  f.options.journal.append=async (event,...args)=>{
+    if (event==='production.activated') throw Error('interrupted');
+    return append(event,...args);
+  };
+  await assert.rejects(admitWeeklyPromotionRecovery(f.options),/interrupted/);
+  f.options.journal.append=append;
+  f.options.recovery={...f.options.recovery,runId:125,reviewDigest:'5'.repeat(64)};
+  await admitWeeklyPromotionRecovery(f.options);
+  assert.deepEqual(f.results,['nom_b_weekly_recovery.admitted','nom_b_weekly_recovery.admitted','production.activated']);
+  assert.equal(f.chain.at(-1).payload.data.activatedAt,'2026-12-14T11:06:00.000Z');
+});
+
+test('a fresh approval does not accept a prior admission with changed stable evidence',async()=>{
+  const f=recoveryFixture();
+  await admitWeeklyPromotionRecovery(f.options);
+  f.chain.find(row=>row.payload.event==='nom_b_weekly_recovery.admitted').payload.data.deploymentId='dpl_Other';
+  f.options.recovery={...f.options.recovery,runId:125,reviewDigest:'5'.repeat(64)};
+  await assert.rejects(admitWeeklyPromotionRecovery(f.options));
+  assert.deepEqual(f.results,['nom_b_weekly_recovery.admitted','production.activated']);
+});
+
+test('a known recovery run requires its original review and cannot be reused after a successor',async()=>{
+  const f=recoveryFixture();
+  const first={...f.options.recovery};
+  await admitWeeklyPromotionRecovery(f.options);
+  f.options.recovery={...first,reviewDigest:'5'.repeat(64)};
+  await assert.rejects(admitWeeklyPromotionRecovery(f.options));
+  f.options.recovery={...first,runId:125,reviewDigest:'5'.repeat(64)};
+  await admitWeeklyPromotionRecovery(f.options);
+  f.options.recovery=first;
+  await assert.rejects(admitWeeklyPromotionRecovery(f.options),{code:'NOM_B_WEEKLY_RECOVERY_JOURNAL_CHANGED'});
+  assert.equal(f.results.length,3);
+});

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { digest, requireCondition as check } from '../contract.mjs';
+import { digest, isDigest, requireCondition as check } from '../contract.mjs';
 import { assertAliasBinding, verifiedWeeklyStage, weeklyPromotionRequest } from './promote-stage.mjs';
 
 const recoveryEvent = 'nom_b_weekly_recovery.admitted';
@@ -34,20 +34,21 @@ export function weeklyRecoveryReader(provider, authorize) {
 }
 
 export function weeklyRecoveryLocator({chain,recovery}) {
-  const priorAdmission=single(chain,recoveryEvent);
-  const originalEnd=priorAdmission ? chain[priorAdmission.payload.sequence-1] : chain.at(-1);
-  const originalPrefix=priorAdmission ? chain.slice(0,priorAdmission.payload.sequence) : chain;
+  const admissions=chain.filter(row=>row.payload.event===recoveryEvent);
+  const firstAdmission=admissions[0];
+  const originalEnd=firstAdmission ? chain[firstAdmission.payload.sequence-1] : chain.at(-1);
+  const originalPrefix=firstAdmission ? chain.slice(0,firstAdmission.payload.sequence) : chain;
   check(originalEnd?.payload.recordHash===recovery.originalHead
     && !single(chain,'release.terminated'),'NOM_B_WEEKLY_RECOVERY_JOURNAL_CHANGED');
   const intent=single(originalPrefix,'promote.intent');
   check(intent,'NOM_B_WEEKLY_RECOVERY_REQUIRES_PROMOTION');
   check(single(originalPrefix,'nom_b_weekly_activation.intent')?.payload.data.runId===recovery.originalRunId,
     'NOM_B_WEEKLY_RECOVERY_JOURNAL_CHANGED');
-  return {priorAdmission,intent,originalPrefix};
+  return {admissions,intent,originalPrefix};
 }
 
 export function weeklyRecoveryOriginal({chain,recovery,plan,manifest,build}) {
-  const {priorAdmission,intent,originalPrefix}=weeklyRecoveryLocator({chain,recovery});
+  const {admissions,intent,originalPrefix}=weeklyRecoveryLocator({chain,recovery});
   const {proof}=verifiedWeeklyStage({chain:originalPrefix,manifest,plan,build});
   const manifestDigest=digest(manifest), planDigest=digest(plan);
   assert.deepEqual(single(originalPrefix,'nom_b_weekly_activation.intent')?.payload.data,
@@ -61,12 +62,12 @@ export function weeklyRecoveryOriginal({chain,recovery,plan,manifest,build}) {
     assertAliasBinding(result.result,proof,manifest,plan);
   }
 
-  return {priorAdmission,intent,proof,manifestDigest,planDigest,operationId};
+  return {admissions,intent,proof,manifestDigest,planDigest,operationId};
 }
 
 export async function admitWeeklyPromotionRecovery({recovery,plan,manifest,build,journal,provider,authorize}) {
   const chain=await journal.read();
-  const {priorAdmission,intent,proof,manifestDigest,planDigest,operationId}=
+  const {admissions,intent,proof,manifestDigest,planDigest,operationId}=
     weeklyRecoveryOriginal({chain,recovery,plan,manifest,build});
   const current=await provider.currentProduction();
   assertAliasBinding(current,proof,manifest,plan);
@@ -83,15 +84,32 @@ export async function admitWeeklyPromotionRecovery({recovery,plan,manifest,build
   const activatedAt=new Date(activation).toISOString();
   const activationEvidence={manifestHash:manifestDigest,deploymentId:proof.deploymentId,buildId:proof.buildId,activatedAt};
   if (stamp) assert.deepEqual(stamp,activationEvidence);
-  const evidence={...recovery,planDigest,manifestDigest,operationId,
+  const {runId,reviewDigest,...originalBinding}=recovery;
+  const stableBinding={...originalBinding,planDigest,manifestDigest,operationId,
     promotionIntentHash:intent.payload.recordHash,deploymentId:proof.deploymentId,activatedAt};
-  if (priorAdmission) assert.deepEqual(priorAdmission.payload.data,evidence);
+  const seenRuns=new Set();
+  for (const row of admissions) {
+    const {runId:savedRun,reviewDigest:savedReview,...savedBinding}=row.payload.data;
+    check(Number.isSafeInteger(savedRun) && savedRun>0 && savedRun!==recovery.originalRunId
+      && !seenRuns.has(savedRun) && isDigest(savedReview),'NOM_B_WEEKLY_RECOVERY_JOURNAL_CHANGED');
+    assert.deepEqual(savedBinding,stableBinding);
+    seenRuns.add(savedRun);
+  }
+  const evidence={...stableBinding,runId,reviewDigest};
+  const currentAdmission=admissions.find(row=>row.payload.data.runId===runId);
+  if (currentAdmission) {
+    check(currentAdmission===admissions.at(-1),'NOM_B_WEEKLY_RECOVERY_JOURNAL_CHANGED');
+    assert.deepEqual(currentAdmission.payload.data,evidence);
+  }
+
   await authorize();
   await journal.assertNoUnresolvedOtherRelease();
-  const admission=priorAdmission ?? await journal.append(recoveryEvent,evidence,
-    {expectedPreviousHash:recovery.originalHead,idempotent:true});
+  let head=chain.at(-1).payload.recordHash;
+  if (!currentAdmission) {
+    const recorded=await journal.append(recoveryEvent,evidence,{expectedPreviousHash:head,idempotent:true});
+    head=recorded.payload.recordHash;
+  }
   if (!stamp) {
-    await journal.append('production.activated',activationEvidence,
-      {expectedPreviousHash:admission.payload.recordHash,idempotent:true});
+    await journal.append('production.activated',activationEvidence,{expectedPreviousHash:head,idempotent:true});
   }
 }
