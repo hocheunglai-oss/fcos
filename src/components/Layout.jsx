@@ -628,40 +628,37 @@ export default function Layout() {
                   <WorkNotifications />
                 </div>
               </div>
-            ) : sidebarShowsCaptions ? (
-              <>
-                <div className="flex h-10 items-center">
-                  <div className="flex w-14 shrink-0 justify-center">
-                    <div className="relative flex h-10 w-10 cursor-default items-center justify-center rounded-lg border border-white/80 bg-white/75 text-[11px] font-bold text-slate-950 shadow-sm backdrop-blur-xl" aria-label="FCOS, Salesforce connected">
-                      FC
-                      <span className="absolute bottom-1 right-1 h-2 w-2 rounded-full border-2 border-white bg-emerald-500" aria-hidden="true" />
-                    </div>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-950">FCOS</div>
-                    <div className="truncate text-[11px] font-medium text-emerald-700">Salesforce connected</div>
-                  </div>
-                </div>
-                <div className="flex h-8 items-center">
-                  <div className="flex w-14 shrink-0 justify-center transition-transform duration-150 hover:[&_svg]:scale-125 [&_svg]:transition-transform [&_svg]:duration-150">
-                    <WorkNotifications />
-                  </div>
-                  <span className="min-w-0 flex-1 text-sm font-medium text-slate-700">Notifications</span>
-                </div>
-              </>
             ) : (
               <>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <div className="relative flex h-10 w-10 cursor-default items-center justify-center rounded-lg border border-white/80 bg-white/75 text-[11px] font-bold text-slate-950 shadow-sm backdrop-blur-xl" aria-label="FCOS, Salesforce connected">
-                      FC
-                      <span className="absolute bottom-1 right-1 h-2 w-2 rounded-full border-2 border-white bg-emerald-500" aria-hidden="true" />
+                {sidebarShowsCaptions ? (
+                  <div className="flex h-10 items-center">
+                    <div className="flex w-14 shrink-0 justify-center">
+                      <div className="relative flex h-10 w-10 cursor-default items-center justify-center rounded-lg border border-white/80 bg-white/75 text-[11px] font-bold text-slate-950 shadow-sm backdrop-blur-xl" aria-label="FCOS, Salesforce connected">
+                        FC
+                        <span className="absolute bottom-1 right-1 h-2 w-2 rounded-full border-2 border-white bg-emerald-500" aria-hidden="true" />
+                      </div>
                     </div>
-                  </TooltipTrigger>
-                  <TooltipContent side="right" sideOffset={12} className="border border-white/15 bg-slate-950/90 text-white shadow-xl backdrop-blur-xl">FCOS · Salesforce connected</TooltipContent>
-                </Tooltip>
-                <div className="-mx-1 flex items-center transition-transform duration-150 hover:[&_svg]:scale-110 [&_svg]:transition-transform [&_svg]:duration-150">
-                  <WorkNotifications />
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-950">FCOS</div>
+                      <div className="truncate text-[11px] font-medium text-emerald-700">Salesforce connected</div>
+                    </div>
+                  </div>
+                ) : (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="relative flex h-10 w-10 cursor-default items-center justify-center rounded-lg border border-white/80 bg-white/75 text-[11px] font-bold text-slate-950 shadow-sm backdrop-blur-xl" aria-label="FCOS, Salesforce connected">
+                        FC
+                        <span className="absolute bottom-1 right-1 h-2 w-2 rounded-full border-2 border-white bg-emerald-500" aria-hidden="true" />
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={12} className="border border-white/15 bg-slate-950/90 text-white shadow-xl backdrop-blur-xl">FCOS · Salesforce connected</TooltipContent>
+                  </Tooltip>
+                )}
+                <div className={sidebarShowsCaptions ? 'flex h-8 items-center' : 'flex items-center'}>
+                  <div className={cn('flex items-center transition-transform duration-150 [&_svg]:transition-transform [&_svg]:duration-150', sidebarShowsCaptions ? 'w-14 shrink-0 justify-center hover:[&_svg]:scale-125' : '-mx-1 hover:[&_svg]:scale-110')}>
+                    <WorkNotifications />
+                  </div>
+                  {sidebarShowsCaptions && <span className="min-w-0 flex-1 text-sm font-medium text-slate-700">Notifications</span>}
                 </div>
               </>
             )}
