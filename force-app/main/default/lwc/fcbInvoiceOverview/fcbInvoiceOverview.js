@@ -1,99 +1,10 @@
-import FORM_FACTOR from '@salesforce/client/formFactor';
+import { LightningElement, wire, track } from 'lwc';
 import getStems from '@salesforce/apex/InvoiceOverviewController.getStems';
-import { LightningElement, track } from 'lwc';
-import getQueuePage from '@salesforce/apex/InvoiceOverviewController.getQueuePage';
-import getBdnPreview from '@salesforce/apex/InvoiceOverviewController.getBdnPreview';
-import sendBdnReminder from '@salesforce/apex/InvoiceOverviewController.sendBdnReminder';
-import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 
+const PAGE_SIZE = 50;
+ 
 export default class FcbInvoiceOverview extends LightningElement {
-    rows = []; loading = false; error; tab = 'all'; search = ''; account = ''; expected = ''; actual = ''; due = ''; expanded = '';
-    methodology = false; previewOpen = false; previewLoading = false; sending = false; selectedStem = ''; selectedSupplier = ''; preview; supplierOptions = [];
-    legacy = FORM_FACTOR !== 'Large';
-    connectedCallback() { if (this.legacy) this.loadLegacy(); else this.load(); }
-    renderedCallback() {
-        const dialog = this.template.querySelector('[role="dialog"]');
-        if (dialog && dialog !== this.activeDialog) dialog.focus();
-        if (!dialog && this.activeDialog) this.opener?.focus();
-        this.activeDialog = dialog;
-    }
-    handleEscape(event) {
-        if (event.key === 'Escape') {
-            if (this.methodology) this.closeMethod();
-            else this.closePreview();
-        }
-    }
-    async load() {
-        this.loading = true; this.error = undefined;
-        try {
-            let afterId = null; const rows = []; const seen = new Set();
-            do {
-                const page = JSON.parse(await getQueuePage({ afterId }));
-                rows.push(...page.rows);
-                afterId = page.nextId;
-                if (afterId && seen.has(afterId)) throw new Error('Repeated page cursor');
-                if (afterId) seen.add(afterId);
-            } while (afterId);
-            this.rows = rows.sort((a,b) => Number(b.bdnUrgent || b.buyerUrgent) - Number(a.bdnUrgent || a.buyerUrgent)
-                || (a.due || '9999').localeCompare(b.due || '9999') || (b.age || 0) - (a.age || 0));
-        } catch (e) { this.error = e?.body?.message || e.message || 'Unable to load the overview.'; }
-        finally { this.loading = false; }
-    }
-    get filtered() {
-        const search = this.search.trim().toLowerCase(), account = this.account.trim().toLowerCase();
-        return this.rows.filter(r => {
-            const suppliers = r.suppliers || [];
-            return (!search || [r.name,r.vessel,r.port,r.buyer,...suppliers.map(s => s.name)].some(v => (v || '').toLowerCase().includes(search))) &&
-                (!account || [r.buyer,...suppliers.map(s => s.name)].some(v => (v || '').toLowerCase().includes(account))) &&
-                (!this.expected || r.expected >= this.expected) && (!this.actual || r.actual >= this.actual) && (!this.due || r.due >= this.due);
-        });
-    }
-    get tabs() {
-        const rows = this.filtered;
-        return [['all','All open',rows.length],['buyer','Buyer invoicing',rows.filter(r => r.buyerAction).length],['bdn','Supplier BDNs',rows.filter(r => r.bdn).length],['supplier','Awaiting supplier invoice',rows.filter(r => r.supplierAction).length]].map(([id,label,count]) => ({id,label,count,css: id === this.tab ? 'active' : ''}));
-    }
-    get visibleRows() {
-        return this.filtered.filter(r => this.tab === 'all' || (this.tab === 'buyer' && r.buyerAction) || (this.tab === 'bdn' && r.bdn) || (this.tab === 'supplier' && r.supplierAction)).map(r => {
-            const suppliers = (r.suppliers || []).map(s => ({...s, key:s.id || 'unknown', pendingText: (s.pending || []).join(', '), coveredText: (s.covered || []).join(', ')}));
-            return {...r, suppliers, open: this.expanded === r.id, rowClass: this.expanded === r.id ? 'open' : '', arrow: this.expanded === r.id ? '▾' : '▸', url: '/' + r.id,
-                priority: r.cancelled ? '—' : r.age === null || r.age === undefined ? '—' : `${r.buyerUrgent || r.bdnUrgent ? 'Urgent · ' : ''}Day ${r.age}`,
-                priorityClass: r.buyerUrgent || r.bdnUrgent ? 'tag late' : 'tag', delivery: r.cancelled ? 'Cancelled' : r.actual ? `Actual ${this.date(r.actual)}` : r.expected ? `Expected ${this.date(r.expected)}` : '—',
-                dueText: r.cancelled ? 'Cancellation charges' : r.due ? `${r.estimated ? 'Est. due' : 'Due'} ${this.date(r.due)}` : 'Due date unavailable',
-                bdnText: r.bdn ? (r.bdnUrgent ? 'Urgent · Check BDN' : 'Check BDN') : (r.cancelled ? 'Not required' : 'Uploaded'),
-                buyerText: (r.buyerUrgent ? 'Urgent · ' : '') + (r.buyerAction || 'No buyer action'), canChase: r.bdn && suppliers.some(s => s.bdn && s.id)};
-        });
-    }
-    date(value) { const parts = String(value).slice(0,10).split('-'); return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : value; }
-    get count() { return this.visibleRows.length; }
-    handleTab(e) { this.tab = e.currentTarget.dataset.id; }
-    handleFilter(e) { this[e.target.name] = e.target.value; }
-    toggle(e) { const id = e.currentTarget.dataset.id; this.expanded = this.expanded === id ? '' : id; }
-    reset() { this.tab = 'all'; this.search = ''; this.account = ''; this.expected = ''; this.actual = ''; this.due = ''; this.expanded = ''; }
-    openMethod(e) { this.opener = e.currentTarget; this.methodology = true; } closeMethod() { this.methodology = false; }
-    async openPreview(e) {
-        this.opener = e.currentTarget; const row = this.rows.find(r => r.id === e.currentTarget.dataset.id); if (!row) return;
-        this.selectedStem = row.id; this.supplierOptions = (row.suppliers || []).filter(s => s.bdn && s.id).map(s => ({label:s.name, value:s.id}));
-        this.selectedSupplier = this.supplierOptions.length === 1 ? this.supplierOptions[0].value : ''; this.preview = undefined; this.previewOpen = true;
-        if (this.selectedSupplier) await this.loadPreview();
-    }
-    async selectSupplier(e) { this.selectedSupplier = e.detail.value; this.preview = undefined; if (this.selectedSupplier) await this.loadPreview(); }
-    async loadPreview() {
-        this.previewLoading = true; const stemId = this.selectedStem, supplierId = this.selectedSupplier;
-        try { const preview = await getBdnPreview({stemId, supplierId}); if (this.previewOpen && stemId === this.selectedStem && supplierId === this.selectedSupplier) this.preview = preview; }
-        catch(e) { this.toast('Preview unavailable', e?.body?.message || e.message, 'error'); }
-        finally { this.previewLoading = false; }
-    }
-    closePreview() { if (!this.sending) { this.previewOpen = false; this.preview = undefined; } }
-    async send() {
-        if (!this.preview || this.sending) return; this.sending = true;
-        try { await sendBdnReminder({stemId:this.selectedStem, supplierId:this.selectedSupplier, recipient:this.preview.recipient, subject:this.preview.subject, body:this.preview.body}); this.previewOpen = false; this.preview = undefined; this.toast('Reminder sent', 'The BDN reminder was sent.', 'success'); }
-        catch(e) { this.toast('Reminder not sent', e?.body?.message || e.message, 'error'); }
-        finally { this.sending = false; }
-    }
-    toast(title, message, variant) { this.dispatchEvent(new ShowToastEvent({title,message,variant})); }
-
-    // Retain the existing tablet and phone workflow.
-
+    @track data = [];
     @track offset = 0;
     @track isLoading = false;
     @track hasMoreData = true;
@@ -122,74 +33,74 @@ export default class FcbInvoiceOverview extends LightningElement {
               target: "_blank"
             },
             sortable: true,
-            cellAttributes: {
-                class: {
-                    fieldName: 'backgroundStyle'
-                }
+            cellAttributes: { 
+                class: { 
+                    fieldName: 'backgroundStyle' 
+                } 
             }
         },
-        {
+        { 
             label: 'Account Name',
             fieldName: 'AccountName',
             type: 'text',
             sortable: true,
-            cellAttributes: {
-                class: {
-                    fieldName: 'backgroundStyle'
-                }
+            cellAttributes: { 
+                class: { 
+                    fieldName: 'backgroundStyle' 
+                } 
             }
         },
-        {
-            label: 'Expected Delivery Date',
-            fieldName: 'Expected_Delivery_Date__c',
+        { 
+            label: 'Expected Delivery Date', 
+            fieldName: 'Expected_Delivery_Date__c', 
             type: 'text',
             sortable: true,
-            cellAttributes: {
-                class: {
-                    fieldName: 'backgroundStyle'
-                }
+            cellAttributes: { 
+                class: { 
+                    fieldName: 'backgroundStyle' 
+                } 
             }
         },
-        {
-            label: 'Delivery Date',
-            fieldName: 'Delivery_Date__c',
+        { 
+            label: 'Delivery Date', 
+            fieldName: 'Delivery_Date__c', 
             type: 'text',
             sortable: true,
-            cellAttributes: {
-                class: {
-                    fieldName: 'backgroundStyle'
-                }
+            cellAttributes: { 
+                class: { 
+                    fieldName: 'backgroundStyle' 
+                } 
             }
         },
-        {
-            label: 'Payment Term',
-            fieldName: 'Payment_Term__c',
+        { 
+            label: 'Payment Term', 
+            fieldName: 'Payment_Term__c', 
             type: 'text',
             sortable: true,
-            cellAttributes: {
-                class: {
-                    fieldName: 'backgroundStyle'
-                }
+            cellAttributes: { 
+                class: { 
+                    fieldName: 'backgroundStyle' 
+                } 
             }
         },
-        {
-            label: 'Invoice Due Date',
-            fieldName: 'Invoice_Due_Date__c',
+        { 
+            label: 'Invoice Due Date', 
+            fieldName: 'Invoice_Due_Date__c', 
             type: 'text',
             sortable: true,
-            cellAttributes: {
-                class: {
-                    fieldName: 'backgroundStyle'
-                }
+            cellAttributes: { 
+                class: { 
+                    fieldName: 'backgroundStyle' 
+                } 
             }
         },
         {
             type: 'action',
             typeAttributes: { rowActions: this.getRowActions },
-            cellAttributes: {
-                class: {
-                    fieldName: 'backgroundStyle'
-                }
+            cellAttributes: { 
+                class: { 
+                    fieldName: 'backgroundStyle' 
+                } 
             }
         }
     ];
@@ -206,7 +117,7 @@ export default class FcbInvoiceOverview extends LightningElement {
         doneCallback(actions);
     }
 
-    loadLegacy() {
+    connectedCallback() {
         this.keywordFilter = '';
         this.currentRequestId++;
         this.loadRecords(this.currentRequestId);
@@ -215,28 +126,28 @@ export default class FcbInvoiceOverview extends LightningElement {
     async loadRecords(requestId) {
         if (!this.hasMoreData) return;
         this.isLoading = true;
-
+    
         try {
-            const data = await getStems({
-                keyWord: this.keywordFilter,
-                keywordAccount: this.keywordAccountFilter,
+            const data = await getStems({ 
+                keyWord: this.keywordFilter, 
+                keywordAccount: this.keywordAccountFilter, 
                 expectedDeliveryDateFilter: new Date(this.expectedDeliveryDateFilter),
-                deliveryDateFilter: new Date(this.deliveryDateFilter),
-                invoiceDueDateFilter: new Date(this.invoiceDueDateFilter),
-                limitSize: PAGE_SIZE,
+                deliveryDateFilter: new Date(this.deliveryDateFilter), 
+                invoiceDueDateFilter: new Date(this.invoiceDueDateFilter), 
+                limitSize: PAGE_SIZE, 
                 offsetValue: this.offset || 0
             });
-
+    
             if (requestId !== this.currentRequestId) {
                 console.log("Ignoring outdated response");
                 return;
             }
-
+    
             if (data.length < PAGE_SIZE) {
                 this.hasMoreData = false;
             }
             this.offset += PAGE_SIZE;
-
+    
             const processedData = this.processData(data);
             this.data = this.offset === PAGE_SIZE ? processedData : [...this.data, ...processedData];
             this.sortParentRows(this.sortedBy, this.sortedDirection);
@@ -260,15 +171,15 @@ export default class FcbInvoiceOverview extends LightningElement {
             let rowClass;
 
             const expectedDeliveryPlusTerm = stem.Expected_Delivery_Date_Payment_Term__c ? new Date(stem.Expected_Delivery_Date_Payment_Term__c) : null;
-
+    
             if (!stem.Invoice_Due_Date__c && expectedDeliveryPlusTerm && expectedDeliveryPlusTerm <= sevenDaysAfter) {
                 rowClass = 'slds-icon-custom-30 slds-text-color_default';
             }
-
+            
             if (!stem.Invoice_Due_Date__c && expectedDeliveryPlusTerm && expectedDeliveryPlusTerm <= oneDayAfter) {
                 rowClass = 'slds-icon-custom-31 slds-text-color_default';
             }
-
+    
             processedData.push({
                 Id: stem.Id,
                 stemUrl: !stem.Id ? "" : `/${stem.Id}`,
@@ -285,31 +196,31 @@ export default class FcbInvoiceOverview extends LightningElement {
                 const invoiceDueDate = this.calculateInvoiceDueDate(stem.Expected_Delivery_Date__c, item.Payment_Term__c);
                 this.addChildRecord(processedData, item.STEM__c, item.Original_Supplier__c, item.Original_Supplier__r?.Name ?? '', item.Payment_Term__c, invoiceDueDate, rowClass);
             });
-
+    
             stem.STEM_Extra_Costs__r?.forEach(extraCost => {
                 const invoiceDueDate = this.calculateInvoiceDueDate(stem.Expected_Delivery_Date__c, extraCost.Payment_Term__c);
                 this.addChildRecord(processedData, extraCost.STEM__c, extraCost.Supplier__c, extraCost.Supplier__r?.Name ?? '', extraCost.Payment_Term__c, invoiceDueDate, rowClass);
             });
-
+    
             stem.Supplier_Invoices__r?.forEach(invoice => {
                 this.addChildRecord(processedData, invoice.STEM__c, invoice.Supplier__c, invoice.Supplier__r?.Name ?? '', invoice.Payment_Term__c, invoice.Invoice_Due_Date__c, rowClass);
             });
-
+    
         });
-
+    
         return processedData;
     }
-
+    
     addChildRecord(processedData, stemId, supplierId, supplierName, paymentTerm, invoiceDueDate, rowClass) {
         if (!supplierName) return;
-
+    
         const key = `${stemId}-${supplierId}-${paymentTerm}`;
         const existingRecord = processedData.find(record => record.key === key);
-
+    
         if (existingRecord) {
             return;
         }
-
+    
         processedData.push({
             key: key,
             StemId: stemId,
@@ -322,17 +233,17 @@ export default class FcbInvoiceOverview extends LightningElement {
             parentRow: false
         });
     }
-
+    
 
     calculateInvoiceDueDate(expectedDeliveryDate, paymentTerm) {
         if (!expectedDeliveryDate || !paymentTerm) return null;
-
+    
         let numericTerm = 0;
-
+    
         if (!["Deposit", "CIA"].includes(paymentTerm)) {
             numericTerm = parseInt(paymentTerm.match(/\d+/)?.[0], 10) || 0;
         }
-
+    
         let date = new Date(expectedDeliveryDate);
         date.setDate(date.getDate() + numericTerm - 1);
         return date.toISOString().split('T')[0];
@@ -348,11 +259,11 @@ export default class FcbInvoiceOverview extends LightningElement {
             this.keywordFilter = event.detail.value;
             this.resetData();
             this.currentRequestId++;
-            this.loadRecords(this.currentRequestId);
+            this.loadRecords(this.currentRequestId);   
         } catch (error) {
             console.error(error)
         }
-
+       
     }
 
     handleChangeKeywordAccountFilter(event){
@@ -397,7 +308,7 @@ export default class FcbInvoiceOverview extends LightningElement {
         switch (actionName) {
             case 'send_email':
                 let sendEmailModal = this.template.querySelector("c-fcb-email-invoice-chasing-modal");
-                sendEmailModal.openModal(row.StemId, row.AccountId);
+                sendEmailModal.openModal(row.StemId, row.AccountId); 
                 break;
         }
     }
@@ -408,39 +319,39 @@ export default class FcbInvoiceOverview extends LightningElement {
         this.sortedDirection = sortDirection;
         this.sortParentRows(fieldName, sortDirection);
     }
-
+    
     sortParentRows(fieldName, sortDirection) {
         let sortedData = [];
-
+        
         let parentRows = this.data.filter(row => row.parentRow);
-
+    
         parentRows.sort((a, b) => {
             let valueA = a[fieldName] ? a[fieldName] : '';
             let valueB = b[fieldName] ? b[fieldName] : '';
-
+    
             if (valueA.match(/^\d{2}\/\d{2}\/\d{4}$/) && valueB.match(/^\d{2}\/\d{2}\/\d{4}$/)) {
                 let dateA = new Date(valueA.split('/').reverse().join('-'));
                 let dateB = new Date(valueB.split('/').reverse().join('-'));
                 return sortDirection === 'asc' ? dateA - dateB : dateB - dateA;
             }
-
+    
             if (typeof valueA === 'string') {
                 valueA = valueA.toLowerCase();
                 valueB = valueB.toLowerCase();
             }
-
+    
             return sortDirection === 'asc'
                 ? valueA > valueB ? 1 : -1
                 : valueA < valueB ? 1 : -1;
         });
-
+    
         parentRows.forEach(parentRow => {
             sortedData.push(parentRow);
-
+            
             let childRows = this.data.filter(row => !row.parentRow && row.StemId === parentRow.Id);
             sortedData = sortedData.concat(childRows);
         });
-
+    
         this.data = sortedData;
     }
 
@@ -454,10 +365,9 @@ export default class FcbInvoiceOverview extends LightningElement {
                 let year = date.getFullYear();
                 return year + '-' + month + '-' + day;
             }
-            return null;
+            return null;   
         } catch (error) {
             console.error(error)
-        }
+        }      
       }
-
 }
