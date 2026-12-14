@@ -1122,6 +1122,7 @@ test('the weekly label reuses the first verified live stamp after closeout',asyn
 
 test('notification desktop smoke opens the panel and requires a valid read-only list response', async () => {
   let status = 200, payload = { notifications: [], unreadCount: 0 };
+  let panelOpens = true;
   const observed = [];
   const response = {
     url: () => origin + '/api/work-notifications',
@@ -1130,6 +1131,7 @@ test('notification desktop smoke opens the panel and requires a valid read-only 
   };
   const page = {
     url: () => origin + '/settings',
+    mouse: { move: async (x, y) => { assert.deepEqual([x, y], [400, 20]); observed.push('outside'); } },
     waitForResponse: async predicate => {
       assert.equal(predicate(response), true);
       assert.equal(predicate({ ...response, request: () => ({
@@ -1144,11 +1146,17 @@ test('notification desktop smoke opens the panel and requires a valid read-only 
       }
       assert.equal(role, 'combobox');
       assert.equal(selector.name, 'Filter notification source');
-      return { waitFor: async ({ state }) => observed.push(state) };
+      return { waitFor: async ({ state }) => {
+        if (!panelOpens) throw Error('private browser trace');
+        observed.push(state);
+      } };
     },
   };
   assert.deepEqual(await verifyWorkNotificationsDesktop({ page, origin }), { desktopVerified: true, listReadVerified: true });
-  assert.deepEqual(observed, ['open', 'visible']);
+  assert.deepEqual(observed, ['outside', 'open', 'visible']);
+  panelOpens = false;
+  await assert.rejects(verifyWorkNotificationsDesktop({ page, origin }), { code: 'SMOKE_WORK_NOTIFICATIONS_PANEL_NOT_OPEN' });
+  panelOpens = true;
   payload = { notifications: [], unreadCount: -1 };
   await assert.rejects(verifyWorkNotificationsDesktop({ page, origin }), /SMOKE_WORK_NOTIFICATIONS_READ_UNVERIFIED/);
   status = 403;

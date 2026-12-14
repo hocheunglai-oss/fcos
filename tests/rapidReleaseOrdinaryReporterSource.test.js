@@ -64,7 +64,7 @@ test('requires the independently compared paths in the manifest', async () => {
 });
 
 import { createHash } from 'node:crypto';
-import { dashboardExpectedProfitPaths, dashboardGpAxisPaths, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { dashboardExpectedProfitPaths, dashboardGpAxisPaths, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths, workNotificationSidebarPath } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
 function v1Fixture() {
   const f = fixture();
@@ -152,6 +152,12 @@ test('notification v1 admits both reviewed paths and refuses a server or test-on
   assert.equal(routineReporterScope(f.manifest.paths), 'work-notification-actions');
   assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...workNotificationActionPaths].sort());
   assert.equal(routineReporterScope([workNotificationActionPaths[1]]), null);
+  assert.equal(routineReporterScope([workNotificationSidebarPath]), null);
+  f.data.baseTree.tree.push(file(workNotificationSidebarPath, '7'.repeat(40)));
+  f.data.newTree.tree.push(file(workNotificationSidebarPath, '8'.repeat(40)));
+  f.data.compare.files.push({ filename: workNotificationSidebarPath, status: 'modified' });
+  f.manifest.paths.push(workNotificationSidebarPath);
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
   assert.equal(routineReporterScope([...f.manifest.paths, 'api/_workNotifications.js']), null);
   f.data.newTree.tree.push(file('api/_workNotifications.js', '9'.repeat(40)));
   await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);

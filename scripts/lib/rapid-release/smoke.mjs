@@ -145,19 +145,24 @@ export async function verifyUnpublishedWeeklyDesktop({ page, origin }) {
 // Opening the global panel refreshes only the default, read-only notification list.
 export async function verifyWorkNotificationsDesktop({ page, origin }) {
   const bell = page.getByRole('button', { name: /^(?:\d+ unread )?work notifications$/i });
+  // Approach from outside the sidebar, including when captions expand on hover.
+  await page.mouse.move(400, 20);
   const [response] = await Promise.all([
     page.waitForResponse(result => result.url() === origin + '/api/work-notifications'
       && result.request().method() === 'POST'
-      && result.request().headers()['x-fcos-function-name'] === 'workNotificationsList', { timeout: 30000 }),
-    bell.click({ timeout: 30000 }),
+      && result.request().headers()['x-fcos-function-name'] === 'workNotificationsList', { timeout: 30000 })
+      .catch(() => { throw fail('SMOKE_WORK_NOTIFICATIONS_LIST_RESPONSE_MISSING'); }),
+    bell.click({ timeout: 30000 })
+      .catch(() => { throw fail('SMOKE_WORK_NOTIFICATIONS_BELL_UNAVAILABLE'); }),
   ]);
   requireFact(response.status() === 200 && await response.finished() === null && new URL(page.url()).origin === origin,
     'SMOKE_WORK_NOTIFICATIONS_READ_UNVERIFIED');
-  const data = await response.json();
+  const data = await response.json().catch(() => { throw fail('SMOKE_WORK_NOTIFICATIONS_READ_UNVERIFIED'); });
   requireFact(Array.isArray(data?.notifications) && !data.error && Number.isSafeInteger(data.unreadCount)
     && data.unreadCount >= 0, 'SMOKE_WORK_NOTIFICATIONS_READ_UNVERIFIED');
   await page.getByRole('combobox', { name: 'Filter notification source', exact: true })
-    .waitFor({ state: 'visible', timeout: 30000 });
+    .waitFor({ state: 'visible', timeout: 30000 })
+    .catch(() => { throw fail('SMOKE_WORK_NOTIFICATIONS_PANEL_NOT_OPEN'); });
   return { desktopVerified: true, listReadVerified: true };
 }
 
