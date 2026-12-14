@@ -66,3 +66,27 @@ test('audit notes bind to the live build and provide bounded automatic summaries
   assert.throws(() => releaseAuditNotes({ ...receipt, buildId: 'stale' }, manifest), /SOURCE_MISMATCH/);
   assert.throws(() => releaseAuditNotes({ ...receipt, releaseNotes: { ...copy, title: 'a\u0000b' } }, manifest), /NOTES_INVALID/);
 });
+
+test('exact closeout keeps the witnessed time and notes even if a same-build row exists', async () => {
+  const notes = { title: 'Original release', changes: ['A witnessed change.'] };
+  let observed;
+  let writes = 0;
+  const db = { async query(sql, params) {
+    if (sql.startsWith('select')) {
+      assert.deepEqual(params, [expected[0]]);
+      return { rows: observed ? [observed] : [] };
+    }
+    assert.match(sql, /values \(\$1,\$2,\$3,\$4,\$5,\$5,\$6::jsonb\)/);
+    assert.deepEqual(params, [...expected, JSON.stringify(notes)]);
+    writes++;
+    observed = { ...row, notes, released_at: expected[4] };
+    return { rows: [] };
+  } };
+  const input = { db, expected, notes, preserveOriginal: true, assertWrite: async () => {} };
+  await publishReleaseLabelRecord(input);
+  await publishReleaseLabelRecord(input);
+  assert.equal(writes, 1);
+  observed = { ...observed, released_at: row.released_at };
+  await assert.rejects(publishReleaseLabelRecord(input), /RELEASE_LABEL_RECORD_CONFLICT/);
+  assert.equal(writes, 1);
+});
