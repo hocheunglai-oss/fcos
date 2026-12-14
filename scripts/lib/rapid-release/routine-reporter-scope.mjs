@@ -10,6 +10,11 @@ export const dashboardExpectedProfitPaths = Object.freeze([
   'tests/performanceArchitecture.test.js',
 ]);
 
+export const workNotificationActionPaths = Object.freeze([
+  'src/components/WorkNotifications.jsx',
+  'tests/workNotificationActions.test.js',
+]);
+
 const scopes = Object.freeze([
   ['nom-b-document-signature', 'api/_missingNomB.js', ['tests/missingNomBBackend.test.js']],
   ['markets', 'api/_marketIntelligenceTrading.js', ['tests/marketFallbackCalendarParity.test.js', 'tests/marketYearBoundaryFallback.test.js']],
@@ -19,6 +24,8 @@ export function routineReporterScope(paths) {
   if (!Array.isArray(paths) || new Set(paths).size !== paths.length) return null;
   if (paths.length === dashboardExpectedProfitPaths.length
     && dashboardExpectedProfitPaths.every(path => paths.includes(path))) return 'dashboard-expected-profit';
+  if (paths.length === workNotificationActionPaths.length
+    && workNotificationActionPaths.every(path => paths.includes(path))) return 'work-notification-actions';
   for (const [scope, app, tests] of scopes) {
     if (paths.includes(app) && paths.every(path => path === app || tests.includes(path))) return scope;
   }

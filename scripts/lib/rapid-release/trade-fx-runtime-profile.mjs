@@ -515,6 +515,10 @@ export function requiresDashboardExpectedProfitSmoke(manifest) {
   return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'dashboard-expected-profit';
 }
 
+export function requiresWorkNotificationsSmoke(manifest) {
+  return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'work-notification-actions';
+}
+
 export const weeklyActivationPaths = Object.freeze([
   'api/_handlerPolicyRegistry.js',
   'api/_missingNomBWeekly.js',
