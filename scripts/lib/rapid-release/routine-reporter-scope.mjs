@@ -22,10 +22,26 @@ export const dashboardGpAxisPaths = Object.freeze([
   'tests/dashboardAnalyticsChart.test.js',
 ]);
 
-export const cacheRefreshCallbackPaths = Object.freeze([
-  'src/api/appClient.js',
-  'tests/appClientLostSave.test.js',
-]);
+// These reviewed patches touch shared or security-relevant paths. Admit the
+// exact before/after blobs, including each regression test.
+export const reviewedRoutineReporterBlobs = Object.freeze({
+  'cache-refresh-callbacks': [
+    ['src/api/appClient.js', '4943fc4d5bc659bb05f825dc5b251f4eaa59d57a', '1e48cdc8a1363ed661f68a66d83dd492256fe498'],
+    ['tests/appClientLostSave.test.js', '13e824e903046f63b1a0e0e9a58f337f4cb5d0a8', '273354103a930a6f0ecd25c05a85436183f33e44'],
+  ],
+  'email-router-mailbox-status': [
+    ['src/components/email-router/EmailRouterWorkspace.jsx', 'e41d0bd1c03a3cd57ce75622ddd5ba016b8b6b4e', '79d7b37c61b6e9650e71ce76a5f9b73a559b2ef7'],
+    ['tests/emailRouterMailboxStatus.test.js', null, 'fe30159222c8ce418a784b9aaea7914d452891ed'],
+    ['tests/emailRouterSchema.test.js', 'c77db38c4245a9149764fc2200a83b697d38e70c', '6f293a468e985239ab09e70655eb9fa0dc8c40f2'],
+  ],
+  'markets-incident-review': [
+    ['api/_systemIncidentRecovery.js', '311e391a734672169eaa4d120d8f55a2a7ddfadd', 'afebcee6ae3180dbe9377460054fdaf7976ec605'],
+    ['api/functions/[name].js', '49fa11e4406795d5c98173230cbb808619bc1e01', '30098e7e281927a2bed7e2d42c9119e6f80ca134'],
+    ['shared/systemIncidentPresentation.js', '8648d8a573442edb10e227e66273368da277b5e4', '6450dcf7ec687e5b70910c93a8acde03b0d16598'],
+    ['tests/appWorkflowRecovery.test.js', '0d60aec5e535fe4a73cf5979654fa395897b94bb', '98aecc7f5c8fde2334e9e0ccfa7ec4c023a1c658'],
+    ['tests/systemErrorNotifications.test.js', '55efb3c26edacfba4e77698629ff66ac89ae9e39', 'e22a8ee7ed6028edf4fb600a535531cde3d0c7d9'],
+  ],
+});
 
 const scopes = Object.freeze([
   ['nom-b-document-signature', 'api/_missingNomB.js', ['tests/missingNomBBackend.test.js']],
@@ -38,8 +54,9 @@ export function routineReporterScope(paths) {
     && dashboardExpectedProfitPaths.every(path => paths.includes(path))) return 'dashboard-expected-profit';
   if (paths.length === dashboardGpAxisPaths.length
     && dashboardGpAxisPaths.every(path => paths.includes(path))) return 'dashboard-gp-axis';
-  if (paths.length === cacheRefreshCallbackPaths.length
-    && cacheRefreshCallbackPaths.every(path => paths.includes(path))) return 'cache-refresh-callbacks';
+  for (const [scope, entries] of Object.entries(reviewedRoutineReporterBlobs)) {
+    if (paths.length === entries.length && entries.every(([path]) => paths.includes(path))) return scope;
+  }
   if (workNotificationActionPaths.every(path => paths.includes(path))
     && (paths.length === workNotificationActionPaths.length
       || paths.length === workNotificationActionPaths.length + 1 && paths.includes(workNotificationSidebarPath))) {

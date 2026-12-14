@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  cacheRefreshCallbackPaths, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths,
+  reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths,
 } from './routine-reporter-scope.mjs';
 import { isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
@@ -10,15 +10,8 @@ const routineApp = {
   'nom-b-document-signature': 'api/_missingNomB.js',
   'dashboard-expected-profit': 'api/_decisionDashboard.js',
   'work-notification-actions': workNotificationActionPaths[0],
-  'cache-refresh-callbacks': cacheRefreshCallbackPaths[0],
   'dashboard-gp-axis': 'src/components/dashboard/DashboardAnalytics.jsx',
 };
-// PR #436 changes the shared HTTP client. Admit only the two reviewed blob transitions.
-const cacheRefreshBlobs = [
-  [cacheRefreshCallbackPaths[0], '4943fc4d5bc659bb05f825dc5b251f4eaa59d57a', '1e48cdc8a1363ed661f68a66d83dd492256fe498'],
-  [cacheRefreshCallbackPaths[1], '13e824e903046f63b1a0e0e9a58f337f4cb5d0a8', '273354103a930a6f0ecd25c05a85436183f33e44'],
-];
-
 const allowed = new Set(ordinaryAppReporterPaths);
 const fail = 'ORDINARY_REPORTER_SOURCE_INVALID';
 
@@ -99,7 +92,8 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
     }
   }
   const permitted = v1 ? new Set(manifest.paths) : allowed;
-  const requiredApp = routineApp[scope] ?? app;
+  const reviewedBlobs = reviewedRoutineReporterBlobs[scope];
+  const requiredApp = reviewedBlobs?.[0][0] ?? routineApp[scope] ?? app;
   const changes = [];
   for (const path of new Set([...before.keys(), ...after.keys()])) {
     const a = before.get(path), b = after.get(path);
@@ -116,9 +110,9 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const paths = changes.map(row => row.path).sort();
   check(Array.isArray(manifest.paths) && manifest.paths.length === paths.length
     && [...manifest.paths].sort().every((path, index) => path === paths[index]), fail);
-  if (scope === 'cache-refresh-callbacks') {
-    check(cacheRefreshBlobs.every(([path, oldSha, newSha]) =>
-      before.get(path)?.sha === oldSha && after.get(path)?.sha === newSha), fail);
+  if (reviewedBlobs) {
+    check(reviewedBlobs.every(([path, oldSha, newSha]) =>
+      (before.get(path)?.sha ?? null) === oldSha && after.get(path)?.sha === newSha), fail);
   }
   if (v1 && scope === 'nom-b-document-signature') {
     const readBlob = async entry => {

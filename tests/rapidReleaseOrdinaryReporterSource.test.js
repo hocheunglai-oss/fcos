@@ -209,3 +209,51 @@ test('cache refresh admission binds both reviewed changes to the live and candid
   f.data.newTree.tree[0].mode = '100755';
   await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
 });
+
+
+function reviewedBlobFixture(pins) {
+  const f = v1Fixture();
+  const blob = (path, sha) => ({ path, sha, mode: '100644', type: 'blob' });
+  const old = pins.filter(([, before]) => before !== null).map(([path, before]) => blob(path, before));
+  f.data.baseTree.tree.splice(0, 1, ...old);
+  f.data.newTree.tree.splice(0, 1, ...pins.map(([path, , after]) => blob(path, after)));
+  f.manifest.paths = pins.map(([path]) => path);
+  f.data.compare.files = pins.map(([filename, before]) => ({ filename, status: before ? 'modified' : 'added' }));
+  return f;
+}
+
+test('Email Router requires the exact workspace and a genuinely new regression test', async () => {
+  const pins = [
+    ['src/components/email-router/EmailRouterWorkspace.jsx', 'e41d0bd1c03a3cd57ce75622ddd5ba016b8b6b4e', '79d7b37c61b6e9650e71ce76a5f9b73a559b2ef7'],
+    ['tests/emailRouterMailboxStatus.test.js', null, 'fe30159222c8ce418a784b9aaea7914d452891ed'],
+    ['tests/emailRouterSchema.test.js', 'c77db38c4245a9149764fc2200a83b697d38e70c', '6f293a468e985239ab09e70655eb9fa0dc8c40f2'],
+  ];
+  const f = reviewedBlobFixture(pins);
+  assert.equal(routineReporterScope(f.manifest.paths), 'email-router-mailbox-status');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  assert.equal(routineReporterScope(f.manifest.paths.slice(0, 2)), null);
+  assert.equal(routineReporterScope([...f.manifest.paths, 'api/_emailRouter.js']), null);
+  f.data.baseTree.tree.push({ ...f.data.newTree.tree[1], sha: 'a'.repeat(40) });
+  f.data.compare.files[1].status = 'modified';
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+
+test('Markets incident guard binds the exact dispatcher, recovery, UI and tests', async () => {
+  const pins = [
+    ['api/_systemIncidentRecovery.js', '311e391a734672169eaa4d120d8f55a2a7ddfadd', 'afebcee6ae3180dbe9377460054fdaf7976ec605'],
+    ['api/functions/[name].js', '49fa11e4406795d5c98173230cbb808619bc1e01', '30098e7e281927a2bed7e2d42c9119e6f80ca134'],
+    ['shared/systemIncidentPresentation.js', '8648d8a573442edb10e227e66273368da277b5e4', '6450dcf7ec687e5b70910c93a8acde03b0d16598'],
+    ['tests/appWorkflowRecovery.test.js', '0d60aec5e535fe4a73cf5979654fa395897b94bb', '98aecc7f5c8fde2334e9e0ccfa7ec4c023a1c658'],
+    ['tests/systemErrorNotifications.test.js', '55efb3c26edacfba4e77698629ff66ac89ae9e39', 'e22a8ee7ed6028edf4fb600a535531cde3d0c7d9'],
+  ];
+  const f = reviewedBlobFixture(pins);
+  assert.equal(routineReporterScope(f.manifest.paths), 'markets-incident-review');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  assert.equal(routineReporterScope([...f.manifest.paths, 'src/api/appClient.js']), null);
+  for (const index of [0, 1, 2, 3, 4]) {
+    const original = f.data.newTree.tree[index].sha;
+    f.data.newTree.tree[index].sha = '9'.repeat(40);
+    await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+    f.data.newTree.tree[index].sha = original;
+  }
+});
