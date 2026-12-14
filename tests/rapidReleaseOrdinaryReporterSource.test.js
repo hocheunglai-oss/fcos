@@ -64,7 +64,7 @@ test('requires the independently compared paths in the manifest', async () => {
 });
 
 import { createHash } from 'node:crypto';
-import { dashboardExpectedProfitPaths, routineReporterScope, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { dashboardExpectedProfitPaths, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
 function v1Fixture() {
   const f = fixture();
@@ -137,5 +137,22 @@ test('dashboard v1 source accepts exactly the reviewed nine-path delta', async (
   assert.equal(routineReporterScope(f.manifest.paths.slice(1)), null);
   assert.equal(routineReporterScope([...f.manifest.paths, 'vercel.json']), null);
   f.data.newTree.tree.push(file('api/_missingNomBWeekly.js', '9'.repeat(40)));
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+
+test('notification v1 admits both reviewed paths and refuses a server or test-only delta', async () => {
+  const f = v1Fixture();
+  const unchanged = f.data.baseTree.tree.slice(1);
+  const file = (path, sha) => ({ path, sha, mode: '100644', type: 'blob' });
+  f.data.baseTree.tree = [...unchanged, ...workNotificationActionPaths.map(path => file(path, '7'.repeat(40)))];
+  f.data.newTree.tree = [...unchanged, ...workNotificationActionPaths.map(path => file(path, '8'.repeat(40)))];
+  f.data.compare.files = workNotificationActionPaths.map(filename => ({ filename, status: 'modified' }));
+  f.manifest.paths = [...workNotificationActionPaths];
+
+  assert.equal(routineReporterScope(f.manifest.paths), 'work-notification-actions');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...workNotificationActionPaths].sort());
+  assert.equal(routineReporterScope([workNotificationActionPaths[1]]), null);
+  assert.equal(routineReporterScope([...f.manifest.paths, 'api/_workNotifications.js']), null);
+  f.data.newTree.tree.push(file('api/_workNotifications.js', '9'.repeat(40)));
   await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
 });

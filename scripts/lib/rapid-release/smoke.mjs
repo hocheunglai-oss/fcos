@@ -4,7 +4,7 @@ import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.
 import { assertWeeklyActivationStage } from './nom-b-weekly-activation/activation-stage-admission.mjs';
 import { verifyStagedWeeklyRuntime } from './nom-b-weekly-activation/runtime-smoke-evidence.mjs';
 import { fixedExtraCostStemId, fixedExtraCostStemRoute, verifyFixedExtraCostDesktop } from './fixed-extra-cost-smoke.mjs';
-import { requiresDashboardExpectedProfitSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -139,6 +139,25 @@ export async function verifyUnpublishedWeeklyDesktop({ page, origin }) {
   await page.getByLabel('Week commencing Monday', { exact:true }).waitFor({ state:'visible', timeout:30000 });
   await page.getByRole('alert').filter({ hasText:result.message }).waitFor({ state:'visible', timeout:30000 });
   return { desktopVerified:true, unpublishedVerified:true };
+}
+
+// Opening the global panel refreshes only the default, read-only notification list.
+export async function verifyWorkNotificationsDesktop({ page, origin }) {
+  const bell = page.getByRole('button', { name: /^(?:\d+ unread )?work notifications$/i });
+  const [response] = await Promise.all([
+    page.waitForResponse(result => result.url() === origin + '/api/work-notifications'
+      && result.request().method() === 'POST'
+      && result.request().headers()['x-fcos-function-name'] === 'workNotificationsList', { timeout: 30000 }),
+    bell.click({ timeout: 30000 }),
+  ]);
+  requireFact(response.status() === 200 && await response.finished() === null && new URL(page.url()).origin === origin,
+    'SMOKE_WORK_NOTIFICATIONS_READ_UNVERIFIED');
+  const data = await response.json();
+  requireFact(Array.isArray(data?.notifications) && !data.error && Number.isSafeInteger(data.unreadCount)
+    && data.unreadCount >= 0, 'SMOKE_WORK_NOTIFICATIONS_READ_UNVERIFIED');
+  await page.getByRole('combobox', { name: 'Filter notification source', exact: true })
+    .waitFor({ state: 'visible', timeout: 30000 });
+  return { desktopVerified: true, listReadVerified: true };
 }
 
 export function stagedBrowserRequestAllowed(request, { origin, credentials, normal = false, monthlyOfficeYear, manifest, releaseListRequired = false }) {
@@ -643,7 +662,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
   let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
   const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
-  let dashboardExpectedProfit, fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
+  let workNotifications, dashboardExpectedProfit, fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
   probeFailure.catch(() => {});
   const probeSettled = new Promise(resolve => { resolveProbe = resolve; });
@@ -784,6 +803,10 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       phase = 'DESKTOP_DASHBOARD';
       fixedExtraCost = await checkModule('dashboard', 'desktop', () => verifyFixedExtraCostDesktop({ page, origin }));
     }
+    if (normal && requiresWorkNotificationsSmoke(manifest)) {
+      phase = 'DESKTOP_DASHBOARD';
+      workNotifications = await checkModule('dashboard', 'desktop', () => verifyWorkNotificationsDesktop({ page, origin }));
+    }
     if (normal && requiresDashboardExpectedProfitSmoke(manifest)) {
       phase = 'DESKTOP_DASHBOARD';
       dashboardExpectedProfit = await checkModule('dashboard', 'desktop', () =>
@@ -832,7 +855,7 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       requireFact(denialReceipts.length === CI_DENIAL_PROBES.length, 'SMOKE_RESTRICTED_ACCESS_NOT_PROVEN');
     }
     gate.assertHealthy();
-    return { role: credentials.role, ...(dashboardExpectedProfit ? { dashboardExpectedProfit } : {}), ...(fixedExtraCost ? { fixedExtraCost } : {}), requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
+    return { role: credentials.role, ...(workNotifications ? { workNotifications } : {}), ...(dashboardExpectedProfit ? { dashboardExpectedProfit } : {}), ...(fixedExtraCost ? { fixedExtraCost } : {}), requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
       ...gate.summary(), candidateSha: manifest.candidate.sha, ...(manifest.paths?.includes('api/release-label.js') ? { releaseLabelStagingVerified: true } : {}), ...(companyFxHistory ? { companyFxHistory } : {}),
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
@@ -1018,6 +1041,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
     ...(monthlyOfficeRequired ? { monthlyOffice: ordinary?.monthlyOfficeVerified } : {}),
     ...(dashboardRequired ? { dashboardGrossProfit: ordinary?.dashboardGrossProfit } : {}),
     ...(requiresDashboardExpectedProfitSmoke(manifest) ? { dashboardExpectedProfit: ordinary?.dashboardExpectedProfit } : {}),
+    ...(requiresWorkNotificationsSmoke(manifest) ? { workNotifications: ordinary?.workNotifications } : {}),
     ...(isFixedExtraCostContinuation(manifest) ? { fixedExtraCost: ordinary?.fixedExtraCost } : {}),
     ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}),
     ...(ordinary?.signingRateDigest ? { signingRateDigest: ordinary.signingRateDigest } : {}) };
