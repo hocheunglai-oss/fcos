@@ -22,6 +22,11 @@ export const dashboardGpAxisPaths = Object.freeze([
   'tests/dashboardAnalyticsChart.test.js',
 ]);
 
+export const cacheRefreshCallbackPaths = Object.freeze([
+  'src/api/appClient.js',
+  'tests/appClientLostSave.test.js',
+]);
+
 const scopes = Object.freeze([
   ['nom-b-document-signature', 'api/_missingNomB.js', ['tests/missingNomBBackend.test.js']],
   ['markets', 'api/_marketIntelligenceTrading.js', ['tests/marketFallbackCalendarParity.test.js', 'tests/marketYearBoundaryFallback.test.js']],
@@ -33,6 +38,8 @@ export function routineReporterScope(paths) {
     && dashboardExpectedProfitPaths.every(path => paths.includes(path))) return 'dashboard-expected-profit';
   if (paths.length === dashboardGpAxisPaths.length
     && dashboardGpAxisPaths.every(path => paths.includes(path))) return 'dashboard-gp-axis';
+  if (paths.length === cacheRefreshCallbackPaths.length
+    && cacheRefreshCallbackPaths.every(path => paths.includes(path))) return 'cache-refresh-callbacks';
   if (workNotificationActionPaths.every(path => paths.includes(path))
     && (paths.length === workNotificationActionPaths.length
       || paths.length === workNotificationActionPaths.length + 1 && paths.includes(workNotificationSidebarPath))) {

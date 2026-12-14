@@ -182,3 +182,30 @@ test('Dashboard GP axis admission binds the complete UI-only delta to the review
   f.data.compare.files.find(entry => entry.filename === component).status = 'added';
   await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
 });
+
+
+test('cache refresh admission binds both reviewed changes to the live and candidate blobs', async () => {
+  const f = v1Fixture();
+  const pins = [
+    ['src/api/appClient.js', '4943fc4d5bc659bb05f825dc5b251f4eaa59d57a', '1e48cdc8a1363ed661f68a66d83dd492256fe498'],
+    ['tests/appClientLostSave.test.js', '13e824e903046f63b1a0e0e9a58f337f4cb5d0a8', '273354103a930a6f0ecd25c05a85436183f33e44'],
+  ];
+  const blob = (path, sha) => ({ path, sha, mode: '100644', type: 'blob' });
+  f.data.baseTree.tree.splice(0, 1, ...pins.map(([path, before]) => blob(path, before)));
+  f.data.newTree.tree.splice(0, 1, ...pins.map(([path, , after]) => blob(path, after)));
+  f.manifest.paths = pins.map(([path]) => path);
+  f.data.compare.files = f.manifest.paths.map(filename => ({ filename, status: 'modified' }));
+
+  assert.equal(routineReporterScope(f.manifest.paths), 'cache-refresh-callbacks');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, f.manifest.paths);
+  assert.equal(routineReporterScope(f.manifest.paths.slice(0, 1)), null);
+  assert.equal(routineReporterScope([...f.manifest.paths, 'src/api/otherClient.js']), null);
+  for (const row of [...f.data.baseTree.tree.slice(0, 2), ...f.data.newTree.tree.slice(0, 2)]) {
+    const original = row.sha;
+    row.sha = '9'.repeat(40);
+    await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+    row.sha = original;
+  }
+  f.data.newTree.tree[0].mode = '100755';
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
