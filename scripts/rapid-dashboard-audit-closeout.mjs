@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { digest, git, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { dashboardAuditCloseout as pin, readDashboardAuditOriginal } from './lib/rapid-release/dashboard-audit-closeout.mjs';
-import { assertFrozenWorkflow, assertPermanentHandover, githubClient, vercelProvider } from './lib/rapid-release/providers.mjs';
+import { assertFrozenWorkflow, assertPermanentHandover, githubClient, nativeWorkflowPath, vercelProvider } from './lib/rapid-release/providers.mjs';
 import { SCHEMA_FINGERPRINT_SQL, verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './lib/rapid-release/compatibility.mjs';
 import { lockStagingTransition } from './lib/rapid-release/staging-ownership.mjs';
 import { DeploymentJournal } from './lib/rapid-release/journal.mjs';
@@ -25,40 +25,52 @@ const identitySql = "select session_user,current_user,current_database() as data
 const closedLabelSql = 'select deployment_id,build_id,commit_sha,artifact_digest,activated_at,released_at,notes from public.fcos_release_labels where deployment_id = $1';
 
 async function main() {
-  check(['preflight','publish'].includes(mode) && env.GITHUB_ACTIONS === 'true' && env.GITHUB_RUN_ATTEMPT === '1'
+  check(['preflight','publish'].includes(mode) && env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
+    && env.GITHUB_RUN_ATTEMPT === '1'
     && env.GITHUB_REPOSITORY === pins.repository && /^[1-9][0-9]*$/u.test(env.GITHUB_RUN_ID || '')
     && /^[1-9][0-9]*$/u.test(env.FCOS_RAPID_RELEASE_HANDOVER_ID || '') && env.FCOS_RAPID_RELEASE_ENABLED === 'true'
     && isSha(env.GITHUB_SHA), 'DASHBOARD_AUDIT_EXECUTION_REFUSED');
   const github = githubClient({ token:env.GITHUB_TOKEN,candidateSha:pin.candidate });
+  const owner = mode === 'publish'
+    ? githubClient({token:env.FCOS_RAPID_RELEASE_LABELS_GH_OWNER_TOKEN,actions:false})
+    : undefined;
   const runRoute = base + '/actions/runs/' + env.GITHUB_RUN_ID;
   const expectedJob = mode === 'publish' ? 'publish' : 'preflight';
   async function authorize() {
-    const [run, repo, branch, pointer, handover, gate, jobs] = await Promise.all([
+    const [run, repo, branch, handover, jobs] = await Promise.all([
       github.read(runRoute),github.read(base),github.read(base+'/branches/main'),
-      github.read(base+'/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
       github.read(base+'/deployments/'+env.FCOS_RAPID_RELEASE_HANDOVER_ID),
-      github.read(base+'/environments/fcos-production-release'),
       github.read(runRoute+'/attempts/1/jobs?per_page=100'),
     ]);
     check(repo.id === 1278654816 && repo.full_name === pins.repository && repo.default_branch === 'main'
       && branch.protected && branch.commit.sha === env.GITHUB_SHA && run.status === 'in_progress'
       && run.run_attempt === 1 && run.id === Number(env.GITHUB_RUN_ID) && run.actor?.id === ownerId
       && run.triggering_actor?.id === ownerId && run.event === 'workflow_dispatch' && run.head_branch === 'main'
-      && run.head_sha === env.GITHUB_SHA && run.path === path && run.display_title === title
+      && run.repository?.id === repo.id && run.head_sha === env.GITHUB_SHA
+      && nativeWorkflowPath(run) === path && run.display_title === title
+      && jobs.total_count === jobs.jobs.length
+      && jobs.jobs.every(job=>job.run_id===run.id&&job.run_attempt===1)
       && jobs.jobs.filter(job=>job.name===expectedJob && job.status==='in_progress').length === 1,
     'DASHBOARD_AUDIT_RUN_CHANGED');
-    check(handover.id === Number(pointer.value) && pointer.value === env.FCOS_RAPID_RELEASE_HANDOVER_ID,
+    check(handover.id === Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID),
       'DASHBOARD_AUDIT_CONTROLLER_CHANGED');
     const controllerSha = handover.payload?.controllerSha;
     const active = assertPermanentHandover(handover,{controllerSha},ownerId);
     check(git(controllerDirectory,['rev-parse','HEAD']) === controllerSha
       && !git(controllerDirectory,['status','--porcelain','--untracked-files=no']), 'DASHBOARD_AUDIT_CHECKOUT_CHANGED');
     await assertFrozenWorkflow({github,controllerSha,dispatcherSha:run.head_sha,path});
-    check(gate.name === 'fcos-production-release' && gate.can_admins_bypass === false
-      && gate.protection_rules.some(rule=>rule.type==='required_reviewers'&&rule.reviewers.some(row=>row.reviewer?.id===ownerId)),
-    'DASHBOARD_AUDIT_REVIEW_GATE_CHANGED');
-    if (mode === 'publish') {
-      const reviews=await github.read(runRoute+'/approvals');
+    if (owner) {
+      const [{user,repo:ownerRepo},pointer,gate,reviews]=await Promise.all([
+        owner.identity(),
+        owner.read(base+'/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
+        owner.read(base+'/environments/fcos-production-release'),
+        owner.read(runRoute+'/approvals'),
+      ]);
+      check(user.id===ownerId && user.login===pins.account && ownerRepo.id===repo.id && ownerRepo.permissions?.admin===true
+        && pointer.value===env.FCOS_RAPID_RELEASE_HANDOVER_ID && gate.name==='fcos-production-release'
+        && Number.isSafeInteger(gate.id) && gate.can_admins_bypass===false
+        && gate.protection_rules.some(rule=>rule.type==='required_reviewers'&&rule.reviewers.some(row=>row.reviewer?.id===ownerId)),
+      'DASHBOARD_AUDIT_REVIEW_GATE_CHANGED');
       check(reviews.length===1 && reviews[0].state==='approved' && reviews[0].user?.id===ownerId
         && reviews[0].environments?.length===1 && reviews[0].environments[0].id===gate.id
         && jobs.jobs.some(j=>j.name==='preflight'&&j.status==='completed'&&j.conclusion==='success'),
@@ -110,7 +122,7 @@ async function main() {
       const credential={kind:'supabase_management',token:env.FCOS_RAPID_RELEASE_LABELS_DB_ACCESS_TOKEN};
       const intentStore=await createDatabaseCredentialIntentStore({
         credential,directory:controllerDirectory,source:{sha:active.controllerSha},purpose:'rapid_dashboard_audit_closeout',
-        github:githubClient({token:env.FCOS_RAPID_RELEASE_LABELS_GH_OWNER_TOKEN,actions:false}),
+        github:owner,
       });
       const {db,connection}=await openPinnedDatabase({credential,intentStore,caFile:env.FCOS_RAPID_DATABASE_CA});
       try{
