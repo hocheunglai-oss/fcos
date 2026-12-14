@@ -993,7 +993,7 @@ async function workNotificationsState(body = {}, req = null, accessContext = nul
   return workNotificationsStateService(body, await workNotificationsAccessContext(req, accessContext));
 }
 
-const systemErrorVerify = createSystemIncidentVerifier({ requireActiveUser, requireAdministratorContext, appError, validSystemErrorSignature, loadFinancialReportSettings, resolveGraphEmailSender, salesforceObjectFields, disputeWorkflowList: disputeBetaList, listSpecialTerms, getHedgeSalesforceMapping, hedgeMarkets, createEmailRouterServiceClient, currentEmailRouterMailbox, resolveSystemErrorIncident, isLegacyQueryRegistered: () => Boolean(handlers.salesforceQuery) });
+const systemErrorVerify = createSystemIncidentVerifier({ requireActiveUser, requireAdministratorContext, appError, validSystemErrorSignature, loadFinancialReportSettings, resolveGraphEmailSender, salesforceObjectFields, disputeWorkflowList: disputeBetaList, listSpecialTerms, getHedgeSalesforceMapping, createEmailRouterServiceClient, currentEmailRouterMailbox, resolveSystemErrorIncident, isLegacyQueryRegistered: () => Boolean(handlers.salesforceQuery) });
 
 async function workCommitmentsList(body = {}, req = null, accessContext = null) {
   const context = accessContext || (await requireActiveUser(req));
