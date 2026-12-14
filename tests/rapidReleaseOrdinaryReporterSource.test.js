@@ -64,7 +64,7 @@ test('requires the independently compared paths in the manifest', async () => {
 });
 
 import { createHash } from 'node:crypto';
-import { routineReporterScope, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { dashboardExpectedProfitPaths, routineReporterScope, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
 function v1Fixture() {
   const f = fixture();
@@ -120,5 +120,22 @@ test('v1 rejects a valid blob containing an additional source change', async () 
   const hash = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   f.blobs.b = { sha: hash, size: bytes.length, encoding: 'base64', content: bytes.toString('base64') };
   f.data.newTree.tree[0].sha = hash;
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+
+test('dashboard v1 source accepts exactly the reviewed nine-path delta', async () => {
+  const f = v1Fixture();
+  const unchanged = f.data.baseTree.tree.slice(1);
+  const file = (path, sha) => ({ path, sha, mode: '100644', type: 'blob' });
+  f.data.baseTree.tree = [...unchanged, ...dashboardExpectedProfitPaths.map(path => file(path, '7'.repeat(40)))];
+  f.data.newTree.tree = [...unchanged, ...dashboardExpectedProfitPaths.map(path => file(path, '8'.repeat(40)))];
+  f.data.compare.files = dashboardExpectedProfitPaths.map(filename => ({ filename, status: 'modified' }));
+  f.manifest.paths = [...dashboardExpectedProfitPaths].reverse();
+
+  assert.equal(routineReporterScope(f.manifest.paths), 'dashboard-expected-profit');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...dashboardExpectedProfitPaths].sort());
+  assert.equal(routineReporterScope(f.manifest.paths.slice(1)), null);
+  assert.equal(routineReporterScope([...f.manifest.paths, 'vercel.json']), null);
+  f.data.newTree.tree.push(file('api/_missingNomBWeekly.js', '9'.repeat(40)));
   await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
 });

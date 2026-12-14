@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ROUTINE_APP_HANDOVER_QUALIFICATION_ID, REVIEWED_ROSTER_QUALIFICATION_ID, isReviewedRosterContinuation, FIXED_EXTRA_COST_QUALIFICATION_ID, isFixedExtraCostContinuation, DIRECT_FILING_QUALIFICATION_ID, isDirectFilingContinuation, WEEKLY_CUTOFF_QUALIFICATION_ID, isWeeklyCutoffContinuation, BUYER_SCOPE_QUALIFICATION_ID, isBuyerScopeContinuation, WEEKLY_COVERAGE_QUALIFICATION_ID, isWeeklyCoverageContinuation, DASHBOARD_CLEAR_QUALIFICATION_ID, isDashboardClearContinuation, validateTradeFxRuntimeProfile, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
+import { requiresDashboardExpectedProfitSmoke, ROUTINE_APP_HANDOVER_QUALIFICATION_ID, REVIEWED_ROSTER_QUALIFICATION_ID, isReviewedRosterContinuation, FIXED_EXTRA_COST_QUALIFICATION_ID, isFixedExtraCostContinuation, DIRECT_FILING_QUALIFICATION_ID, isDirectFilingContinuation, WEEKLY_CUTOFF_QUALIFICATION_ID, isWeeklyCutoffContinuation, BUYER_SCOPE_QUALIFICATION_ID, isBuyerScopeContinuation, WEEKLY_COVERAGE_QUALIFICATION_ID, isWeeklyCoverageContinuation, DASHBOARD_CLEAR_QUALIFICATION_ID, isDashboardClearContinuation, validateTradeFxRuntimeProfile, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -183,7 +183,8 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
     && prerequisites.plan && Object.getPrototypeOf(prerequisites.plan) === Object.prototype, 'PREREQUISITE_DESCRIPTOR_INVALID');
   // A Dashboard source path adds its ID to selection even if the registry
   // omits its route. Check the registry itself for both sides of this handover.
-  if (releaseId === ROUTINE_APP_HANDOVER_QUALIFICATION_ID
+  if (requiresDashboardExpectedProfitSmoke({ releaseId, runtimeProfile, candidate, paths })
+    || releaseId === ROUTINE_APP_HANDOVER_QUALIFICATION_ID
     || releaseId === REVIEWED_ROSTER_QUALIFICATION_ID
     || isReviewedRosterContinuation({ releaseId, runtimeProfile, candidate, previous })
     || releaseId === FIXED_EXTRA_COST_QUALIFICATION_ID
