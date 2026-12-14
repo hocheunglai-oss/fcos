@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
-import { assertSalesforceSandboxAvailable, salesforceSandboxEvidenceProof, verifyRoutineSalesforceMetadataScope, verifySalesforceMetadataReleasePlan } from
+import { assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, invoiceOverviewSandboxRecovery as overview, salesforceSandboxEvidenceProof, verifyRoutineSalesforceMetadataScope, verifySalesforceMetadataReleasePlan } from
   '../scripts/lib/rapid-release/salesforce-metadata-release-plan.mjs';
 
 const sha = value => value.repeat(40);
@@ -149,4 +149,45 @@ test('the existing protected review ref verifier admits a tracked routine manife
   assert.equal(verifySalesforceReviewSource(args).salesforceFingerprint, reviewed.fingerprint);
   assert.throws(() => verifySalesforceReviewSource({ ...args, manifest: { ...manifest, reviewedFingerprint: hash('d') } }),
     /SALESFORCE_METADATA_RELEASE_SOURCE_CHANGED/);
+});
+
+
+test('Invoice Overview recovery carries the exact historical package onto the current live app', () => {
+  const manifest = {
+    kind: 'fcos-salesforce-metadata-release/v1', releaseId: overview.recoveryReleaseId,
+    candidateSha: overview.candidateSha, controllerSha: controller, liveAppSha: overview.liveAppSha,
+    priorMirror: { pullRequest: 9, commit: '6190cf2aa4ee98bfe0145354a4ca89057c730270',
+      ownedSourceSha256: '47f2fedda4fabae48837d1c249cd3f7399589a83bcf7ccea017ccdf858009a60' },
+    manifestPath: 'manifest/invoicing-overview-recovery.xml', reviewPath: 'manifest/invoicing-overview-recovery-review.json',
+    reviewedFingerprint: 'cbebf0111f5035afeb49e60246843ede29c33ce42e0ff1b445512912eff076af',
+    ownedSourceSha256: '70efbc238b101c1a219f71bceb84d19ca906003de995934ea611917a4e4f074f',
+    convertedPackageSha256: 'ea46285b233e3f9f0cc14276cc381ce2667b1c4bb178be71cc3608c919f29d0f',
+    adoptedSandbox: { releaseId: overview.releaseId, controllerSha: overview.controllerSha, manifestHash: overview.manifestHash,
+      sandboxReceiptId: overview.sandboxReceiptId },
+  };
+  const scope = verifySalesforceMetadataReleasePlan(input(manifest));
+  assert.deepEqual(scope.adoptedSandbox, { ...manifest.adoptedSandbox, sandboxRunId: overview.sandboxRunId,
+    originalProductionCheckSince: overview.originalProductionCheckSince });
+  assert.equal(scope.liveAppSha, overview.liveAppSha);
+  for (const change of [
+    { liveAppSha: overview.originalLiveAppSha },
+    { liveAppSha: sha('9') },
+    { convertedPackageSha256: hash('8') },
+    { ownedSourceSha256: hash('8') },
+    { candidateSha: sha('9') },
+    { priorMirror: { ...manifest.priorMirror, commit: sha('9') } },
+    { adoptedSandbox: { ...manifest.adoptedSandbox, sandboxReceiptId: overview.sandboxReceiptId + 1 } },
+  ]) assert.throws(() => verifySalesforceMetadataReleasePlan(input({ ...manifest, ...change })), /RECOVERY_SOURCE_CHANGED/);
+});
+
+test('adoption refuses to proceed if the original Production run exists or history is incomplete', () => {
+  const title = 'original production run';
+  const other = { id: 123, display_title: 'another release' };
+  assert.doesNotThrow(() => assertOriginalSalesforceProductionAbsent({ total_count: 1, workflow_runs: [other] }, title));
+  for (const history of [
+    { total_count: 1, workflow_runs: [{ id: 124, display_title: title, status: 'completed', conclusion: 'failure' }] },
+    { total_count: 2, workflow_runs: [other] },
+    { total_count: 2, workflow_runs: [other, other] },
+    { total_count: 1, workflow_runs: [{ id: 124 }] },
+  ]) assert.throws(() => assertOriginalSalesforceProductionAbsent(history, title), /ORIGINAL_PRODUCTION_RUN_PRESENT_OR_UNVERIFIED/);
 });

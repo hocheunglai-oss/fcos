@@ -15,7 +15,7 @@ import { verifyProformaDateDeveeGithub } from './lib/rapid-release/proforma-date
 import { publishSalesforceMetadataMirror } from './lib/rapid-release/salesforce-metadata-release-mirror.mjs';
 import { readSalesforceMetadataEvidenceOwner, salesforceMetadataDecision, salesforceMetadataWorkflow, withSalesforceMetadataReleaseOwner } from
   './lib/rapid-release/salesforce-metadata-release-owner.mjs';
-import { assertSalesforceSandboxAvailable, loadRoutineSalesforceMetadataCandidate, salesforceSandboxEvidenceProof, verifySalesforceMetadataReleasePlan } from
+import { assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, loadRoutineSalesforceMetadataCandidate, salesforceSandboxEvidenceProof, verifySalesforceMetadataReleasePlan } from
   './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { matchesHistoricalRoutineSalesforceReport, normalizeRoutineSalesforceReport } from
@@ -145,7 +145,18 @@ async function readProductionSandbox(github, scope, chain, source) {
     check(original.at(-1)?.id === recovery.sandboxReceiptId && original.at(-1).payload.event === 'release.waiting'
       && !pendingOperations(original).length && original.every(row => row.payload.data.stage !== 'production'),
     'SALESFORCE_METADATA_RELEASE_RECOVERY_ORIGINAL_CHANGED');
-    return readSandbox(github, legacyScope, original, source);
+    const sandbox = await readSandbox(github, legacyScope, original, source);
+    if (recovery.originalProductionCheckSince) {
+      check(sandbox.runId === recovery.sandboxRunId, 'SALESFORCE_METADATA_RELEASE_RECOVERY_ORIGINAL_CHANGED');
+      const originalDecision = salesforceMetadataDecision({ phase: 'production', manifestHash: recovery.manifestHash,
+        sandboxReceiptId: recovery.sandboxReceiptId });
+      const query = new URLSearchParams({ branch: 'main', event: 'workflow_dispatch', per_page: '100',
+        created: '>=' + recovery.originalProductionCheckSince });
+      const workflow = salesforceMetadataWorkflow.split('/').at(-1);
+      const history = await github.read(repo + '/actions/workflows/' + workflow + '/runs?' + query);
+      assertOriginalSalesforceProductionAbsent(history, originalDecision.title);
+    }
+    return sandbox;
   }
   const [original, failedRun, reviews] = await Promise.all([
     originalJournal.read(), github.read(repo + '/actions/runs/' + recovery.failedProductionRunId),
