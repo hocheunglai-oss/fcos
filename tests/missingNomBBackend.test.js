@@ -116,6 +116,16 @@ test('strict upload validation catches decoded sizes, base64 ambiguity, paths, u
  for(const item of cases) assert.throws(()=>validateNomBUpload({...upload(),...item}));
  const max=Buffer.alloc(NOM_B_MAX_BYTES);max.write('%PDF-');assert.equal(validateNomBUpload({...upload(),contentBase64:max.toString('base64')}).size,NOM_B_MAX_BYTES);
 });
+test('legacy Word validation recognizes the complete eight-byte compound file signature', () => {
+ const signature = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+ const valid = Buffer.concat([signature, Buffer.alloc(8)]);
+ const file = (bytes) => ({ ...upload(), filename: 'nom-b.DOC', contentBase64: bytes.toString('base64') });
+ assert.equal(validateNomBUpload(file(valid)).ext, 'doc');
+ for (const invalid of [signature.subarray(0, 7), Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe0])]) {
+   assert.throws(() => validateNomBUpload(file(invalid)), { code: 'MISSING_NOM_B_CONTENT_TYPE' });
+ }
+});
+
 test('list returns only own missing rows from September, permits green-without-file, and paginates',async()=>{
  const own=fact();own.nomination.Received__c='🟢';own.stem.Delivery_Date__c=NOM_B_FROM;
  const other={...fact(),nomination:{...nomination,Id:'a01000000000002AAA'},assignment:{status:'resolved',profile:{...profile,id:randomUUID()}}};

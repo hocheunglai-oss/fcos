@@ -305,7 +305,7 @@ export function validateNomBUpload(body) {
   const signature = ext === 'pdf' ? bytes.subarray(0,5).toString() === '%PDF-'
     : ext === 'png' ? bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))
       : ['jpg','jpeg'].includes(ext) ? bytes.subarray(0,3).equals(Buffer.from('ffd8ff','hex'))
-        : ext === 'doc' ? bytes.subarray(0,8).equals(Buffer.from('d0cf11e0a1b11e1','hex'))
+        : ext === 'doc' ? bytes.subarray(0,8).equals(Buffer.from('d0cf11e0a1b11ae1','hex'))
           : bytes.subarray(0,4).equals(Buffer.from('504b0304','hex'));
   if (!signature) throw failure('MISSING_NOM_B_CONTENT_TYPE', 'The file contents do not match its extension.', 400);
   return { nominationId, operationId, filename, ext, base64, size: bytes.length, sha256: hash(bytes), md5: hash(bytes, 'md5') };
