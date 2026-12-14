@@ -28,6 +28,7 @@ import {
   CONNECTION_PROFILE_NAME,
   CONNECTION_TARGETS,
   connectionAttestationState,
+  connectionProviderVerified,
   sanitizeConnectionAttestation,
 } from '@/lib/connectionChecklist';
 
@@ -89,16 +90,8 @@ function policyVersionLabel(policy) {
   return policy.minimum ? `≥${policy.minimum}` : 'policy controlled';
 }
 
-function providerVerified(report) {
-  return report?.identityVerified
-    && report.identityStatus === 'verified'
-    && report.targetPin === 'verified'
-    && report.permissionStatus === 'verified'
-    && report.cliVersionStatus !== 'incompatible';
-}
-
 function ProviderCard({ target, report }) {
-  const verified = providerVerified(report);
+  const verified = connectionProviderVerified(report);
   const state = !report ? 'unavailable' : verified ? (report.warningCodes.length ? 'warning' : 'verified') : 'failed';
   const meta = STATUS_META[state];
   const StateIcon = meta.Icon;
