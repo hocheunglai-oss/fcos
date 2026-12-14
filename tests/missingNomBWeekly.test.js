@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildNomBWeeklySnapshot, weeklyNomBReportAssignment, nomBWeeklyDeadline, renderNomBWeeklyMail, runNomBWeeklyReport, getNomBWeeklySnapshot, createNomBWeeklyHandlers } from '../api/_missingNomBWeekly.js';
@@ -13,7 +14,8 @@ const roster = [
 ];
 const week = '2026-11-09';
 const asOf = '2026-11-09T03:00:15.000Z';
-const env = { VERCEL_ENV:'production', FCOS_ENABLE_MISSING_NOM_B_WEEKLY:'true', VERCEL_DEPLOYMENT_ID:'dpl_fixture', CRON_SECRET:'fixture-secret' };
+const approval = r => createHash('sha256').update(JSON.stringify([r.user_id,r.email])).digest('hex');
+const env = { FCOS_NOM_B_WEEKLY_RECIPIENT_HASHES:roster.map(approval).join(','), VERCEL_ENV:'production', FCOS_ENABLE_MISSING_NOM_B_WEEKLY:'true', VERCEL_DEPLOYMENT_ID:'dpl_fixture', CRON_SECRET:'fixture-secret' };
 const fact = (id, createdAt, extra = {}) => ({
   stem:{ Id:id, CreatedDate:createdAt, RefCode__c:id, Delivery_Date__c:'2026-11-05' },
   assignment:{ status:'resolved', profile:{ id:B, full_name:'Trader B' } },
@@ -483,4 +485,150 @@ test('weekly reminders distinguish a stale checkpoint from caught-up discovery i
     assert.equal(report.totals.remindersWeek, 1);
   }
   assert.equal(weeklyReminderSummary({ ...snapshot(), remindersCoverageIncomplete: true }).incomplete, true);
+});
+
+test('a recipient of the prior week cannot read a new publication using the prior roster', async () => {
+  const { client, deps } = deliveryFixture();
+  await runLiveFixture(client, deps);
+  const nextWeek = '2026-11-16';
+  const from = client.from.bind(client);
+  let snapshotReads = 0;
+  client.from = table => {
+    const q = from(table);
+    if (table === 'missing_nom_b_weekly_snapshots' && ++snapshotReads === 2) {
+      // A publication commits after roster authorization but before the body read.
+      q.maybeSingle = async () => ({ data:{ week:nextWeek, snapshot:{ week:nextWeek } } });
+    }
+    return q;
+  };
+  const request = { client, profile:{ id:A } };
+  await assert.rejects(getNomBWeeklySnapshot({ week:nextWeek }, request), { status:404 });
+  assert.equal(snapshotReads, 1);
+});
+
+test('latest recipients can read older weeks but the snapshot must match the requested Monday', async () => {
+  const { client, deps } = deliveryFixture();
+  await runLiveFixture(client, deps);
+  const earlier = '2026-11-02';
+  const prior = { week:earlier, snapshot:{ week:earlier } };
+  const from = client.from.bind(client);
+  client.from = table => {
+    const q = from(table);
+    if (table === 'missing_nom_b_weekly_snapshots') {
+      const eq = q.eq;
+      q.eq = (key, value) => {
+        if (key === 'week' && value === earlier) q.maybeSingle = async () => ({ data:prior });
+        return eq(key, value);
+      };
+    }
+    return q;
+  };
+  const request = { client, profile:{ id:A } };
+  const read = () => getNomBWeeklySnapshot({ week:earlier }, request);
+  assert.deepEqual(await read(), { snapshot:prior.snapshot });
+  prior.snapshot = { week };
+  await assert.rejects(read(), { status:404 });
+  assert.deepEqual(await getNomBWeeklySnapshot({}, request), { snapshot:snapshot() });
+});
+
+test('weekly collection crossing 13:00 HKT cannot publish or claim a report', async () => {
+  const {client,deps,sent,deliveries} = deliveryFixture();
+  let time = '04:59:59.999';
+  deps.now = () => new Date(week + 'T' + time + 'Z');
+  const collect = deps.collect;
+  deps.collect = async args => {
+    const data = await collect(args);
+    time = '05:00:00.000';
+    return data;
+  };
+  await assert.rejects(runLiveFixture(client,deps),{code:'NOM_B_WEEKLY_WINDOW_CLOSED'});
+  assert.equal(deliveries.size,0);
+  assert.equal(sent.length,0);
+});
+
+test('weekly publication crossing cutoff leaves pending rows unclaimed', async () => {
+  const {client,deps,sent,deliveries} = deliveryFixture();
+  let time = '04:59:59.999';
+  deps.now = () => new Date(week + 'T' + time + 'Z');
+  const rpc = client.rpc;
+  client.rpc = async (name,args) => {
+    const result = await rpc(name,args);
+    if (name.endsWith('_publish')) time = '05:00:00.000';
+    return result;
+  };
+  await assert.rejects(runLiveFixture(client,deps),{code:'NOM_B_WEEKLY_WINDOW_CLOSED'});
+  assert.deepEqual([...deliveries.values()].map(r=>r.status), ['Pending','Pending']);
+  assert.equal(sent.length,0);
+});
+
+for (const [description,initial,late,code] of [
+  ['13:00 HKT cutoff','04:59:59.999','05:00:00.000','NOM_B_WEEKLY_WINDOW_CLOSED'],
+  ['claim timeout','03:00:00.000','03:15:00.000','NOM_B_WEEKLY_CLAIM_EXPIRED'],
+  ['clock reversal','03:15:00.000','03:14:59.999','NOM_B_WEEKLY_CLAIM_EXPIRED'],
+]) test('weekly transport refuses a second recipient after ' + description, async () => {
+  const {client,deps,sent,deliveries} = deliveryFixture();
+  let time = initial;
+  deps.now = () => new Date(week + 'T' + time + 'Z');
+  const capture = deps.sendMail;
+  deps.sendMail = async mail => { await capture(mail); time = late; };
+  const rpc = client.rpc;
+  const finishes = [];
+  client.rpc = async (name,args) => {
+    if (name.endsWith('_finish')) finishes.push([args.p_status,args.p_code]);
+    return rpc(name,args);
+  };
+  const result = await runLiveFixture(client,deps);
+  assert.equal(result.status,'attention_required');
+  assert.equal(deliveries.get(A).status,'Sent');
+  assert.equal(deliveries.get(B).status,'Failed');
+  assert.deepEqual(finishes,[['Sent',null],['Failed',code]]);
+  time = initial;
+  await runLiveFixture(client,deps);
+  assert.deepEqual(sent.map(mail=>mail.to),[roster[0].email]);
+});
+
+test('weekly publication requires reviewed recipients before collection or claims', async () => {
+  for (const value of [undefined,'','*',approval(roster[0])+',bad',approval(roster[0])+','+approval(roster[0]),'0'.repeat(64)]) {
+    const {client,deps,deliveries,sent} = deliveryFixture();
+    deps.env = {...env, FCOS_NOM_B_WEEKLY_RECIPIENT_HASHES:value};
+    deps.collect = client.rpc = () => assert.fail('no collection or mutation allowed');
+    await assert.rejects(runLiveFixture(client,deps), {code:'NOM_B_WEEKLY_REVIEW_REQUIRED'});
+    assert.equal(deliveries.size+sent.length,0);
+  }
+});
+
+test('new Salesforce matches cannot join the team report without exact account and email approval', async () => {
+  for (const reviewed of [[roster[0],{...roster[1],user_id:A}],[roster[0],{...roster[1],email:roster[0].email}],[roster[0]]]) {
+    const {client,deps,deliveries,sent} = deliveryFixture();
+    delete deps.rosterFor;
+    deps.env = {...env, FCOS_NOM_B_WEEKLY_RECIPIENT_HASHES:reviewed.map(approval).join(',')};
+    deps.gateway.query = async q => q.includes('FROM User ')
+      ? roster.map(r=>({Name:r.name,Email:r.email,IsActive:true}))
+      : roster.map(r=>({Buyer_Supplier_Trader__c:r.name}));
+    deps.collect = async ({members}) => {
+      assert.deepEqual(members.roster.map(r=>r.user_id),[A,B]);
+      return snapshot();
+    };
+    const result = await runLiveFixture(client,deps);
+    assert.equal(result.heldRecipients,1);
+    await assert.rejects(getNomBWeeklySnapshot({week},{client,profile:{id:B}}), {code:'NOM_B_WEEKLY_DENIED'});
+    assert.deepEqual([...deliveries.keys()],[A]);
+    assert.deepEqual(sent.map(m=>m.to),[roster[0].email]);
+    assert.equal((await getNomBWeeklySnapshot({week},{client,profile:{id:A}})).snapshot.totals.due,snapshot().totals.due);
+  }
+});
+
+test('removing a reviewed recipient between batches skips the outstanding delivery', async () => {
+  const {client,deps,deliveries,sent} = deliveryFixture();
+  const rpc = client.rpc;
+  client.rpc = async (name,params) => name.endsWith('_claim') ? {data:[]} : rpc(name,params);
+  await runLiveFixture(client,deps);
+  assert.equal(deliveries.get(B).status,'Pending');
+  client.rpc = rpc;
+  deps.env = {...env,FCOS_NOM_B_WEEKLY_RECIPIENT_HASHES:approval(roster[0])};
+  const result = await runLiveFixture(client,deps);
+  assert.equal(result.skipped,1);
+  assert.deepEqual(sent.map(m=>m.to),[roster[0].email]);
+  assert.equal(deliveries.get(B).status,'Skipped');
+  await assert.rejects(getNomBWeeklySnapshot({week},{client,profile:{id:B}}), {code:'NOM_B_WEEKLY_DENIED'});
 });

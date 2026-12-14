@@ -1,5 +1,5 @@
 import { weeklyReminderSummary, weeklyScoringSummary } from '../shared/nomBWeeklyCoverage.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { isExternalActionEnabled } from './_externalActionGates.js';
 import { createMissingNomBGateway, isCancelledStem, resolveMissingNomBOwner } from './_missingNomB.js';
@@ -215,6 +215,20 @@ function groupIds(ids, size = 100) {
   return result;
 }
 
+// A Salesforce identity match alone cannot grant team-wide report history.
+function reviewedRecipients(members, env) {
+  const hashes = (env.FCOS_NOM_B_WEEKLY_RECIPIENT_HASHES || '').split(',').map(v => v.trim());
+  const approved = new Set(hashes);
+  if (approved.size !== hashes.length || hashes.some(h => !/^[a-f0-9]{64}$/.test(h))) {
+    throw fail('NOM_B_WEEKLY_REVIEW_REQUIRED','Verify the approved weekly recipient list.');
+  }
+  const roster = members.roster.filter(({user_id,email}) => approved.has(
+    createHash('sha256').update(JSON.stringify([user_id,lowerEmail(email)])).digest('hex')
+  ));
+  if (!roster.length) throw fail('NOM_B_WEEKLY_REVIEW_REQUIRED','No current trader matches the approved weekly recipient list.');
+  return { ...members, roster, held:members.roster.length - roster.length };
+}
+
 async function loadRoster(gateway, directory) {
   // A Buyer record type establishes role even for an active trader with
   // no cases in the November report cohort. Never use customer contacts.
@@ -408,8 +422,13 @@ export async function getNomBWeeklySnapshot({ week }, context) {
   const allowed = await unwrap(client.from(DELIVERIES).select('user_id').eq('week',latest.week).eq('user_id',account.id)
     .eq('recipient_email',lowerEmail(account.email)).neq('status','Skipped').maybeSingle());
   if (!allowed) throw fail('NOM_B_WEEKLY_DENIED', 'This report is available to authorized buyer traders.', 403);
-  const row = await snapshotRow(client,week || latest.week);
-  if (!row) throw fail('NOM_B_WEEKLY_NOT_FOUND', 'No report was published for this week.', 404);
+  // A new report and its recipients may publish between these reads.
+  // The checked roster covers its own Monday and earlier reports only.
+  const requestedWeek = week || latest.week;
+  const row = requestedWeek > latest.week ? null : await snapshotRow(client,requestedWeek);
+  if (!row || row.week !== requestedWeek || row.snapshot?.week !== requestedWeek) {
+    throw fail('NOM_B_WEEKLY_NOT_FOUND', 'No report was published for this week.', 404);
+  }
   return { snapshot:row.snapshot };
 }
 
@@ -463,7 +482,16 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   if (monday(week) && observed >= new Date(instant(week,'13:20:00')) && observed < new Date(instant(week,'13:30:00'))) {
     return verifyWeeklyCutoff(client, week);
   }
-  if (!monday(week) || observed < new Date(instant(week,'11:00:00')) || observed >= new Date(instant(week,'13:00:00'))) return { status:'outside_window' };
+  const opens = Date.parse(instant(week,'11:00:00'));
+  const closes = Date.parse(instant(week,'13:00:00'));
+  const inWindow = ms => ms >= opens && ms < closes;
+  if (!monday(week) || !inWindow(observed.getTime())) return { status:'outside_window' };
+  // Collection, publication and earlier recipients can each outlast the window.
+  function requireWindow() {
+    const ms = now().getTime();
+    if (!inWindow(ms)) throw fail('NOM_B_WEEKLY_WINDOW_CLOSED','The weekly delivery window closed before the next operation.');
+    return ms;
+  }
   let row = await snapshotRow(client,week);
   if (row) {
     const work = await unwrap(client.from(DELIVERIES).select('status').eq('week',week).in('status',['Pending','Sending']).limit(1).maybeSingle());
@@ -472,21 +500,26 @@ export async function runNomBWeeklyReport(client, deps = {}) {
   const senderInfo = await sender(client,PURPOSE,{ env });
   const org = await gateway.verify();
   const directory = await loadProfiles(client);
-  const members = await rosterFor(gateway,directory);
-  if (!members.roster.length) throw fail('NOM_B_WEEKLY_ROSTER_EMPTY','No verified buyer-trader recipients were found.');
+  const eligible = await rosterFor(gateway,directory);
+  if (!eligible.roster.length) throw fail('NOM_B_WEEKLY_ROSTER_EMPTY','No verified buyer-trader recipients were found.');
+  const members = reviewedRecipients(eligible,env);
   if (!row) {
-    const snapshot = await collect({ client,gateway,org,week,asOf:observed.toISOString(),directory,members });
+    const snapshot = await collect({ client,gateway,org,week,asOf:observed.toISOString(),directory,members:eligible });
+    requireWindow();
     await unwrap(client.rpc('missing_nom_b_weekly_publish',{ p_week:week,p_snapshot:snapshot,
       p_recipients:members.roster.map(({ user_id,email }) => ({ user_id,email })) }));
     row = await snapshotRow(client,week);
   }
   if (row?.snapshot?.week !== week) throw fail('NOM_B_WEEKLY_SNAPSHOT_MISSING','The immutable weekly snapshot could not be verified.');
   const token = randomUUID();
+  // Use the start of the RPC as a conservative bound on the database's 15-minute lease.
+  const claimStarted = requireWindow();
   const claims = await unwrap(client.rpc('missing_nom_b_weekly_claim',{p_week:week,p_token:token,p_limit:8}));
   // The claim RPC can expire a stale Sending row without issuing a new claim.
   if (!claims.length) return weeklyResult(client, { status:'no_claims', week, sent:0 });
   const roster = new Map(members.roster.map(user => [user.user_id,user.email]));
   const result = { status:'ok', week, sent:0, skipped:0, failed:0, uncertain:0, unresolvedRecipients:members.unresolved };
+  if (members.held) result.heldRecipients = members.held;
   for (const claim of claims) {
     let outcome = 'Sent', code = null, attempted = false;
     try {
@@ -496,6 +529,10 @@ export async function runNomBWeeklyReport(client, deps = {}) {
         code = 'RECIPIENT_REVOKED';
       } else {
         const mail = renderNomBWeeklyMail(row.snapshot,claim.recipient_email);
+        const elapsed = requireWindow() - claimStarted;
+        if (elapsed < 0 || elapsed >= 15 * 60 * 1000) {
+          throw fail('NOM_B_WEEKLY_CLAIM_EXPIRED','The weekly delivery claim can no longer be verified.');
+        }
         attempted = true;
         await sendMail(mail,{ client,env,purposeKey:PURPOSE,mailboxSnapshot:{ id:senderInfo.mailboxId,emailAddress:senderInfo.emailAddress } });
       }
