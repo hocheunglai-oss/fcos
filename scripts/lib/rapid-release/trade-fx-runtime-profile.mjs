@@ -519,6 +519,10 @@ export function requiresWorkNotificationsSmoke(manifest) {
   return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'work-notification-actions';
 }
 
+export function requiresDashboardGpAxisSmoke(manifest) {
+  return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'dashboard-gp-axis';
+}
+
 export const weeklyActivationPaths = Object.freeze([
   'api/_handlerPolicyRegistry.js',
   'api/_missingNomBWeekly.js',
