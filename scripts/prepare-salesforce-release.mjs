@@ -202,8 +202,16 @@ async function prepare({ mode, manifest, candidate }) {
     const original = sourceJournal === ownJournal ? chain : await sourceJournal.read();
     let receipt = routineSandboxReceipt({ chain: original, scope });
     const runs = currentRuns(github);
-    if (scope.adoptedSandbox) check(receipt?.id === scope.adoptedSandbox.sandboxReceiptId && receipt === original.at(-1),
-      'SALESFORCE_ROUTINE_ORIGINAL_SANDBOX_REQUIRED');
+    if (scope.adoptedSandbox) {
+      check(receipt?.id === scope.adoptedSandbox.sandboxReceiptId && receipt === original.at(-1),
+        'SALESFORCE_ROUTINE_ORIGINAL_SANDBOX_REQUIRED');
+      if (sourceScope.originalProductionCheckSince) {
+        const originalDecision = salesforceMetadataDecision({ phase: 'production', manifestHash: sourceScope.manifestHash,
+          sandboxReceiptId: sourceScope.sandboxReceiptId });
+        check(receipt.payload.data.runId === sourceScope.sandboxRunId && !exactRoutineRun(runs, originalDecision),
+          'SALESFORCE_METADATA_ORIGINAL_PRODUCTION_RUN_PRESENT_OR_UNVERIFIED');
+      }
+    }
     const sandboxDecision = salesforceMetadataDecision({ phase: 'sandbox', manifestHash: sourceScope.manifestHash, sandboxReceiptId: null });
     const sandbox = exactRoutineRun(runs, sandboxDecision);
     if (receipt) {
