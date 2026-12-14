@@ -4,6 +4,7 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { readVerifiedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import {
+  FIXED_EXTRA_COST_QUALIFICATION_ID, FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation,
   DIRECT_FILING_QUALIFICATION_ID, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_QUALIFICATION_ID, WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
   BUYER_SCOPE_QUALIFICATION_ID, BUYER_SCOPE_RELEASE, isBuyerScopeContinuation,
@@ -24,6 +25,7 @@ const common = {
 };
 const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
 for (const [name, release, prior, qualification, matches] of [
+  ['Fixed extra costs', FIXED_EXTRA_COST_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_QUALIFICATION_ID, isFixedExtraCostContinuation],
   ['Direct filing', DIRECT_FILING_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_QUALIFICATION_ID, isDirectFilingContinuation],
   ['Weekly cutoff', WEEKLY_CUTOFF_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_QUALIFICATION_ID, isWeeklyCutoffContinuation],
   ['Buyer scope', BUYER_SCOPE_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_QUALIFICATION_ID, isBuyerScopeContinuation],
@@ -51,7 +53,7 @@ for (const [name, release, prior, qualification, matches] of [
     assert.equal(validateManifest(m).length, 64);
     assert.equal(matches(m), true);
     assert.equal(isWeeklyOutcomeContinuation(m), false);
-    for (const needed of [requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding,
+    for (const needed of [requiresStaffPaymentStageBinding,
       requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke]) assert.equal(needed(m), true);
     assert.equal(m.selection.modules.length, 17);
     assert.equal(m.selection.normalRole, true);
@@ -63,7 +65,8 @@ for (const [name, release, prior, qualification, matches] of [
       url: () => origin + '/api/functions/' + name, method: () => 'POST',
       resourceType: () => 'fetch', postData: () => body, headers: () => ({}),
     }, { origin, normal, manifest: m });
-    assert.equal(allowed(true, 'missingNomBWeeklySnapshot'), true);
+    assert.equal(requiresWeeklyOutcomeSmoke(m), release !== FIXED_EXTRA_COST_RELEASE);
+    assert.equal(allowed(true, 'missingNomBWeeklySnapshot'), release !== FIXED_EXTRA_COST_RELEASE);
     assert.equal(allowed(false, 'missingNomBWeeklySnapshot'), false);
     assert.equal(allowed(true, 'missingNomBWeeklySnapshot', '{"action":"send"}'), false);
     assert.equal(allowed(true, 'missingNomBWeeklyCron'), false);
@@ -129,4 +132,27 @@ test('direct filing requires each reviewed path and refuses same-size substituti
     assert.throws(() => createManifest({ ...input, paths: [...remainder, 'api/_missingNomB.js'] }));
   }
   assert.throws(() => createManifest({ ...input, previous: WEEKLY_CUTOFF_RELEASE.previous }));
+});
+
+test('fixed extra cost witness admits only the pinned STEM route and bounded activity read', () => {
+  const manifest = createManifest({ ...common, ...FIXED_EXTRA_COST_RELEASE, reportingActorHash,
+    reporterConfigDigest, runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE });
+  const origin = 'https://candidate.example.com';
+  const allowed = (normal, path, { method = 'GET', body = null, profile = manifest } = {}) =>
+    stagedBrowserRequestAllowed({
+      url: () => origin + path, method: () => method, resourceType: () => body ? 'fetch' : 'document',
+      postData: () => body && JSON.stringify(body), headers: () => ({}),
+    }, { origin, normal, manifest: profile });
+  const stemId = 'a0Hfu00000Ms9KzEAJ';
+  assert.equal(allowed(true, '/stems/' + stemId), true);
+  assert.equal(allowed(false, '/stems/' + stemId), false);
+  assert.equal(allowed(true, '/stems/' + stemId + '?ignore=1'), false);
+  assert.equal(allowed(true, '/stems/a0Hfu00000JNonZEAT'), false);
+  assert.equal(allowed(true, '/stems/' + stemId, { profile: {} }), false);
+  const activity = '/api/functions/stemWorkspaceActivity';
+  assert.equal(allowed(true, activity, { method: 'POST', body: { stemId } }), true);
+  assert.equal(allowed(false, activity, { method: 'POST', body: { stemId } }), false);
+  assert.equal(allowed(true, activity, { method: 'POST', body: { stemId, action: 'update' } }), false);
+  assert.equal(allowed(true, activity, { method: 'POST', body: { stemId: 'a0Hfu00000JNonZEAT' } }), false);
+  assert.equal(allowed(true, '/api/functions/collaborationCreate', { method: 'POST', body: { stemId } }), false);
 });
