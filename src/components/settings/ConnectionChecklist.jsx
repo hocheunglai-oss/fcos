@@ -28,7 +28,7 @@ import {
   CONNECTION_PROFILE_NAME,
   CONNECTION_TARGETS,
   connectionAttestationState,
-  connectionProviderVerified,
+  connectionProviderStatus,
   sanitizeConnectionAttestation,
 } from '@/lib/connectionChecklist';
 
@@ -90,9 +90,8 @@ function policyVersionLabel(policy) {
   return policy.minimum ? `≥${policy.minimum}` : 'policy controlled';
 }
 
-function ProviderCard({ target, report }) {
-  const verified = connectionProviderVerified(report);
-  const state = !report ? 'unavailable' : verified ? (report.warningCodes.length ? 'warning' : 'verified') : 'failed';
+function ProviderCard({ target, report, summary }) {
+  const state = connectionProviderStatus(report, summary);
   const meta = STATUS_META[state];
   const StateIcon = meta.Icon;
   return (
@@ -260,7 +259,7 @@ export default function ConnectionChecklist() {
       ) : null}
 
       <div className="mt-5 space-y-4">
-        {CONNECTION_TARGETS.map((target) => <ProviderCard key={target.id} target={target} report={attestation?.providers?.[target.id] || null} />)}
+        {CONNECTION_TARGETS.map((target) => <ProviderCard key={target.id} target={target} summary={state} report={attestation?.providers?.[target.id] || null} />)}
       </div>
     </section>
   );
