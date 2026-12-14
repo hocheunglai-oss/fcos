@@ -70,3 +70,25 @@ test('connection attestation migration is service-only and atomic', () => {
   assert.match(sql, /current_user <> 'service_role'/i);
   assert.match(sql, /before update or delete on public\.connection_attestations/i);
 });
+
+test('a valid signature cannot make an empty or reversed validity window current', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const key = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const now = new Date('2026-08-09T07:59:30.000Z');
+  for (const expiresAt of ['2026-08-09T07:59:59.000Z', '2026-08-09T08:00:00.000Z', '2026-08-10T08:05:00.001Z']) {
+    const attestation = { ...payload(), expiresAt };
+    const signature = sign(null, Buffer.from(canonicalConnectionAttestation(attestation)), privateKey).toString('base64url');
+    assert.throws(() => validatedEnvelope({ attestation, signature }, now, key), /timestamp/);
+  }
+});
+
+test('a signed attestation remains valid at the allowed skew and lifetime limits', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const key = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const attestation = { ...payload(), expiresAt: '2026-08-10T08:05:00.000Z' };
+  const signature = sign(null, Buffer.from(canonicalConnectionAttestation(attestation)), privateKey).toString('base64url');
+  for (const offset of [-300000, 300000]) {
+    const now = new Date(Date.parse(attestation.verifiedAt) + offset);
+    assert.equal(validatedEnvelope({ attestation, signature }, now, key).verifiedAt, attestation.verifiedAt);
+  }
+});
