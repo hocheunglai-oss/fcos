@@ -104,12 +104,20 @@ export function sanitizeConnectionAttestation(value, { historical = false } = {}
   };
 }
 
-export function connectionProviderVerified(report) {
+function connectionProviderVerified(report) {
   return report?.identityVerified === true
     && report.identityStatus === 'verified'
     && report.targetPin === 'verified'
     && report.permissionStatus === 'verified'
     && report.cliVersionStatus !== 'incompatible';
+}
+
+export function connectionProviderStatus(report, summary) {
+  if (!report || summary.status === 'unavailable') return 'unavailable';
+  if (summary.ageSeconds == null || !connectionProviderVerified(report)) return 'failed';
+  if (summary.status === 'expired' || summary.ageSeconds > CONNECTION_ATTESTATION_POLICY.staleSeconds) return 'expired';
+  if (summary.ageSeconds > CONNECTION_ATTESTATION_POLICY.freshnessSeconds || report.warningCodes.length) return 'warning';
+  return 'verified';
 }
 
 export function validConnectionWindow(verifiedMs, expiresMs, nowMs) {
@@ -134,8 +142,8 @@ export function connectionAttestationState(value, now = new Date(), options) {
   const warningCount = Object.values(attestation.providers).reduce((count, provider) => count + provider.warningCodes.length, 0);
   let status = 'verified';
   if (nowMs >= expiresMs || ageSeconds > CONNECTION_ATTESTATION_POLICY.staleSeconds) status = 'expired';
+  else if (verifiedCount !== CONNECTION_TARGETS.length) status = 'failed';
   else if (ageSeconds > CONNECTION_ATTESTATION_POLICY.freshnessSeconds || warningCount) status = 'warning';
-  if (verifiedCount !== CONNECTION_TARGETS.length) status = 'failed';
   return { status, ageSeconds, verifiedCount, warningCount };
 }
 
