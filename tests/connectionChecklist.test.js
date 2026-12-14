@@ -14,6 +14,7 @@ import {
   CONNECTION_VERIFY_COMMAND,
   canonicalConnectionAttestation,
   connectionAttestationState,
+  connectionProviderStatus,
   sanitizeConnectionAttestation,
 } from '../src/lib/connectionChecklist.js';
 import { resolveSalesforceBrowserAuthentication } from '../scripts/fcos-connections.mjs';
@@ -292,4 +293,18 @@ test('expiration takes effect at the stated instant', () => {
   const report = attestation({ expiresAt: '2026-08-09T08:01:00.000Z' });
   assert.equal(connectionAttestationState(report, Date.parse(report.expiresAt) - 1).status, 'verified');
   assert.equal(connectionAttestationState(report, report.expiresAt).status, 'expired');
+});
+
+test('provider cards reflect report age without spreading a single provider failure to its peers', () => {
+  const report = attestation();
+  const at = Date.parse(VERIFIED_AT);
+  const status = (provider, now) => connectionProviderStatus(report.providers[provider], connectionAttestationState(report, now));
+  assert.equal(status('github', at), 'verified');
+  assert.equal(status('github', at + 901000), 'warning');
+  assert.equal(status('github', EXPIRES_AT), 'expired');
+  assert.equal(status('github', at - 301000), 'failed');
+  report.providers.github.identityStatus = 'mismatch';
+  assert.equal(status('github', at), 'failed');
+  assert.equal(status('vercel', at), 'verified');
+  assert.equal(status('vercel', EXPIRES_AT), 'expired');
 });
