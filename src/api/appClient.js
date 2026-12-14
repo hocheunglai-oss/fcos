@@ -387,9 +387,12 @@ async function invoke(name, payload = {}, options = {}) {
   }
   if (decision === 'stale' && options.navigationAware) {
     touchFunctionCache(cacheKey, cached);
+    // Invalidation also retires pending UI callbacks, including stale error fallbacks.
+    const refreshGeneration = functionCacheGeneration;
     const backgroundRequest = startFunctionRequest(name, payload, { ...options, force: false }, cacheKey, authContext);
     backgroundRequest.then((result) => {
       if (!isCurrentClientSession(session)) return;
+      if (refreshGeneration !== functionCacheGeneration) return;
       if (result.data?.error) {
         const fallback = browserCacheResponse(cached, 'STALE_ERROR', false);
         fallback.meta.refreshError = result.data.error;
@@ -399,6 +402,7 @@ async function invoke(name, payload = {}, options = {}) {
       options.onBackgroundUpdate?.(result);
     }).catch((error) => {
       if (!isCurrentClientSession(session)) return;
+      if (refreshGeneration !== functionCacheGeneration) return;
       const fallback = browserCacheResponse(cached, 'STALE_ERROR', false);
       fallback.meta.refreshError = error?.message || 'Background refresh failed.';
       options.onBackgroundUpdate?.(fallback);
