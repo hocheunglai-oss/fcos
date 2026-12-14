@@ -18,6 +18,27 @@ export const proformaEmailSandboxRecovery = Object.freeze({
   manifestHash: '70e5ecac707650398fad485ffa6e4b046d6577f37440d4afa63201597b2d34de',
 });
 
+export const invoiceOverviewSandboxRecovery = Object.freeze({
+  releaseId: 'invoicing-overview-dec14-e88a39e8',
+  recoveryReleaseId: 'invoicing-overview-dec14-protected-recovery',
+  controllerSha: '9f5b9e943a275e33e4af70f9617cd0bbd1cb708b',
+  candidateSha: 'e88a39e81ece96dc7a12391f5dcf9fc7eaf136d7',
+  originalLiveAppSha: '226cfb8a5b0974f35bfb313970ab57f58376631a',
+  liveAppSha: 'd05e9afc9b3013c4e804df94094f63cc1d361644',
+  manifestHash: 'c20430e1f6b25f42e4fc3df8f0c637a20d69b85f7cb4dfcd012e5f262234713f',
+  sandboxReceiptId: 8526023028,
+  sandboxRunId: 49215708124,
+  originalProductionCheckSince: '2026-12-14T04:55:55Z',
+});
+
+export function assertOriginalSalesforceProductionAbsent(history, originalTitle) {
+  const records = history?.workflow_runs;
+  check(Array.isArray(records) && history.total_count === records.length
+    && new Set(records.map(run => run.id)).size === records.length
+    && records.every(run => typeof run.display_title === 'string' && run.display_title !== originalTitle),
+  'SALESFORCE_METADATA_ORIGINAL_PRODUCTION_RUN_PRESENT_OR_UNVERIFIED');
+}
+
 const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const releaseId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{7,119}$/u.test(value);
@@ -51,13 +72,23 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
         && reviewed.manifestHash === '98284287799e3dbf381d41214fcf519e3729747f69789a42b27ffaba51199e18'
         && manifest.releaseId === 'deprecated-invoice-status-accepted-dec13'
         && manifest.liveAppSha === '8de43093dec0e90f9293e8ea431124897349b812';
-      const historical = acceptedInvoice
-        ? { ...original, liveAppSha: 'aa715cdab5fedd6d9db501d2b0f00b8ca9dca393' } : original;
+      const overview = invoiceOverviewSandboxRecovery;
+      const acceptedOverview = manifest.releaseId === overview.recoveryReleaseId;
+      if (acceptedOverview) {
+        check(candidateSha === overview.candidateSha && manifest.liveAppSha === overview.liveAppSha
+          && reviewed.releaseId === overview.releaseId && reviewed.controllerSha === overview.controllerSha
+          && reviewed.manifestHash === overview.manifestHash && reviewed.sandboxReceiptId === overview.sandboxReceiptId
+          && activeController !== overview.controllerSha, 'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
+      }
+      const originalLiveAppSha = acceptedOverview ? overview.originalLiveAppSha
+        : acceptedInvoice ? 'aa715cdab5fedd6d9db501d2b0f00b8ca9dca393' : original.liveAppSha;
+      const historical = { ...original, liveAppSha: originalLiveAppSha };
       check(releaseId(reviewed.releaseId) && reviewed.releaseId !== manifest.releaseId && isSha(reviewed.controllerSha)
         && Number.isSafeInteger(reviewed.sandboxReceiptId) && reviewed.sandboxReceiptId > 0
         && digest({ ...historical, releaseId: reviewed.releaseId, controllerSha: reviewed.controllerSha }) === reviewed.manifestHash,
       'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
-      adoptedSandbox = { ...reviewed };
+      adoptedSandbox = { ...reviewed, ...(acceptedOverview && { sandboxRunId: overview.sandboxRunId,
+        originalProductionCheckSince: overview.originalProductionCheckSince }) };
     } else {
       const anchor = proformaEmailSandboxRecovery;
       check(exactKeys(reviewed, ['failedProductionRunId', 'sandboxReceiptId', 'manifestHash'])
