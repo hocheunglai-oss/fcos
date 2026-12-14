@@ -2,6 +2,7 @@ import { weeklyReminderSummary, weeklyScoringSummary } from '../shared/nomBWeekl
 import { createHash, randomUUID } from 'node:crypto';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { isExternalActionEnabled } from './_externalActionGates.js';
+import { currentDeploymentRequestSafety } from './_deploymentReadOnly.js';
 import { createMissingNomBGateway, isCancelledStem, resolveMissingNomBOwner } from './_missingNomB.js';
 import { activeNomBConfirmation, nomBDate, nomBToday } from './_dashboardNomBPolicy.js';
 import { resolveGraphEmailSender } from './_graphEmail.js';
@@ -216,12 +217,16 @@ function groupIds(ids, size = 100) {
 }
 
 // A Salesforce identity match alone cannot grant team-wide report history.
-function reviewedRecipients(members, env) {
-  const hashes = (env.FCOS_NOM_B_WEEKLY_RECIPIENT_HASHES || '').split(',').map(v => v.trim());
+function reviewedRecipientHashes(env) {
+  const hashes = (env.FCOS_NOM_B_WEEKLY_RECIPIENT_HASHES || '').split(',').map(value => value.trim());
   const approved = new Set(hashes);
-  if (approved.size !== hashes.length || hashes.some(h => !/^[a-f0-9]{64}$/.test(h))) {
-    throw fail('NOM_B_WEEKLY_REVIEW_REQUIRED','Verify the approved weekly recipient list.');
-  }
+  if (approved.size !== hashes.length || hashes.some(hash => !/^[a-f0-9]{64}$/u.test(hash))) return null;
+  return approved;
+}
+
+function reviewedRecipients(members, env) {
+  const approved = reviewedRecipientHashes(env);
+  if (!approved) throw fail('NOM_B_WEEKLY_REVIEW_REQUIRED','Verify the approved weekly recipient list.');
   const roster = members.roster.filter(({user_id,email}) => approved.has(
     createHash('sha256').update(JSON.stringify([user_id,lowerEmail(email)])).digest('hex')
   ));
@@ -430,6 +435,31 @@ export async function getNomBWeeklySnapshot({ week }, context) {
     throw fail('NOM_B_WEEKLY_NOT_FOUND', 'No report was published for this week.', 404);
   }
   return { snapshot:row.snapshot };
+}
+
+export function readNomBWeeklyRuntimeProof(body, request, env = process.env) {
+  if (request?.method !== 'POST') throw fail('NOM_B_WEEKLY_PROOF_METHOD','Use POST for the weekly runtime check.',405);
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 2 || !Object.hasOwn(body,'deploymentId') || !Object.hasOwn(body,'rosterDigest')
+    || typeof body.deploymentId !== 'string' || !/^dpl_[A-Za-z0-9]+$/u.test(body.deploymentId)
+    || typeof body.rosterDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(body.rosterDigest)) {
+    throw fail('NOM_B_WEEKLY_PROOF_INPUT','The deployment ID and reviewed roster digest are required.',400);
+  }
+  const safety = currentDeploymentRequestSafety();
+  const deploymentId = marketCronDeploymentId(env);
+  if (!safety?.hostname || deploymentId !== body.deploymentId) {
+    throw fail('NOM_B_WEEKLY_PROOF_DEPLOYMENT','The requested deployment could not be verified.',409);
+  }
+  const hashes = reviewedRecipientHashes(env);
+  const rosterMatches = hashes !== null
+    && createHash('sha256').update(JSON.stringify([...hashes].sort())).digest('hex') === body.rosterDigest;
+  const weeklyConfigured = env.VERCEL_ENV === 'production' && env.FCOS_ENABLE_MISSING_NOM_B_WEEKLY === 'true';
+  return {
+    deploymentId,
+    weeklyConfigured,
+    rosterMatches,
+    readOnly: safety.readOnly,
+    outboundAllowed: weeklyConfigured && isExternalActionEnabled('email_delivery',env),
+  };
 }
 
 export function createNomBWeeklyHandlers({ requireCronAuthorization, supabaseAdminClient }) {

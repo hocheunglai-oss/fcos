@@ -22,6 +22,7 @@ const HANDLER_BEHAVIOR = Object.freeze({
   missingNomBUpload: mutationPolicy({ cache: 'none', externalAction: true }),
   missingNomBReminderCron: mutationPolicy({ cache: 'none', externalAction: true }),
   missingNomBWeeklySnapshot: readPolicy({ cache: 'none' }),
+  missingNomBWeeklyRuntimeProof: readPolicy({ cache: 'none' }),
   missingNomBWeeklyCron: mutationPolicy({ cache: 'none', externalAction: true }),
   authContext: readPolicy({"cache":"none","externalAction":false,"capability":null}),
   portalApplicationsList: readPolicy({"cache":"none","externalAction":false,"capability":null}),
