@@ -1,3 +1,4 @@
+import { GitHubRequestRefused } from '../scripts/lib/rapid-release/github-request-diagnostic.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -591,6 +592,27 @@ test('label uses a durable production timestamp and resumes completed publicatio
   assert.equal(events.filter(x => x === 'production.activated').length, 1);
   assert.ok(events.indexOf('production.activated') < events.indexOf('live.passed'));
   assert.ok(events.indexOf('release.complete') < events.indexOf('label.published'));
+});
+
+test('a GitHub refusal in label publication reports safe diagnostics after the release completes', async () => {
+  const f = fixture();
+  f.publishReleaseLabel = async () => {
+    const repository = f.manifest.targets.repository;
+    throw new GitHubRequestRefused({
+      path: '/repos/' + repository + '/actions/runs/49312726928/approvals?private=not-for-logs',
+      repository, method:'GET', response:{status:403},
+    });
+  };
+  await stageRelease(f);
+  const result = await promoteRelease(f);
+  assert.equal(result.state, 'complete');
+  assert.deepEqual(result.label, {
+    status:'pending', code:'RELEASE_LABEL_PUBLICATION_PENDING', github:{route:'workflow-approvals',method:'GET',status:403},
+  });
+  assert.equal(f.calls.filter(call => call === 'promote').length, 1);
+  const events = (await f.journal.read()).map(row => row.payload.event);
+  assert.equal(events.filter(name => name === 'label.publish_requested').length, 1);
+  assert.equal(events.includes('label.published'), false);
 });
 
 test('label never publishes on failed observation and timestamp readback must match exact build', async () => {

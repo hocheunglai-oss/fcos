@@ -106,6 +106,30 @@ test('installation journal identity does not require code push permission',async
  const p=targets(),gh=githubClient({token:'fake-test-token-123',actions:true,fetchImpl:async url=>({ok:true,redirected:false,json:async()=>url.endsWith('/users/github-actions%5Bbot%5D')?{login:'github-actions[bot]'}:{full_name:p.repository,archived:false,permissions:{pull:true,push:false}}})});
  assert.equal((await gh.identity()).user.login,'github-actions[bot]');
 });
+test('GitHub refusals retain only the safe route class, method, status and native request ID', async () => {
+ const token='fixture-not-a-provider-credential';
+ const path='/repos/'+targets().repository+'/actions/runs/49312726928/approvals?private=unexpected-query-content';
+ let bodyRead=false;
+ const gh=githubClient({token,actions:true,fetchImpl:async () => ({
+   ok:false,redirected:false,status:403,
+   headers:new Headers({'x-github-request-id':'A19C:BB1122:CC3344:DD5566:EE7788'}),
+   json:async()=>{bodyRead=true;return {error:'provider response body'};}
+ })});
+ await assert.rejects(gh.read(path),error=>{
+   assert.equal(error.code,'GITHUB_REQUEST_REFUSED');
+   assert.deepEqual(error.diagnostic,{route:'workflow-approvals',method:'GET',status:403,requestId:'A19C:BB1122:CC3344:DD5566:EE7788'});
+   assert.doesNotMatch(JSON.stringify(error.diagnostic),/unexpected-query-content|fixture-not-a-provider-credential|49312726928|provider response body/);
+   return true;
+ });
+ assert.equal(bodyRead,false);
+ const unknown=githubClient({token,actions:true,fetchImpl:async () => ({
+   ok:false,redirected:false,status:503,headers:new Headers({'x-github-request-id':'private response header'})
+ })});
+ await assert.rejects(unknown.read('/repos/'+targets().repository+'/unrecognized/private-name'),error=>{
+   assert.deepEqual(error.diagnostic,{route:'other',method:'GET',status:503});
+   return true;
+ });
+});
 test('valid durable native approval survives a job interruption without refreshing its age',async()=>{
  const f=nativeFixture(),approvedAt=new Date(Date.now()-7200000).toISOString();
  const saved={manifestHash:digest(f.m),candidateSha:f.m.candidate.sha,buildId:f.m.build.buildId,deploymentId:'dpl_new',previousDeploymentId:'dpl_old',

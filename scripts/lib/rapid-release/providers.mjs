@@ -8,6 +8,7 @@ import { DeploymentJournal } from './journal.mjs';
 import { assertAuthorization, digest, isSha, requireCondition, targets } from './contract.mjs';
 import { hasTradingFxSigningLocator, verifyTradingFxReleaseSigningConfig } from './trading-fx-signing-config.mjs';
 import { requiresDeveeDesktopCheckpoint } from './salesforce-devee-desktop-checkpoint.mjs';
+import { GitHubRequestRefused } from './github-request-diagnostic.mjs';
 
 export const RAPID_VERCEL_CLI_VERSION = '68.2.0';
 
@@ -33,10 +34,14 @@ export function githubClient({ token, candidateSha, requiredContexts = [], fetch
   async function request(path, body, method) {
     requireCondition(path.startsWith(`/repos/${targets().repository}/`) || path === `/repos/${targets().repository}` || path === '/user'
       || path === '/users/github-actions%5Bbot%5D', 'GITHUB_TARGET_MISMATCH');
-    const response = await fetchImpl(`https://api.github.com${path}`, { method: method || (body ? 'POST' : 'GET'), redirect: 'error',
+    const requestMethod = method || (body ? 'POST' : 'GET');
+    const response = await fetchImpl(`https://api.github.com${path}`, { method: requestMethod, redirect: 'error',
       headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
       ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(20000) });
-    requireCondition(response.ok && !response.redirected, 'GITHUB_REQUEST_REFUSED'); return response.json();
+    if (!response.ok || response.redirected) {
+      throw new GitHubRequestRefused({ path, repository: targets().repository, method: requestMethod, response });
+    }
+    return response.json();
   }
   return { candidateSha, requiredContexts, read: path => request(path), write: (path, body) => request(path, body),
     patch: (path, body) => request(path, body, 'PATCH'),

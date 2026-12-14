@@ -19,6 +19,7 @@ import { hasTradingFxSigningLocator, verifyTradingFxReleaseSigningConfig } from 
 import { readEditorPreflightAttestation } from './lib/rapid-release/salesforce-editor-preflight-transport.mjs';
 
 import { checkApprovalReadiness, planReleaseRecovery } from './lib/rapid-release/recovery.mjs';
+import { githubRequestDiagnostic } from './lib/rapid-release/github-request-diagnostic.mjs';
 import { isSafeSmokeBrowserDiagnostic } from './lib/rapid-release/smoke-policy.mjs';
 import { bindReviewedTradeFxRates } from './lib/rapid-release/trade-fx-reviewed-rates.mjs';
 import { bindTradeFxStaffAccess } from './lib/rapid-release/trade-fx-staff-access.mjs';
@@ -473,7 +474,8 @@ export async function rapidReleaseMain(argv, env = process.env) {
     if (runtime.manifest) {
       try {
         const improvement = await recordObstacle(runtime.phase, error);
-        return { state: 'checkpoint_preserved', waiting: true, code: improvement.incident.code, improvement };
+        const github = githubRequestDiagnostic(error);
+        return { state: 'checkpoint_preserved', waiting: true, code: improvement.incident.code, improvement, ...(github ? { github } : {}) };
       } catch { /* Capture failure must preserve the original error and checkpoint. */ }
     }
     throw error;
@@ -486,6 +488,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }).catch(error => {
     // Provider text is untrusted and may contain private data. Emit only owned error codes.
     const code = /^[A-Z][A-Z0-9_]{0,120}$/.test(error.code || error.message) ? error.code || error.message : 'RAPID_RELEASE_FAILED';
-    console.error(JSON.stringify({ state: 'checkpoint_preserved', code })); process.exitCode = 1;
+    const github = githubRequestDiagnostic(error);
+    console.error(JSON.stringify({ state: 'checkpoint_preserved', code, ...(github ? { github } : {}) })); process.exitCode = 1;
   });
 }
