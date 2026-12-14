@@ -8,6 +8,8 @@ import {
   dashboardMonthlyComparison,
   dashboardMonthlyFinancialTrend,
   dashboardInvoiceFinancialBuckets,
+  dashboardInvoiceSummary,
+  dashboardMonthlyProductVolume,
   dashboardRowsInSelectedMonths,
   dashboardMonthlyInvoiceAmounts,
   dashboardMonthlyInvoiceFinancials,
@@ -528,6 +530,34 @@ test('new invoice totals avoid older server caches and suppress incomplete chart
   assert.match(api, /decision-dashboard-v10-summary/);
   assert.match(api, /decision-dashboard-v11-analytics-calendar-year/);
   assert.match(api, /const chartRows = calendarYear\.completeness\.complete\s*\? dashboardRowsInSelectedMonths\(calendarYear\.rows, body\.dateWindows\)\s*:\s*\[\]/);
-  assert.match(api, /financials: scope\.completeness\.complete\s*\? dashboardInvoiceFinancialBuckets/);
-  assert.match(api, /financials: summary\.complete \? dashboardInvoiceFinancialBuckets/);
+  assert.match(api, /\.\.\.dashboardInvoiceSummary\(scope\)/);
+  assert.match(api, /const currentSummary = dashboardInvoiceSummary\(current\)/);
+  const row = { deliveryDate: '2026-12-10', currency: 'USD', buyer: 105, supplier: 35, brokerCommissions: 5, netPnl: 65 };
+  const completeness = { matchingCount: 1, processedCount: 1 };
+  const tile = dashboardInvoiceSummary({ rows: [row], completeness });
+  const analytics = dashboardInvoiceSummary({ rows: [{ ...row, buyer: 75, _invoiceFinancials: row }], completeness });
+  assert.deepEqual(tile.financials, analytics.financials);
+  assert.equal(tile.financials[0].netPnl, 65);
+  assert.equal(dashboardInvoiceSummary({ rows: [row], completeness: { ...completeness, matchingCount: 2 } }).financials, null);
+});
+
+test('monthly product volume preserves family, unit and currency for chart and comparison', () => {
+  const grains = [
+    { deliveryDate: '2026-12-05', currency: 'USD', productVolumes: [
+      { family: 'MGO', quantity: 1.125 }, { family: 'VLSFO', quantity: 2 },
+      { family: 'MGO', unitOfMeasure: 'L', quantity: 6 },
+    ] },
+    { deliveryDate: '2026-12-20', currency: 'USD', productVolumes: [{ family: 'MGO', quantity: 2.25 }] },
+    { deliveryDate: '2026-12-21', currency: 'EUR', productVolumes: [{ family: 'MGO', quantity: 4 }] },
+  ];
+  const byFamily = dashboardMonthlyProductVolume(grains);
+  assert.deepEqual(byFamily.map(({ month, currency, family, unitOfMeasure, quantity }) => [month, currency, family, unitOfMeasure, quantity]), [
+    ['2026-12', 'USD', 'MGO', 'MT', 3.375], ['2026-12', 'USD', 'VLSFO', 'MT', 2],
+    ['2026-12', 'USD', 'MGO', 'L', 6], ['2026-12', 'EUR', 'MGO', 'MT', 4],
+  ]);
+  assert.deepEqual(dashboardMonthlyProductVolume(grains, { byFamily: false }), [
+    { month: '2026-12', currency: 'USD', unitOfMeasure: 'MT', quantity: 5.375 },
+    { month: '2026-12', currency: 'USD', unitOfMeasure: 'L', quantity: 6 },
+    { month: '2026-12', currency: 'EUR', unitOfMeasure: 'MT', quantity: 4 },
+  ]);
 });

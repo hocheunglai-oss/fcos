@@ -40,7 +40,7 @@ import { grossMarginPercent } from '../_dashboardMetrics.js';
 import { buildDashboardDateScopeWhere } from '../_dashboardDateScope.js';
 import { dashboardExportScope } from '../_dashboardExportScope.js';
 import { addDashboardMetricTonQuantity, dashboardLineItemVolume, dashboardMetricTonQuantity, dashboardVolumeLabel, findDashboardUomField } from '../_dashboardVolume.js';
-import { addReportedDashboardQuantity, dashboardCurrency, dashboardCurrentYearDateWindows, dashboardDirectoryFinancialFilters, dashboardDisputeCondition, dashboardMonthlyComparison, dashboardMonthlyFinancialTrend, dashboardInvoiceFinancialBuckets, dashboardRowsInSelectedMonths, dashboardMonthlyInvoiceAmounts, dashboardMonthlyInvoiceFinancials, dashboardMonthlyInvoiceSelectFields, dashboardMonthlyYearOverYear, dashboardStemCancelled, dashboardStemStatusFields, dashboardSupplierProductRows, dashboardVolumeWarnings, decodeDashboardCursor, decisionDashboardCompleteness, decisionDashboardSummary, decisionDashboardSupplierAmount, encodeDashboardCursor, normalizeDecisionDashboardFilters, priorEquivalentDateWindows, yearOverYearDateWindows } from '../_decisionDashboard.js';
+import { addReportedDashboardQuantity, dashboardCurrency, dashboardCurrentYearDateWindows, dashboardDirectoryFinancialFilters, dashboardDisputeCondition, dashboardMonthlyComparison, dashboardMonthlyFinancialTrend, dashboardInvoiceSummary, dashboardMonthlyProductVolume, dashboardRowsInSelectedMonths, dashboardMonthlyInvoiceAmounts, dashboardMonthlyInvoiceFinancials, dashboardMonthlyInvoiceSelectFields, dashboardMonthlyYearOverYear, dashboardStemCancelled, dashboardStemStatusFields, dashboardSupplierProductRows, dashboardVolumeWarnings, decodeDashboardCursor, decisionDashboardCompleteness, decisionDashboardSummary, decisionDashboardSupplierAmount, encodeDashboardCursor, normalizeDecisionDashboardFilters, priorEquivalentDateWindows, yearOverYearDateWindows } from '../_decisionDashboard.js';
 import { dashboardAccountRankings } from '../../src/lib/dashboardAccountRankings.js';
 import { loadDashboardAccountInsight } from '../_dashboardAccountInsightService.js';
 import { generateDashboardAccountInsightExport } from '../_dashboardAccountInsightExport.js';
@@ -8583,10 +8583,7 @@ async function dashboardSummaryUncached(body = {}, req = null, accessContext = n
   const scope = await loadDecisionDashboardScope(body, req, accessContext, { monthlyInvoiceBasis: true });
   const financeRows = financeContext ? await enrichDashboardFinance(scope.rows, financeContext.settings, financeContext.asOfDate) : null;
   return {
-    ...decisionDashboardSummary(scope.rows.filter((row) => row.buyer != null), scope.completeness),
-    financials: scope.completeness.complete
-      ? dashboardInvoiceFinancialBuckets(scope.rows.filter(row => row.buyer != null))
-      : null,
+    ...dashboardInvoiceSummary(scope),
     ...decisionDashboardOverviewMetrics(scope, body),
     ...(financeContext ? { finance: summarizeDashboardFinance(financeRows, financeContext.settings, financeContext.asOfDate, scope.completeness) } : {}),
     filters: scope.filters,
@@ -8631,48 +8628,16 @@ async function dashboardAnalyticsUncached(body = {}, req = null, accessContext =
     : [];
   const monthlyTrend = dashboardMonthlyFinancialTrend(chartRows, { invoiceBasis: true });
   const priorMonthlyTrend = dashboardMonthlyFinancialTrend(priorYear.rows, { invoiceBasis: true });
-  const monthlyVolume = Object.values(chartRows.reduce((result, row) => {
-    const month = String(row.deliveryDate || '').slice(0, 7);
-    if (!/^\d{4}-\d{2}$/.test(month)) return result;
-    for (const product of row.productVolumes || []) {
-      const currency = dashboardCurrency(row.currency);
-      const key = `${month}\u001f${currency}\u001f${product.family}\u001f${product.unitOfMeasure || 'MT'}`;
-      if (!result[key]) result[key] = { month, currency, family: product.family, unitOfMeasure: product.unitOfMeasure || 'MT', quantity: 0 };
-      result[key].quantity = addReportedDashboardQuantity(result[key].quantity, product.quantity);
-    }
-    return result;
-  }, {})).sort((left, right) => left.month.localeCompare(right.month) || left.family.localeCompare(right.family));
-  const aggregateMonthlyVolume = (rows) => Object.values(rows.reduce((result, row) => {
-    const month = String(row.deliveryDate || '').slice(0, 7);
-    if (!/^\d{4}-\d{2}$/.test(month)) return result;
-    for (const product of row.productVolumes || []) {
-      const currency = dashboardCurrency(row.currency);
-      const unitOfMeasure = product.unitOfMeasure || 'MT';
-      const key = `${month}\u001f${currency}\u001f${unitOfMeasure}`;
-      if (!result[key]) result[key] = { month, currency, unitOfMeasure, quantity: 0 };
-      result[key].quantity = addReportedDashboardQuantity(result[key].quantity, product.quantity);
-    }
-    return result;
-  }, {}));
+  const monthlyVolume = dashboardMonthlyProductVolume(chartRows)
+    .sort((left, right) => left.month.localeCompare(right.month) || left.family.localeCompare(right.family));
   const yearOverYearComplete = calendarYear.completeness.complete && priorYear.completeness.complete;
   const monthlyYearOverYear = yearOverYearComplete
     ? dashboardMonthlyYearOverYear(monthlyTrend, priorMonthlyTrend, { valueField: 'grossMarginPct', dimensions: ['currency'] })
     : [];
   const monthlyVolumeYearOverYear = yearOverYearComplete
-    ? dashboardMonthlyYearOverYear(aggregateMonthlyVolume(chartRows), aggregateMonthlyVolume(priorYear.rows), { valueField: 'quantity', dimensions: ['currency', 'unitOfMeasure'] })
+    ? dashboardMonthlyYearOverYear(dashboardMonthlyProductVolume(chartRows, { byFamily: false }), dashboardMonthlyProductVolume(priorYear.rows, { byFamily: false }), { valueField: 'quantity', dimensions: ['currency', 'unitOfMeasure'] })
     : [];
-  const priorMonthlyVolume = Object.values(priorYear.rows.reduce((result, row) => {
-    const month = String(row.deliveryDate || '').slice(0, 7);
-    if (!/^\d{4}-\d{2}$/.test(month)) return result;
-    for (const product of row.productVolumes || []) {
-      const currency = dashboardCurrency(row.currency);
-      const unitOfMeasure = product.unitOfMeasure || 'MT';
-      const key = `${month}\u001f${currency}\u001f${product.family}\u001f${unitOfMeasure}`;
-      if (!result[key]) result[key] = { month, currency, family: product.family, unitOfMeasure, quantity: 0 };
-      result[key].quantity = addReportedDashboardQuantity(result[key].quantity, product.quantity);
-    }
-    return result;
-  }, {}));
+  const priorMonthlyVolume = dashboardMonthlyProductVolume(priorYear.rows);
   const monthlyComparison = dashboardMonthlyComparison({
     currentFinancial: monthlyTrend,
     priorFinancial: priorMonthlyTrend,
@@ -8681,13 +8646,8 @@ async function dashboardAnalyticsUncached(body = {}, req = null, accessContext =
     priorComplete: yearOverYearComplete,
     calendarYear: currentYear,
   });
-  const invoiceSummary = scope => {
-    const rows = scope.rows.map(row => ({ ...row, ...row._invoiceFinancials }));
-    const summary = decisionDashboardSummary(rows.filter(row => row.buyer != null), scope.completeness);
-    return { ...summary, financials: summary.complete ? dashboardInvoiceFinancialBuckets(rows.filter(row => row.buyer != null)) : null };
-  };
-  const currentSummary = invoiceSummary(current);
-  const priorSummary = invoiceSummary(prior);
+  const currentSummary = dashboardInvoiceSummary(current);
+  const priorSummary = dashboardInvoiceSummary(prior);
   return {
     ...currentSummary,
     ...decisionDashboardOverviewMetrics(current, body),

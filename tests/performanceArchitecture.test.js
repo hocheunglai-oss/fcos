@@ -4,6 +4,16 @@ import test from 'node:test';
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
+test('universal dispatcher stays within its source budget before CI builds', async () => {
+  const [dispatcher, budgets] = await Promise.all([
+    read('../api/functions/[name].js'),
+    read('../config/performance-budgets.json').then(JSON.parse),
+  ]);
+  const lines = dispatcher.split(/\r?\n/).length;
+  const limit = budgets.server.universalDispatcherLines;
+  assert.ok(lines <= limit, `Universal dispatcher has ${lines} lines (budget ${limit}).`);
+});
+
 test('high-frequency notification and Email Router calls bypass the universal dispatcher', async () => {
   const [client, notificationsRoute, emailRoute, backgroundSync] = await Promise.all([
     read('../src/api/appClient.js'),

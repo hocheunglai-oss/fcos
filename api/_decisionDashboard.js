@@ -265,7 +265,6 @@ export function dashboardMonthlyFinancialTrend(rows = [], { invoiceBasis = false
   }).sort((left, right) => left.month.localeCompare(right.month) || left.currency.localeCompare(right.currency));
 }
 
-
 export function dashboardInvoiceFinancialBuckets(rows = []) {
   const totals = new Map();
   for (const row of dashboardMonthlyFinancialTrend(rows, { invoiceBasis: true })) {
@@ -286,6 +285,33 @@ export function dashboardInvoiceFinancialBuckets(rows = []) {
   return [...totals.values()].map(row => ({
     ...row, grossMarginPct: row.buyer === 0 ? null : row.netPnl / row.buyer * 100,
   })).sort((left, right) => left.currency.localeCompare(right.currency));
+}
+
+export function dashboardInvoiceSummary({ rows, completeness }) {
+  const financialRows = rows.map(row => row._invoiceFinancials ? { ...row, ...row._invoiceFinancials } : row)
+    .filter(row => row.buyer != null);
+  const summary = decisionDashboardSummary(financialRows, completeness);
+  return { ...summary, financials: summary.complete ? dashboardInvoiceFinancialBuckets(financialRows) : null };
+}
+
+export function dashboardMonthlyProductVolume(rows, { byFamily = true } = {}) {
+  const totals = new Map();
+  for (const row of rows) {
+    const month = String(row.deliveryDate || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(month)) continue;
+    const currency = dashboardCurrency(row.currency);
+    for (const product of row.productVolumes || []) {
+      const unitOfMeasure = product.unitOfMeasure || 'MT';
+      const dimensions = byFamily ? { family: product.family, unitOfMeasure } : { unitOfMeasure };
+      const key = byFamily
+        ? `${month}\u001f${currency}\u001f${product.family}\u001f${unitOfMeasure}`
+        : `${month}\u001f${currency}\u001f${unitOfMeasure}`;
+      const total = totals.get(key) || { month, currency, ...dimensions, quantity: 0 };
+      total.quantity = addReportedDashboardQuantity(total.quantity, product.quantity);
+      totals.set(key, total);
+    }
+  }
+  return [...totals.values()];
 }
 
 // Keep the calendar-year context while applying a selected partial period to
