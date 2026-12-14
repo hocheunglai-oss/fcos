@@ -654,7 +654,7 @@ export default function Layout() {
                     <TooltipContent side="right" sideOffset={12} className="border border-white/15 bg-slate-950/90 text-white shadow-xl backdrop-blur-xl">FCOS · Salesforce connected</TooltipContent>
                   </Tooltip>
                 )}
-                <div className={cn('flex items-center', sidebarShowsCaptions && 'h-8')}>
+                <div className={sidebarShowsCaptions ? 'flex h-8 items-center' : 'flex items-center'}>
                   <div className={cn('flex items-center transition-transform duration-150 [&_svg]:transition-transform [&_svg]:duration-150', sidebarShowsCaptions ? 'w-14 shrink-0 justify-center hover:[&_svg]:scale-125' : '-mx-1 hover:[&_svg]:scale-110')}>
                     <WorkNotifications />
                   </div>
