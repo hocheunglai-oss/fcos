@@ -12,7 +12,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
+  isTermsPilot, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
@@ -100,7 +100,7 @@ const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
+  return isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
@@ -304,7 +304,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     if (migrationAnchor) requireCondition(Object.keys(pin).every(key => pin[key] === migrationAnchor[key]), error);
     const { original, chain } = verifyCompletedReporter({ records, manifest: successor, pin, error, bindOriginal: true });
     requireCondition(original.runtimeProfile === manifest.runtimeProfile
-      && original.candidate.lockDigest === (crossesBacklogLock
+      && original.candidate.lockDigest === (isTermsPilot(successor) ? BACKLOG_APP_REPORTER_RELEASE.candidate.lockDigest : crossesBacklogLock
         ? AUTOMATION_REPORTER_RELEASE.candidate.lockDigest : successor.candidate.lockDigest)
       && new Set(chain.map(row => row.id)).size === chain.length
       && chain.every(row => Number.isSafeInteger(row.id) && row.id > 0), error);
@@ -330,6 +330,14 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     else if (requiresBacklog) requireCondition(isBacklogAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (crossesBacklogLock) requireCondition(isReleaseListAutomation(original), error);
     else if (atAnchor) requireCondition(isReleaseListReporterContinuation(original), error);
+    else if (isTermsPilot(successor)) {
+      // Storage migration 82 replaced only filename, foldername and extension.
+      // Both full fingerprints and the preceding signed release are pinned.
+      requireCondition(isRoutineAppReporterContinuation(original)
+        && digest(original) === '9cf939698179f804f006d566ab25b77e5e95464cbfbf25415a2348ce0bc80248'
+        && original.previous.schemaDigest === 'a90ffc4971a015a8f6c0ccce5635d532f553b6ca977acfd3f9e6b28866ab66b3'
+        && schemaDigest === '2afab6be52a4754295cf0b7b5b6ff59ab154c279ccf4c14bfc278c74abe22e93', error);
+    }
     else if (isRoutineAppReporterContinuation(successor) || isNomBWeeklyActivationContinuation(successor)) {
       requireCondition(original.previous.schemaDigest === schemaDigest
         && (isRoutineAppReporterContinuation(original) || isFixedExtraCostContinuation(original)
