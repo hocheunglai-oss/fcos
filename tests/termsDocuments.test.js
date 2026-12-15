@@ -79,3 +79,21 @@ test('groups PDF lines across page boundaries while preserving every line and an
   assert.equal(groups.map(g => g.text).join('\n'), pages.map(p => p.text).join('\n'))
   assert.deepEqual(groups[2].source.spans.at(-1), { page: 2, paragraph: 2 })
 })
+
+test('reconstructs Word list numbering, overrides and nested references', async () => {
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', '<Types/>')
+  const p = (id, level, text) => `<w:p><w:pPr><w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${id}"/></w:numPr></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`
+  zip.file('word/document.xml', `<w:document xmlns:w="urn:test"><w:body>${p(1,0,'Heading')}${p(2,0,'Item')}${p(2,1,'Detail')}${p(2,0,'Next item')}</w:body></w:document>`)
+  zip.file('word/numbering.xml', `<w:numbering xmlns:w="urn:test"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="2"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="(%1)"/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerRoman"/><w:lvlText w:val="(%2)"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="4"/></w:lvlOverride></w:num><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num></w:numbering>`)
+  const parsed = await parseDocument({ bytes: await zip.generateAsync({type:'nodebuffer'}), mimeType })
+  assert.deepEqual(parsed.clauses.map(c => c.number), ['4', '4(a)', '4(a)(i)', '4(b)'])
+})
+test('analysis requests nonstored provider responses and identifies missing source results', async () => {
+  const fetchImpl = async (_, options) => {
+    assert.equal(JSON.parse(options.body).store, false)
+    return { ok: true, json: async () => ({ choices: [{ message: { content: '{"findings":[]}' } }] }) }
+  }
+  const result = await analyzeExcerpts({ excerpts:[{id:'policy:1',text:'Policy'}], model:'test', apiKey:'test', fetchImpl })
+  assert.deepEqual(result.missingSources, ['policy:1'])
+})
