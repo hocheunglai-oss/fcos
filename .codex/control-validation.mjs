@@ -3,6 +3,14 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const CONTROL_FILES = Object.freeze(['.codex/config.toml', '.codex/setup.mjs', '.codex/control-validation.mjs']);
+// Bind the pilot to the exact account without publishing its email address.
+export function profileForConnection(profiles, connection) {
+  if (typeof connection !== 'string' || !connection) return undefined;
+  const key = connection.startsWith('outlook.pilot.')
+    ? 'outlook.pilot.sha256.' + createHash('sha256').update(connection).digest('hex')
+    : connection;
+  return Object.hasOwn(profiles, key) ? profiles[key] : undefined;
+}
 export function verifyCodexControls(root) {
   if (!lstatSync(join(root, '.codex')).isDirectory()) throw new Error('FCOS control directory must be a regular directory.');
   const read = (file) => {
@@ -34,5 +42,32 @@ export function verifyCodexControls(root) {
   for (const file of CONTROL_FILES) {
     if (createHash('sha256').update(read(file)).digest('hex') !== policy.files[file]) throw new Error(`FCOS control revision mismatch: ${file}.`);
   }
-  return { schemaVersion: 1, revision: policy.revision, nodeMajor: policy.nodeMajor, verified: true };
+  const result = { schemaVersion: 1, revision: policy.revision, nodeMajor: policy.nodeMajor, verified: true };
+  if (policy.revision >= 7) {
+    const profiles = policy.chromeRemoteProfiles;
+    const connections = ['github', 'vercel', 'supabase', 'salesforce.devee', 'salesforce.qat',
+      'salesforce.production', 'salesforce.sharedMirror', 'googleDrive.marketReports'];
+    const outlookPilot = 'outlook.pilot.sha256.cfe1d790d2f567134cc9b1a5432e7f25b4c7b48b7f9fbada2c5c88d2168b5968';
+    if (policy.revision >= 8) connections.push(outlookPilot);
+    if (!profiles || Object.keys(profiles).length !== connections.length
+        || connections.some((connection) => !['Otto', 'Vincent'].includes(profiles[connection]))
+        || (policy.revision >= 8 && profiles[outlookPilot] !== 'Otto')) {
+      throw new Error('FCOS Chrome Remote profile defaults are invalid.');
+    }
+    if (policy.revision >= 11) {
+      const vincent = new Set(['salesforce.production', 'googleDrive.marketReports']);
+      if (connections.some(key => profiles[key] !== (vincent.has(key) ? 'Vincent' : 'Otto'))) {
+        throw new Error('FCOS Chrome profile does not match the connection.');
+      }
+    }
+    result.chromeRemoteProfiles = profiles;
+  }
+  if (policy.revision >= 9) {
+    const seatSwaps = policy.temporarySalesforceSeatSwaps;
+    if (!seatSwaps || Object.keys(seatSwaps).length !== 2 || seatSwaps.devee !== true || seatSwaps.qat !== true) {
+      throw new Error('FCOS temporary Salesforce seat swap policy is invalid.');
+    }
+    result.temporarySalesforceSeatSwaps = seatSwaps;
+  }
+  return result;
 }

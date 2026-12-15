@@ -16,6 +16,13 @@ import {
   sanitizeConnectionProviderReport,
 } from '../src/lib/connectionChecklist.js';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
+import {
+  assertConnectionOperationAccess,
+  describeConnectionOperation,
+  sanitizeConnectionOperationOutput,
+  validateConnectionOperation,
+} from './lib/connection-operation.mjs';
+import { probeSupabaseProjectAccess, shouldProbeScopedSupabaseProject } from './lib/supabase-project-access.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCAL_STATE_ROOT = path.join(REPO_ROOT, CONNECTION_LOCAL_STATE_DIRECTORY);
@@ -52,12 +59,6 @@ function approvedSalesforceTargets() {
 
 function executablePath(command) {
   return command.includes('/') ? path.resolve(REPO_ROOT, command) : command;
-}
-
-function executableExists(command) {
-  const resolved = executablePath(command);
-  if (resolved.includes('/')) return existsSync(resolved);
-  return spawnSync('/usr/bin/which', [resolved], { stdio: 'ignore' }).status === 0;
 }
 
 function commonGitDirectory(repoRoot = REPO_ROOT) {
@@ -242,8 +243,9 @@ export function providerRuntime(providerId, { requireCredential = true } = {}) {
   }
 }
 
-function runCaptured(providerId, args, { inject = true, requireCredential = true } = {}) {
-  const runtime = providerRuntime(providerId, { requireCredential });
+function runCaptured(providerId, args, {
+  inject = true, requireCredential = true, runtime = providerRuntime(providerId, { requireCredential }),
+} = {}) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     let stdout = '';
@@ -548,15 +550,14 @@ function configureGithubCredentialHelper() {
     && githubCredentialHelperConfigured();
 }
 
-async function verifyGitHub(version, metadata, startedAt) {
+async function verifyGitHub(version, metadata, startedAt, runtime) {
   const report = baseReport('github', version, startedAt, metadata);
   if (!version.available) return finalizeReport(report, startedAt);
-  const runtime = providerRuntime('github');
   if (!runtime.credentialAvailable) return finalizeReport({ ...report, identityStatus: 'authentication_blocked', targetPin: 'verified' }, startedAt);
   const [account, repository, auth] = await Promise.all([
-    runCaptured('github', ['api', 'user', '--jq', '.login']),
-    runCaptured('github', ['api', `repos/${identifier('github', 'Repository')}`]),
-    runCaptured('github', ['auth', 'status', '--active', '--hostname', 'github.com', '--json', 'hosts']),
+    runCaptured('github', ['api', 'user', '--jq', '.login'], { runtime }),
+    runCaptured('github', ['api', `repos/${identifier('github', 'Repository')}`], { runtime }),
+    runCaptured('github', ['auth', 'status', '--active', '--hostname', 'github.com', '--json', 'hosts'], { runtime }),
   ]);
   if (!account.ok || !repository.ok || !auth.ok) {
     return finalizeReport({ ...report, identityStatus: classifyFailedIdentity(account, repository, auth) }, startedAt);
@@ -600,15 +601,14 @@ function readVercelLink() {
   return null;
 }
 
-async function verifyVercel(version, metadata, startedAt) {
+async function verifyVercel(version, metadata, startedAt, runtime) {
   const report = baseReport('vercel', version, startedAt, metadata);
   if (!version.available) return finalizeReport(report, startedAt);
-  const runtime = providerRuntime('vercel');
   if (!runtime.credentialAvailable) return finalizeReport({ ...report, identityStatus: 'authentication_blocked' }, startedAt);
   const [account, project, deployments] = await Promise.all([
-    runCaptured('vercel', ['whoami']),
-    runCaptured('vercel', ['project', 'inspect', identifier('vercel', 'Project')]),
-    runCaptured('vercel', ['list', identifier('vercel', 'Project')]),
+    runCaptured('vercel', ['whoami'], { runtime }),
+    runCaptured('vercel', ['project', 'inspect', identifier('vercel', 'Project')], { runtime }),
+    runCaptured('vercel', ['list', identifier('vercel', 'Project')], { runtime }),
   ]);
   if (!account.ok || !project.ok || !deployments.ok) {
     return finalizeReport({ ...report, identityStatus: classifyFailedIdentity(account, project, deployments) }, startedAt);
@@ -643,26 +643,36 @@ function readSupabasePin() {
   }
 }
 
-async function verifySupabase(version, metadata, startedAt) {
+async function verifySupabase(version, metadata, startedAt, runtime) {
   const report = baseReport('supabase', version, startedAt, metadata);
   if (!version.available) return finalizeReport(report, startedAt);
-  const runtime = providerRuntime('supabase');
   if (!runtime.credentialAvailable) return finalizeReport({ ...report, identityStatus: 'authentication_blocked' }, startedAt);
-  const projects = await runCaptured('supabase', ['projects', 'list', '--output-format', 'json']);
-  if (!projects.ok) return finalizeReport({ ...report, identityStatus: classifyFailedIdentity(projects) }, startedAt);
-  const parsed = safeJson(projects.stdout);
-  const availableProjects = Array.isArray(parsed) ? parsed : parsed?.projects;
   const expectedRef = identifier('supabase', 'Project ref');
-  const project = Array.isArray(availableProjects)
-    ? availableProjects.find((entry) => entry.id === expectedRef || entry.ref === expectedRef)
-    : null;
-  const exactIdentity = project?.name === identifier('supabase', 'Project name');
+  const expectedName = identifier('supabase', 'Project name');
   const exactLink = readSupabasePin() === expectedRef;
+  const projects = await runCaptured('supabase', ['projects', 'list', '--output-format', 'json'], { runtime });
+  let identityStatus;
+  if (projects.ok) {
+    const parsed = safeJson(projects.stdout);
+    const availableProjects = Array.isArray(parsed) ? parsed : parsed?.projects;
+    const project = Array.isArray(availableProjects)
+      ? availableProjects.find((entry) => entry.id === expectedRef || entry.ref === expectedRef)
+      : null;
+    const exact = project?.name === expectedName
+      && (!project.id || project.id === expectedRef) && (!project.ref || project.ref === expectedRef);
+    identityStatus = exact ? 'verified' : 'mismatch';
+  } else if (shouldProbeScopedSupabaseProject(projects, runtime.env.SUPABASE_ACCESS_TOKEN)) {
+    const probe = await probeSupabaseProjectAccess({ accessToken: runtime.env.SUPABASE_ACCESS_TOKEN });
+    identityStatus = probe.identityStatus;
+  } else {
+    identityStatus = classifyFailedIdentity(projects);
+  }
+  const exactIdentity = identityStatus === 'verified';
   const permissions = exactIdentity ? ['project.read'] : [];
   if (exactLink) permissions.push('project.link');
   return finalizeReport({
     ...report,
-    identityStatus: exactIdentity ? 'verified' : 'mismatch',
+    identityStatus,
     identityVerified: exactIdentity,
     targetPin: exactLink ? 'verified' : 'missing',
     permissionStatus: permissions.length === target('supabase').requiredPermissions.length ? 'verified' : 'missing',
@@ -679,14 +689,14 @@ function readSalesforcePin() {
   }
 }
 
-async function verifySalesforce(version, metadata, startedAt) {
+async function verifySalesforce(version, metadata, startedAt, runtime) {
   const report = baseReport('salesforce', version, startedAt, metadata);
   if (!version.available) return finalizeReport(report, startedAt);
   const [checks, sharedAccount, sharedRepository, sharedMirror] = await Promise.all([
     Promise.all(salesforceEnvironments().map(async (environment) => {
     const [display, organization] = await Promise.all([
-      runCaptured('salesforce', ['org', 'display', '--target-org', environment.alias, '--json']),
-      runCaptured('salesforce', ['data', 'query', '--target-org', environment.alias, '--query', 'SELECT Id, IsSandbox FROM Organization LIMIT 1', '--json']),
+      runCaptured('salesforce', ['org', 'display', '--target-org', environment.alias, '--json'], { runtime }),
+      runCaptured('salesforce', ['data', 'query', '--target-org', environment.alias, '--query', 'SELECT Id, IsSandbox FROM Organization LIMIT 1', '--json'], { runtime }),
     ]);
     const parsed = safeJson(display.stdout);
     const record = safeJson(organization.stdout)?.result?.records?.[0];
@@ -736,26 +746,30 @@ async function verifySalesforce(version, metadata, startedAt) {
   }, startedAt);
 }
 
-export async function verifyProvider(providerId) {
+export async function verifyProvider(providerId, { resolveRuntime = providerRuntime } = {}) {
   ensureStateDirectories();
   const startedAt = Date.now();
   const version = await cliVersion(providerId);
-  const runtime = providerRuntime(providerId);
+  const runtime = resolveRuntime(providerId, { requireCredential: version.available });
   const metadata = ensureCredentialMetadata(providerId, runtime.credentialAvailable);
   let report;
   switch (providerId) {
-    case 'github': report = await verifyGitHub(version, metadata, startedAt); break;
-    case 'vercel': report = await verifyVercel(version, metadata, startedAt); break;
-    case 'supabase': report = await verifySupabase(version, metadata, startedAt); break;
-    case 'salesforce': report = await verifySalesforce(version, metadata, startedAt); break;
+    case 'github': report = await verifyGitHub(version, metadata, startedAt, runtime); break;
+    case 'vercel': report = await verifyVercel(version, metadata, startedAt, runtime); break;
+    case 'supabase': report = await verifySupabase(version, metadata, startedAt, runtime); break;
+    case 'salesforce': report = await verifySalesforce(version, metadata, startedAt, runtime); break;
     default: throw new Error(`Unsupported provider: ${providerId}`);
   }
+  const observedAt = new Date().toISOString();
   if (providerOperational(report)) {
-    const verifiedAt = new Date().toISOString();
+    const verifiedAt = observedAt;
     recordCredentialVerification(providerId, verifiedAt);
-    return { ...report, lastVerifiedAt: verifiedAt };
+    return { ...report, lastVerifiedAt: verifiedAt, observedAt };
   }
-  return report;
+  // GitHub API reads use GH_REPO and the isolated login. The push-helper
+  // pin is required for Git writes, even when the API read target is verified.
+  const githubReadPinned = providerId === 'github' && report.identityVerified && report.targetPin === 'missing';
+  return { ...report, observedAt, ...(githubReadPinned ? { readTargetPinned: true } : {}) };
 }
 
 function readSafeStatus() {
@@ -771,13 +785,34 @@ function readSafeStatus() {
   }
 }
 
+function safePublication(value) {
+  if (value?.status === 'skipped') return { status: 'skipped' };
+  if (value?.status === 'failed') return { status: 'failed', code: 'attestation_publication_failed' };
+  if (value?.status !== 'published' || typeof value.verifiedAt !== 'string' || !Number.isFinite(Date.parse(value.verifiedAt))) return null;
+  return { status: 'published', verifiedAt: new Date(value.verifiedAt).toISOString() };
+}
+
 export function mergeSafeConnectionStatus(current, reports, publication, generatedAt = new Date().toISOString()) {
+  const incoming = new Map(reports.map((report) => [report?.provider, report]));
   const completeSnapshot = reports.length === CONNECTION_TARGETS.length
-    && CONNECTION_TARGETS.every(({ id }) => reports.some((report) => report.provider === id));
-  const existingProviders = completeSnapshot ? {} : (current?.providers || {});
-  const resolvedPublication = completeSnapshot
-    ? (publication ?? null)
-    : (publication ?? current?.publication ?? null);
+    && CONNECTION_TARGETS.every(({ id }) => incoming.has(id));
+  const providers = {};
+  for (const { id } of CONNECTION_TARGETS) {
+    const raw = incoming.get(id) ?? current?.providers?.[id];
+    if (raw?.provider != null && raw.provider !== id) continue;
+    const report = sanitizeConnectionProviderReport(raw, id);
+    if (!report) continue;
+    if (!/^\d+\.\d+\.\d+$/.test(report.cliVersion)) report.cliVersion = null;
+    if (raw.identityStatus === 'cached' || raw.observationMode === 'cached') {
+      report.identityStatus = 'cached';
+      report.identityVerified = false;
+      report.targetPin = 'pending';
+      report.permissionStatus = 'unavailable';
+      report.permissions = [];
+    }
+    providers[id] = report;
+  }
+  const resolvedPublication = safePublication(publication ?? (completeSnapshot ? null : current?.publication));
   return {
     schemaVersion: 2,
     policyVersion: CONNECTION_POLICY_VERSION,
@@ -785,10 +820,7 @@ export function mergeSafeConnectionStatus(current, reports, publication, generat
     generatedAt,
     browserProfile: APPROVED_CONNECTION_BROWSER_PROFILE,
     publication: resolvedPublication,
-    providers: {
-      ...existingProviders,
-      ...Object.fromEntries(reports.map((report) => [report.provider, report])),
-    },
+    providers,
   };
 }
 
@@ -966,6 +998,16 @@ async function bootstrapCommand(args) {
   return exitCodeFor(final);
 }
 
+function optionValues(args, names) {
+  return args.flatMap((argument, index) => {
+    const delimiter = argument.indexOf('=');
+    const flag = delimiter < 0 ? argument : argument.slice(0, delimiter);
+    const name = flag.startsWith('--') ? flag.toLowerCase() : flag;
+    if (!names.includes(name)) return [];
+    return [delimiter < 0 ? args[index + 1] ?? '' : argument.slice(delimiter + 1)];
+  });
+}
+
 export function validateProviderArgs(providerId, args) {
   if (!Array.isArray(args) || args.length === 0) throw new Error('Provide the provider CLI arguments after --.');
   const joined = args.join(' ').toLowerCase();
@@ -976,81 +1018,174 @@ export function validateProviderArgs(providerId, args) {
   if (/\b(login|logout)\b/.test(joined)) throw new Error('Login and logout are blocked in the verified runner. Use connections:auth for authentication.');
   if (providerId === 'github') {
     if (/auth token|auth status .*--show-token/.test(joined)) throw new Error('Commands that reveal GitHub tokens are blocked.');
-    const foreignRepo = args.find((arg) => /github\.com[:/]/i.test(arg)
-      && canonicalGitRemote(arg) !== identifier('github', 'Repository').toLowerCase());
-    if (foreignRepo) throw new Error('The GitHub command targets a repository outside the approved FCOS repository.');
+    const repository = identifier('github', 'Repository').toLowerCase();
+    const repoTargets = [
+      ...optionValues(args, ['--repo', '-R']),
+      ...args.filter((arg) => /github\.com[:/]/i.test(arg)).map(canonicalGitRemote),
+      ...args.flatMap((arg) => {
+        const endpoint = /^\/?repos\/([^/?]+)\/([^/?]+)/i.exec(arg);
+        return endpoint ? [`${endpoint[1]}/${endpoint[2]}`] : [];
+      }),
+    ];
+    if (repoTargets.some((repo) => repo.toLowerCase() !== repository && canonicalGitRemote(repo) !== repository)
+      || optionValues(args, ['--hostname']).some((host) => host.toLowerCase() !== 'github.com')) {
+      throw new Error('The GitHub command targets a host or repository outside the approved FCOS repository.');
+    }
   }
-  if (providerId === 'vercel' && args.some((arg) => ['--global-config', '-q', '--scope', '-s', '--team'].includes(arg.toLowerCase()))) {
+  if (providerId === 'vercel' && optionValues(args, ['--global-config', '-q', '-Q', '--scope', '-s', '-S', '--team']).length) {
     throw new Error('Vercel config, scope, and team overrides are blocked; the FCOS wrapper injects the approved values.');
   }
   if (providerId === 'supabase') {
-    if (args.some((arg) => ['--profile', '--workdir'].includes(arg.toLowerCase()))) {
+    if (optionValues(args, ['--profile', '--workdir']).length) {
       throw new Error('Supabase profile and workdir overrides are blocked; the FCOS wrapper injects the approved local home and workdir.');
     }
-    const projectIndex = args.findIndex((arg) => arg === '--project-ref' || arg.startsWith('--project-ref='));
-    if (projectIndex >= 0) {
-      const supplied = args[projectIndex].includes('=') ? args[projectIndex].split('=').slice(1).join('=') : args[projectIndex + 1];
-      if (supplied !== identifier('supabase', 'Project ref')) throw new Error('The Supabase command targets an unapproved project ref.');
+    if (optionValues(args, ['--project-ref']).some((ref) => ref !== identifier('supabase', 'Project ref'))) {
+      throw new Error('The Supabase command targets an unapproved project ref.');
     }
   }
   if (providerId === 'salesforce') {
     if (/\borg display\b|\borg list auth\b|\bforce:org:display\b/.test(joined)) {
       throw new Error('Salesforce commands that expose access tokens or auth URLs are blocked by the FCOS wrapper.');
     }
-    for (let index = 0; index < args.length; index += 1) {
-      if (args[index] === '--target-org' || args[index] === '-o') {
-        const supplied = args[index + 1];
-        if (!approvedSalesforceTargets().has(supplied)) {
-          throw new Error('The Salesforce command targets an unapproved org.');
-        }
-      }
+    const targets = approvedSalesforceTargets();
+    if (optionValues(args, ['--target-org', '-o']).some((org) => !targets.has(org))) {
+      throw new Error('The Salesforce command targets an unapproved org.');
     }
   }
   return true;
 }
 
-async function runCommand(args) {
-  const providerId = args[0];
-  if (!PROVIDER_IDS.has(providerId)) throw new Error('Choose github, vercel, supabase, or salesforce before --.');
+async function verifyManagedVercelResource(resource, context, capture) {
+  const team = identifier('vercel', 'Team ID');
+  const result = await capture('vercel', ['api', `/v13/deployments/${encodeURIComponent(resource)}?teamId=${team}`]);
+  const value = result.ok ? safeJson(result.stdout) : null;
+  return value?.projectId === identifier('vercel', 'Project ID')
+    && (value.teamId != null || value.ownerId != null)
+    && (value.teamId == null || value.teamId === team)
+    && (value.ownerId == null || value.ownerId === team)
+    && (context.environment === 'tooling' || (value.target || 'preview') === context.environment);
+}
+
+export async function runManagedConnectionOperation(context, args, {
+  verifier = verifyProvider, capture, verifyResource = verifyManagedVercelResource,
+  print = (result) => process.stdout.write(`${JSON.stringify(result, null, 2)}\n`),
+  now = () => new Date(),
+} = {}) {
+  const operation = validateConnectionOperation(context, args);
+  validateProviderArgs(context.provider, args);
+  let runtime;
+  const resolveRuntime = (provider, options) => {
+    if (provider !== context.provider) throw new Error('Managed operation attempted a different provider runtime.');
+    runtime ??= providerRuntime(provider, options);
+    return runtime;
+  };
+  const captureOperation = capture ?? ((provider, command) =>
+    runCaptured(provider, command, { runtime: resolveRuntime(provider) }));
+  const report = await verifier(context.provider, { resolveRuntime });
+  assertConnectionOperationAccess(operation, report, { now: now() });
+  if (operation.resource && !(await verifyResource(operation.resource, context, captureOperation))) {
+    throw new Error('Deployment ownership or environment does not match the approved project.');
+  }
+  if (operation.operation.endsWith('.api.read')) {
+    const result = await captureOperation(context.provider, args);
+    const parsed = result.ok ? safeJson(result.stdout) : null;
+    if (!parsed || typeof parsed !== 'object') throw new Error('Managed provider read failed without printing its output.');
+    print(sanitizeConnectionOperationOutput(operation, parsed));
+    return 0;
+  }
+  const commandRuntime = resolveRuntime(context.provider);
+  return new Promise((resolve) => {
+    const child = spawn(commandRuntime.command, [...args, ...commandRuntime.injectedArgs], { cwd: REPO_ROOT, env: commandRuntime.env, stdio: 'inherit' });
+    child.on('error', () => resolve(1));
+    child.on('close', (status) => resolve(Number.isInteger(status) ? status : 1));
+  });
+}
+
+function runManagedCommand(args) {
   const separator = args.indexOf('--');
-  const rawCliArgs = (separator >= 0 ? args.slice(separator + 1) : args.slice(1)).filter(Boolean);
-  const bootstrapFlag = '--bootstrap-missing-salesforce-targets';
-  const bootstrapSalesforce = providerId === 'salesforce' && rawCliArgs.includes(bootstrapFlag);
-  const effectiveCliArgs = rawCliArgs.filter((arg) => arg !== bootstrapFlag);
-  if (bootstrapSalesforce) {
-    const approvedBootstrapCommand = [
-      'org', 'open',
-      '--target-org', 'source-salesforce',
-      '--browser', 'chrome',
-      '--path', 'lightning/setup/DataManagementCreateTestInstance/home',
-    ];
-    if (effectiveCliArgs.length !== approvedBootstrapCommand.length
-      || effectiveCliArgs.some((arg, index) => arg !== approvedBootstrapCommand[index])) {
-      throw new Error('Salesforce bootstrap is limited to the exact Production Sandbox Setup page.');
+  const provider = args[0];
+  const options = args.slice(1, separator);
+  const names = new Map([['--environment', 'environment'], ['--operation', 'operation'], ['--capability', 'capability']]);
+  const context = { provider };
+  if (separator < 1) throw new Error('Use -- between the managed context and provider command.');
+  for (let index = 0; index < options.length; index += 1) {
+    const argument = options[index];
+    const delimiter = argument.indexOf('=');
+    const flag = delimiter < 0 ? argument : argument.slice(0, delimiter);
+    const field = names.get(flag);
+    const value = delimiter < 0 ? options[++index] : argument.slice(delimiter + 1);
+    if (!field || context[field] || !value || value.startsWith('-')) {
+      throw new Error('Supply one environment, operation and capability for the managed read.');
     }
-  } else if (rawCliArgs.includes(bootstrapFlag)) {
+    context[field] = value;
+  }
+  return runManagedConnectionOperation(context, args.slice(separator + 1));
+}
+
+// Preserve the ordinary CLI's stronger provider readiness check. The managed
+// runner also verifies per-operation access, resource ownership and safe output.
+export function describeCliRequest(argv) {
+  const [provider, separator, ...args] = argv;
+  if (!PROVIDER_IDS.has(provider) || separator !== '--' || !args.length) {
+    throw new Error('Supply a pinned provider, -- and one supported provider command.');
+  }
+  const { operation, capability, localWrite } = describeConnectionOperation(provider, args);
+  let environment = localWrite ? 'development' : 'tooling';
+  if (provider === 'salesforce') {
+    const targets = optionValues(args, ['--target-org', '-o']);
+    const match = salesforceEnvironments().find(org => [org.alias, org.orgId].includes(targets[0]));
+    if (targets.length !== 1 || !match) throw new Error('Choose exactly one approved Salesforce org.');
+    environment = match.key;
+    if (operation === 'salesforce.data.read' && optionValues(args, ['--query', '-q']).length !== 1) {
+      throw new Error('Supply one explicit Salesforce SELECT query.');
+    }
+  }
+  return { context: { provider, environment, operation, capability }, args };
+}
+
+export async function runCliRequest(argv, { verifier = verifyProvider, persist = writeSafeStatus, ...options } = {}) {
+  const { context, args } = describeCliRequest(argv);
+  return runManagedConnectionOperation(context, args, {
+    ...options,
+    verifier: async (provider, runtime) => {
+      const report = await verifier(provider, runtime);
+      if (report.provider !== provider) throw new Error('Mismatched provider verification.');
+      persist([report]);
+      if (!providerCliRunnable(report)) throw new Error('Provider CLI readiness check failed.');
+      return report;
+    },
+  });
+}
+
+async function runSalesforceSandboxBootstrap(args) {
+  const [providerId, separator, ...command] = args;
+  const bootstrapFlag = '--bootstrap-missing-salesforce-targets';
+  if (providerId !== 'salesforce') {
     throw new Error('Salesforce bootstrap can only be used with the Salesforce provider.');
   }
-  validateProviderArgs(providerId, effectiveCliArgs);
-  const report = bootstrapSalesforce
-    ? null
-    : await verifyProvider(providerId);
-  if (report) writeSafeStatus([report]);
-  if (report && !providerCliRunnable(report)) {
-    console.error(`${providerId}: ${report.identityStatus}. CLI command blocked before execution.`);
-    return exitCodeFor([report]);
+  if (separator !== '--' || command.filter((argument) => argument === bootstrapFlag).length !== 1) {
+    throw new Error('Supply the Salesforce bootstrap option exactly once after --.');
   }
-  if (!report && providerId === 'salesforce') {
-    const production = salesforceEnvironments().find((environment) => environment.key === 'production');
-    const productionCheck = await Promise.all([
-      runCaptured('salesforce', ['org', 'display', '--target-org', production.alias, '--json']),
-      runCaptured('salesforce', ['data', 'query', '--target-org', production.alias, '--query', 'SELECT Id, IsSandbox FROM Organization LIMIT 1', '--json']),
-    ]);
-    const display = safeJson(productionCheck[0].stdout)?.result;
-    const organization = safeJson(productionCheck[1].stdout)?.result?.records?.[0];
-    if (!productionCheck.every((check) => check.ok) || display?.id !== production.orgId || organization?.Id !== production.orgId || organization?.IsSandbox !== false) {
-      throw new Error('Production Salesforce identity must be verified before authorizing missing sandbox targets.');
-    }
+  const effectiveCliArgs = command.filter((argument) => argument !== bootstrapFlag);
+  const approvedBootstrapCommand = [
+    'org', 'open', '--target-org', 'source-salesforce', '--browser', 'chrome',
+    '--path', 'lightning/setup/DataManagementCreateTestInstance/home',
+  ];
+  if (effectiveCliArgs.length !== approvedBootstrapCommand.length
+    || effectiveCliArgs.some((argument, index) => argument !== approvedBootstrapCommand[index])) {
+    throw new Error('Salesforce bootstrap is limited to the exact Production Sandbox Setup page.');
+  }
+  validateProviderArgs(providerId, effectiveCliArgs);
+  const production = salesforceEnvironments().find(({ key }) => key === 'production');
+  const [orgReport, orgQuery] = await Promise.all([
+    runCaptured(providerId, ['org', 'display', '--target-org', production.alias, '--json']),
+    runCaptured(providerId, ['data', 'query', '--target-org', production.alias, '--query', 'SELECT Id, IsSandbox FROM Organization LIMIT 1', '--json']),
+  ]);
+  const display = safeJson(orgReport.stdout)?.result;
+  const organization = safeJson(orgQuery.stdout)?.result?.records?.[0];
+  if (!orgReport.ok || !orgQuery.ok || display?.id !== production.orgId
+    || organization?.Id !== production.orgId || organization?.IsSandbox !== false) {
+    throw new Error('Production Salesforce identity must be verified before authorizing missing sandbox targets.');
   }
   const runtime = providerRuntime(providerId);
   return new Promise((resolve) => {
@@ -1187,7 +1322,11 @@ export async function main(argv = process.argv.slice(2)) {
     if (command === 'auth') return authCommand(args);
     if (command === 'keychain') return keychainCommand();
     if (command === 'credential-metadata') return credentialMetadataCommand(args);
-    if (command === 'run') return runCommand(args);
+    if (command === 'manage') return await runManagedCommand(args);
+    if (command === 'run') {
+      if (args.includes('--bootstrap-missing-salesforce-targets')) return await runSalesforceSandboxBootstrap(args);
+      return await runCliRequest(args);
+    }
     throw new Error(`Unknown command: ${command}`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Connection command failed safely.');
