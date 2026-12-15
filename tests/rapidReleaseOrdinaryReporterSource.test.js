@@ -278,3 +278,28 @@ test('Hedge Desk Preview admission requires both reviewed blobs before and after
     }
   }
 });
+
+
+test('Settings attestation admission binds the exact endpoint, status cards and regression tests', async () => {
+  const pins = [
+    ['api/connection-attestation.js', '245f49a10bf5de0ad12de3b847b21d5ff9295b19', 'd4ff98fed7459d05b370b72ecfa355e2e1ab0699'],
+    ['src/components/settings/ConnectionChecklist.jsx', '1b650c6fb3c201850d77917dff9dd924969ca089', '45957296c1d099d1c2f8cf68275180bf29356727'],
+    ['src/lib/connectionChecklist.js', '5fbe1fa76641b6e20a064d501a8faaf121513040', 'a8e300fe03cdecb5652355081cf2c94631f0a25a'],
+    ['tests/connectionAttestationEndpoint.test.js', 'd94dcbd8c38b242d26855253871dd2caa69c29fb', 'c74d0586fb4ed5ddfa4d5a75a7ea92e02b775348'],
+    ['tests/connectionChecklist.test.js', 'b1a1f8fafcff0e8149a89d577f4ccf6b8f8750f7', 'd8d95a6da8dc4566991ec54387199950819ce40e'],
+  ];
+  const f = reviewedBlobFixture(pins);
+  assert.equal(routineReporterScope(f.manifest.paths), 'settings-connection-attestation');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  assert.equal(routineReporterScope(f.manifest.paths.slice(1)), null);
+  assert.equal(routineReporterScope([...f.manifest.paths, 'api/functions/[name].js']), null);
+
+  for (const tree of [f.data.baseTree, f.data.newTree]) {
+    for (const row of tree.tree.filter(entry => f.manifest.paths.includes(entry.path))) {
+      const original = row.sha;
+      row.sha = '9'.repeat(40);
+      await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+      row.sha = original;
+    }
+  }
+});

@@ -38,6 +38,13 @@ export const reviewedRoutineReporterBlobs = Object.freeze({
     ['api/_hedgeDeskService.js', '328525b346bf3c83ec6d485251cc4ca6bc020456', 'f86373a4852d4ed677277daabdfb678decdceaa1'],
     ['tests/stagedModuleReads.test.js', '4d5aba413d040fe081b4a3da38800f9aded4a0bc', 'd8017a21d2ed98fcb4ca6acc785d61d0dd0139a5'],
   ],
+  'settings-connection-attestation': [
+    ['api/connection-attestation.js', '245f49a10bf5de0ad12de3b847b21d5ff9295b19', 'd4ff98fed7459d05b370b72ecfa355e2e1ab0699'],
+    ['src/components/settings/ConnectionChecklist.jsx', '1b650c6fb3c201850d77917dff9dd924969ca089', '45957296c1d099d1c2f8cf68275180bf29356727'],
+    ['src/lib/connectionChecklist.js', '5fbe1fa76641b6e20a064d501a8faaf121513040', 'a8e300fe03cdecb5652355081cf2c94631f0a25a'],
+    ['tests/connectionAttestationEndpoint.test.js', 'd94dcbd8c38b242d26855253871dd2caa69c29fb', 'c74d0586fb4ed5ddfa4d5a75a7ea92e02b775348'],
+    ['tests/connectionChecklist.test.js', 'b1a1f8fafcff0e8149a89d577f4ccf6b8f8750f7', 'd8d95a6da8dc4566991ec54387199950819ce40e'],
+  ],
   'markets-incident-review': [
     ['api/_systemIncidentRecovery.js', '311e391a734672169eaa4d120d8f55a2a7ddfadd', 'afebcee6ae3180dbe9377460054fdaf7976ec605'],
     ['api/functions/[name].js', '49fa11e4406795d5c98173230cbb808619bc1e01', '30098e7e281927a2bed7e2d42c9119e6f80ca134'],
