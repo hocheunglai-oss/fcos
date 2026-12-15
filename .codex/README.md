@@ -45,3 +45,7 @@ The control-policy revision binds the complete configuration, setup and validati
 Run the canonical setup with `--check-only --controls-only` before installing dependencies. The two reviewed revision 5 templates at main 11995fde and app bef66450 may upgrade when the differing files match the tracked bytes and Git reports no edits. Other existing divergent templates require review. Keep local synchronization changes separate from application commits. Use the original immutable Git tree for release proofs.
 
 Dependency setup rejects linked node_modules and .fcos-cli paths including broken links. Preserve shared targets and use a clean checkout for new installs. Both environment entries remain synchronized for compatibility. Connection profiles must match the exact approved mapping.
+
+### Revision 12 dependency storage
+
+Fresh installs still run npm ci. On macOS the canonical setup can share storage blocks with matching regular dependency files in another registered FCOS worktree. It requires matching project and installed lockfiles, identical contents and compatible metadata. Each clone has a separate inode. No source install is modified. Without a match, leave the ordinary installation in place. Check-only, controls-only and already current setups never run compaction. The reviewed revision 11 template is also eligible for setup synchronization.

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "revision": 11,
+  "revision": 12,
   "nodeMajor": 24,
   "files": {
     ".codex/config.toml": "8981479b811478fab13c9c22a080f48f024fd0031a592841222e4df94f6f5b46",
-    ".codex/setup.mjs": "aaf69e33b67c1d2bad065448faf41eeaf442ca35b5fe854e4046c3e26b4a11d4",
+    ".codex/setup.mjs": "baf435832dd714f0436b37ad6d1a69fad2dee10226820dd9d87785c8ab72e8d2",
     ".codex/control-validation.mjs": "039e070e69585a1d5affcd383f86a7e655358d955f18e11321669b837457034e"
   },
   "chromeRemoteProfiles": {
