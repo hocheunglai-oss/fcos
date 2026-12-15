@@ -36,6 +36,28 @@ const packageData = JSON.parse(readFileSync(path.join(targetRoot, 'package.json'
 if (packageData.name !== 'fcos') throw new Error('FCOS package identity mismatch.');
 if (Number(process.versions.node.split('.')[0]) !== controlPolicy.nodeMajor) throw new Error('Use Node.js 24; FCOS dependency and CI proofs require the pinned major.');
 
+// Reject both dangling and connected links before any setup writes.
+function requireLocal(relative, kind) {
+  const entry = lstatSync(path.join(targetRoot, relative), { throwIfNoEntry: false });
+  if (entry && !(kind === 'directory' ? entry.isDirectory() : entry.isFile())) {
+    throw new Error(`Expected a local ${kind} at ${relative}. No setup changes made.`);
+  }
+}
+requireLocal('.codex', 'directory');
+requireLocal('.codex/environments', 'directory');
+if (!controlsOnly) {
+  for (const name of ['node_modules', '.fcos-cli']) requireLocal(name, 'directory');
+  for (const name of ['node_modules/.package-lock.json', '.fcos-cli/codex-dependencies.json']) requireLocal(name, 'file');
+}
+
+// Only these two reviewed, immutable revision-5 templates may be upgraded.
+// Dirty files, including edits hidden by assume-unchanged, never qualify.
+const reviewedTemplates = new Set([
+  '9b24bac56eefd39c51101b88c4f003cda68c97be', // protected main 11995fde
+  '4f9e10903a86fe4be6b4580c8555cd5e2d0526cc', // app bef66450
+]);
+const template = git(targetRoot, 'ls-tree', 'HEAD', '--', '.codex').split(/\s+/)[2];
+const reviewed = sourceRoot !== targetRoot && reviewedTemplates.has(template);
 const controls = ['AGENTS.md', '.codex/config.toml', '.codex/setup.mjs', '.codex/control-validation.mjs', '.codex/control-policy.json', '.codex/README.md'];
 const environmentDirectory = path.join(sourceRoot, '.codex/environments');
 if (existsSync(environmentDirectory)) {
@@ -43,16 +65,19 @@ if (existsSync(environmentDirectory)) {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.toml'))
     .map((entry) => `.codex/environments/${entry.name}`));
 }
-if (existsSync(path.join(targetRoot, '.codex')) && !lstatSync(path.join(targetRoot, '.codex')).isDirectory()) throw new Error('FCOS target control directory must be a regular directory.');
+
 const pending = [];
 for (const relative of controls) {
+  requireLocal(relative, 'file');
   const from = path.join(sourceRoot, relative);
   const to = path.join(targetRoot, relative);
   if (!lstatSync(from).isFile() || (existsSync(to) && !lstatSync(to).isFile())) throw new Error(`FCOS control is not a regular file: ${relative}.`);
   const data = readFileSync(from);
   if (existsSync(to) && readFileSync(to).equals(data)) continue;
   const status = git(targetRoot, 'status', '--porcelain', '--', relative);
-  if (status || (existsSync(to) && relative !== 'AGENTS.md')) {
+  const unchanged = existsSync(to) && (reviewed || relative === 'AGENTS.md') &&
+    git(targetRoot, 'hash-object', '--no-filters', '--', relative) === git(targetRoot, 'rev-parse', 'HEAD:' + relative);
+  if (status || (existsSync(to) && !unchanged)) {
     throw new Error(`Conflicting local control edits: ${relative}. Review them before setup.`);
   }
   pending.push({ to, data });

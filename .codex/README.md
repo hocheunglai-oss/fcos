@@ -16,12 +16,32 @@ npm run connections:doctor -- --read-only --json
 npm run release:readiness
 ```
 
+Run the local release preflight from the canonical FCOS checkout before dispatching a release or controller handover. It uses the project-isolated GitHub CLI and reports active release runs. Supply any unresolved original run recorded by the owning release and pass only the receipt flags relevant to the selected path.
+
+```sh
+node .codex/release-preflight.mjs --original-run <run-id>
+node .codex/release-preflight.mjs --handover --inventory <reviewed-inventory.json> --setup-receipt <setup-receipt.json>
+node .codex/release-preflight.mjs --salesforce-mirror --mirror-receipt <mirror-receipt.json>
+```
+
+The preflight reads GitHub run state and secret metadata, along with local receipt timestamps. Exit code 2 means a blocker and 3 means manual reconciliation or missing expiry evidence. A terminal original run still needs its provider effects and journal reconciled. The preflight does not qualify a controller, attest credential usability, or replace exact Production go-live approval.
+
 Read-only diagnostics describe cached/local tooling evidence, explicitly labelled as unverified live state. Normal verification probes current tooling access without publishing a live attestation. Application runtime connectivity is a separate authenticated, non-refreshing probe. Secret values stay in protected provider storage.
 
-Connection order is verified CLI, independently verified API/connector when the CLI cannot safely complete the operation, then pinned Chrome when both routes cannot perform the operation. The browser adapter requires inventory and exact extension-profile metadata before selecting a browser or opening a task-owned tab. FCOS uses Otto; Salesforce Production and Drive authentication use Vincent; the shared Salesforce mirror uses Otto with the pinned hocheunglai-oss account. Missing metadata blocks browser access. The adapter is locally tested; live binding to a documented metadata-capable browser API remains unverified. Always close owned tabs and release the runtime; report incomplete cleanup.
+Use the verified CLI first, then a verified provider API or connector. Use Chrome only for steps they cannot complete. Require one extension matching the pinned top-level profile name and reject conflicting metadata. Respect any stricter active session requirement. Verify the provider identity separately. Close owned tabs and release the runtime.
+
+The saved connection profiles are in `chromeRemoteProfiles` in [control-policy.json](control-policy.json). The setup command copies these defaults to new worktrees, and `npm run verify:controls` reports the saved mapping. For the Outlook pilot use `profileForConnection(profiles, connection)` with the exact original connection identifier. The saved key is a SHA-256 fingerprint of that identifier. Unknown accounts have no match.
+
+`temporarySalesforceSeatSwaps` records standing approval for scoped FCOS testing in DEVEE and QAT. Follow the identity, dependency, and restoration checks in [AGENTS.md](../AGENTS.md) before using it. Private sign-in and Production approval retain their existing requirements.
 
 Development proceeds through focused tests, draft PR/quality CI, immutable exact-commit Preview READY, provider/runtime parity and protected authenticated workflow evidence. `npm run release:readiness` provides a local exact-source report and identifies missing release evidence; it does not contact providers or authorize a release. A successful Preview or green CI does not authorize Production.
 
-The Production workflow is prepared disabled. Activating it requires reviewed default-branch installation, a protected environment configured to the accepted approval policy, approved scoped credentials and verified prevention of automatic domain assignment or Git deployment bypass. FCOS adds no separate personal-click requirement when valid direct human authorization for the exact action and target is already recorded; actual provider-enforced reviewer gates and private credential entry still apply. After approval it builds the same reviewed commit with Production configuration, stages without assigning the live domain, verifies the deployment, then assigns the domain. Production migrations, financial actions and credential changes retain separate approvals. Salesforce source promotion remains DEVEE, verified shared mirror, QAT, then Production.
+Follow [the rapid release procedure](../docs/rapid-release.md). Verify the active controller and application independently. Qualify the exact source, stage the verified build without assigning the live domain, and complete authenticated checks. Obtain exact Production authorization before promotion. Observe the promoted deployment for five minutes. Preserve separate migration, financial and credential approvals. Salesforce promotion follows DEVEE, verified shared mirror, QAT and Production in that order.
 
 The control-policy revision binds the complete configuration, setup and validation files. When an authorized control edit changes one of them, update the revision and hashes together and run `verify:controls`. Do not update hashes merely to conceal unexpected drift. Mobile development remains suspended.
+
+### Revision 11 setup
+
+Run the canonical setup with `--check-only --controls-only` before installing dependencies. The two reviewed revision 5 templates at main 11995fde and app bef66450 may upgrade when the differing files match the tracked bytes and Git reports no edits. Other existing divergent templates require review. Keep local synchronization changes separate from application commits. Use the original immutable Git tree for release proofs.
+
+Dependency setup rejects linked node_modules and .fcos-cli paths including broken links. Preserve shared targets and use a clean checkout for new installs. Both environment entries remain synchronized for compatibility. Connection profiles must match the exact approved mapping.
