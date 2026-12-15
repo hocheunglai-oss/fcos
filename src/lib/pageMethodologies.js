@@ -736,6 +736,7 @@ export const SETTINGS_METHODOLOGIES = {
     description: 'How release changes are prepared and sent as controlled internal communications.',
     sections: [
       { title: 'Independent workflow', body: 'FCOS Updates has its own queue, batches, sent history, and skipped items. It is separate from user-access administration because release communication does not change permissions.' },
+      { title: 'Release notes', body: 'The queue imports verified Production release notes using their Hong Kong go-live date and time. Earlier numbered releases and prior delivery records remain available.' },
       { title: 'Draft and send authority', body: 'Administrators and the General Manager may draft and save. Only the active UUID-backed General Manager may send, and sending remains a deliberate action separate from saving.' },
       { title: 'Recipients and delivery', body: 'A send snapshots active FCOS users and reserves one Microsoft Graph delivery per recipient. Failed and uncertain attempts remain visible for controlled review without automatic duplication.' },
     ],

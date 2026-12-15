@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { APP_VERSION_HISTORY } from '../src/lib/appVersion.js';
+import { formatFcosUpdateSourceVersion } from '../src/lib/releaseLabel.js';
+import { readReleaseHistory } from './_releaseHistory.js';
 import {
   graphEmailApplicationConfig,
   resolveGraphEmailSender,
@@ -17,6 +19,7 @@ const EDITABLE_BATCH_STATUSES = new Set(['Draft']);
 const REASON_MIN_LENGTH = 8;
 const REASON_MAX_LENGTH = 255;
 const INTERRUPTED_DELIVERY_MINUTES = 15;
+const UPDATE_IMPORT_BATCH_SIZE = 50;
 const UPDATE_TABLE_PATTERN = /fcos_update_(settings|items|batches|batch_items|batch_recipients|deliveries|events)/i;
 
 export const FCOS_UPDATE_SENDER_RECOVERY_MESSAGE =
@@ -129,6 +132,26 @@ export function fcosUpdateSourceCandidates(history = APP_VERSION_HISTORY, backfi
       email_body: cleanText(change, 4000),
     })))
     .filter((item) => item.source_version && item.source_release_date && item.source_title && item.source_text);
+}
+
+const HONG_KONG_RELEASE_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+function publishedUpdateCandidates(history, backfillStart) {
+  const builds = new Set();
+  const releases = [...history].reverse().flatMap((release) => {
+    const build = `${release.commit}:${release.buildId}`;
+    if (builds.has(build)) return [];
+    builds.add(build);
+    const releasedAt = new Date(release.releasedAt);
+    return [{
+      ...release,
+      version: `release:${releasedAt.toISOString()}:${release.deploymentId}`,
+      releasedAt: HONG_KONG_RELEASE_DAY.format(releasedAt),
+    }];
+  });
+  return fcosUpdateSourceCandidates(releases.reverse(), backfillStart);
 }
 
 function redactError(value) {
@@ -257,7 +280,7 @@ function serializeBatch(row = {}) {
   };
 }
 
-async function writeEvent(client, {
+function updateEventRow({
   itemId = null,
   batchId = null,
   deliveryId = null,
@@ -266,7 +289,7 @@ async function writeEvent(client, {
   summary,
   metadata = {},
 }) {
-  const { error } = await client.from('fcos_update_events').insert({
+  return {
     item_id: itemId,
     batch_id: batchId,
     delivery_id: deliveryId,
@@ -275,8 +298,16 @@ async function writeEvent(client, {
     actor_email: actor?.email || null,
     summary: cleanText(summary, 1000),
     metadata,
-  });
+  };
+}
+
+async function writeEvents(client, events) {
+  const { error } = await client.from('fcos_update_events').insert(events);
   if (error) throwUpdateSchemaError(error);
+}
+
+async function writeEvent(client, event) {
+  return writeEvents(client, updateEventRow(event));
 }
 
 async function isGeneralManager(client, profile) {
@@ -310,49 +341,46 @@ async function loadSettings(client) {
 
 export async function syncFcosUpdateItems({ client, profile }) {
   const settings = await loadSettings(client);
-  const candidates = fcosUpdateSourceCandidates(APP_VERSION_HISTORY, settings.initial_backfill_start);
+  const published = await readReleaseHistory(client, { verifiedNotesOnly: true });
+  if (!published) throw updateError('Verified release notes are temporarily unavailable.', 503, 'FCOS_UPDATE_RELEASE_HISTORY_UNAVAILABLE');
+  const candidates = [
+    ...publishedUpdateCandidates(published, settings.initial_backfill_start),
+    ...fcosUpdateSourceCandidates(APP_VERSION_HISTORY, settings.initial_backfill_start),
+  ];
   const { data: stored, error: storedError } = await client
     .from('fcos_update_items')
     .select('id,source_version,source_change_index,source_hash,copy_edited,status,revision,email_title,email_body')
     .gte('source_release_date', settings.initial_backfill_start);
   if (storedError) throwUpdateSchemaError(storedError);
 
-  const byKey = new Map((stored || []).map((item) => [
-    `${item.source_version}:${item.source_change_index}`,
-    item,
-  ]));
+  const itemKey = (item) => `${item.source_version}:${item.source_change_index}`;
+  const byKey = new Map((stored || []).map((item) => [itemKey(item), item]));
+  const missing = candidates.filter((candidate) => !byKey.has(itemKey(candidate)));
   let imported = 0;
   let changed = 0;
 
+  for (let offset = 0; offset < missing.length; offset += UPDATE_IMPORT_BATCH_SIZE) {
+    const rows = missing.slice(offset, offset + UPDATE_IMPORT_BATCH_SIZE)
+      .map(candidate => ({ ...candidate, status: 'Pending', revision: 1 }));
+    const { data, error } = await client.from('fcos_update_items')
+      .upsert(rows, { onConflict: 'source_version,source_change_index', ignoreDuplicates: true })
+      .select('id,source_version,source_change_index');
+    if (error) throwUpdateSchemaError(error);
+    if (!data?.length) continue;
+    imported += data.length;
+    await writeEvents(client, data.map(row => updateEventRow({
+      itemId: row.id,
+      type: 'update_imported',
+      actor: profile,
+      summary: `${formatFcosUpdateSourceVersion(row.source_version)} update imported for review.`,
+      metadata: { version: row.source_version, changeIndex: row.source_change_index },
+    })));
+  }
+
   for (const candidate of candidates) {
-    const key = `${candidate.source_version}:${candidate.source_change_index}`;
-    const existing = byKey.get(key);
-    if (!existing) {
-      const { data, error } = await client
-        .from('fcos_update_items')
-        .insert({
-          ...candidate,
-          status: 'Pending',
-          revision: 1,
-        })
-        .select('id')
-        .single();
-      if (error?.code === '23505') continue;
-      if (error) throwUpdateSchemaError(error);
-      imported += 1;
-      await writeEvent(client, {
-        itemId: data.id,
-        type: 'update_imported',
-        actor: profile,
-        summary: `Version ${candidate.source_version} update imported for review.`,
-        metadata: {
-          version: candidate.source_version,
-          changeIndex: candidate.source_change_index,
-        },
-      });
-      continue;
-    }
-    if (existing.source_hash === candidate.source_hash) continue;
+    const existing = byKey.get(itemKey(candidate));
+    if (!existing) continue;
+    if (existing.source_hash === candidate.source_hash || existing.status === 'Sent') continue;
 
     const patch = {
       source_release_date: candidate.source_release_date,
@@ -371,6 +399,7 @@ export async function syncFcosUpdateItems({ client, profile }) {
       .update(patch)
       .eq('id', existing.id)
       .eq('revision', existing.revision)
+      .eq('status', existing.status)
       .select('id')
       .maybeSingle();
     if (error) throwUpdateSchemaError(error);
@@ -380,7 +409,7 @@ export async function syncFcosUpdateItems({ client, profile }) {
       itemId: existing.id,
       type: 'source_changed',
       actor: profile,
-      summary: `Version ${candidate.source_version} source release note changed.`,
+      summary: `${formatFcosUpdateSourceVersion(candidate.source_version)} source release note changed.`,
       metadata: {
         version: candidate.source_version,
         changeIndex: candidate.source_change_index,
@@ -853,7 +882,7 @@ export function buildFcosUpdateEmail(batch, publicUrl) {
         <div style="margin-bottom:8px;color:#1d4ed8;font-size:12px;font-weight:700;text-transform:uppercase">${escapeHtml(categoryLabel(category))}</div>
         <h2 style="margin:0 0 8px;color:#0f172a;font-size:17px;line-height:1.35">${escapeHtml(title)}</h2>
         <p style="margin:0 0 10px;color:#334155;font-size:14px;line-height:1.6">${paragraphHtml(body)}</p>
-        <div style="color:#64748b;font-size:12px">Version ${escapeHtml(source.source_version ?? source.sourceVersion ?? '')} · ${escapeHtml(source.source_release_date ?? source.sourceReleaseDate ?? '')}</div>
+        <div style="color:#64748b;font-size:12px">${escapeHtml(formatFcosUpdateSourceVersion(source.source_version ?? source.sourceVersion, source.source_release_date ?? source.sourceReleaseDate))}</div>
       </section>
     `;
   }).join('');
@@ -881,7 +910,7 @@ export function buildFcosUpdateEmail(batch, publicUrl) {
       categoryLabel(item.category),
       item.email_title ?? item.emailTitle,
       item.email_body ?? item.emailBody,
-      `Version ${source.source_version ?? source.sourceVersion ?? ''} · ${source.source_release_date ?? source.sourceReleaseDate ?? ''}`,
+      `${formatFcosUpdateSourceVersion(source.source_version ?? source.sourceVersion, source.source_release_date ?? source.sourceReleaseDate)}`,
     ].join('\n');
   }).join('\n\n');
   const text = [
