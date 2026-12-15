@@ -81,6 +81,12 @@ function releaseListPassed(proof) {
 
 export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites = false } = {}) {
   requireTradeFxStageDenials(manifest, proof);
+  if (manifest.paths?.includes('api/release-label.js')) {
+    requireCondition(proof?.restrictedEvidence?.releaseLabelStagingVerified === true
+      && proof.restrictedEvidence.releaseLabelSurface === 'settings-denied'
+      && proof.normalRoleEvidence?.releaseLabelStagingVerified === true
+      && proof.normalRoleEvidence.releaseLabelSurface === 'settings-button', 'SMOKE_RELEASE_LABEL_ROLE_REQUIRED');
+  }
   if (requiresWeeklyOutcomeSmoke(manifest)) {
     requireCondition(proof?.releaseList?.administratorReadVerified === true && proof.releaseList.releasedEvidenceVerified === true
       && proof.releaseList.desktopVerified === true && proof.weeklyOutcome?.desktopVerified === true
@@ -191,7 +197,7 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
   const existing = events(records).find(event => event.event === acceptanceEvent && event.data.deploymentId === ready.id);
   if (existing) requireTradeFxStageDenials(manifest, existing.data);
   if (existing && deferred) assertPreBootstrapProof(existing.data, manifest, ready);
-  if (existing && (adoptStemStage || requiresStaffPaymentStageBinding(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
+  if (existing && (manifest.paths?.includes('api/release-label.js') || adoptStemStage || requiresStaffPaymentStageBinding(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest))) assertSmokeProof(existing.data, manifest, ready);
   if (!existing) {
     const live = await provider.currentProduction();
@@ -288,7 +294,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   const acceptance = deferred ? preBootstrap : fullStage?.data;
   requireTradeFxStageDenials(manifest, acceptance);
   if (deferred) assertPreBootstrapProof(preBootstrap, manifest, stagedReference);
-  if (adoptedStemStage || requiresStaffPaymentStageBinding(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
+  if (manifest.paths?.includes('api/release-label.js') || adoptedStemStage || requiresStaffPaymentStageBinding(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
     || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest)) assertSmokeProof(fullStage?.data, manifest, stagedReference);
   assertBuildReceipt(build, manifest);
   if (!usesTradeFxSignedRuntime(manifest) && all.some(event => event.event === 'release.complete') && publishReleaseLabel) {

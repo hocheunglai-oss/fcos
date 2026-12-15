@@ -602,6 +602,20 @@ function baselineNavigationCategory(reason, pageClosed) {
   return 'unclassified';
 }
 
+async function readStagedLabel(page, origin, manifest, staged) {
+  try {
+    const response = await page.waitForResponse(item => item.url() === origin + '/api/release-label'
+      && item.request().method() === 'GET', { timeout: 45000 });
+    if (response.status() !== 200 || await response.finished() !== null) return false;
+    const label = await response.json();
+    return label?.environment === 'staging' && label.build?.deploymentId === staged.id
+      && label.build.commit === manifest.candidate.sha && label.build.sourceDigest === manifest.candidate.sourceDigest
+      && label.build.buildId === manifest.build.buildId;
+  } catch {
+    return false;
+  }
+}
+
 async function browserBaselineResponse(page, origin, module, reader) {
   const reject = code => Object.assign(fail(code), { smokeModule: module, smokeSurface: 'read' });
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -649,7 +663,7 @@ async function verifyWriteDenials(route, origin, normal, handlers, failureCode) 
   return true;
 }
 
-async function browserRun({ origin, manifest, credentials, normal, modules, env, browserFactory, diagnostic,
+async function browserRun({ origin, manifest, staged, credentials, normal, modules, env, browserFactory, diagnostic,
   historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired, releaseListRequired, weeklyActivation }) {
   async function checkModule(module, surface, check) {
     const start = performance.now();
@@ -776,11 +790,15 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       await readNormalModules();
     }
     const reads = [...extraReads];
+    const verifyLabel = manifest.paths?.includes('api/release-label.js');
     const browserBaseline = isFxBuildAdoption(manifest) ? ['markets', 'dashboard'] : baselineModules;
     for (const module of browserBaseline) {
       phase = `BASELINE_${module.toUpperCase()}`;
       const reader = moduleReaders[module];
+      // The restricted role can read the signed-in label on Markets but cannot open Settings.
+      const label = verifyLabel && module === 'markets' ? readStagedLabel(page, origin, manifest, staged) : null;
       const response = await browserBaselineResponse(page, origin, module, reader);
+      if (label) requireFact(await label, 'SMOKE_RELEASE_LABEL_IDENTITY_MISMATCH');
       let data;
       try {
         requireFact(response.status() === 200 && await response.finished() === null, 'SMOKE_MODULE_READ_FAILED');
@@ -839,8 +857,11 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
       phase = 'DESKTOP_WEEKLY_NOM_B';
       weeklyOutcome = await checkModule('dashboard', 'desktop', () => verifyUnpublishedWeeklyDesktop({ page, origin }));
     }
-    if (manifest.paths?.includes('api/release-label.js')) {
+    if (normal && verifyLabel) {
       phase = 'BASELINE_RELEASE_LABEL';
+      const settingsUrl = origin + MODULE_SURFACES.settings.route;
+      if (page.url() !== settingsUrl) await page.goto(settingsUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      requireFact(page.url() === settingsUrl, 'SMOKE_CANDIDATE_NAVIGATION_CHANGED');
       const releaseButton = page.getByRole('button', { name: 'Protected staging', exact: true }).first();
       await releaseButton.waitFor({ state: 'visible', timeout: 20000 });
       if (manifest.prerequisites?.adapter === 'release-audit-notes') {
@@ -866,7 +887,9 @@ async function browserRun({ origin, manifest, credentials, normal, modules, env,
     }
     gate.assertHealthy();
     return { role: credentials.role, ...(workNotifications ? { workNotifications } : {}), ...(dashboardExpectedProfit ? { dashboardExpectedProfit } : {}), ...(dashboardGpAxis ? { dashboardGpAxis } : {}), ...(fixedExtraCost ? { fixedExtraCost } : {}), requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
-      ...gate.summary(), candidateSha: manifest.candidate.sha, ...(manifest.paths?.includes('api/release-label.js') ? { releaseLabelStagingVerified: true } : {}), ...(companyFxHistory ? { companyFxHistory } : {}),
+      ...gate.summary(), candidateSha: manifest.candidate.sha, ...(verifyLabel ? {
+        releaseLabelStagingVerified: true, releaseLabelSurface: normal ? 'settings-button' : 'settings-denied',
+      } : {}), ...(companyFxHistory ? { companyFxHistory } : {}),
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
       ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
@@ -977,6 +1000,9 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
 
   const monthlyOfficeRequired = requiresMonthlyOfficeWorkbookSmoke(manifest);
   const normalRoleRequired = requireNormalRole || manifest.selection?.normalRole === true;
+  if (manifest.paths?.includes('api/release-label.js')) {
+    requireFact(normalRoleRequired && normalModules.includes('settings'), 'SMOKE_RELEASE_LABEL_ROLE_REQUIRED');
+  }
   requireFact(!monthlyOfficeRequired || normalRoleRequired, 'SMOKE_MONTHLY_OFFICE_NORMAL_ROLE_REQUIRED');
   requireFact([...selected, ...expanded].every(module => baselineModules.includes(module)) || normalRoleRequired, 'NORMAL_ROLE_COVERAGE_MISSING');
   const ci = credentialsFor(env, false);
@@ -1019,9 +1045,9 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
       return evidence;
     }
   }
-  const restricted = await runRole({ origin, manifest, credentials: ci, normal: false, modules: baselineModules, env, browserFactory: launch,
+  const restricted = await runRole({ origin, manifest, staged, credentials: ci, normal: false, modules: baselineModules, env, browserFactory: launch,
     supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired });
-  const ordinary = normal ? await runRole({ origin, manifest, credentials: normal, normal: true, modules: normalModules, env, browserFactory: launch,
+  const ordinary = normal ? await runRole({ origin, manifest, staged, credentials: normal, normal: true, modules: normalModules, env, browserFactory: launch,
     diagnostic, historyRequired, supplierBucketRequired, groupedPetroleumRequired, tradingFxRequired, signingRateRequired, existingDraftRequired,
     releaseListRequired, weeklyActivation }) : null;
   if (weeklyActivation) requireFact(ordinary?.weeklyRuntime, 'SMOKE_NOM_B_WEEKLY_RUNTIME_UNVERIFIED');

@@ -11,7 +11,7 @@ import { isSafeSmokeBrowserDiagnostic } from '../scripts/lib/rapid-release/smoke
 import { FCOS_READ_ONLY_CI as ci } from '../config/fcosCiIdentity.js';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { artifactDigest } from '../scripts/lib/rapid-release/build.mjs';
-import { publishCompletedLabel } from '../scripts/lib/rapid-release/engine.mjs';
+import { assertSmokeProof, publishCompletedLabel } from '../scripts/lib/rapid-release/engine.mjs';
 import { MemoryJournal, pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
 import { prepareWeeklyActivationStage } from '../scripts/lib/rapid-release/nom-b-weekly-activation/prepare-stage.mjs';
 import { promoteWeeklyActivation, verifyWeeklyPromotionTime } from '../scripts/lib/rapid-release/nom-b-weekly-activation/promote-stage.mjs';
@@ -62,8 +62,8 @@ const readPayloads = {
 
 // Fixtures replace browser/provider transports. They simulate the app-owned
 // bootstrap response and actual response events; they never establish live proof.
-function browserFixture({ badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, existingDraftActionVisible = false, existingDraftRouteRegression = false, marketReadTimeouts = 0, marketResponseStatus = 200, marketNavigationError = null, marketPageClosed = false, closeFirstMarketsFor = null, nativeGateFailure = false, runtimeFailure = false, websocketFailure = false, failContextCleanup = false, moduleReadTimeouts = {}, weeklyRuntimeResponse } = {}) {
-  const observations = { launches: [], reads: [], contextsClosed: 0, browsersClosed: 0, nativeAborts: 0 };
+function browserFixture({ labelOverride, missingLabelButton, badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, existingDraftActionVisible = false, existingDraftRouteRegression = false, marketReadTimeouts = 0, marketResponseStatus = 200, marketNavigationError = null, marketPageClosed = false, closeFirstMarketsFor = null, nativeGateFailure = false, runtimeFailure = false, websocketFailure = false, failContextCleanup = false, moduleReadTimeouts = {}, weeklyRuntimeResponse } = {}) {
+  const observations = { labelChecks: [], launches: [], reads: [], contextsClosed: 0, browsersClosed: 0, nativeAborts: 0 };
   const remainingTimeouts = { ...moduleReadTimeouts };
   let firstClosure = Boolean(closeFirstMarketsFor);
   const browserFactory = async options => {
@@ -136,6 +136,10 @@ function browserFixture({ badIdentity = false, badRead = false, badDenial = fals
           ? Number(existingDraftActionVisible) : Number(tradingFxActionVisible) };
       },
       waitFor: async () => {
+        if (name === 'Protected staging') {
+          observations.labelChecks.push([email === ci.email ? 'restricted' : 'normal', new URL(location).pathname]);
+          if (email === ci.email || new URL(location).pathname !== '/settings' || missingLabelButton) throw Error('LABEL_HIDDEN');
+        }
         if (groupedDesktopMissing && name === 'Preserve verified documents') throw Error('MISSING_PRESERVATION_CONTROL');
       },
       fill: async value => { if (name === 'Username') email = value; if (name === 'Password') password = value; },
@@ -167,6 +171,12 @@ function browserFixture({ badIdentity = false, badRead = false, badDenial = fals
       waitForResponse: predicate => new Promise((resolve, reject) => responseWaiters.push({ predicate, resolve, reject })),
       goto: async url => {
         changeLocation(url);
+        if (new URL(url).pathname === '/markets') {
+          const endpoint = origin + '/api/release-label';
+          const build = { deploymentId: staged.id, commit: staged.sha, buildId: staged.buildId,
+            sourceDigest: 'b'.repeat(64), ...labelOverride };
+          emit(apiResponse(endpoint, { environment: 'staging', build }, 200, requestOf(endpoint)));
+        }
         if (new URL(url).pathname === '/login') return;
         const handler = new URL(url).pathname === '/' ? 'dashboardSummary' : new URL(url).pathname === '/markets' ? 'marketPulseSnapshot' : null;
         if (handler === 'marketPulseSnapshot') {
@@ -1162,4 +1172,38 @@ test('notification desktop smoke opens the panel and requires a valid read-only 
   status = 403;
   payload = { notifications: [], unreadCount: 0 };
   await assert.rejects(verifyWorkNotificationsDesktop({ page, origin }), /SMOKE_WORK_NOTIFICATIONS_READ_UNVERIFIED/);
+});
+
+test('release label proves both staged identities and only checks the button in authorized Settings', async () => {
+  const plan = { ...manifest({ normalRole: true, modules: ['dashboard', 'markets', 'settings'] }), paths: ['api/release-label.js'] };
+  const run = (fixture, candidate = plan) => runStagedSmoke({ manifest: candidate, staged, env,
+    fetchImpl: publicFetch(), browserFactory: fixture.browserFactory });
+  const fixture = browserFixture();
+  const proof = await run(fixture);
+  assert.deepEqual(fixture.observations.labelChecks, [['normal', '/settings']]);
+  assert.equal(proof.businessWrites, 0);
+  assertSmokeProof(proof, plan, staged);
+  for (const role of ['restrictedEvidence', 'normalRoleEvidence']) {
+    assert.throws(() => assertSmokeProof({ ...proof, [role]: {} }, plan, staged), { code: 'SMOKE_RELEASE_LABEL_ROLE_REQUIRED' });
+  }
+  for (const field of ['commit', 'sourceDigest', 'deploymentId', 'buildId']) {
+    await assert.rejects(run(browserFixture({ labelOverride: { [field]: 'wrong' } })), { code: 'SMOKE_RELEASE_LABEL_IDENTITY_MISMATCH' });
+  }
+  await assert.rejects(run(browserFixture({ missingLabelButton: true })), { code: 'SMOKE_BROWSER_BASELINE_RELEASE_LABEL_FAILED' });
+  await assert.rejects(run(browserFixture(), { ...plan, selection: { normalRole: false, modules: [] } }),
+    { code: 'SMOKE_RELEASE_LABEL_ROLE_REQUIRED' });
+});
+
+test('Updates recovery requires the exact candidate, separate journal and pinned quality receipt', async () => {
+  const { matchesRoutineRelease, updatesRecoveryId, updatesRecoveryCandidate, routineReporterReleaseId } =
+    await import('../scripts/lib/rapid-release/routine-reporter-scope.mjs');
+  const { fxBuildAdoptionRunId, sameRecoveredFxBuild } = await import('../scripts/lib/rapid-release/fx-verified-build-adoption.mjs');
+  const plan = { releaseId: updatesRecoveryId, candidate: { sha: updatesRecoveryCandidate } };
+  assert.notEqual(updatesRecoveryId, routineReporterReleaseId(updatesRecoveryCandidate));
+  assert.equal(matchesRoutineRelease(updatesRecoveryCandidate, updatesRecoveryId), true);
+  assert.equal(matchesRoutineRelease('1'.repeat(40), updatesRecoveryId), false);
+  assert.equal(matchesRoutineRelease(updatesRecoveryCandidate, updatesRecoveryId + '-another'), false);
+  assert.equal(fxBuildAdoptionRunId(plan), 49587738995);
+  assert.equal(fxBuildAdoptionRunId({ releaseId: routineReporterReleaseId(updatesRecoveryCandidate) }), null);
+  assert.equal(sameRecoveredFxBuild({ candidateSha: updatesRecoveryCandidate, qualityPassed: true }, plan), false);
 });

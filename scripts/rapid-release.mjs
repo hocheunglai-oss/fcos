@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync } from 'node:fs';
 import { approvalWindowOpen, createManifest, changedPaths, digest, git, isDigest, requireCondition, sourceSnapshot, targets, validateManifest } from './lib/rapid-release/contract.mjs';
+import { updatesRecoveryId } from './lib/rapid-release/routine-reporter-scope.mjs';
 import { fxBuildAdoptionRunId, isFxBuildAdoption, verifyFxBuildAdoption } from './lib/rapid-release/fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, readStemProductionRecovery } from './lib/rapid-release/stem-production-resumption.mjs';
 import { assertBuildArtifact, qualityAndBuild } from './lib/rapid-release/build.mjs';
@@ -180,7 +181,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
     const run = await github.read(`/repos/${targets().repository}/actions/runs/${env.FCOS_RAPID_BUILD_RUN_ID}`);
     const sourceManifest = read('resume-artifact/manifest.json');
     const crossManifest = digest(sourceManifest) !== digest(manifest);
-    if (manifest.releaseId === stemFixedPaymentLayoutReleaseId || isStaffPaymentStageRecovery(manifest)
+    if (manifest.releaseId === updatesRecoveryId || manifest.releaseId === stemFixedPaymentLayoutReleaseId || isStaffPaymentStageRecovery(manifest)
       || isStemProductionSuccessor(manifest) || usesTradeFxRuntimeContinuation(manifest)) requireCondition(crossManifest && run.id === fxBuildAdoptionRunId(manifest),
       'PRIOR_QUALITY_MANIFEST_MISMATCH');
     const path = `/repos/${targets().repository}/actions/runs/${run.id}`;
