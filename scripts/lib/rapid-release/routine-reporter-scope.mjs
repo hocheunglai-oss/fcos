@@ -38,6 +38,16 @@ export const reviewedRoutineReporterBlobs = Object.freeze({
     ['api/_hedgeDeskService.js', '328525b346bf3c83ec6d485251cc4ca6bc020456', 'f86373a4852d4ed677277daabdfb678decdceaa1'],
     ['tests/stagedModuleReads.test.js', '4d5aba413d040fe081b4a3da38800f9aded4a0bc', 'd8017a21d2ed98fcb4ca6acc785d61d0dd0139a5'],
   ],
+  'fcos-updates-verified-notes': [
+    ['api/_fcosUpdates.js', '4ecdb73dabee7ca55ce5866aebdf1bd76080619a', '45aa446a4179fca32315b290908d105bd1a642c1'],
+    ['api/_releaseHistory.js', null, 'ea7b5e9ed187b728fe5a6a29b0a0b27d84255233'],
+    ['api/release-label.js', '72cf278433fd778bc64ae315a0cf5222d85e14b4', '969d1b1d631f50718a1af5c581b4e4f746970977'],
+    ['src/components/admin/FcosUpdatesPanel.jsx', '8f64f9843342c0c756176aa27a9be7ed97a92972', 'f309b7c56cf2765580c0b578f65d5ef004ef8339'],
+    ['src/content/page-methodologies.json', '0014df93ce5732b41d21ca4c623bb9a41ef0275c', 'e58977d32e2bd5f91a6d41dcfd900982af91c7be'],
+    ['src/lib/pageMethodologies.js', '047fc8c204b5e4b98e02393f593ed2cf79a94723', 'fac33bd81b257dc7f02d10b7aed751d60a4f3bf7'],
+    ['src/lib/releaseLabel.js', 'f670b5c0e43ea3911f30de85410290b81cbd2d5a', '44504cd83c5481e4d15583feecac120abe49a741'],
+    ['tests/fcosUpdates.test.js', '5c5a9666665067d500a1ddbc50e0ccd0a42ceb06', '8bbbfd7a045447a63a4e0a4df2351d6d23724177'],
+  ],
   'settings-connection-attestation': [
     ['api/connection-attestation.js', '245f49a10bf5de0ad12de3b847b21d5ff9295b19', 'd4ff98fed7459d05b370b72ecfa355e2e1ab0699'],
     ['src/components/settings/ConnectionChecklist.jsx', '1b650c6fb3c201850d77917dff9dd924969ca089', '45957296c1d099d1c2f8cf68275180bf29356727'],
