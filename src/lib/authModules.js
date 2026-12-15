@@ -23,6 +23,7 @@ export const APP_MODULES = [
   { id: 'pnl', label: 'Dashboard and Qlik Validator Tool', path: '/pnl', sortOrder: 50 },
   { id: 'brokers', label: "Broker's Commission", path: '/brokers', sortOrder: 70 },
   { id: 'buyers_administrator', label: 'Account Managers', path: '/account-managers', sortOrder: 85 },
+  { id: 'terms_management', label: 'T&C Management', path: '/terms-management', sortOrder: 85 },
   { id: 'master_contracts', label: 'Master Contracts', path: '/master-contracts', sortOrder: 84 },
   { id: 'markets', label: 'Markets', path: '/markets', sortOrder: 86 },
   { id: 'special_terms', label: 'Special Terms', path: '/special-terms', sortOrder: 87 },

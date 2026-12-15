@@ -84,6 +84,7 @@ const navGroups = [
     label: 'Trading',
     items: [
       workspaceNavigation('dashboard', { moduleId: 'dashboard', icon: LayoutDashboard }),
+      workspaceNavigation('terms_management', { moduleId: 'terms_management', icon: FileSignature }),
       workspaceNavigation('master_contracts', { moduleId: 'master_contracts', icon: FileSignature }),
       workspaceNavigation('buyers_administrator', { moduleId: 'buyers_administrator', icon: UsersRound }),
       workspaceNavigation('markets', { moduleId: 'markets', icon: CandlestickChart }),

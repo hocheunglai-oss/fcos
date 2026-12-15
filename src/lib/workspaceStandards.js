@@ -63,6 +63,15 @@ export const WORKSPACE_STANDARDS = Object.freeze({
     freshness: 'Live assignments with short Salesforce reference cache',
     consequentialActionsRefresh: true,
   },
+  terms_management: {
+    title: 'T&C Management',
+    route: '/terms-management',
+    section: 'Trading',
+    authority: 'Versioned agreements and FC approvals',
+    views: ['all', 'needs_action', 'activity'],
+    freshness: 'Refresh after changes and background processing',
+    consequentialActionsRefresh: true,
+  },
   master_contracts: {
     title: 'Master Contracts',
     route: '/master-contracts',
