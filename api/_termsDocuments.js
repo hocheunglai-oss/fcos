@@ -97,15 +97,35 @@ function inspectZip(bytes) {
   if ([...names].some(n => /vbaProject|embeddings\/|activeX\//i.test(n))) throw new Error('Active or embedded content requires quarantine')
 }
 
-function extractClauses(pages) {
+function clauseNumber(text) {
+  const trimmed = text.trim()
+  const clause = trimmed.match(/^CLAUSE\s+(\d+(?:\.\d+)*)\b/)
+  if (clause) return clause[1]
+  const annex = trimmed.match(/^((?:ANNEX|APPENDIX)\s+[A-Z0-9]+)\s*$/)
+  if (annex) return annex[1]
+  // Require text after a number: page numbers and years alone are not headings.
+  const decimal = trimmed.match(/^(\d{1,2}(?:\.\d{1,3})+)\s+\S/)
+  if (decimal) return decimal[1]
+  const section = trimmed.match(/^(\d{1,2})\.\s+\S/)
+  return section?.[1] || null
+}
+
+export function groupExtractedPages(pages) {
   const clauses = []
+  let active = null
   for (const page of pages) {
-    const paragraphs = page.paragraphs || page.text.split(/\n+/)
+    const paragraphs = page.paragraphs || page.text.split('\n')
     paragraphs.forEach((text, i) => {
-      text = text.trim()
-      if (!text) return
-      const match = text.match(/^(?:(\d+(?:\.\d+)*)(?:[.)]|\s)|((?:annex|appendix)\s+[A-Z0-9]+)\b)/i)
-      clauses.push({ id: `p${page.number || 0}-${i + 1}`, number: match?.[1] || match?.[2] || null, text, source: { page: page.number || null, paragraph: i + 1, ...(page.paragraphMetadata?.[i] || {}) } })
+      const metadata = page.paragraphMetadata?.[i] || {}
+      const number = clauseNumber(text)
+      const startsGroup = !!number || !!metadata.listId
+      if (!active || startsGroup) {
+        active = { id: `p${page.number || 0}-${i + 1}`, number, text: '', source: { page: page.number || null, paragraph: i + 1, ...metadata, spans: [] } }
+        clauses.push(active)
+      }
+      if (active.source.spans.length) active.text += '\n'
+      active.text += text
+      active.source.spans.push({ page: page.number || null, paragraph: i + 1 })
     })
   }
   return clauses
@@ -174,7 +194,7 @@ export async function parseDocument({ bytes, mimeType }) {
     needsReview.push('Word page coordinates, tables, numbering and annex coverage require source review')
     if (paragraphMetadata.some(p => p.listId)) needsReview.push('List numbering requires reconstruction and verification against the source')
   } else throw new Error('Unsupported document type')
-  return { sha256, mimeType, pages, clauses: extractClauses(pages), needsReview }
+  return { sha256, mimeType, pages, clauses: groupExtractedPages(pages), needsReview }
 }
 
 async function redlineDocument(source, approvedExternal) {

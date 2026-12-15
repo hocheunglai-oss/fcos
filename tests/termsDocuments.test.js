@@ -18,7 +18,7 @@ const mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml
 async function fixture() {
   const zip = new JSZip()
   zip.file('[Content_Types].xml', '<Types/>')
-  zip.file('word/document.xml', '<w:document xmlns:w="urn:test"><w:body><w:p><w:r><w:t>1. Original terms</w:t></w:r></w:p><w:p><w:r><w:t>Annex A details</w:t></w:r></w:p></w:body></w:document>')
+  zip.file('word/document.xml', '<w:document xmlns:w="urn:test"><w:body><w:p><w:r><w:t>1. Original terms</w:t></w:r></w:p><w:p><w:r><w:t>ANNEX A</w:t></w:r></w:p></w:body></w:document>')
   return zip.generateAsync({ type: 'nodebuffer' })
 }
 test('extracts Word paragraphs and refuses mislabeled input', async () => {
@@ -67,4 +67,15 @@ test('marks exact adjacent clause splits for review', () => {
   const result = compareClauses([{id:'a',number:'1',text:'First part second part'}], [{id:'b',number:'1',text:'First part'}, {id:'c',number:'2',text:'second part'}])
   assert.deepEqual(result.changes[0], {kind:'split',previousId:'a',currentId:null,currentIds:['b','c']})
   assert.deepEqual(result.needsReview, ['a'])
+})
+
+test('groups PDF lines across page boundaries while preserving every line and anchor', async () => {
+  // A parser-injected PDF fixture exercises the real grouping logic independently
+  // of source-specific document text.
+  const { groupExtractedPages } = await import('../api/_termsDocuments.js')
+  const pages = [{ number: 1, text: 'Preamble\nCLAUSE 1. Heading\n1.1 First line\ncontinued' }, { number: 2, text: 'more text\nClause 3.4.\n1.2 Second line\nend' }]
+  const groups = groupExtractedPages(pages)
+  assert.deepEqual(groups.map(g => g.number), [null, '1', '1.1', '1.2'])
+  assert.equal(groups.map(g => g.text).join('\n'), pages.map(p => p.text).join('\n'))
+  assert.deepEqual(groups[2].source.spans.at(-1), { page: 2, paragraph: 2 })
 })
