@@ -1,0 +1,33 @@
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+From: fcos-outlook-pilot@cosulich.com.hk
+To: fcos-outlook-pilot@cosulich.com.hk
+Subject: FCOS DEVEE synthetic filing pilot - NOM B
+Message-ID: <fcos-outlook-devee-pilot-20261123-nomb@example.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============0116575727591420181=="
+
+--===============0116575727591420181==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Synthetic Outlook fixture for the FCOS DEVEE filing pilot. No business data.
+
+--===============0116575727591420181==
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="FCOS-DEVEE-synthetic-NOM-B.pdf"
+MIME-Version: 1.0
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq
+CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq
+CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIg
+NzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAw
+IFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNl
+Rm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggNzUgPj4Kc3RyZWFt
+CkJUIC9GMSAxOCBUZiA3MiA3MjAgVGQgKEZDT1MgREVWRUUgT3V0bG9vayBGaWxpbmcgLSBTeW50
+aGV0aWMgTk9NIEIpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2
+NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDEx
+NSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDAzMTEgMDAwMDAgbiAKdHJhaWxl
+cgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0MzUKJSVFT0YK
+
+--===============0116575727591420181==--
