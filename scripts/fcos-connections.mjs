@@ -18,6 +18,7 @@ import {
 import { FCOS_CONNECTION_POLICY, fcosRuntimeConnectionCatalogue } from '../config/fcosConnections.js';
 import {
   assertConnectionOperationAccess,
+  describeConnectionOperation,
   sanitizeConnectionOperationOutput,
   validateConnectionOperation,
 } from './lib/connection-operation.mjs';
@@ -61,12 +62,6 @@ function executablePath(command) {
   return command.includes('/') ? path.resolve(REPO_ROOT, command) : command;
 }
 
-function executableExists(command) {
-  const resolved = executablePath(command);
-  if (resolved.includes('/')) return existsSync(resolved);
-  return spawnSync('/usr/bin/which', [resolved], { stdio: 'ignore' }).status === 0;
-}
-
 function commonGitDirectory(repoRoot = REPO_ROOT) {
   const result = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
     cwd: repoRoot,
@@ -77,13 +72,14 @@ function commonGitDirectory(repoRoot = REPO_ROOT) {
   return directory ? path.resolve(repoRoot, directory) : '';
 }
 
-export function githubConfigDirectory({ repoRoot = REPO_ROOT, commonDirectory = commonGitDirectory(repoRoot), configPath = target('github').configPath } = {}) {
-  // Git local config is shared by linked worktrees. Keep its credential helper
-  // pinned to the primary checkout's isolated GH store, rather than rewriting
-  // the helper to whichever worktree most recently ran the verifier.
-  return commonDirectory
-    ? path.join(path.dirname(commonDirectory), configPath)
-    : path.join(repoRoot, configPath);
+export function githubConfigDirectory({ repoRoot = REPO_ROOT, commonDirectory = commonGitDirectory(repoRoot),
+  configPath = target('github').configPath } = {}) {
+  const mirrorConfigPath = FCOS_CONNECTION_POLICY.providers.find(({ id }) => id === 'salesforce').publication.configPath;
+  if (![target('github').configPath, mirrorConfigPath].includes(configPath)) {
+    throw new Error('GitHub configuration must use a pinned FCOS profile.');
+  }
+  // Keep the project-isolated profile anchored in the primary checkout of linked worktrees.
+  return path.join(commonDirectory ? path.dirname(commonDirectory) : repoRoot, configPath);
 }
 
 function ensureStateDirectories() {
@@ -792,13 +788,34 @@ function readSafeStatus() {
   }
 }
 
+function safePublication(value) {
+  if (value?.status === 'skipped') return { status: 'skipped' };
+  if (value?.status === 'failed') return { status: 'failed', code: 'attestation_publication_failed' };
+  if (value?.status !== 'published' || typeof value.verifiedAt !== 'string' || !Number.isFinite(Date.parse(value.verifiedAt))) return null;
+  return { status: 'published', verifiedAt: new Date(value.verifiedAt).toISOString() };
+}
+
 export function mergeSafeConnectionStatus(current, reports, publication, generatedAt = new Date().toISOString()) {
+  const incoming = new Map(reports.map((report) => [report?.provider, report]));
   const completeSnapshot = reports.length === CONNECTION_TARGETS.length
-    && CONNECTION_TARGETS.every(({ id }) => reports.some((report) => report.provider === id));
-  const existingProviders = completeSnapshot ? {} : (current?.providers || {});
-  const resolvedPublication = completeSnapshot
-    ? (publication ?? null)
-    : (publication ?? current?.publication ?? null);
+    && CONNECTION_TARGETS.every(({ id }) => incoming.has(id));
+  const providers = {};
+  for (const { id } of CONNECTION_TARGETS) {
+    const raw = incoming.get(id) ?? current?.providers?.[id];
+    if (raw?.provider != null && raw.provider !== id) continue;
+    const report = sanitizeConnectionProviderReport(raw, id);
+    if (!report) continue;
+    if (!/^\d+\.\d+\.\d+$/.test(report.cliVersion)) report.cliVersion = null;
+    if (raw.identityStatus === 'cached' || raw.observationMode === 'cached') {
+      report.identityStatus = 'cached';
+      report.identityVerified = false;
+      report.targetPin = 'pending';
+      report.permissionStatus = 'unavailable';
+      report.permissions = [];
+    }
+    providers[id] = report;
+  }
+  const resolvedPublication = safePublication(publication ?? (completeSnapshot ? null : current?.publication));
   return {
     schemaVersion: 2,
     policyVersion: CONNECTION_POLICY_VERSION,
@@ -806,10 +823,7 @@ export function mergeSafeConnectionStatus(current, reports, publication, generat
     generatedAt,
     browserProfile: APPROVED_CONNECTION_BROWSER_PROFILE,
     publication: resolvedPublication,
-    providers: {
-      ...existingProviders,
-      ...Object.fromEntries(reports.map((report) => [report.provider, report])),
-    },
+    providers,
   };
 }
 
@@ -1158,58 +1172,38 @@ function runManagedCommand(args) {
   return runManagedConnectionOperation(context, args.slice(separator + 1));
 }
 
-async function runCommand(args) {
-  const providerId = args[0];
-  if (!PROVIDER_IDS.has(providerId)) throw new Error('Choose github, vercel, supabase, or salesforce before --.');
-  const separator = args.indexOf('--');
-  const rawCliArgs = (separator >= 0 ? args.slice(separator + 1) : args.slice(1)).filter(Boolean);
-  const bootstrapFlag = '--bootstrap-missing-salesforce-targets';
-  const bootstrapSalesforce = providerId === 'salesforce' && rawCliArgs.includes(bootstrapFlag);
-  const effectiveCliArgs = rawCliArgs.filter((arg) => arg !== bootstrapFlag);
-  if (bootstrapSalesforce) {
-    const approvedBootstrapCommand = [
-      'org', 'open',
-      '--target-org', 'source-salesforce',
-      '--browser', 'chrome',
-      '--path', 'lightning/setup/DataManagementCreateTestInstance/home',
-    ];
-    if (effectiveCliArgs.length !== approvedBootstrapCommand.length
-      || effectiveCliArgs.some((arg, index) => arg !== approvedBootstrapCommand[index])) {
-      throw new Error('Salesforce bootstrap is limited to the exact Production Sandbox Setup page.');
-    }
-  } else if (rawCliArgs.includes(bootstrapFlag)) {
-    throw new Error('Salesforce bootstrap can only be used with the Salesforce provider.');
+// Preserve the ordinary CLI's stronger provider readiness check. The managed
+// runner also verifies per-operation access, resource ownership and safe output.
+export function describeCliRequest(argv) {
+  const [provider, separator, ...args] = argv;
+  if (!PROVIDER_IDS.has(provider) || separator !== '--' || !args.length) {
+    throw new Error('Supply a pinned provider, -- and one supported provider command.');
   }
-  validateProviderArgs(providerId, effectiveCliArgs);
-  const report = bootstrapSalesforce
-    ? null
-    : await verifyProvider(providerId);
-  if (report) writeSafeStatus([report]);
-  if (report && !providerCliRunnable(report)) {
-    console.error(`${providerId}: ${report.identityStatus}. CLI command blocked before execution.`);
-    return exitCodeFor([report]);
-  }
-  if (!report && providerId === 'salesforce') {
-    const production = salesforceEnvironments().find((environment) => environment.key === 'production');
-    const productionCheck = await Promise.all([
-      runCaptured('salesforce', ['org', 'display', '--target-org', production.alias, '--json']),
-      runCaptured('salesforce', ['data', 'query', '--target-org', production.alias, '--query', 'SELECT Id, IsSandbox FROM Organization LIMIT 1', '--json']),
-    ]);
-    const display = safeJson(productionCheck[0].stdout)?.result;
-    const organization = safeJson(productionCheck[1].stdout)?.result?.records?.[0];
-    if (!productionCheck.every((check) => check.ok) || display?.id !== production.orgId || organization?.Id !== production.orgId || organization?.IsSandbox !== false) {
-      throw new Error('Production Salesforce identity must be verified before authorizing missing sandbox targets.');
+  const { operation, capability, localWrite } = describeConnectionOperation(provider, args);
+  let environment = localWrite ? 'development' : 'tooling';
+  if (provider === 'salesforce') {
+    const targets = optionValues(args, ['--target-org', '-o']);
+    const match = salesforceEnvironments().find(org => [org.alias, org.orgId].includes(targets[0]));
+    if (targets.length !== 1 || !match) throw new Error('Choose exactly one approved Salesforce org.');
+    environment = match.key;
+    if (operation === 'salesforce.data.read' && optionValues(args, ['--query', '-q']).length !== 1) {
+      throw new Error('Supply one explicit Salesforce SELECT query.');
     }
   }
-  const runtime = providerRuntime(providerId);
-  return new Promise((resolve) => {
-    const child = spawn(runtime.command, [...effectiveCliArgs, ...runtime.injectedArgs], {
-      cwd: REPO_ROOT,
-      env: runtime.env,
-      stdio: 'inherit',
-    });
-    child.on('error', () => resolve(1));
-    child.on('close', (status) => resolve(Number.isInteger(status) ? status : 1));
+  return { context: { provider, environment, operation, capability }, args };
+}
+
+export async function runCliRequest(argv, { verifier = verifyProvider, persist = writeSafeStatus, ...options } = {}) {
+  const { context, args } = describeCliRequest(argv);
+  return runManagedConnectionOperation(context, args, {
+    ...options,
+    verifier: async (provider, runtime) => {
+      const report = await verifier(provider, runtime);
+      if (report.provider !== provider) throw new Error('Mismatched provider verification.');
+      persist([report]);
+      if (!providerCliRunnable(report)) throw new Error('Provider CLI readiness check failed.');
+      return report;
+    },
   });
 }
 
@@ -1320,7 +1314,8 @@ function printHelp() {
   npm run connections:bootstrap [-- <provider>]
   npm run connections:auth -- <provider>
   npm run connections:keychain
-  npm run connections:cli -- <provider> -- <provider CLI arguments>
+  npm run connections:cli -- <provider> -- <supported read or local dev command>
+  Use the pinned browser session for Salesforce Setup. Writes require the protected workflow.
   node scripts/fcos-connections.mjs managed <provider> --environment <environment> --operation <operation> --capability <capability> -- <provider command>`);
 }
 
@@ -1341,7 +1336,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (command === 'auth') return authCommand(args);
     if (command === 'keychain') return keychainCommand();
     if (command === 'credential-metadata') return credentialMetadataCommand(args);
-    if (command === 'run') return runCommand(args);
+    if (command === 'run') return await runCliRequest(args);
     if (command === 'managed') return await runManagedCommand(args);
     throw new Error(`Unknown command: ${command}`);
   } catch (error) {
