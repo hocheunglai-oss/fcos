@@ -129,6 +129,18 @@ assert.deepEqual(controlsV7.sources.map(row => row.path), [
 ]);
 assert.deepEqual(controlsV7.retainedSources.map(row => row.path), ['.codex/setup.mjs']);
 const retainedSetup = { pack: controlsV7.pack, sources: controlsV7.retainedSources };
+const controlsV8Bytes = regularFile(FIXTURE_ROOT, 'installation-control-current-v8.json');
+assert.equal(hash(controlsV8Bytes), '529f7402832bbfa04bbb59683d74316512f8de28685e2a7129cd6f8d4aae494c');
+const controlsV8 = JSON.parse(controlsV8Bytes);
+assert.equal(controlsV8.schemaVersion, 8);
+assert.equal(controlsV8.previousSupplementSha256, hash(controlsV7Bytes));
+assert.equal(controlsV8.sourceBindingsSha256, BINDINGS_HASH);
+assert.deepEqual(controlsV8.sources.map(row => row.path), [
+  '.codex/README.md', '.codex/control-policy.json', '.codex/setup.mjs',
+]);
+for (const row of controlsV8.sources) {
+  assert.equal(row.retainedSource, controlsV7.sources.find(old => old.path === row.path).retainedSource);
+}
 const currentQualityWorkflow = Object.freeze({
   path: '.github/workflows/quality.yml',
   retainedSource: 'installation-controls-v1.json',
@@ -137,7 +149,7 @@ const currentQualityWorkflow = Object.freeze({
   currentByteLength: 16815,
 });
 export const currentInstallationControlPins = new Map(
-  [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow, ...controlsV7.sources]
+  [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow, ...controlsV7.sources, ...controlsV8.sources]
     .map(source => [source.path, Object.freeze(source)]),
 );
 const retainedControls = new Map();
