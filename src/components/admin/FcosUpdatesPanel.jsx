@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { appClient } from '@/api/appClient';
 import { CurrentReleaseDescription } from '@/components/ReleaseLabel';
-import { formatReleaseLabel } from '@/lib/releaseLabel';
+import { formatFcosUpdateSourceVersion, formatReleaseLabel } from '@/lib/releaseLabel';
 import { cn } from '@/lib/utils';
 import StateBlock from '@/components/common/StateBlock';
 import { Badge } from '@/components/ui/badge';
@@ -287,7 +287,7 @@ export default function FcosUpdatesPanel() {
   const filteredItems = useMemo(() => {
     const source = view === 'sent' ? sentItems : view === 'skipped' ? skippedItems : pendingItems;
     return source.filter((item) => matchesKeyword([
-      item.sourceVersion,
+      formatFcosUpdateSourceVersion(item.sourceVersion),
       item.sourceTitle,
       item.sourceText,
       item.emailTitle,
@@ -301,7 +301,7 @@ export default function FcosUpdatesPanel() {
     batch.status,
     batch.createdByEmail,
     batch.updatedByEmail,
-    ...(batch.items || []).flatMap((item) => [item.emailTitle, item.emailBody, item.source?.sourceVersion]),
+    ...(batch.items || []).flatMap((item) => [item.emailTitle, item.emailBody, formatFcosUpdateSourceVersion(item.source?.sourceVersion)]),
   ], keyword)), [keyword, model.batches]);
   const itemPageCount = Math.max(1, Math.ceil(filteredItems.length / ITEMS_PER_PAGE));
   const boundedItemPage = Math.min(itemPage, itemPageCount);
@@ -745,7 +745,7 @@ export default function FcosUpdatesPanel() {
                     type="checkbox"
                     checked={selectedIds.includes(item.id)}
                     onChange={() => toggleSelection(item.id)}
-                    aria-label={`Select version ${item.sourceVersion} update`}
+                    aria-label={`Select ${formatFcosUpdateSourceVersion(item.sourceVersion)} update`}
                   />
                 ) : (
                   <span className={cn(
@@ -756,8 +756,7 @@ export default function FcosUpdatesPanel() {
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={UPDATE_LABEL_CLASS}>Version {item.sourceVersion}</span>
-                  <span className={UPDATE_HINT_CLASS}>{formatDate(item.sourceReleaseDate)}</span>
+                  <span className={UPDATE_LABEL_CLASS}>{formatFcosUpdateSourceVersion(item.sourceVersion, formatDate(item.sourceReleaseDate))}</span>
                   <Badge variant="outline" className={CATEGORY_STYLES[item.category]}>
                     {CATEGORY_LABELS[item.category] || 'Needs classification'}
                   </Badge>
@@ -827,7 +826,7 @@ export default function FcosUpdatesPanel() {
           {editItem && (
             <div className="space-y-4">
               <div className="rounded-md border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
-                <div className="font-semibold text-foreground">Version {editItem.sourceVersion} · {editItem.sourceTitle}</div>
+                <div className="font-semibold text-foreground">{formatFcosUpdateSourceVersion(editItem.sourceVersion)} · {editItem.sourceTitle}</div>
                 <div className="mt-1">{editItem.sourceText}</div>
               </div>
               <div>
@@ -992,7 +991,7 @@ export default function FcosUpdatesPanel() {
                     <div key={item.itemId} className="space-y-3 border-b border-border py-4 last:border-b-0">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className={UPDATE_LABEL_CLASS}>
-                          {index + 1}. Version {item.sourceVersion} · {formatDate(item.sourceReleaseDate)}
+                          {index + 1}. {formatFcosUpdateSourceVersion(item.sourceVersion, formatDate(item.sourceReleaseDate))}
                         </div>
                         {!batchReadOnly && (
                           <div className="flex gap-1">
@@ -1102,7 +1101,7 @@ export default function FcosUpdatesPanel() {
                           <div className="text-[10px] font-bold uppercase text-blue-700">{CATEGORY_LABELS[item.category]}</div>
                           <div className="mt-1 text-sm font-semibold text-slate-950">{item.emailTitle}</div>
                           <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-slate-600">{item.emailBody}</p>
-                          <div className="mt-2 text-[10px] text-slate-400">Version {item.sourceVersion} · {item.sourceReleaseDate}</div>
+                          <div className="mt-2 text-[10px] text-slate-400">{formatFcosUpdateSourceVersion(item.sourceVersion, item.sourceReleaseDate)}</div>
                         </section>
                       ))}
                     </div>
