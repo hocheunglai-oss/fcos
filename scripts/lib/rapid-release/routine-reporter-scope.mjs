@@ -92,3 +92,11 @@ export function routineReporterScope(paths) {
 export function routineReporterReleaseId(sha) {
   return `rapid-${sha.slice(0, 12)}-routine-app-v1`;
 }
+
+// Only this already-qualified Updates candidate can use the separate recovery journal.
+export const updatesRecoveryCandidate = '4a288be0f78cbdcb8365542bc6380ef915a743b7';
+export const updatesRecoveryId = routineReporterReleaseId(updatesRecoveryCandidate) + '-label-recovery';
+export function matchesRoutineRelease(sha, releaseId) {
+  return releaseId === routineReporterReleaseId(sha)
+    || (sha === updatesRecoveryCandidate && releaseId === updatesRecoveryId);
+}
