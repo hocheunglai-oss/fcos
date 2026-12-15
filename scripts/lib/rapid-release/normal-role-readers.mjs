@@ -48,6 +48,9 @@ export function moduleReaderPayloadVerified(module, payload) {
     || (Array.isArray(data.unavailableSources) && data.unavailableSources.length > 0)
     || (Array.isArray(data.schemaWarnings) && data.schemaWarnings.some(warning =>
       module !== 'incoming_payments' || warning !== incomingPaymentSignAdvisory))) return false;
+  if (module === 'terms_management') return data.manager === true && typeof data.userId === 'string'
+    && data.userId.length > 0 && Array.isArray(data.users) && data.users.length === 1
+    && data.users[0]?.id === data.userId && Array.isArray(data.agreements) && Array.isArray(data.references);
   if (module === 'dashboard') return data.complete === true && Array.isArray(data.financials);
   if (module === 'markets') return data.complete === true && data.reportCompleteness?.complete === true
     && /^\d{4}-\d{2}-\d{2}$/.test(data.asOfDate || '') && Array.isArray(data.products) && data.products.length === 3

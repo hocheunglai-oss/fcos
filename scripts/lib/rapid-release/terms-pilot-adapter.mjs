@@ -51,8 +51,35 @@ export function transactMigration(input) {
   });
 }
 
-export const applyReviewedPrerequisites = reviewedMigrationAdapter({
+const apply = reviewedMigrationAdapter({
   migrations, workflowPaths: ['api/_termsManagement.js','src/pages/TermsManagement.jsx','api/_termsHandlers.js'],
   transactMigration, requiredModule: 'terms_management', errorPrefix: 'TERMS_PILOT',
   credentialsPrefix: 'TERMS_PILOT', purpose: 'rapid_terms_pilot_prerequisite',
 });
+
+// Only this new module depends on the pilot schema. The release engine requires
+// the full authenticated smoke again after migration and before alias promotion.
+export function pilotPlan() {
+  const scope = { migrations, deferSchemaDependentSmoke: true, deferredModules: ['terms_management'] };
+  return { ...scope, bootstrapFingerprint: digest(scope) };
+}
+
+function assertPilotPlan({ manifest, plan }) {
+  const expected = digest(pilotPlan());
+  requireCondition(manifest.selection?.database === true && manifest.selection.salesforce === false
+    && manifest.selection.normalRole === true && manifest.selection.modules.includes('terms_management')
+    && manifest.prerequisites?.adapter === 'terms-pilot-migration'
+    && digest(plan ?? null) === expected && digest(manifest.prerequisites.plan ?? null) === expected,
+  'TERMS_PILOT_REVIEWED_PLAN_MISMATCH');
+}
+
+export async function verifyPreBootstrapStage(input) {
+  assertPilotPlan(input);
+  const { runPreBootstrapSmoke } = await import('./smoke.mjs');
+  return runPreBootstrapSmoke(input, pilotPlan().bootstrapFingerprint);
+}
+
+export async function applyReviewedPrerequisites(input) {
+  assertPilotPlan(input);
+  return apply({ ...input, plan: { migrations } });
+}

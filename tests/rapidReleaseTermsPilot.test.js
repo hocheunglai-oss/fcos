@@ -30,3 +30,28 @@ test('pilot writer bindings are confined to the reviewed adapter digest in the g
     assert.ok(line.includes("|| ''"));
   }
 });
+
+test('pilot smoke requires only the manager in the directory and both review collections', async () => {
+  const { moduleReaderPayloadVerified } = await import('../scripts/lib/rapid-release/normal-role-readers.mjs');
+  const manager = { id: 'manager' };
+  const row = { manager: true, userId: manager.id, users: [manager], agreements: [], references: [] };
+  const valid = data => moduleReaderPayloadVerified('terms_management', data);
+  assert.ok(valid(row));
+  for (const change of [{ manager: false }, { users: [] }, { users: [manager, {id:'other'}] },
+    { userId: 'other' }, { agreements: null }, { references: null }]) assert.equal(valid({...row,...change}), false);
+});
+
+test('only the new terms module can wait for its exact schema and approval remains mandatory', async () => {
+  const { pilotPlan, verifyPreBootstrapStage } = await import('../scripts/lib/rapid-release/terms-pilot-adapter.mjs');
+  const plan = pilotPlan();
+  const manifest = {selection:{database:true,salesforce:false,normalRole:true,modules:['dashboard','terms_management']},
+    prerequisites:{adapter:'terms-pilot-migration',plan},candidate:{sha:'a'.repeat(40)},
+    paths:['api/_termsManagement.js','src/pages/TermsManagement.jsx','api/_termsHandlers.js',plan.migrations[0].path]};
+  for (const change of [{deferredModules:['dashboard']},{deferSchemaDependentSmoke:false},{bootstrapFingerprint:'a'.repeat(64)},{migrations:[]}]) {
+    const wrong = {...plan,...change};
+    const input = {manifest:{...manifest,prerequisites:{...manifest.prerequisites,plan:wrong}}, plan:wrong};
+    await assert.rejects(verifyPreBootstrapStage(input),/TERMS_PILOT_REVIEWED_PLAN_MISMATCH/);
+    await assert.rejects(applyReviewedPrerequisites(input),/TERMS_PILOT_REVIEWED_PLAN_MISMATCH/);
+  }
+  await assert.rejects(applyReviewedPrerequisites({manifest,plan}),/PROTECTED_WRITER_REQUIRED/);
+});

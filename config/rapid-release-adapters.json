@@ -144,12 +144,13 @@
     },
     {
       "id": "terms-pilot-migration",
-      "status": "pending-review",
-      "sourceDigest": "e418248442b51e4534835761a997d1b2611147907981ba6735e8475e095a3129",
+      "status": "qualified",
+      "sourceDigest": "cd83c36e12f151375b43d0c3fd1dc47e0b9384090ddc6e131818c956aa3bd625",
       "path": "scripts/lib/rapid-release/terms-pilot-adapter.mjs",
       "salesforce": false,
       "database": true,
-      "databaseWrite": true
+      "databaseWrite": true,
+      "supportsDeferredStage": true
     }
   ]
 }

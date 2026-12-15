@@ -52,7 +52,7 @@ const readPayloads = {
   buyer_invoices: { rows: [], today: '2026-11-06', dueThrough: '2026-12-06', daysAhead: 30 },
   unofficial_compensation: { accounts: [] }, incoming_payments: { rows: [], schemaWarnings: [] }, cashflow_forecast: { rows: [] },
   pnl: { rows: [{ id: 'fixture-stem' }], totals: { count: 1 } }, brokers: { rows: [] },
-  buyers_administrator: { accounts: [], users: [] }, terms_management: { agreements: [], references: [] }, master_contracts: { contracts: [] }, special_terms: { terms: [] },
+  buyers_administrator: { accounts: [], users: [] }, terms_management: { manager: true, userId: 'm', users: [{ id: 'm' }], agreements: [], references: [] }, master_contracts: { contracts: [] }, special_terms: { terms: [] },
   hedge_desk: { ...Object.fromEntries(['physicals', 'swaps', 'mops', 'clearing', 'counterparties', 'invoices', 'auditLogs'].map(key => [key, []])), capabilities: {}, expiryAutomation: { status: 'not_run', reason: 'deployment_read_only', readOnly: true } },
   email_router: { mailbox: { id: 'fixture-mailbox' }, destinations: [], groups: [] },
   settings: { settings: { revision: 1, annualInterestRatePct: 3, bankChargesUsd: { UBS: 1, DBS: 2 } } },
