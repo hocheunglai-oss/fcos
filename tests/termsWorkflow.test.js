@@ -231,3 +231,16 @@ test('terms navigation requires an active, granted pilot identity even for admin
   assert.equal(termsVisible({ ...manager, id: 'other' }, true, env), false);
   assert.equal(termsVisible(manager, true, { FCOS_TERMS_MODE: 'pilot' }), false);
 });
+
+test('deployment-bound identity rejects other users, conflicting settings and attempted widening', async () => {
+  const {createHash} = await import('node:crypto');
+  const manager = {id:'local-manager',active:true};
+  const env = {FCOS_TERMS_MODE:'pilot',FCOS_TERMS_MANAGER_SHA256:createHash('sha256').update(manager.id).digest('hex')};
+  assert.equal(termsVisible(manager,true,env),true);
+  assert.equal(authorize('list',manager,env),true);
+  for (const [user,settings] of [[{...manager,id:'other'},env],[manager,{...env,FCOS_TERMS_MANAGER_ID:'other'}],
+    [manager,{...env,FCOS_TERMS_MODE:'enabled'}],[manager,{...env,FCOS_TERMS_MANAGER_SHA256:'invalid'}]]) {
+    assert.equal(termsVisible(user,true,settings),false);
+    assert.throws(()=>authorize('list',user,settings),/access disabled/);
+  }
+});

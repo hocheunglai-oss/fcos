@@ -8,6 +8,7 @@ import {
   optional,
   get,
   authorize,
+  termsManagerId,
   createAgreement,
   transition,
   hash,
@@ -22,7 +23,6 @@ import { selectedMessageText, searchMail, mailboxes, capture, createDraft } from
 import { parseDocument, compareClauses, analyzeExcerpts, draftExternal, buildOutput } from './_termsDocuments.js';
 
 const now = () => new Date().toISOString();
-const manager = () => process.env.FCOS_TERMS_MANAGER_ID;
 const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 function result({ data, error }) {
   check(
@@ -37,16 +37,16 @@ async function list(client) {
     (r) => r.payload,
   );
 }
-async function usersFor(client, can) {
+async function usersFor(client, can, managerId) {
   let directory = client
     .from('user_profiles')
     .select('id,email,full_name,user_type,active,use_type_defaults')
     .eq('active', true);
-  if (process.env.FCOS_TERMS_MODE === 'pilot') directory = directory.eq('id', manager());
+  if (process.env.FCOS_TERMS_MODE === 'pilot') directory = directory.eq('id', managerId);
   const rows = result(await directory);
   const users = [];
   for (const row of rows) {
-    if (process.env.FCOS_TERMS_MODE === 'pilot' && row.id !== manager()) continue;
+    if (process.env.FCOS_TERMS_MODE === 'pilot' && row.id !== managerId) continue;
     if (await can(client, row, ['terms_management'])) users.push({ ...row, name: row.full_name || row.email });
   }
   return users;
@@ -118,7 +118,8 @@ export async function termsRequest(b, { client, profile }, can) {
   if (b.action === 'searchAccounts') return { accounts: await accounts(client, b.query) };
   if (b.action === 'mailSearch') return searchMail(profile, b);
   const all = await list(client);
-  const users = await usersFor(client, can);
+  const managerId = termsManagerId(profile.id);
+  const users = await usersFor(client, can, managerId);
   get(users, userId);
   const response = async () => {
     const records = b.action === 'list' ? all : await list(client);
@@ -226,7 +227,7 @@ export async function termsRequest(b, { client, profile }, can) {
         a.versions.unshift(v);
         extra.versionId = v.id;
         if (old && process.env.FCOS_TERMS_AI === 'openai') analysisJobs(v, jobs);
-        notify(a, [manager()], 'New agreement version awaiting review', jobs, true);
+        notify(a, [managerId], 'New agreement version awaiting review', jobs, true);
       }
       break;
     }
@@ -260,7 +261,7 @@ export async function termsRequest(b, { client, profile }, can) {
       break;
     }
     default:
-      extra = transition(a, b, { userId, managerId: manager(), users }, jobs);
+      extra = transition(a, b, { userId, managerId, users }, jobs);
   }
   if (a.library && process.env.FCOS_TERMS_AI === 'openai') {
     for (const old of all.filter((r) => !r.library && r.versions.length)) {
@@ -377,6 +378,8 @@ async function verify(a, v, t, load) {
   });
 }
 async function processJob(job, client, can) {
+  const managerId = termsManagerId(job.actor_id);
+  check(managerId && (process.env.FCOS_TERMS_MODE !== 'pilot' || job.actor_id === managerId), 'Pilot actor denied', 403);
   const t = job.task;
   const id = t.target || job.record_id;
   const a = result(await client.from('terms_records').select('payload').eq('id', id).single()).payload;
@@ -385,7 +388,7 @@ async function processJob(job, client, can) {
         (row) => row.payload,
       )
     : [];
-  const users = await usersFor(client, can);
+  const users = await usersFor(client, can, managerId);
   const actor = get(users, job.actor_id);
   const { load, save } = storage(client, a);
   const v = t.type === 'policy' ? a : t.versionId ? get(a.versions, t.versionId) : null;
@@ -417,7 +420,7 @@ async function processJob(job, client, can) {
         clause.assessment = { ...match, sourceEditions: Object.fromEntries(refs.map((r) => [r.kind, r.id])) };
         clause.requiresReview = false;
         if (!a.library && /^critical$/i.test(match.risk) && !jobs.some((j) => j.type === 'alert'))
-          notify(a, [manager(), a.ownerId], 'Critical T&C risk identified', jobs, true);
+          notify(a, [managerId, a.ownerId], 'Critical T&C risk identified', jobs, true);
       }
       if (!a.library)
         detail.unverified = v.clauses
@@ -460,7 +463,7 @@ async function processJob(job, client, can) {
         createdAt: now(),
         referenceId: job.record_id,
       });
-      notify(a, [manager(), a.ownerId], 'Reference changed. Review potential impact.', jobs);
+      notify(a, [managerId, a.ownerId], 'Reference changed. Review potential impact.', jobs);
       if (!a.approvals.some((p) => p.versionId === v.id)) analysisJobs(v, jobs);
       else
         for (let offset = 0; offset < v.clauses.length; offset += 6)
@@ -505,16 +508,16 @@ async function processJob(job, client, can) {
         createdAt: now(),
         approved: false,
       });
-      if (externalKinds.includes(t.kind)) notify(a, [manager()], 'Customer document awaiting approval', jobs, true);
+      if (externalKinds.includes(t.kind)) notify(a, [managerId], 'Customer document awaiting approval', jobs, true);
       break;
     }
     case 'verifyEvidence':
-      check(actor.id === manager());
+      check(actor.id === managerId);
       await verify(a, v, t, load);
       break;
     case 'draft': {
       const d = get(a.drafts, t.draftId);
-      check(actor.id === manager() || actor.id === a.ownerId);
+      check(actor.id === managerId || actor.id === a.ownerId);
       await createDraft(a, d, get(users, d.ownerId), load);
       jobs.push({ type: 'track', draftId: d.id, dueAt: new Date(Date.now() + 300000).toISOString() });
       break;
@@ -524,7 +527,7 @@ async function processJob(job, client, can) {
       if (d.status === 'matched') return;
       try {
         Object.assign(detail, await capture(a, get(users, d.ownerId), { messageId: d.messageId }, save, d));
-        if (d.changed) notify(a, [manager(), a.ownerId], 'Sent text or attachments differ from approval', jobs);
+        if (d.changed) notify(a, [managerId, a.ownerId], 'Sent text or attachments differ from approval', jobs);
       } catch (err) {
         if (job.attempts < 5) throw err;
         d.status = 'reconcile';
@@ -535,7 +538,7 @@ async function processJob(job, client, can) {
     case 'deadline': {
       const p = get(a.approvals, t.approvalId);
       if (activeVersion(a, p.entity, now().slice(0, 10))?.id !== p.id) return;
-      notify(a, [a.ownerId, manager()], 'Renewal review due before ' + p.noticeDate, jobs, true);
+      notify(a, [a.ownerId, managerId], 'Renewal review due before ' + p.noticeDate, jobs, true);
       break;
     }
     case 'alert': {

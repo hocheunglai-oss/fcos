@@ -1,7 +1,8 @@
+import { termsManagerId } from './_termsWorkflow.js';
 export function termsVisible(profile, granted, env = process.env) {
   return granted === true && profile?.active === true && Boolean(profile.id) &&
-    (env.FCOS_TERMS_MODE === 'enabled' ||
-      (env.FCOS_TERMS_MODE === 'pilot' && profile.id === env.FCOS_TERMS_MANAGER_ID));
+    ((!env.FCOS_TERMS_MANAGER_SHA256 && env.FCOS_TERMS_MODE === 'enabled') ||
+      (env.FCOS_TERMS_MODE === 'pilot' && profile.id === termsManagerId(profile.id, env)));
 }
 
 // Reads are separate so preview and smoke callers cannot pass through a mutation.

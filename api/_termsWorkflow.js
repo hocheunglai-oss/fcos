@@ -31,10 +31,19 @@ const managerActions = new Set([
   'link',
   'verifyEvidence',
 ]);
+export function termsManagerId(id, env = process.env) {
+  const bound = env.FCOS_TERMS_MANAGER_SHA256;
+  if (!bound) return env.FCOS_TERMS_MANAGER_ID;
+  // A deployment-bound pilot may never fall back to another identity.
+  if (env.FCOS_TERMS_MODE !== 'pilot' || env.FCOS_TERMS_MANAGER_ID || !id ||
+      createHash('sha256').update(String(id)).digest('hex') !== bound) return null;
+  return id;
+}
+
 export function authorize(action, user, env = process.env) {
-  const manager = Boolean(user?.id && user.id === env.FCOS_TERMS_MANAGER_ID);
+  const manager = Boolean(user?.id && user.id === termsManagerId(user.id, env));
   check(
-    user?.active && (env.FCOS_TERMS_MODE === 'enabled' || (manager && env.FCOS_TERMS_MODE === 'pilot')),
+    user?.active && ((!env.FCOS_TERMS_MANAGER_SHA256 && env.FCOS_TERMS_MODE === 'enabled') || (manager && env.FCOS_TERMS_MODE === 'pilot')),
     'T&C access disabled',
     403,
   );
