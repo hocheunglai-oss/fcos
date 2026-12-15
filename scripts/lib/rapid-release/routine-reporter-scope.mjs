@@ -34,6 +34,10 @@ export const reviewedRoutineReporterBlobs = Object.freeze({
     ['tests/emailRouterMailboxStatus.test.js', null, 'fe30159222c8ce418a784b9aaea7914d452891ed'],
     ['tests/emailRouterSchema.test.js', 'c77db38c4245a9149764fc2200a83b697d38e70c', '6f293a468e985239ab09e70655eb9fa0dc8c40f2'],
   ],
+  'hedge-preview-capabilities': [
+    ['api/_hedgeDeskService.js', '328525b346bf3c83ec6d485251cc4ca6bc020456', 'f86373a4852d4ed677277daabdfb678decdceaa1'],
+    ['tests/stagedModuleReads.test.js', '4d5aba413d040fe081b4a3da38800f9aded4a0bc', 'd8017a21d2ed98fcb4ca6acc785d61d0dd0139a5'],
+  ],
   'markets-incident-review': [
     ['api/_systemIncidentRecovery.js', '311e391a734672169eaa4d120d8f55a2a7ddfadd', 'afebcee6ae3180dbe9377460054fdaf7976ec605'],
     ['api/functions/[name].js', '49fa11e4406795d5c98173230cbb808619bc1e01', '30098e7e281927a2bed7e2d42c9119e6f80ca134'],

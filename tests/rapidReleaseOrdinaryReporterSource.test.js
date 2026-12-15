@@ -257,3 +257,24 @@ test('Markets incident guard binds the exact dispatcher, recovery, UI and tests'
     f.data.newTree.tree[index].sha = original;
   }
 });
+
+test('Hedge Desk Preview admission requires both reviewed blobs before and after the change', async () => {
+  const pins = [
+    ['api/_hedgeDeskService.js', '328525b346bf3c83ec6d485251cc4ca6bc020456', 'f86373a4852d4ed677277daabdfb678decdceaa1'],
+    ['tests/stagedModuleReads.test.js', '4d5aba413d040fe081b4a3da38800f9aded4a0bc', 'd8017a21d2ed98fcb4ca6acc785d61d0dd0139a5'],
+  ];
+  const f = reviewedBlobFixture(pins);
+  assert.equal(routineReporterScope(f.manifest.paths), 'hedge-preview-capabilities');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, f.manifest.paths);
+  assert.equal(routineReporterScope(f.manifest.paths.slice(0, 1)), null);
+  assert.equal(routineReporterScope([...f.manifest.paths, 'api/functions/[name].js']), null);
+
+  for (const tree of [f.data.baseTree, f.data.newTree]) {
+    for (const row of tree.tree.filter(entry => f.manifest.paths.includes(entry.path))) {
+      const original = row.sha;
+      row.sha = '9'.repeat(40);
+      await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+      row.sha = original;
+    }
+  }
+});
