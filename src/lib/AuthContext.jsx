@@ -154,7 +154,7 @@ export const AuthProvider = ({ children }) => {
     if (!isLocalAdminAllowed) throw new Error(authConfigurationError);
     setClientSessionOwner(LOCAL_ADMIN_USER.id);
     setUser(LOCAL_ADMIN_USER);
-    setModuleAccess(FULL_ACCESS);
+    setModuleAccess({ ...FULL_ACCESS, terms_management: false });
     setModuleAccessLevels(fullAccessLevels());
     setApplications(LOCAL_APPLICATIONS);
     setCapabilities(FULL_CAPABILITIES);
@@ -429,6 +429,7 @@ export const AuthProvider = ({ children }) => {
   const checkAppState = () => checkUserAuth({ showLoader: false });
   const hasModuleAccess = useCallback((moduleId) => {
     if (!moduleId) return true;
+    if (moduleId === 'terms_management') return moduleAccess[moduleId] === true;
     if (isAdministratorUserType(user?.user_type)) return true;
     return moduleAccess[moduleId] === true;
   }, [moduleAccess, user?.user_type]);

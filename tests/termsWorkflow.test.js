@@ -1,3 +1,4 @@
+import { termsVisible } from '../api/_termsHandlers.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -218,4 +219,15 @@ test('AI mail suggestions are limited to selected clause IDs and omit internal n
     },
   );
   assert.deepEqual(suggestedIds, ['one']);
+});
+
+test('terms navigation requires an active, granted pilot identity even for administrators', () => {
+  const manager = { id: 'm', active: true, user_type: 'administrator' };
+  const env = { FCOS_TERMS_MODE: 'pilot', FCOS_TERMS_MANAGER_ID: 'm' };
+  assert.equal(termsVisible(manager, true, env), true);
+  assert.equal(termsVisible(manager, false, env), false);
+  assert.equal(termsVisible(manager, true, {}), false);
+  assert.equal(termsVisible({ ...manager, active: false }, true, env), false);
+  assert.equal(termsVisible({ ...manager, id: 'other' }, true, env), false);
+  assert.equal(termsVisible(manager, true, { FCOS_TERMS_MODE: 'pilot' }), false);
 });

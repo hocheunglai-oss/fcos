@@ -1,4 +1,4 @@
-import { termsHandlers } from '../_termsHandlers.js';
+import { termsHandlers, termsVisible } from '../_termsHandlers.js';
 import { koreaDeskDescribeCacheVersion, koreaDeskCondition, requireKoreaDeskField } from '../_koreaDeskScope.js';
 import { createTradeFxFunctionHandlers, sendTradeFxPreflight, TRADE_FX_FUNCTION_MODULES, tradeCashValuationAvailable } from '../_tradeFxFunctionRoutes.js';
 import { setManagedUserActivation } from '../_fcunoManagedActivation.js';
@@ -859,6 +859,7 @@ async function authContext(body, req, accessContext) {
   const effectiveAccess = readOnlyCi ? null : await loadEffectiveGroupAccess(client, profile);
 
   const moduleAccess = Object.fromEntries(ADMIN_APP_MODULES.map((module) => [module.id, permissionCanView(module.id, permissionValues[module.id])]));
+  if (moduleAccess.terms_management) moduleAccess.terms_management = !readOnlyCi && termsVisible(profile, true);
   const applications = readOnlyCi ? [] : await listPortalApplicationsForUser({
     client,
     profile,

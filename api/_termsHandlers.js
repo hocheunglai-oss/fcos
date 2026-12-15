@@ -1,3 +1,9 @@
+export function termsVisible(profile, granted, env = process.env) {
+  return granted === true && profile?.active === true && Boolean(profile.id) &&
+    (env.FCOS_TERMS_MODE === 'enabled' ||
+      (env.FCOS_TERMS_MODE === 'pilot' && profile.id === env.FCOS_TERMS_MANAGER_ID));
+}
+
 // Reads are separate so preview and smoke callers cannot pass through a mutation.
 export function termsHandlers({ requireCronAuthorization, supabaseAdminClient, userHasAnyModuleAccess }) {
   async function request(body, context) {
