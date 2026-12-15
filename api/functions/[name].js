@@ -1,3 +1,4 @@
+import { termsHandlers } from '../_termsHandlers.js';
 import { koreaDeskDescribeCacheVersion, koreaDeskCondition, requireKoreaDeskField } from '../_koreaDeskScope.js';
 import { createTradeFxFunctionHandlers, sendTradeFxPreflight, TRADE_FX_FUNCTION_MODULES, tradeCashValuationAvailable } from '../_tradeFxFunctionRoutes.js';
 import { setManagedUserActivation } from '../_fcunoManagedActivation.js';
@@ -397,6 +398,7 @@ const ADMIN_APP_MODULES = [
     path: '/account-managers',
     sortOrder: 85,
   },
+  { id: 'terms_management', label: 'T&C Management', path: '/terms-management', sortOrder: 85 },
   { id: 'master_contracts', label: 'Master Contracts', path: '/master-contracts', sortOrder: 84 },
   { id: 'markets', label: 'Markets', path: '/markets', sortOrder: 86 },
   { id: 'special_terms', label: 'Special Terms', path: '/special-terms', sortOrder: 87 },
@@ -546,6 +548,7 @@ const FALLBACK_TYPE_PERMISSIONS = {
     brokers: true,
     report_archive: true,
     buyers_administrator: false,
+    terms_management: false,
     master_contracts: true,
     hedge_desk: true,
     markets: true,
@@ -565,6 +568,7 @@ const FALLBACK_TYPE_PERMISSIONS = {
     brokers: true,
     report_archive: true,
     buyers_administrator: false,
+    terms_management: false,
     master_contracts: false,
     hedge_desk: true,
     markets: true,
@@ -584,6 +588,7 @@ const FALLBACK_TYPE_PERMISSIONS = {
     brokers: false,
     report_archive: false,
     buyers_administrator: false,
+    terms_management: false,
     master_contracts: false,
     hedge_desk: false,
     markets: true,
@@ -603,6 +608,7 @@ const FALLBACK_TYPE_PERMISSIONS = {
     brokers: true,
     report_archive: false,
     buyers_administrator: false,
+    terms_management: false,
     master_contracts: false,
     hedge_desk: false,
     markets: true,
@@ -622,6 +628,7 @@ const FALLBACK_TYPE_PERMISSIONS = {
     brokers: false,
     report_archive: false,
     buyers_administrator: false,
+    terms_management: false,
     master_contracts: false,
     hedge_desk: false,
     markets: true,
@@ -1157,7 +1164,7 @@ async function listAccessModel(client) {
   return { userTypes, typePermissions, typeCapabilities };
 }
 
-const AUTH_EXEMPT_HANDLERS = new Set(['releaseListSyncCron', 'outstandingBuyerInvoicesEmailCron', 'paymentCollectionsReconcileCron', 'portalEntitlementSyncCron', 'collaborationDailyCron', 'growthCoachingDailyCron', 'hedgeDeskMaintenanceCron', 'marketReportDriveSyncCron', 'masterContractReconcileCron', 'emailRouterMaintenanceCron', 'missingNomBReminderCron', 'missingNomBWeeklyCron']);
+const AUTH_EXEMPT_HANDLERS = new Set(['termsReviewCron', 'releaseListSyncCron', 'outstandingBuyerInvoicesEmailCron', 'paymentCollectionsReconcileCron', 'portalEntitlementSyncCron', 'collaborationDailyCron', 'growthCoachingDailyCron', 'hedgeDeskMaintenanceCron', 'marketReportDriveSyncCron', 'masterContractReconcileCron', 'emailRouterMaintenanceCron', 'missingNomBReminderCron', 'missingNomBWeeklyCron']);
 
 const HANDLER_MODULE_ACCESS = {
   missingNomBList: ['dashboard'],
@@ -1272,6 +1279,8 @@ const HANDLER_MODULE_ACCESS = {
   hedgeDeskMaintenanceCron: [],
   releaseListSyncCron: [],
   marketReportDriveSyncCron: [],
+  termsManagement: ['terms_management'], termsReviewList: ['terms_management'],
+  termsReviewCron: [],
   masterContractsList: ['master_contracts'],
   masterContractDetail: ['master_contracts'],
   masterContractSave: ['master_contracts'],
@@ -19195,6 +19204,7 @@ const handlers = {
   hedgeDeskMaintenanceCron,
   releaseListSyncCron,
   marketReportDriveSyncCron,
+  ...termsHandlers({ requireCronAuthorization, supabaseAdminClient, userHasAnyModuleAccess }),
   masterContractsList,
   masterContractDetail,
   masterContractSave,

@@ -9,6 +9,7 @@ const PURPOSE_KEYS = new Set([
   'incoming_payment_reports',
   'growth_coaching',
   'fcos_updates',
+  'terms_review',
   'hedge_settlement',
   'hedge_sfs_reports',
   'email_router_mailbox',

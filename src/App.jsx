@@ -35,6 +35,7 @@ const Markets = lazy(() => import('@/pages/Markets'));
 const SpecialTerms = lazy(() => import('@/pages/SpecialTerms'));
 const SpecialTermEditor = lazy(() => import('@/pages/SpecialTermEditor'));
 const EmailRouter = lazy(() => import('@/pages/EmailRouter'));
+const TermsManagement = lazy(() => import('@/pages/TermsManagement'));
 const MasterContracts = lazy(() => import('@/pages/MasterContracts'));
 
 function RouteLoader() {
@@ -125,6 +126,7 @@ const AuthenticatedApp = () => {
             <Route path="/brokers" element={<ModuleGate moduleId="brokers"><BrokerWorkspace /></ModuleGate>} />
             <Route path="/report-archive" element={<RedirectWithTab path="/brokers" tab="archive" />} />
             <Route path="/account-managers" element={<ModuleGate moduleId="buyers_administrator"><AccountManagers /></ModuleGate>} />
+            <Route path="/terms-management" element={<ModuleGate moduleId="terms_management"><TermsManagement /></ModuleGate>} />
             <Route path="/master-contracts" element={<ModuleGate moduleId="master_contracts"><MasterContracts /></ModuleGate>} />
             <Route path="/markets" element={<ModuleGate moduleId="markets"><Markets /></ModuleGate>} />
             <Route path="/special-terms" element={<ModuleGate moduleId="special_terms"><SpecialTerms /></ModuleGate>} />
