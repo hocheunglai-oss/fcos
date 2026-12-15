@@ -125,3 +125,9 @@ export async function createDraft(a, d, user, load, send = graph) {
     signature: signature(payload.body.content, files.slice(1)),
   });
 }
+
+export async function selectedMessageText(user, b, read = graph) {
+  const path = mailboxPath(user, b.mailbox) + '/messages/' + mid(b.messageId) + '?$select=subject,body';
+  const msg = await read(path, { headers: { prefer: 'outlook.body-content-type="text"' } });
+  return [msg.subject, msg.body?.content].filter(Boolean).join('\n');
+}

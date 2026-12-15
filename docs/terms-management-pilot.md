@@ -23,6 +23,6 @@ For each pilot step record the exact build, reviewer, input version, expected ou
 
 ## Known limits and rollback
 
-The pilot stores revision snapshots as JSON with separate private files and queue entries. The workspace loads all accessible records. Measure size and latency before expanding access. Review file isolation, duplicate upload recovery, concurrent approvals, processing costs and queue capacity before rollout. Imported emails require manual clause selection. AI coverage, related-clause changes and date findings remain advisory.
+The pilot stores revision snapshots as JSON with separate private files and queue entries. The workspace loads all accessible records. Measure size and latency before expanding access. Review file isolation, duplicate upload recovery, concurrent approvals, processing costs and queue capacity before rollout. Optional suggestions use the selected message text and agreement clauses. Confirm the links before importing. AI coverage, related-clause changes and date findings remain advisory.
 
 To suspend processing, disable the mode and alerts, remove module access and reconcile outstanding jobs and mailbox effects. Preserve history and documents. Use the verified FCOS rollback artifact and standard release controls. Do not drop tables as a rollback shortcut.

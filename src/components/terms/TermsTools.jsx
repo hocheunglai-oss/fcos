@@ -298,8 +298,9 @@ export default function TermsTools({ tab, data, agreement, version, call, busy }
             className="mt-3 flex gap-2"
             onSubmit={async (e) => {
               e.preventDefault();
-              const r = await call('mailSearch', fields(e));
-              if (r) setMail(r.messages || []);
+              const scope = fields(e);
+              const r = await call('mailSearch', scope);
+              setMail((r?.messages || []).map((m) => ({ ...m, mailbox: scope.mailbox })));
             }}
           >
             <select className={input} name="mailbox" required>
@@ -319,9 +320,8 @@ export default function TermsTools({ tab, data, agreement, version, call, busy }
               className="mt-3 rounded-lg bg-slate-50 p-3 text-sm"
               onSubmit={(e) => {
                 e.preventDefault();
-                const f = fields(e);
                 call('importMail', {
-                  mailbox: f.mailbox,
+                  mailbox: m.mailbox,
                   messageId: m.id,
                   versionId: version?.id,
                   clauseIds: new FormData(e.currentTarget).getAll('clauseId').filter(Boolean),
@@ -332,14 +332,40 @@ export default function TermsTools({ tab, data, agreement, version, call, busy }
               <p>
                 {m.from} · {m.receivedDateTime}
               </p>
-              <select name="mailbox" required className={`${input} mt-2`}>
-                <option value="">Select source mailbox</option>
-                {(data.mailboxes || []).map((x) => (
-                  <option key={x}>{x}</option>
-                ))}
-              </select>
-              <select multiple aria-label="Link one or more clauses" name="clauseId" className={`${input} mt-2`}>
-                <option value="">Select clause</option>
+              <p className="text-slate-500">{m.mailbox}</p>
+              {version && (
+                <button
+                  type="button"
+                  className="my-2 font-medium text-sky-700 underline"
+                  disabled={busy}
+                  onClick={async () => {
+                    const result = await call('suggestMail', {
+                      mailbox: m.mailbox,
+                      messageId: m.id,
+                      versionId: version.id,
+                    });
+                    if (result)
+                      setMail((rows) =>
+                        rows.map((row) => (row.id === m.id ? { ...row, suggestions: result.suggestedIds } : row)),
+                      );
+                  }}
+                >
+                  Suggest clause links with AI
+                </button>
+              )}
+              <p className="text-xs">
+                Only this message and the selected agreement text are used for suggestions. Check the links before
+                importing.
+              </p>
+              {m.suggestions && <p>{m.suggestions.length} suggested · adjust below</p>}
+              <select
+                key={JSON.stringify(m.suggestions)}
+                defaultValue={m.suggestions || []}
+                multiple
+                aria-label="Link one or more clauses"
+                name="clauseId"
+                className={`${input} mt-2`}
+              >
                 {(version?.clauses || []).map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.number || c.id} · {c.title || c.text.slice(0, 58)}

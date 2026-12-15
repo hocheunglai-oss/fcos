@@ -196,3 +196,26 @@ test('pending sent copy lookups retry without constructing a draft', async (t) =
     assert.equal(writes, 1);
   }
 });
+
+test('AI mail suggestions are limited to selected clause IDs and omit internal notes', async () => {
+  const { suggestClauses } = await import('../api/_termsManagement.js');
+  const { suggestedIds } = await suggestClauses(
+    'Terms from contact@example.test',
+    [{ id: 'one', text: 'Invoice terms', assessment: { reasoning: 'PRIVATE' }, number: '9' }],
+    {
+      model: 'fixture',
+      apiKey: 'fixture',
+      fetchImpl: async (_, options) => {
+        assert.doesNotMatch(options.body, /PRIVATE|contact@example/);
+        assert.equal(JSON.parse(options.body).store, false);
+        return {
+          ok: true,
+          json: async () => ({
+            output: [{ content: [{ type: 'output_text', text: '{"ids":["one","one","wrong"]}' }] }],
+          }),
+        };
+      },
+    },
+  );
+  assert.deepEqual(suggestedIds, ['one']);
+});

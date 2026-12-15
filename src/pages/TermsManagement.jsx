@@ -478,7 +478,7 @@ export default function TermsManagement() {
                 </div>
               )}
               <TermsTools
-                key={agreement.id}
+                key={agreement.id + version?.id}
                 tab={tab}
                 data={data}
                 agreement={agreement}
