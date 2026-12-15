@@ -1,3 +1,5 @@
+import { updatesRecoveryId } from './routine-reporter-scope.mjs';
+import { sameUpdatesBuild, updatesQualityRun, verifyUpdatesRecovery } from './updates-build-recovery.mjs';
 import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-payment-cutover-policy.mjs';
 import { digest, git, requireCondition as check, targets, validateManifest } from './contract.mjs';
 import { original, verifyOriginal } from './fx-vercel-terminal-closure.mjs';
@@ -83,6 +85,7 @@ const dashboardObservationArchive = Object.freeze({
 });
 
 export function fxBuildAdoptionRunId(manifest) {
+  if (manifest.releaseId === updatesRecoveryId) return updatesQualityRun;
   if (manifest.releaseId === dashboardObservationRecoveryReleaseId) return dashboardObservationArchive.runId;
   if (manifest.releaseId === monthlyOfficeWorkbookRecoveryReleaseId) return monthlyOfficeWorkbookArchive.runId;
   if ([stemFixedUnitSuccessorId, stemFixedPaymentLayoutReleaseId].includes(manifest.releaseId)) return stemFixedUnitArchive.runId;
@@ -97,6 +100,7 @@ export function fxBuildAdoptionRunId(manifest) {
 export const isFxBuildAdoption = manifest => fxBuildAdoptionRunId(manifest) !== null;
 
 export function sameRecoveredFxBuild(receipt, manifest) {
+  if (manifest.releaseId === updatesRecoveryId) return sameUpdatesBuild(receipt, manifest);
   if (manifest.releaseId === dashboardObservationRecoveryReleaseId) {
     return isDashboardReporterContinuation(manifest) && digest(receipt) === dashboardObservationArchive.receiptDigest;
   }
@@ -151,6 +155,7 @@ function matchesStemFixedArchive(archive, pin) {
 }
 
 export async function verifyFxBuildAdoption({ github, sourceManifest, manifest, build, run, jobs, workflowProof, controller }) {
+  if (manifest.releaseId === updatesRecoveryId) return verifyUpdatesRecovery({ github, sourceManifest, manifest, build, run, workflowProof, controller });
   if (manifest.releaseId === dashboardObservationRecoveryReleaseId) {
     const pin = dashboardObservationArchive;
     const releaseId = DASHBOARD_REPORTER_RELEASE.releaseId;

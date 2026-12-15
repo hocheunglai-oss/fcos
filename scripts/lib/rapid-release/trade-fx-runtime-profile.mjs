@@ -4,7 +4,7 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
-import { routineReporterReleaseId, routineReporterScope } from './routine-reporter-scope.mjs';
+import { matchesRoutineRelease, updatesRecoveryId, routineReporterScope } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
 export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
@@ -508,7 +508,7 @@ export function isOrdinaryAppReporterContinuation(manifest) {
 export function isRoutineAppReporterContinuation(manifest) {
   const sha = manifest?.candidate?.sha;
   return usesTradeFxDedicatedReporter(manifest) && /^[a-f0-9]{40}$/u.test(sha || '')
-    && manifest.releaseId === routineReporterReleaseId(sha);
+    && matchesRoutineRelease(sha, manifest.releaseId);
 }
 
 export function requiresDashboardExpectedProfitSmoke(manifest) {
@@ -873,7 +873,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     'NOM_B_WEEKLY_ACTIVATION_SCOPE_INVALID');
     return;
   }
-  if (/^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
+  if (releaseId === updatesRecoveryId || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
     // Stage and promotion bind the schema and lock to the independently verified live reporter receipt.
     enforce(isRoutineAppReporterContinuation({ runtimeProfile: profile, releaseId, candidate })

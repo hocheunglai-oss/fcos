@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths,
+  reviewedRoutineReporterBlobs, routineReporterScope, matchesRoutineRelease, workNotificationActionPaths,
 } from './routine-reporter-scope.mjs';
 import { isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
@@ -19,11 +19,11 @@ const fail = 'ORDINARY_REPORTER_SOURCE_INVALID';
 export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const candidate = manifest?.candidate?.sha, previous = manifest?.previous?.sha;
   check(typeof github?.read === 'function' && isSha(candidate) && isSha(previous) && candidate !== previous, fail);
-  const v1 = manifest?.releaseId === routineReporterReleaseId(candidate);
+  const v1 = matchesRoutineRelease(candidate, manifest?.releaseId);
   const scope = v1 ? routineReporterScope(manifest?.paths) : null;
   check(!v1 || scope !== null, fail);
   // A malformed v1 identifier must never fall through to the legacy path.
-  check(v1 || !String(manifest?.releaseId || '').endsWith('-routine-app-v1'), fail);
+  check(v1 || !String(manifest?.releaseId || '').includes('-routine-app-v1'), fail);
   const { repository, account } = targets(), route = `/repos/${repository}`;
   const repo = await github.read(route);
   check(repo?.full_name === repository && repo.id === 1278654816 && repo.owner?.login === account, fail);
