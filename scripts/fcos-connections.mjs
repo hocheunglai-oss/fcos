@@ -62,12 +62,6 @@ function executablePath(command) {
   return command.includes('/') ? path.resolve(REPO_ROOT, command) : command;
 }
 
-function executableExists(command) {
-  const resolved = executablePath(command);
-  if (resolved.includes('/')) return existsSync(resolved);
-  return spawnSync('/usr/bin/which', [resolved], { stdio: 'ignore' }).status === 0;
-}
-
 function commonGitDirectory(repoRoot = REPO_ROOT) {
   const result = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
     cwd: repoRoot,
