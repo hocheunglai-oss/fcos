@@ -5,6 +5,12 @@ export function formatReleaseLabel(value) {
   return `${part('day')} ${part('month')} ${part('year')} · ${part('hour')}:${part('minute')} HKT`;
 }
 
+export function formatFcosUpdateSourceVersion(version, legacyDate) {
+  const published = /^release:(.+):dpl_[A-Za-z0-9]+$/.exec(version || '');
+  const label = published && formatReleaseLabel(published[1]);
+  return label || [version ? `Version ${version}` : '', legacyDate].filter(Boolean).join(' · ');
+}
+
 export function matchesEmbeddedBuild(build, receipt) {
   return Boolean(build?.buildId && build?.commit && build?.sourceDigest && build.buildId === receipt?.buildId && build.commit === receipt?.commit && build.sourceDigest === receipt?.sourceDigest);
 }
