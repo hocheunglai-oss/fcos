@@ -24,7 +24,7 @@ import { assertBuyerInvoiceReportConfirmation, buyerInvoiceReportConfirmation, s
 import { scopeCollectionDocumentMetadata } from '../_salesforceDocumentAccess.js';
 import { isFinalBuyerInvoice, resolveBuyerFinancialAmount } from '../_buyerFinancialAmount.js';
 import { buyerInvoiceEmailSettingsPatch, canonicalizeBuyerInvoiceEmail } from '../../src/lib/buyerInvoiceEmailSettings.js';
-import { buyerInvoiceDaysAhead, DEFAULT_BUYER_INVOICE_DAYS_AHEAD } from '../../src/lib/buyerInvoiceHorizon.js';
+import { buyerInvoiceDaysAhead, DEFAULT_BUYER_INVOICE_DAYS_AHEAD, overdueDisplayValue, overdueSeverity } from '../../src/lib/buyerInvoiceHorizon.js';
 import { earliestEtaDate, summarizeBuyerPaymentEvidence } from '../../src/lib/paymentCollectionEvidence.js';
 import { PAYMENT_POSTING_ISSUE_STATES, reconcileBuyerPaymentPosting } from '../../src/lib/paymentPostingReconciliation.js';
 import {
@@ -13730,21 +13730,6 @@ function nextBuyerInvoiceScheduleRun(settings, fromDate = new Date()) {
     }
   }
   return null;
-}
-
-function overdueSeverity(daysUntilDue) {
-  if (daysUntilDue == null || Number(daysUntilDue) > 0) return null;
-  const overdueDays = Math.abs(Number(daysUntilDue));
-  if (overdueDays >= 14) return 'red';
-  if (overdueDays >= 7) return 'orange';
-  return 'yellow';
-}
-
-function overdueDisplayValue(daysUntilDue) {
-  if (daysUntilDue == null) return '-';
-  const overdue = -Number(daysUntilDue);
-  const value = Object.is(overdue, -0) ? 0 : overdue;
-  return value.toLocaleString();
 }
 
 function overdueEmailStyles(daysUntilDue, prpspStatus) {
