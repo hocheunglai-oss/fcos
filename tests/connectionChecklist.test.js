@@ -14,6 +14,7 @@ import {
   CONNECTION_VERIFY_COMMAND,
   canonicalConnectionAttestation,
   connectionAttestationState,
+  connectionProviderStatus,
   sanitizeConnectionAttestation,
 } from '../src/lib/connectionChecklist.js';
 import { resolveSalesforceBrowserAuthentication } from '../scripts/fcos-connections.mjs';
@@ -261,4 +262,49 @@ test('policy 11 evidence remains readable only for historical audit', () => {
   assert.equal(decoded.verifiedAt, VERIFIED_AT);
   assert.equal(connectionAttestationState(decoded, observedAt, historical).verifiedCount, CONNECTION_TARGETS.length);
   assert.equal(sanitizeConnectionAttestation(attestation({ policyVersion: 10 }), historical), null);
+});
+
+test('the connection summary does not count a conflicting provider identity', () => {
+  for (const identityStatus of ['mismatch', 'authentication_blocked', 'unavailable', 'error', 'unknown']) {
+    const report = attestation();
+    report.providers.github = providerReport('github', { identityStatus, identityVerified: true });
+    const state = connectionAttestationState(report, VERIFIED_AT);
+    assert.equal(state.status, 'failed', identityStatus);
+    assert.equal(state.verifiedCount, CONNECTION_TARGETS.length - 1);
+  }
+});
+
+test('connection status observes the clock skew boundary and rejects impossible timestamps', () => {
+  const skew = CONNECTION_ATTESTATION_POLICY.maxClockSkewSeconds * 1000;
+  const at = Date.parse(VERIFIED_AT);
+  assert.equal(connectionAttestationState(attestation(), at - skew).status, 'verified');
+  for (const now of [at - skew - 1, 'invalid date', new Date(NaN)]) {
+    const state = connectionAttestationState(attestation(), now);
+    assert.equal(state.status, 'failed');
+    assert.equal(state.ageSeconds, null);
+  }
+  for (const end of [at - 1, at, at + CONNECTION_ATTESTATION_POLICY.staleSeconds * 1000 + skew + 1]) {
+    const state = connectionAttestationState(attestation({ expiresAt: new Date(end).toISOString() }), at);
+    assert.equal(state.status, 'failed');
+  }
+});
+
+test('expiration takes effect at the stated instant', () => {
+  const report = attestation({ expiresAt: '2026-08-09T08:01:00.000Z' });
+  assert.equal(connectionAttestationState(report, Date.parse(report.expiresAt) - 1).status, 'verified');
+  assert.equal(connectionAttestationState(report, report.expiresAt).status, 'expired');
+});
+
+test('provider cards reflect report age without spreading a single provider failure to its peers', () => {
+  const report = attestation();
+  const at = Date.parse(VERIFIED_AT);
+  const status = (provider, now) => connectionProviderStatus(report.providers[provider], connectionAttestationState(report, now));
+  assert.equal(status('github', at), 'verified');
+  assert.equal(status('github', at + 901000), 'warning');
+  assert.equal(status('github', EXPIRES_AT), 'expired');
+  assert.equal(status('github', at - 301000), 'failed');
+  report.providers.github.identityStatus = 'mismatch';
+  assert.equal(status('github', at), 'failed');
+  assert.equal(status('vercel', at), 'verified');
+  assert.equal(status('vercel', EXPIRES_AT), 'expired');
 });

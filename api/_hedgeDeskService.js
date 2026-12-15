@@ -668,7 +668,8 @@ async function loadMopsMonthVerifications(client, mops) {
 }
 
 export async function loadHedgeDeskSnapshot({ client, capabilities }) {
-  const expiryAutomation = isDeploymentReadOnly()
+  const readOnly = isDeploymentReadOnly();
+  const expiryAutomation = readOnly
     ? { status: 'not_run', reason: 'deployment_read_only', readOnly: true }
     : await reconcilePaperHedgeExpiry(client);
   const entries = await Promise.all(SNAPSHOT_ENTITIES.map(async ([key, entity, limit]) => [
@@ -687,7 +688,10 @@ export async function loadHedgeDeskSnapshot({ client, capabilities }) {
     loadGovernedMarketValuation(client, { products: marketProducts.length ? marketProducts : undefined, contractMonths: marketContractMonths }),
   ]);
   const auditLogs = await recentEvents(client);
-  return { ...entityData, mopsMonthVerifications, brokerSettlements, marketValuation, auditLogs, capabilities, expiryAutomation };
+  const effectiveCapabilities = readOnly
+    ? Object.fromEntries(Object.keys(capabilities ?? {}).map(key => [key, false]))
+    : capabilities;
+  return { ...entityData, mopsMonthVerifications, brokerSettlements, marketValuation, auditLogs, capabilities: effectiveCapabilities, expiryAutomation };
 }
 
 export async function handleHedgeDeskEntity(body, profile, { client, capabilities }) {

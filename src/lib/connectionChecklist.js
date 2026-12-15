@@ -104,24 +104,46 @@ export function sanitizeConnectionAttestation(value, { historical = false } = {}
   };
 }
 
+function connectionProviderVerified(report) {
+  return report?.identityVerified === true
+    && report.identityStatus === 'verified'
+    && report.targetPin === 'verified'
+    && report.permissionStatus === 'verified'
+    && report.cliVersionStatus !== 'incompatible';
+}
+
+export function connectionProviderStatus(report, summary) {
+  if (!report || summary.status === 'unavailable') return 'unavailable';
+  if (summary.ageSeconds == null || !connectionProviderVerified(report)) return 'failed';
+  if (summary.status === 'expired' || summary.ageSeconds > CONNECTION_ATTESTATION_POLICY.staleSeconds) return 'expired';
+  if (summary.ageSeconds > CONNECTION_ATTESTATION_POLICY.freshnessSeconds || report.warningCodes.length) return 'warning';
+  return 'verified';
+}
+
+export function validConnectionWindow(verifiedMs, expiresMs, nowMs) {
+  const { maxClockSkewSeconds, staleSeconds } = CONNECTION_ATTESTATION_POLICY;
+  return Number.isFinite(nowMs)
+    && verifiedMs <= nowMs + maxClockSkewSeconds * 1000
+    && expiresMs > verifiedMs
+    && expiresMs - verifiedMs <= (staleSeconds + maxClockSkewSeconds) * 1000;
+}
+
 export function connectionAttestationState(value, now = new Date(), options) {
   const attestation = sanitizeConnectionAttestation(value, options);
   if (!attestation) return { status: 'unavailable', ageSeconds: null, verifiedCount: 0, warningCount: 0 };
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
   const verifiedMs = new Date(attestation.verifiedAt).getTime();
   const expiresMs = new Date(attestation.expiresAt).getTime();
+  if (!validConnectionWindow(verifiedMs, expiresMs, nowMs)) {
+    return { status: 'failed', ageSeconds: null, verifiedCount: 0, warningCount: 0 };
+  }
   const ageSeconds = Math.max(0, Math.floor((nowMs - verifiedMs) / 1000));
-  const verifiedCount = Object.values(attestation.providers).filter((provider) => (
-    provider.identityVerified
-    && provider.targetPin === 'verified'
-    && provider.permissionStatus === 'verified'
-    && provider.cliVersionStatus !== 'incompatible'
-  )).length;
+  const verifiedCount = Object.values(attestation.providers).filter(connectionProviderVerified).length;
   const warningCount = Object.values(attestation.providers).reduce((count, provider) => count + provider.warningCodes.length, 0);
   let status = 'verified';
-  if (nowMs > expiresMs || ageSeconds > CONNECTION_ATTESTATION_POLICY.staleSeconds) status = 'expired';
+  if (nowMs >= expiresMs || ageSeconds > CONNECTION_ATTESTATION_POLICY.staleSeconds) status = 'expired';
+  else if (verifiedCount !== CONNECTION_TARGETS.length) status = 'failed';
   else if (ageSeconds > CONNECTION_ATTESTATION_POLICY.freshnessSeconds || warningCount) status = 'warning';
-  if (verifiedCount !== CONNECTION_TARGETS.length) status = 'failed';
   return { status, ageSeconds, verifiedCount, warningCount };
 }
 
