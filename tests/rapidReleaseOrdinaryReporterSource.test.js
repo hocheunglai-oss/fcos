@@ -303,3 +303,30 @@ test('Settings attestation admission binds the exact endpoint, status cards and 
     }
   }
 });
+
+test('FCOS Updates admission binds the reviewed live and candidate release-note blobs', async () => {
+  const pins = [
+    ['api/_fcosUpdates.js', '4ecdb73dabee7ca55ce5866aebdf1bd76080619a', '45aa446a4179fca32315b290908d105bd1a642c1'],
+    ['api/_releaseHistory.js', null, 'ea7b5e9ed187b728fe5a6a29b0a0b27d84255233'],
+    ['api/release-label.js', '72cf278433fd778bc64ae315a0cf5222d85e14b4', '969d1b1d631f50718a1af5c581b4e4f746970977'],
+    ['src/components/admin/FcosUpdatesPanel.jsx', '8f64f9843342c0c756176aa27a9be7ed97a92972', 'f309b7c56cf2765580c0b578f65d5ef004ef8339'],
+    ['src/content/page-methodologies.json', '0014df93ce5732b41d21ca4c623bb9a41ef0275c', 'e58977d32e2bd5f91a6d41dcfd900982af91c7be'],
+    ['src/lib/pageMethodologies.js', '047fc8c204b5e4b98e02393f593ed2cf79a94723', 'fac33bd81b257dc7f02d10b7aed751d60a4f3bf7'],
+    ['src/lib/releaseLabel.js', 'f670b5c0e43ea3911f30de85410290b81cbd2d5a', '44504cd83c5481e4d15583feecac120abe49a741'],
+    ['tests/fcosUpdates.test.js', '5c5a9666665067d500a1ddbc50e0ccd0a42ceb06', '8bbbfd7a045447a63a4e0a4df2351d6d23724177'],
+  ];
+  const f = reviewedBlobFixture(pins);
+  assert.equal(routineReporterScope(f.manifest.paths), 'fcos-updates-verified-notes');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, f.manifest.paths);
+  assert.equal(routineReporterScope(f.manifest.paths.slice(1)), null);
+  assert.equal(routineReporterScope([...f.manifest.paths, 'api/functions/[name].js']), null);
+
+  for (const tree of [f.data.baseTree, f.data.newTree]) {
+    for (const row of tree.tree.filter(entry => f.manifest.paths.includes(entry.path))) {
+      const original = row.sha;
+      row.sha = '9'.repeat(40);
+      await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+      row.sha = original;
+    }
+  }
+});
