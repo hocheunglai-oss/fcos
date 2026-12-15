@@ -160,7 +160,7 @@ test('calculates standard API cost from OpenAI token usage by interpretation mod
     reasoningTokens: 40,
     totalTokens: 1100,
     estimatedCostUsd: 0.000289,
-    pricingAsOf: '2026-09-23',
+    pricingAsOf: '2026-12-13',
   });
 });
 
@@ -421,4 +421,16 @@ test('routes early buyer payment analysis without forcing a STEM text condition'
 test('all-history buyer payment analysis has a safe nonempty scope predicate', () => {
   const interpretation = parseDashboardAiInterpretation(readyInterpretation({ analysis: 'buyer_payment_timing', groups: [], dateScope: { mode: 'all_time', start: null, end: null, label: 'All history' } }));
   assert.equal(compileDashboardAiWhere(interpretation, schema), 'Id != null');
+});
+
+test('prices actual standard model usage including the long-context boundary', () => {
+  const price = (id, input) => dashboardAiUsageFromResponse({ usage: {
+    input_tokens: input, output_tokens: 1000, input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 1000 },
+  } }, id).estimatedCostUsd;
+  assert.equal(price('gpt-6-luna', 3000), 0.000735);
+  assert.equal(price('gpt-6.1-terra', 3000), 0.0073);
+  assert.equal(price('gpt-6.2-sol', 272000), 0.5526);
+  assert.equal(price('gpt-6.2-sol', 272001), 1.100204);
+  assert.equal(price('gpt-6.3-astra', 3000), 0.0584);
+  assert.throws(() => price('auto', 3000), /unsupported/);
 });

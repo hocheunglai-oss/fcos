@@ -192,3 +192,62 @@ test('new routes explicitly require Markets or Settings access; saves require he
   assert.match(handler, /marketAssistantSettingsSave: \['settings'\]/);
   assert.match(policy, /marketAssistantSettingsSave: mutationPolicy\(\{[^\n]+"capability":"hedge_admin"/);
 });
+
+test('Market Assistant resolves automatic and manual models before every tool turn', async () => {
+  for (const [selection, model, effort] of [
+    [null, 'gpt-6.2-sol', 'low'], [{ modelId: 'auto' }, 'gpt-6.2-sol', 'low'],
+    ['gpt-6.1-terra', 'gpt-6.1-terra', 'low'], ['gpt-6.3-astra', 'gpt-6.3-astra', 'low'],
+    ['gpt-5-mini-2025-08-07', 'gpt-5-mini-2025-08-07', 'minimal'],
+    ['gpt-4o-mini-2024-07-18', 'gpt-4o-mini-2024-07-18', undefined],
+  ]) {
+    const replies = [callResponse(), finalResponse()];
+    const requests = [];
+    const result = await runMarketAssistant(settingsClient(selection), profile, {
+      messages: [{ role: 'user', content: 'Average Singapore delivered VLSFO in August 2026?' }], modelId: 'client-override',
+    }, {
+      apiKey: 'test-key', fetchImpl: async (_url, options) => { requests.push(JSON.parse(options.body)); return replies.shift(); },
+      executeTool: async () => ({ series: [{ label: 'Singapore VLSFO', stats: { average: 600, numericDateCount: 2 } }] }),
+    });
+    assert.equal(result.model, model);
+    assert.equal(requests.length, 2);
+    for (const request of requests) {
+      assert.equal(request.model, model);
+      assert.equal(request.reasoning?.effort, effort);
+      assert.equal(request.max_output_tokens, 3000);
+    }
+  }
+});
+
+test('Market Assistant ignores the retired Hedge Desk key and creates its own setting', async () => {
+  const retired = { key: 'assistant_model', value: 'gpt-6-astra', revision: 2 };
+  const client = clientFor({ hedge_settings: [retired] }, {
+    updateRow: { value: { modelId: 'auto' }, revision: 1 },
+  });
+  const initial = await marketAssistantSettings(client, { apiKey: '' });
+  assert.equal(initial.modelId, 'auto');
+  assert.equal(initial.revision, 0);
+  const saved = await saveMarketAssistantSettings(client, profile,
+    { modelId: 'auto', expectedRevision: 0 }, { apiKey: '', canManage: true });
+  assert.equal(saved.revision, 1);
+  const mutations = client.calls.filter(call => call.op !== 'select');
+  assert.equal(mutations.length, 1);
+  assert.equal(mutations[0].op, 'insert');
+  assert.equal(mutations[0].table, 'hedge_settings');
+  assert.equal(mutations[0].value.key, 'market_assistant_model');
+  assert.deepEqual(mutations[0].value.value, { modelId: 'auto' });
+});
+
+test('Market Assistant preserves all saved catalog choices in scalar and object form', async () => {
+  for (const modelId of ['auto', 'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra',
+    'gpt-4o-mini-2024-07-18', 'gpt-5-mini-2025-08-07', 'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-6-astra']) {
+    for (const value of [modelId, { modelId }]) {
+      const client = clientFor({ hedge_settings: [
+        { key: 'assistant_model', value: 'auto', revision: 2 },
+        { key: 'market_assistant_model', value, revision: 7 },
+      ] });
+      const result = await marketAssistantSettings(client, { apiKey: '' });
+      assert.deepEqual([result.modelId, result.modelSupported, result.revision], [modelId, true, 7]);
+      assert.ok(client.calls.every(call => call.op === 'select'));
+    }
+  }
+});

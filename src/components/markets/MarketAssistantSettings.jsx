@@ -57,8 +57,13 @@ export default function MarketAssistantSettings() {
           <Label htmlFor="market-assistant-model">Market Assistant model</Label>
           <Select value={modelId} onValueChange={setModelId} disabled={loading || saving || !settings?.canManage}>
             <SelectTrigger id="market-assistant-model"><SelectValue placeholder="Select a model" /></SelectTrigger>
-            <SelectContent>{(settings?.models || []).map((model) => <SelectItem key={model.id} value={model.id}>{model.label}</SelectItem>)}</SelectContent>
+            <SelectContent>{(settings?.models || []).map((model) => <SelectItem key={model.id} value={model.id}>{model.label}{model.automatic ? ' · Recommended' : model.legacy ? ' · Legacy' : ''}</SelectItem>)}</SelectContent>
           </Select>
+          {modelId === 'auto' && settings?.automaticRouting?.routes?.map(route => (
+            <p key={route.label} className="text-xs text-muted-foreground">
+              {route.modelLabel} · {route.reasoningEffort} reasoning for interactive market questions
+            </p>
+          ))}
         </div>
         <p className="text-xs text-muted-foreground">{settings?.apiConfigured ? 'OpenAI connection configured. Available models depend on the connected OpenAI project.' : 'OpenAI connection pending. You can save your model choice now; chat becomes available when the server connection is configured.'}</p>
         {settings?.modelSupported === false && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">The saved model is no longer supported. Select and save a model above to restore chat.</p>}

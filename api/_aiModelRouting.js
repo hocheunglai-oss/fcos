@@ -1,11 +1,11 @@
 import { DASHBOARD_AI_MODELS } from '../shared/aiModelCatalog.js';
 
 export const AUTO_AI_MODEL = 'auto';
-export const AI_ROUTING_VERSION = '2026-09-23.2';
+export const AI_ROUTING_VERSION = '2026-12-13.1';
 const models = new Map(DASHBOARD_AI_MODELS.map((model) => [model.id, model]));
-const LUNA = 'gpt-5.6-luna';
-const SOL = 'gpt-5.6-sol';
-const ASTRA = 'gpt-6-astra';
+const LUNA = 'gpt-6-luna';
+const SOL = 'gpt-6.2-sol';
+const ASTRA = 'gpt-6.3-astra';
 
 export const AI_MODEL_SELECTIONS = Object.freeze([
   { id: AUTO_AI_MODEL, label: 'Automatic by task', automatic: true, recommended: true,
@@ -17,7 +17,8 @@ const tasks = Object.freeze({
   dashboard_search: { label: 'Dashboard search', modelId: SOL, effort: 'low', reason: 'Validated record-search interpretation' },
   email_classification: { label: 'Email category classification', modelId: LUNA, effort: 'low', reason: 'Bounded classification into approved categories' },
   email_routing: { label: 'Email routing recommendations', modelId: SOL, effort: 'medium', reason: 'Recipient and filing recommendations require judgment' },
-  market_image: { label: 'Market image extraction', modelId: SOL, effort: 'medium', reason: 'Exact prices, units, and dates require careful extraction' },
+  market_assistant: { label: 'Market Assistant', modelId: SOL, effort: 'low', reason: 'Interactive questions with bounded market tools' },
+  market_image: { label: 'Market image extraction', modelId: 'gpt-6.1-terra', effort: 'medium', reason: 'Exact prices, units, and dates require careful extraction' },
   market_report: { label: 'Market report analysis', modelId: SOL, effort: 'medium', reason: 'Evidence-backed analysis of selected series' },
   market_commentary: { label: 'Market commentary', modelId: SOL, effort: 'medium', reason: 'Source-grounded market drivers and risks' },
   clause_drafting: { label: 'Special Terms drafting', modelId: ASTRA, effort: 'high', reason: 'Contractual qualifiers require the strongest route' },
@@ -59,6 +60,7 @@ export function resolveAiModel({ task, selection = AUTO_AI_MODEL, prompt = '', c
     modelId = selection;
     reason = 'Manual model override';
   }
+  if (task === 'market_assistant' && modelId.startsWith('gpt-5-mini')) reasoningEffort = 'minimal';
   if (modelId.startsWith('gpt-4')) reasoningEffort = null;
   return Object.freeze({ task, taskLabel: policy.label, mode: selection === AUTO_AI_MODEL ? 'automatic' : 'manual',
     selection, modelId, modelLabel: models.get(modelId).label, reasoningEffort, reason, policyVersion: AI_ROUTING_VERSION });
@@ -79,6 +81,13 @@ export function automaticRoutingFor(...taskNames) {
         { label: 'Simple buyer, vessel, port or country lookup', modelLabel: models.get(LUNA).label, reasoningEffort: 'low' },
         { label: 'Compound, numeric or ambiguous search', modelLabel: models.get(SOL).label, reasoningEffort: 'medium' },
       ];
+      if (task === 'market_report' || task === 'market_commentary') {
+        const complex = resolveAiModel({ task, contextCount: 13 });
+        return [
+          { label: route.taskLabel, modelLabel: route.modelLabel, reasoningEffort: route.reasoningEffort },
+          { label: route.taskLabel + ' (complex)', modelLabel: complex.modelLabel, reasoningEffort: complex.reasoningEffort },
+        ];
+      }
       return [{ label: route.taskLabel, modelLabel: route.modelLabel, reasoningEffort: route.reasoningEffort }];
     }),
   };
