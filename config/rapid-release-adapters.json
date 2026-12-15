@@ -141,6 +141,16 @@
       "salesforce": false,
       "database": true,
       "databaseWrite": true
+    },
+    {
+      "id": "terms-pilot-migration",
+      "status": "qualified",
+      "sourceDigest": "cd83c36e12f151375b43d0c3fd1dc47e0b9384090ddc6e131818c956aa3bd625",
+      "path": "scripts/lib/rapid-release/terms-pilot-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true,
+      "supportsDeferredStage": true
     }
   ]
 }
