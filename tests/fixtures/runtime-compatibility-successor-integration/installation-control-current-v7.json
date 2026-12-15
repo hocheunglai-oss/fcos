@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 7,
+  "previousSupplementSha256": "65f164829035d5b5ed08584d566227295d4af3f42bf2fea3a65e250380dbf1eb",
+  "sourceBindingsSha256": "75207edeeba173c6bee65c72a74ced848da8c8c13d8b476ffda7d8074621fceb",
+  "reviewedCurrentCommit": "0b9be2074b2d4b56a1164af3a24560c1e0465fb3",
+  "sources": [
+    {
+      "path": ".codex/README.md",
+      "currentSha256": "203b802dbf9dc68a272de3fe9d348b51aa9f72648d087c3044e59a9c19d0b0ac",
+      "currentByteLength": 5490,
+      "currentOid": "42ba3e21d9cde6d36c5aaa1d2e6abef4ff1b131e",
+      "retainedSource": "installation-controls-v1.json"
+    },
+    {
+      "path": ".codex/config.toml",
+      "currentSha256": "8981479b811478fab13c9c22a080f48f024fd0031a592841222e4df94f6f5b46",
+      "currentByteLength": 4369,
+      "currentOid": "103e4b46529303b64cd74d2197ab0d93f4ce3cee",
+      "retainedSource": "installation-controls-v1.json"
+    },
+    {
+      "path": ".codex/control-policy.json",
+      "currentSha256": "c04e183f6dbe10fe82d36003141ab9b8afb103a68c5ba1f1e56abee0056234d0",
+      "currentByteLength": 832,
+      "currentOid": "a8515f17c7c9c52dab39b1296048bcdeda2d5da8",
+      "retainedSource": "installation-controls-v1.json"
+    },
+    {
+      "path": ".codex/control-validation.mjs",
+      "currentSha256": "039e070e69585a1d5affcd383f86a7e655358d955f18e11321669b837457034e",
+      "currentByteLength": 4886,
+      "currentOid": "4d5b0ad4161ef1e1edb8a88cc1debd94d8b4d0aa",
+      "retainedSource": "installation-controls-v1.json"
+    },
+    {
+      "path": ".codex/setup.mjs",
+      "currentSha256": "aaf69e33b67c1d2bad065448faf41eeaf442ca35b5fe854e4046c3e26b4a11d4",
+      "currentByteLength": 7323,
+      "currentOid": "be74b285cd08d6fbea6fa0fd603f00d92322ab97",
+      "retainedSource": "installation-setup-v7.pack"
+    }
+  ],
+  "retainedSources": [
+    {
+      "path": ".codex/setup.mjs",
+      "type": "blob",
+      "oid": "0f82bf9620cf6a625b4276acbf12eb6c76056233",
+      "byteLength": 6110,
+      "sha256": "b70610746072fb1566b536e61875d272c20ee183ae61c299cec5d0e8ffff6198"
+    }
+  ],
+  "pack": {
+    "path": "installation-setup-v7.pack",
+    "count": 1,
+    "byteLength": 2242,
+    "sha256": "6ce0ddea4c3cc22d254052bd07e68586a9cd6244a43fdcbc62888bbf48f42a60"
+  }
+}
