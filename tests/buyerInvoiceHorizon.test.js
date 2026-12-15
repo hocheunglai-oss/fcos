@@ -5,7 +5,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { buyerInvoiceDueCandidates, buyerInvoiceDueDateInRange } from '../api/_buyerInvoiceDates.js';
 import { buyerInvoiceEmailSettingsPatch } from '../src/lib/buyerInvoiceEmailSettings.js';
-import { buyerInvoiceDaysAhead, DEFAULT_BUYER_INVOICE_DAYS_AHEAD } from '../src/lib/buyerInvoiceHorizon.js';
+import { buyerInvoiceDaysAhead, DEFAULT_BUYER_INVOICE_DAYS_AHEAD, overdueDisplayValue, overdueSeverity } from '../src/lib/buyerInvoiceHorizon.js';
 import { PAYMENT_DATA_RELIABLE_FROM, paymentDataReliabilityMetadata, paymentDataReliableSoql } from '../src/lib/paymentDataReliability.js';
 
 const [api, page] = await Promise.all([
@@ -96,6 +96,7 @@ function harness() {
   const names = [...new Set(fixtures.flatMap(Object.keys))];
   const fields = names.map((name) => name === 'Due_Date_Override__c' ? { name, type: 'boolean', nillable: false } : { name });
   const context = vm.createContext({
+    overdueSeverity, overdueDisplayValue,
     Date: class extends Date {
       constructor(...args) { super(...(args.length ? args : ['2026-06-30T16:15:00.000Z'])); }
     },
@@ -154,7 +155,7 @@ function harness() {
     'salesforceBuyerInvoicesSnapshot', 'buyerInvoiceReportFromSnapshot', 'salesforceBuyerInvoicesDue', 'salesforceBuyerInvoicesDueTargeted',
     'normalizeBuyerInvoiceEmailSettings', 'buyerInvoiceEmailSettings', 'serializeBuyerInvoiceEmailSettingsRow',
     'loadStoredBuyerInvoiceEmailSettings', 'saveStoredBuyerInvoiceEmailSettings', 'buyerInvoiceEmailSettingsGet', 'buyerInvoiceEmailSettingsSave',
-    'buyerInvoiceAppUrl', 'buyerInvoiceFilterUrl', 'money', 'escapeHtml', 'prettyDate', 'overdueSeverity', 'overdueDisplayValue', 'overdueEmailStyles',
+    'buyerInvoiceAppUrl', 'buyerInvoiceFilterUrl', 'money', 'escapeHtml', 'prettyDate', 'overdueEmailStyles',
     'renderBuyerInvoiceEmailContent', 'emailContentHtml', 'buyerTraderFilterHtml', 'buildBuyerInvoiceReportEmail', 'outstandingBuyerInvoicesEmailReport',
   ]) vm.runInContext(sourceFunction(api, name), context);
   return { state, context };
@@ -303,5 +304,16 @@ test('manual report binds preview and reserves before contacting the mail provid
     await assert.rejects(send((await prepare()).confirmation), unconfirmed);
     await assert.rejects(send((await prepare()).confirmation), unconfirmed);
     assert.equal(calls, before + 1);
+  }
+});
+
+test('buyer report and desktop share due-day formatting and urgency boundaries', () => {
+  for (const [days, severity, display] of [
+    [undefined, null, '-'], [null, null, '-'], [1, null, '-1'], [0, 'yellow', '0'],
+    [-6, 'yellow', '6'], ['-7', 'orange', '7'], [-13, 'orange', '13'], [-14, 'red', '14'],
+    [-1000, 'red', (1000).toLocaleString()],
+  ]) {
+    assert.equal(overdueSeverity(days), severity);
+    assert.equal(overdueDisplayValue(days), display);
   }
 });

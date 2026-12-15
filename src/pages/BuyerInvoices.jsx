@@ -45,7 +45,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { accountClKeyLabel } from '@/lib/accountDisplay';
 import { canonicalizeBuyerInvoiceEmailValue } from '@/lib/buyerInvoiceEmailSettings';
-import { buyerInvoiceDaysAhead, DEFAULT_BUYER_INVOICE_DAYS_AHEAD } from '@/lib/buyerInvoiceHorizon';
+import { buyerInvoiceDaysAhead, DEFAULT_BUYER_INVOICE_DAYS_AHEAD, overdueDisplayValue, overdueSeverity } from '@/lib/buyerInvoiceHorizon';
 import { paymentReminderCopyLine } from '@/lib/paymentReminderClipboard';
 import { reminderAccountingTotal, reminderCurrency, reminderMoney, reminderTotals } from '@/lib/paymentReminderDisplay';
 import { latestPaymentReminderSentAt } from '@/lib/paymentReminderState';
@@ -601,14 +601,6 @@ function PaymentReminderVariablePalette({ onInsert }) {
   );
 }
 
-function overdueSeverity(daysUntilDue) {
-  if (daysUntilDue == null || Number(daysUntilDue) > 0) return null;
-  const overdueDays = Math.abs(Number(daysUntilDue));
-  if (overdueDays >= 14) return 'red';
-  if (overdueDays >= 7) return 'orange';
-  return 'yellow';
-}
-
 function rowSeverityClass(row, idx) {
   if (row.prpspStatus === 'Conditional-Not Sent') return 'bg-purple-200 hover:bg-purple-300/80';
   const severity = overdueSeverity(row.daysUntilDue);
@@ -648,13 +640,6 @@ function collectionPill(status) {
 function wasPaymentReminderSentToday(row, todayKey = hongKongDateKey()) {
   const sentAt = latestPaymentReminderSentAt(row);
   return Boolean(sentAt && hongKongDateKey(sentAt) === todayKey);
-}
-
-function overdueDisplayValue(daysUntilDue) {
-  if (daysUntilDue == null) return '-';
-  const overdue = -Number(daysUntilDue);
-  const value = Object.is(overdue, -0) ? 0 : overdue;
-  return value.toLocaleString();
 }
 
 function overdueCopyStatus(daysUntilDue) {
