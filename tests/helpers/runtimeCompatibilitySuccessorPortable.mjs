@@ -116,6 +116,31 @@ export function validateInstallationDependenciesV6(bytes, packBytes) {
 export const installationDependenciesV6 = validateInstallationDependenciesV6(installationDependenciesV6Bytes,
   regularFile(FIXTURE_ROOT, 'installation-dependencies-v6.pack'));
 const retainedDependencyV6 = { pack: installationDependenciesV6.pack, sources: installationDependenciesV6.retainedSources };
+// Keep the historic setup blob independent of the current worktree installer.
+const controlsV7Bytes = regularFile(FIXTURE_ROOT, 'installation-control-current-v7.json');
+assert.equal(hash(controlsV7Bytes), 'bb26a50cac85e86b3ddeb40cd98d7535f2f34cb042cc854decab810ac015c4b8');
+const controlsV7 = JSON.parse(controlsV7Bytes);
+assert.equal(controlsV7.schemaVersion, 7);
+assert.equal(controlsV7.previousSupplementSha256, hash(installationDependenciesV6Bytes));
+assert.equal(controlsV7.sourceBindingsSha256, BINDINGS_HASH);
+assert.deepEqual(controlsV7.sources.map(row => row.path), [
+  '.codex/README.md', '.codex/config.toml', '.codex/control-policy.json',
+  '.codex/control-validation.mjs', '.codex/setup.mjs',
+]);
+assert.deepEqual(controlsV7.retainedSources.map(row => row.path), ['.codex/setup.mjs']);
+const retainedSetup = { pack: controlsV7.pack, sources: controlsV7.retainedSources };
+const controlsV8Bytes = regularFile(FIXTURE_ROOT, 'installation-control-current-v8.json');
+assert.equal(hash(controlsV8Bytes), '529f7402832bbfa04bbb59683d74316512f8de28685e2a7129cd6f8d4aae494c');
+const controlsV8 = JSON.parse(controlsV8Bytes);
+assert.equal(controlsV8.schemaVersion, 8);
+assert.equal(controlsV8.previousSupplementSha256, hash(controlsV7Bytes));
+assert.equal(controlsV8.sourceBindingsSha256, BINDINGS_HASH);
+assert.deepEqual(controlsV8.sources.map(row => row.path), [
+  '.codex/README.md', '.codex/control-policy.json', '.codex/setup.mjs',
+]);
+for (const row of controlsV8.sources) {
+  assert.equal(row.retainedSource, controlsV7.sources.find(old => old.path === row.path).retainedSource);
+}
 const currentQualityWorkflow = Object.freeze({
   path: '.github/workflows/quality.yml',
   retainedSource: 'installation-controls-v1.json',
@@ -124,7 +149,7 @@ const currentQualityWorkflow = Object.freeze({
   currentByteLength: 16815,
 });
 export const currentInstallationControlPins = new Map(
-  [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow]
+  [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow, ...controlsV7.sources, ...controlsV8.sources]
     .map(source => [source.path, Object.freeze(source)]),
 );
 const retainedControls = new Map();
@@ -161,7 +186,7 @@ export function installationCurrentV2Body() {
   return Buffer.from(retainedControlBodies(installationCurrentV2Carrier).get('config/fcosConnections.js'));
 }
 export function installationControlSource(path, current) {
-  const controls = [retainedDependencyV6, installationControlsV2]
+  const controls = [retainedSetup, retainedDependencyV6, installationControlsV2]
     .find(supplement => supplement.sources.some(row => row.path === path)) ?? installationControls;
   const entry = controls.sources.find(row => row.path === path);
   if (!entry || hash(current) === entry.sha256) { assertBoundSource(path,current); return current; }

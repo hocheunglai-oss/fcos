@@ -38,3 +38,15 @@ test('offline child admits only its exact local archive command and still refuse
     assert.equal(denied.status,1); assert.match(denied.stdout,/# historical_provider_transport_attempts 1/);
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
+
+test('current setup resolves only to the exact historical installer and rejects drift', () => {
+  const path = '.codex/setup.mjs';
+  const current = readFileSync(join(SOURCE_ROOT, path));
+  assert.equal(hash(current), currentInstallationControlPins.get(path).currentSha256);
+  const original = installationControlSource(path, current);
+  assertBoundSource(path, original);
+  assert.notEqual(hash(original), hash(current));
+  const altered = Buffer.from(current);
+  altered[0] ^= 1;
+  assert.throws(() => installationControlSource(path, altered), /Unreviewed current installation control/);
+});
