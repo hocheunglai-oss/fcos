@@ -27,7 +27,7 @@ export const CANDIDATE_NOTES = {
   title: 'AI model settings and usage',
   changes: [
     'Choose current OpenAI models or let FCOS select a model for each task.',
-    'See automatic routing choices and estimated model costs in Administration.',
+    'See automatic routing choices and estimated usage costs in Administration.',
     'Keep saved model choices and historical usage when the model catalog expands.',
   ],
 };

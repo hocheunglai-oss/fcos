@@ -3,7 +3,8 @@ import { koreaDeskDescribeCacheVersion, koreaDeskCondition, requireKoreaDeskFiel
 import { createTradeFxFunctionHandlers, sendTradeFxPreflight, TRADE_FX_FUNCTION_MODULES, tradeCashValuationAvailable } from '../_tradeFxFunctionRoutes.js';
 import { setManagedUserActivation } from '../_fcunoManagedActivation.js';
 import { deploymentSafeSupabaseFetch } from '../_deploymentReadOnlyFetch.js';
-import { withDeploymentRequestSafety } from '../_deploymentReadOnly.js';
+import { isDeploymentReadOnly, requireDeploymentMutationAllowed, withDeploymentRequestSafety } from '../_deploymentReadOnly.js';
+import { readStagedAiModelAccess } from '../_openAiResponses.js';
 import { deploymentHeader, marketCronDeploymentId, relayLiveReportCron } from '../_marketCronIngress.js';
 import { activeStemLineItems } from '../../src/lib/stemLineVisibility.js';
 import { loadEffectiveGroupAccess, permissionCanView, reportArchiveAccessLevel, REPORT_ARCHIVE_MODULE_ID, readAllAccessRows, serializeGroupUser, accessOperationError } from '../_accessGroups.js';
@@ -241,7 +242,6 @@ import { createFinanceSettingsHandlers, loadFinanceSettings } from '../_dashboar
 import { createDashboardFinanceLoader, financeToday, summarizeDashboardFinance, validateFinanceSnapshot } from '../_dashboardFinance.js';
 import { secondaryMopsFailureMessage } from '../_marketSourceHealth.js';
 import { ciModuleAccess, isReadOnlyCiProfile, isReadOnlyMarketAction, requireReadOnlyCiOperation } from '../_readOnlyCiAccess.js';
-import { isDeploymentReadOnly, requireDeploymentMutationAllowed } from '../_deploymentReadOnly.js';
 import { loadStemDetailLineItems } from '../_stemDetailLineItems.js';
 import { isReadOnlyHedgeDeskAction } from '../_deploymentReadActions.js';
 import { marketAssistantSettings, runMarketAssistant, saveMarketAssistantSettings } from '../_marketAssistant.js';
@@ -5252,6 +5252,7 @@ async function recordDashboardAiUsage(client, profile, usage) {
 
 async function dashboardAiSettingsGet(body, req, accessContext = null) {
   const context = accessContext || (await requireActiveUser(req));
+  if (body.verifyStagedModelAccess === true) return readStagedAiModelAccess({ administrator: isAdministratorUserType(context.profile.user_type) });
   const [settings, usage] = await Promise.all([loadDashboardAiSettings(context.client), loadDashboardAiUsage(context.client)]);
   return {
     settings,
