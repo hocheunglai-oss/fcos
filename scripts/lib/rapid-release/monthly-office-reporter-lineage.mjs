@@ -12,6 +12,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
+  AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
@@ -80,6 +81,14 @@ const emailRouterAnchor = Object.freeze({
   "runId": 49749129896,
   "schemaDigest": "40853e288704288e4c9830b3382b4a049fcd5686ac2e34f73a8f6d22b88b8ca5",
   "completionHash": "1ac588b6a345f41c95491cbc8b8e352d59d4bd4ca9e474a8976feac8bcbc870d"
+});
+const aiCatalogAnchor = Object.freeze({
+  releaseId: AI_MODEL_CATALOG_RELEASE.releaseId,
+  manifestHash: '070bcfb87da35e2c75558c8d6d6f0db58b5ef4d1c3b01fc2921d56da0e6e2f37',
+  prepared: 8599485969, approval: 8599738713, migration: 8599773497, postMigrationSmoke: 8599893977,
+  promotion: 8599917832, live: 8600060835, completed: 8600061127, runId: 49795807406,
+  schemaDigest: AI_MODEL_CATALOG_LIVE.schemaDigest,
+  completionHash: '845c46da4a901cae0ff1f2a26d9a4accae4ae2a9621387fe716a7e644adb5638',
 });
 const fixedExtraCostAnchor = Object.freeze({
   releaseId: FIXED_EXTRA_COST_RELEASE.releaseId,
@@ -309,8 +318,9 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const requiresBacklog = isWeeklyOutcomeContinuation(successor);
     const requiresTerms = isEmailRouterDestinationContinuation(successor);
     const requiresEmailRouter = isAiModelCatalogContinuation(successor);
+    const requiresAiCatalog = isBuyerInvoiceOverdueContinuation(successor);
     const crossesBacklogLock = isBacklogAppReporterContinuation(successor);
-    const migrationAnchor = requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
+    const migrationAnchor = requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
       : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
     requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
       && (atAnchor || depth < maximumOrdinaryPredecessors), error);
@@ -345,7 +355,11 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       continue;
     }
     requireCondition(original.previous.configurationDigest === configurationDigest,error);
-    if (requiresEmailRouter) {
+    if (requiresAiCatalog) {
+      requireCondition(isAiModelCatalogContinuation(original)
+        && Object.entries(AI_MODEL_CATALOG_LIVE).every(([key, value]) => successor.previous[key] === value), error);
+    }
+    else if (requiresEmailRouter) {
       requireCondition(isEmailRouterDestinationContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     }
     else if (requiresTerms) {
@@ -465,7 +479,7 @@ async function verifyOrdinaryReporterJournal({ github, chain, original, pin, dep
         evidenceDigest: recovered.evidenceDigest, verified: true, intentRecorded: true }]), error);
     return recovered;
   }
-  if (migrationAnchor === automationAnchor || migrationAnchor === emailRouterAnchor) {
+  if (migrationAnchor === automationAnchor || migrationAnchor === emailRouterAnchor || migrationAnchor === aiCatalogAnchor) {
     const intent = event('prerequisites.intent');
     const submitting = event('prerequisites.database_submitting');
     const operationId = `${releaseId}-prerequisites`;

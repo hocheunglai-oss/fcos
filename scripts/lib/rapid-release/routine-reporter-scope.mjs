@@ -25,6 +25,13 @@ export const dashboardGpAxisPaths = Object.freeze([
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'buyer-invoice-overdue': [
+    ['api/functions/[name].js', 'ee4e3b388a370367b4db6b4c172ff3b64b3c1d67', 'd64dc2cd7d0767ad8dddcb4f9f1cfae675feee0c'],
+    ['src/lib/buyerInvoiceHorizon.js', '21edcf5d6d65ad31ae5d3845620aa9faf3251aff', 'c81dd42c712edf400889576b57a4b83f88d9bbc1'],
+    ['src/lib/datedReleaseNotes.js', '51db50031596c8780195202b3c60ca18d6773a18', 'fb9e8d9cef24484ef34cb9296ced95217ce1b04e'],
+    ['src/pages/BuyerInvoices.jsx', '60ce46e00f9869c836c2b4e9fa1ee40d894d9d0d', '16cb8ad29a10b048c87228b53e507e3bcda25840'],
+    ['tests/buyerInvoiceHorizon.test.js', 'f8e32f94fd3867b52d2a6d11c1901978c34bc137', 'abe45df36d22eef3ad75c08118c9051cf908c6bb'],
+  ],
   'cache-refresh-callbacks': [
     ['src/api/appClient.js', '4943fc4d5bc659bb05f825dc5b251f4eaa59d57a', '1e48cdc8a1363ed661f68a66d83dd492256fe498'],
     ['tests/appClientLostSave.test.js', '13e824e903046f63b1a0e0e9a58f337f4cb5d0a8', '273354103a930a6f0ecd25c05a85436183f33e44'],

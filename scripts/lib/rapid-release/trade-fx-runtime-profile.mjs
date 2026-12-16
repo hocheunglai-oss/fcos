@@ -740,10 +740,29 @@ export function isAiModelCatalogContinuation(manifest) {
   return matchesReporterContinuation(manifest, AI_MODEL_CATALOG_RELEASE);
 }
 
+export const BUYER_INVOICE_OVERDUE_QUALIFICATION_ID = 'rapid-9802a2e589af-buyer-invoice-overdue-qualification';
+export const AI_MODEL_CATALOG_LIVE = Object.freeze({
+  sha: AI_MODEL_CATALOG_RELEASE.candidate.sha,
+  deploymentId: 'dpl_33XJ9zwKNn8EMWeV4VFaBNvJ5p5d',
+  configurationDigest: AI_MODEL_CATALOG_RELEASE.previous.configurationDigest,
+  schemaDigest: '6d64f30a58140107514b69d2fb196ad7aeff49209b8a81be477586adbfb4b67e',
+});
+
+export function isBuyerInvoiceOverdueContinuation(manifest) {
+  return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'buyer-invoice-overdue';
+}
+
+export function carriesTermsPilot(manifest) {
+  return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
+    || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest);
+}
+
 reporterHandoverAnchors.set(AI_MODEL_CATALOG_QUALIFICATION_ID,
   [EMAIL_ROUTER_DESTINATION_RELEASE.candidate, AI_MODEL_CATALOG_RELEASE.previous, 'AI_MODEL_CATALOG']);
 reporterHandoverAnchors.set(AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID,
   [EMAIL_ROUTER_DESTINATION_RELEASE.candidate, AI_MODEL_CATALOG_RELEASE.previous, 'AI_MODEL_CATALOG_REAUTH']);
+reporterHandoverAnchors.set(BUYER_INVOICE_OVERDUE_QUALIFICATION_ID,
+  [AI_MODEL_CATALOG_RELEASE.candidate, AI_MODEL_CATALOG_LIVE, 'BUYER_INVOICE_OVERDUE']);
 
 const appReporterReleases = [AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
@@ -927,7 +946,8 @@ export function isReleaseListReporterContinuation(manifest) {
 }
 
 export function isReleaseListControllerQualification(manifest) {
-  if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID, AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+  if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
+    AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
@@ -1049,6 +1069,11 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   }
   if (releaseId === updatesRecoveryId || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
+    if (routineReporterScope(paths) === 'buyer-invoice-overdue') {
+      enforce(Object.entries(AI_MODEL_CATALOG_LIVE).every(([key, value]) => previous?.[key] === value)
+        && candidate?.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
+        && selection?.modules.includes('terms_management'), 'BUYER_INVOICE_OVERDUE_BASELINE_INVALID');
+    }
     // Stage and promotion bind the schema and lock to the independently verified live reporter receipt.
     enforce(isRoutineAppReporterContinuation({ runtimeProfile: profile, releaseId, candidate })
       && /^[a-f0-9]{40}$/u.test(previous?.sha || '') && previous.sha !== candidate.sha
@@ -1237,7 +1262,7 @@ export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
     enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
   }
   return [
-    ...(isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
+    ...(carriesTermsPilot(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
       '--env', 'FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'] : []),
     ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
     '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,
