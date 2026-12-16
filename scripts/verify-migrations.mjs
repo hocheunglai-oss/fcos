@@ -10,6 +10,11 @@ import { releaseAuditReplayFixture } from './fixtures/release-audit-migration-re
 const migrationDirectory = new URL('../supabase/migrations/', import.meta.url);
 const names = (await readdir(migrationDirectory)).filter(name => name.endsWith('.sql')).sort();
 const migrationSources = await Promise.all(names.map(async name => ({ name, sql: await readFile(new URL(name, migrationDirectory), 'utf8') })));
+// The protected runner removes this exact outer transaction while retaining
+// the complete file in the ledger. Leading comments also break that contract.
+const destinationChecks = migrationSources.find(row => row.name === '20261216103000_emailrouter_destination_checks.sql');
+assert.match(destinationChecks?.sql ?? '', /^begin;\n([\s\S]+)\ncommit;\n?$/,
+  'Email Router destination checks require the protected migration envelope');
 const recordedBaseline = JSON.parse(await readFile(new URL('../config/migration-verification-baseline.json', import.meta.url), 'utf8'));
 const plan = planMigrationVerification(migrationSources, recordedBaseline);
 const databaseUrl = String(process.env.FCOS_MIGRATION_DATABASE_URL || '').trim();
@@ -42,6 +47,45 @@ async function assertRows(sql, expected, label, values = []) {
   const result = await client.query(sql, values);
   const actual = Number(result.rows[0]?.count ?? result.rowCount ?? 0);
   if (actual !== expected) throw new Error(`${label}: expected ${expected}, received ${actual}.`);
+}
+
+async function verifyDestinationChecks(label) {
+  const required = [
+    'destinations_check', 'destinations_destination_kind_check', 'destinations_revision_check',
+    'destinations_sort_order_check', 'emailrouter_destinations_enabled_label_check',
+    'emailrouter_destinations_fcos_label_check', 'emailrouter_destinations_native_routing_check',
+    'destinations_provider_directory_id_check', 'destinations_display_name_check', 'destinations_email_address_check',
+  ];
+  const { rows } = await client.query(`
+    select conname from pg_constraint
+    where conrelid = 'emailrouter.destinations'::regclass and contype = 'c' and convalidated`);
+  const found = new Set(rows.map(row => row.conname));
+  assert.deepEqual(required.filter(name => !found.has(name)), [], `${label}: missing validated Email Router checks`);
+
+  // Exercise the three checks omitted by the earlier clean-install bootstrap.
+  // The disposable fixtures must not retain even the valid control row.
+  await client.query('begin');
+  try {
+    const insert = `insert into emailrouter.destinations
+      (destination_kind, provider_directory_id, display_name, email_address, redirect_enabled)
+      values ('provider_directory', $1, $2, $3, false)`;
+    const valid = { provider_directory_id: randomUUID(), display_name: 'Test', email_address: 'test@example.invalid' };
+    for (const [field, value] of [
+      ['provider_directory_id', ' '], ['provider_directory_id', 'd'.repeat(513)],
+      ['display_name', ' '], ['display_name', 'n'.repeat(256)],
+      ['email_address', 'invalid'], ['email_address', 'Test@example.invalid'],
+    ]) {
+      await client.query('savepoint invalid_destination');
+      const row = { ...valid, [field]: value };
+      await assert.rejects(client.query(insert, [row.provider_directory_id, row.display_name, row.email_address]),
+        error => error.code === '23514' && error.constraint === `destinations_${field}_check`,
+        `${label}: expected destination check for ${field}`);
+      await client.query('rollback to savepoint invalid_destination');
+    }
+    await client.query(insert, [valid.provider_directory_id, valid.display_name, valid.email_address]);
+  } finally {
+    await client.query('rollback');
+  }
 }
 
 async function verifyRuntimeObjects(label) {
@@ -329,6 +373,7 @@ async function verifyRuntimeObjects(label) {
     `${label} external-closure columns`,
     [['external_closure_detected_at', 'external_closure_salesforce_status', 'external_closure_accepted_at', 'external_closure_accepted_by', 'external_closure_acceptance_reason']],
   );
+  await verifyDestinationChecks(label);
   const emailRouterTables = [
     'routing_folders',
     'advisor_recommendations',
