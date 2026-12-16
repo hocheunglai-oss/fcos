@@ -33,7 +33,8 @@ td{line-height:1.4}
 .slds-modal__content p{margin:10px 0}
 .slds-modal__content table{border:1px solid #dae3ee}
 .slds-modal__content th,.slds-modal__content td{padding:8px 11px}
-.preview-body{white-space:pre-wrap;margin-top:14px}
+.preview-fields{display:grid;gap:.5rem;margin-top:.75rem}
+.preview-fields lightning-textarea{--slds-c-textarea-sizing-min-height:12rem}
 .error{padding:12px;color:#a52c2c}
 
 

@@ -10,6 +10,7 @@ export default class FcbInvoiceOverview extends LightningElement {
     rows = []; loading = false; error; tab = 'all'; search = ''; account = ''; expected = ''; actual = ''; due = ''; expanded = '';
     recentOnly = false; recentFrom = ''; desktopSort = 'why'; desktopDirection = 'asc';
     methodology = false; previewOpen = false; previewLoading = false; sending = false; selectedStem = ''; selectedSupplier = ''; preview; supplierOptions = [];
+    previewRequest = 0;
     legacy = FORM_FACTOR !== 'Large';
     connectedCallback() { if (this.legacy) this.loadLegacy(); else this.load(); }
     renderedCallback() {
@@ -136,17 +137,47 @@ export default class FcbInvoiceOverview extends LightningElement {
     }
     async selectSupplier(e) { this.selectedSupplier = e.detail.value; this.preview = undefined; if (this.selectedSupplier) await this.loadPreview(); }
     async loadPreview() {
-        this.previewLoading = true; const stemId = this.selectedStem, supplierId = this.selectedSupplier;
-        try { const preview = await getBdnPreview({stemId, supplierId}); if (this.previewOpen && stemId === this.selectedStem && supplierId === this.selectedSupplier) this.preview = preview; }
-        catch(e) { this.toast('Preview unavailable', e?.body?.message || e.message, 'error'); }
-        finally { this.previewLoading = false; }
+        const request = ++this.previewRequest;
+        this.previewLoading = true;
+        try {
+            const preview = await getBdnPreview({ stemId: this.selectedStem, supplierId: this.selectedSupplier });
+            if (request === this.previewRequest) this.preview = preview;
+        } catch (e) {
+            if (request === this.previewRequest) this.toast('Preview unavailable', e?.body?.message || e.message, 'error');
+        } finally {
+            if (request === this.previewRequest) this.previewLoading = false;
+        }
     }
-    closePreview() { if (!this.sending) { this.previewOpen = false; this.preview = undefined; } }
+    editPreview(event) {
+        this.preview = { ...this.preview, [event.target.name]: event.target.value };
+    }
+    closePreview() {
+        if (this.sending) return;
+        this.previewRequest++;
+        this.previewOpen = false;
+        this.previewLoading = false;
+        this.preview = undefined;
+    }
     async send() {
-        if (!this.preview || this.sending) return; this.sending = true;
-        try { await sendBdnReminder({stemId:this.selectedStem, supplierId:this.selectedSupplier, recipient:this.preview.recipient, subject:this.preview.subject, body:this.preview.body}); this.previewOpen = false; this.preview = undefined; this.toast('Reminder sent', 'The BDN reminder was sent.', 'success'); }
-        catch(e) { this.toast('Reminder not sent', e?.body?.message || e.message, 'error'); }
-        finally { this.sending = false; }
+        if (!this.preview || this.sending) return;
+        const fields = [...this.template.querySelectorAll('[data-draft-field]')];
+        const valid = fields.map(field => {
+            field.reportValidity();
+            return field.checkValidity();
+        }).every(Boolean);
+        if (!valid) return;
+
+        this.sending = true;
+        try {
+            await sendBdnReminder({ stemId: this.selectedStem, supplierId: this.selectedSupplier, ...this.preview });
+            this.previewOpen = false;
+            this.preview = undefined;
+            this.toast('Reminder sent', 'The BDN reminder was sent.', 'success');
+        } catch (e) {
+            this.toast('Reminder not sent', e?.body?.message || e.message, 'error');
+        } finally {
+            this.sending = false;
+        }
     }
     toast(title, message, variant) { this.dispatchEvent(new ShowToastEvent({title,message,variant})); }
 

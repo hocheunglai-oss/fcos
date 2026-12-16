@@ -59,6 +59,68 @@ public class InvoiceOverviewControllerTest {
 		Test.stopTest();
 	}
 
+    @IsTest
+    static void bdnPreviewUsesDeliveryAndSupplierDefaults() {
+        STEM__c stem = new STEM__c(Name = 'Sample STEM', Expected_Delivery_Date__c = Date.newInstance(2026, 12, 11));
+        stem.Vessel__r = new Vessel__c(Name = 'JIN HAI WO');
+        stem.Port__r = new Port__c(Name = 'QINZHOU');
+        Account supplier = new Account(Name = 'Supplier Name', Accounts_Email__c = 'accounts@example.com');
+
+        Map<String, String> draft = InvoiceOverviewController.composeBdn(stem, supplier);
+        System.assertEquals('accounts@example.com', draft.get('recipient'));
+        System.assertEquals('', draft.get('cc'));
+        System.assertEquals('', draft.get('bcc'));
+        System.assertEquals('BDN Request - M/V JIN HAI WO at QINZHOU - 2026-12-11', draft.get('subject'));
+        System.assertEquals('To Supplier Name\n\nIf delivery is complete, please send us the Bunker Delivery Note (BDN) within Today.'
+            + '\n\nThank you.\n\nBest Regards,\nFratelli Cosulich Bunkers (HK) Ltd', draft.get('body'));
+
+        supplier.Accounts_Email__c = null;
+        System.assertEquals('', InvoiceOverviewController.composeBdn(stem, supplier).get('recipient'));
+    }
+
+    @IsTest
+    static void bdnSendUsesEditedAddressesAndMessage() {
+        InvoiceOverviewController.EmailData email = InvoiceOverviewController.prepareBdnReminder(
+            'first@example.com; second@example.com', 'cc@example.com, another@example.com',
+            'bcc@example.com', 'Edited subject', 'Edited message\n\nThanks!'
+        );
+        System.assertEquals('first@example.com,second@example.com', email.toAddress);
+        System.assertEquals('cc@example.com,another@example.com', email.toCCAddress);
+        System.assertEquals('bcc@example.com', email.toBCCAddress);
+        System.assertEquals('Edited subject', email.subject);
+        System.assertEquals('Edited message\n\nThanks!', email.textBody);
+
+        email = InvoiceOverviewController.prepareBdnReminder('to@example.com', null, '', 'Subject', 'Message');
+        System.assertEquals('', email.toCCAddress);
+        System.assertEquals('', email.toBCCAddress);
+    }
+
+    @IsTest
+    static void rejectsInvalidBdnDraftsAndIneligibleStem() {
+        for (List<String> values : new List<List<String>>{
+            new List<String>{' , ; ', '', '', 'Subject', 'Message'},
+            new List<String>{'to@example.com', 'bad address', '', 'Subject', 'Message'},
+            new List<String>{'to@example.com', '', 'bcc@example', 'Subject', 'Message'},
+            new List<String>{'to@example.com', '', '', 'Two\nlines', 'Message'},
+            new List<String>{'to@example.com', '', '', 'Subject', ' '}
+        }) {
+            try {
+                InvoiceOverviewController.prepareBdnReminder(values[0], values[1], values[2], values[3], values[4]);
+                System.assert(false, 'Invalid draft should be rejected');
+            } catch (AuraHandledException expected) {
+                System.assertEquals(0, Limits.getEmailInvocations());
+            }
+        }
+        STEM__c delivered = [SELECT Id FROM STEM__c WHERE Delivery_Date__c != null LIMIT 1];
+        Account supplier = [SELECT Id FROM Account WHERE Name = 'Overview Test Supplier'];
+        try {
+            InvoiceOverviewController.sendBdnReminder(delivered.Id, supplier.Id, 'to@example.com', '', '', 'Subject', 'Message');
+            System.assert(false, 'Ineligible STEM should be rejected before sending');
+        } catch (AuraHandledException expected) {
+            System.assertEquals(0, Limits.getEmailInvocations());
+        }
+    }
+
     @isTest
     static void testSendEmail(){
         Test.startTest();
