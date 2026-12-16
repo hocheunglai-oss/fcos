@@ -55,6 +55,45 @@
         </section><footer>Each STEM counts once in All open and can appear in several tabs. Search and filters apply before tab counts. Deliveries before 1 Jan 2026 are excluded. The optional 14-day filter uses actual delivery, or expected delivery when actual is absent. Expand a STEM for parties and document coverage.</footer>
     </main>
     <template if:true={methodology}><section role="dialog" onkeydown={handleEscape} tabindex="-1" aria-modal="true" aria-labelledby="method-title" class="slds-modal slds-fade-in-open"><div class="slds-modal__container method"><header class="slds-modal__header"><h2 id="method-title" class="slds-text-heading_medium">Methodology</h2></header><div class="slds-modal__content slds-p-around_medium"><h3>Queue and ordering</h3><p>Deliveries before 1 Jan 2026 are excluded, using actual delivery when available and otherwise expected delivery. Undated actionable STEMs remain visible unless From 14 days ago is selected. That optional filter starts 14 days ago in Hong Kong, uses the same delivery-date precedence and includes the boundary date. Search matches all entered words across the queue before tab counts are calculated.</p><p>The default order uses the recorded buyer invoice due date, falling back to expected delivery, with undated STEMs last. Estimated payment due dates remain available in the expanded STEM and in the Buyer payment due filter. The existing urgency badges and actions continue to use the payment deadline rules below.</p><h3>What keeps a STEM open?</h3><p>Each STEM appears once in All open and can have several actions at the same time.</p><table><thead><tr><th>Action</th><th>When it appears</th><th>What clears it</th></tr></thead><tbody><tr><td>Chase BDN</td><td>One day after expected delivery if the actual date is blank. Urgent cases can appear on delivery day.</td><td>Upload the bunker delivery note and enter the actual delivery date.</td></tr><tr><td>Issue buyer invoice</td><td>As soon as delivery is recorded. If urgent, the task can appear while waiting for the BDN.</td><td>Issue the final buyer invoice.</td></tr><tr><td>Awaiting supplier invoice</td><td>After delivery, if any product or extra charge still needs a supplier invoice.</td><td>Record final invoices covering every payable item from every supplier.</td></tr></tbody></table><p>A paid proforma still needs a final invoice. Cancelled STEMs appear only for charges that still need invoicing.</p><h3>When does an action become urgent?</h3><p>Use the earlier of the triggers below. Delivery is Day 0. Count calendar days, including weekends.</p><table><thead><tr><th>Action</th><th>Days since delivery</th><th>Buyer payment deadline</th></tr></thead><tbody><tr><td>Chase BDN</td><td>Day 7 after expected delivery</td><td>Urgent when payment is due tomorrow, today or overdue.</td></tr><tr><td>Buyer invoice</td><td>Day 4 after actual delivery</td><td>Urgent when payment is due tomorrow, today or overdue.</td></tr><tr><td>Supplier invoice</td><td colspan="2">For information only. No reminder is needed.</td></tr></tbody></table><p>Use the buyer’s recorded due date first. To estimate it, count expected delivery as the first day of the payment term.</p><p><b>7-day example</b> · Expected delivery is 14 Dec on 7-day terms. Payment is due 20 Dec. Chase BDN becomes <strong>urgent on 19 Dec (Day 5)</strong>.</p><p>Check delivery before chasing. Chase BDN opens a preview. Only Send reminder sends the email.</p></div><footer class="slds-modal__footer"><lightning-button label="Close" onclick={closeMethod}></lightning-button></footer></div></section><div class="slds-backdrop slds-backdrop_open"></div></template>
-    <template if:true={previewOpen}><section role="dialog" onkeydown={handleEscape} tabindex="-1" aria-modal="true" aria-labelledby="preview-title" class="slds-modal slds-fade-in-open"><div class="slds-modal__container"><header class="slds-modal__header"><h2 id="preview-title" class="slds-text-heading_medium">Preview BDN reminder</h2></header><div class="slds-modal__content slds-p-around_medium"><lightning-combobox label="Fuel supplier" value={selectedSupplier} options={supplierOptions} onchange={selectSupplier} placeholder="Select a supplier"></lightning-combobox><template if:true={previewLoading}><lightning-spinner alternative-text="Loading preview" size="small"></lightning-spinner></template><template if:true={preview}><p><b>To:</b> {preview.recipient}</p><p><b>Subject:</b> {preview.subject}</p><div class="preview-body">{preview.body}</div></template></div><footer class="slds-modal__footer"><lightning-button label="Close preview" onclick={closePreview} disabled={sending}></lightning-button> <template if:true={preview}><lightning-button variant="brand" label="Send reminder" onclick={send} disabled={sending}></lightning-button></template></footer></div></section><div class="slds-backdrop slds-backdrop_open"></div></template>
+    <template if:true={previewOpen}>
+        <section role="dialog" onkeydown={handleEscape} tabindex="-1" aria-modal="true"
+            aria-labelledby="preview-title" class="slds-modal slds-fade-in-open">
+            <div class="slds-modal__container">
+                <header class="slds-modal__header">
+                    <h2 id="preview-title" class="slds-text-heading_medium">Preview BDN reminder</h2>
+                </header>
+                <div class="slds-modal__content slds-p-around_medium">
+                    <lightning-combobox label="Fuel supplier" value={selectedSupplier} options={supplierOptions}
+                        onchange={selectSupplier} placeholder="Select a supplier" disabled={sending}></lightning-combobox>
+                    <template if:true={previewLoading}>
+                        <lightning-spinner alternative-text="Loading preview" size="small"></lightning-spinner>
+                    </template>
+                    <template if:true={preview}>
+                        <div class="preview-fields">
+                            <p class="slds-text-color_weak">Separate multiple email addresses with commas or semicolons.</p>
+                            <lightning-input label="To" name="recipient" value={preview.recipient}
+                                onchange={editPreview} disabled={sending} data-draft-field required></lightning-input>
+                            <lightning-input label="Cc" name="cc" value={preview.cc}
+                                onchange={editPreview} disabled={sending} data-draft-field></lightning-input>
+                            <lightning-input label="Bcc" name="bcc" value={preview.bcc}
+                                onchange={editPreview} disabled={sending} data-draft-field></lightning-input>
+                            <lightning-input label="Subject" name="subject" value={preview.subject}
+                                onchange={editPreview} disabled={sending} data-draft-field required></lightning-input>
+                            <lightning-textarea label="Message" name="body" value={preview.body}
+                                onchange={editPreview} disabled={sending} data-draft-field required></lightning-textarea>
+                        </div>
+                    </template>
+                </div>
+                <footer class="slds-modal__footer">
+                    <lightning-button label="Close preview" onclick={closePreview} disabled={sending}></lightning-button>
+                    <template if:true={preview}>
+                        <lightning-button class="slds-m-left_small" variant="brand" label="Send reminder"
+                            onclick={send} disabled={sending}></lightning-button>
+                    </template>
+                </footer>
+            </div>
+        </section>
+        <div class="slds-backdrop slds-backdrop_open"></div>
+    </template>
 </template>
 </template>

@@ -16,47 +16,64 @@ public with sharing class InvoiceOverviewController {
     }
 
     @TestVisible private static Map<String, String> composeBdn(STEM__c stem, Account supplier) {
-        if (String.isBlank(supplier.Accounts_Email__c)) {
-            throw new AuraHandledException('Please add the supplier accounts email address before sending.');
-        }
-        List<String> recipients = new List<String>();
-        for (String address : supplier.Accounts_Email__c.split('[,;]')) {
-            if (String.isBlank(address)) continue;
-            if (!Pattern.matches('^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$', address.trim())) {
-                throw new AuraHandledException('Check the supplier accounts email address before sending.');
-            }
-            recipients.add(address.trim());
-        }
-        if (recipients.isEmpty()) throw new AuraHandledException('No supplier email address available.');
         String delivery = stem.Name;
         if (stem.Vessel__r != null && stem.Port__r != null) {
             delivery = 'M/V ' + stem.Vessel__r.Name + ' at ' + stem.Port__r.Name;
         }
         return new Map<String, String>{
-            'recipient' => String.join(recipients, ', '),
-            'subject' => 'Bunker Delivery Note request - ' + delivery + ' - ' + String.valueOf(stem.Expected_Delivery_Date__c),
-            'body' => 'Dear ' + supplier.Name + ',\n\nIf delivery is complete, please send the signed Bunker Delivery Note (BDN) for '
-                + delivery + ', expected on ' + String.valueOf(stem.Expected_Delivery_Date__c)
-                + '.\n\nThank you.\n\nBest regards,\nFratelli Cosulich Bunkers (HK) Ltd'
+            'recipient' => supplier.Accounts_Email__c == null ? '' : supplier.Accounts_Email__c,
+            'cc' => '',
+            'bcc' => '',
+            'subject' => 'BDN Request - ' + delivery + ' - ' + String.valueOf(stem.Expected_Delivery_Date__c),
+            'body' => 'To ' + supplier.Name + '\n\n'
+                + 'If delivery is complete, please send us the Bunker Delivery Note (BDN) within Today.'
+                + '\n\nThank you.\n\nBest Regards,\nFratelli Cosulich Bunkers (HK) Ltd'
         };
     }
 
     @AuraEnabled
-    public static void sendBdnReminder(Id stemId, Id supplierId, String recipient, String subject, String body) {
-        Map<String, String> current = getBdnPreview(stemId, supplierId);
-        sendReviewed(current, recipient, subject, body);
+    public static void sendBdnReminder(
+        Id stemId, Id supplierId, String recipient, String cc, String bcc, String subject, String body
+    ) {
+        // Recheck current supplier eligibility and record access before sending the edited draft.
+        getBdnPreview(stemId, supplierId);
+        Messaging.SendEmailResult result = dispatchEmail(prepareBdnReminder(recipient, cc, bcc, subject, body));
+        if (!result.isSuccess()) {
+            throw new AuraHandledException('Salesforce could not send the BDN reminder.');
+        }
     }
 
-    @TestVisible private static void sendReviewed(Map<String, String> current, String recipient, String subject, String body) {
-        if (!current.get('recipient').equals(recipient) || !current.get('subject').equals(subject)
-            || !current.get('body').equals(body)) {
-            throw new AuraHandledException('The reminder changed. Please reopen the preview before sending.');
-        }
+    @TestVisible private static EmailData prepareBdnReminder(String recipient, String cc, String bcc, String subject, String body) {
         EmailData reminder = new EmailData();
-        reminder.toAddress = current.get('recipient').replace(', ', ',');
-        reminder.subject = current.get('subject');
-        reminder.textBody = current.get('body');
-        sendEmail(reminder);
+        reminder.toAddress = normalizeBdnAddresses(recipient, 'To');
+        reminder.toCCAddress = normalizeBdnAddresses(cc, 'Cc');
+        reminder.toBCCAddress = normalizeBdnAddresses(bcc, 'Bcc');
+        if (String.isBlank(reminder.toAddress)) {
+            throw new AuraHandledException('Enter at least one email address in To.');
+        }
+        if (String.isBlank(subject) || subject.contains('\r') || subject.contains('\n')) {
+            throw new AuraHandledException('Enter a subject on one line.');
+        }
+        if (String.isBlank(body)) {
+            throw new AuraHandledException('Enter a message for the BDN reminder.');
+        }
+        reminder.subject = subject;
+        reminder.textBody = body;
+        return reminder;
+    }
+
+    private static String normalizeBdnAddresses(String input, String fieldLabel) {
+        if (String.isBlank(input)) return '';
+        List<String> addresses = new List<String>();
+        for (String item : input.split('[,;]')) {
+            String address = item.trim();
+            if (String.isBlank(address)) continue;
+            if (!Pattern.matches('^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$', address)) {
+                throw new AuraHandledException('Check the email addresses in ' + fieldLabel + '.');
+            }
+            addresses.add(address);
+        }
+        return String.join(addresses, ',');
     }
 
 
@@ -188,6 +205,10 @@ public with sharing class InvoiceOverviewController {
 
     @AuraEnabled
 	public static void sendEmail(EmailData emailData) {
+        dispatchEmail(emailData);
+    }
+
+    private static Messaging.SendEmailResult dispatchEmail(EmailData emailData) {
 		Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
 		List<String> toAddresses = emailData.toAddress.split(',');
 		mail.setToAddresses(toAddresses);
@@ -207,7 +228,7 @@ public with sharing class InvoiceOverviewController {
 		}
 		mail.setSubject(emailData.subject);
 		mail.setPlainTextBody(emailData.textBody);
-		Messaging.sendEmail(new Messaging.SingleEmailMessage[] { mail });
+		return Messaging.sendEmail(new Messaging.SingleEmailMessage[] { mail })[0];
 	}
 
     private static String getOrgWideEmail() {
