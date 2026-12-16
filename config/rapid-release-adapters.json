@@ -160,6 +160,15 @@
       "salesforce": false,
       "database": true,
       "databaseWrite": true
+    },
+    {
+      "id": "ai-model-catalog-migration",
+      "status": "qualified",
+      "sourceDigest": "889f6775160179e65a3d725f22cc5208614c1af5b841fee749dbde74626911cd",
+      "path": "scripts/lib/rapid-release/ai-model-catalog-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
     }
   ]
 }

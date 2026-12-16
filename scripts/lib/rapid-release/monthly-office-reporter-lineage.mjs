@@ -12,7 +12,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  isTermsPilot, isEmailRouterDestinationContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
+  isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
@@ -67,6 +67,20 @@ const termsAnchor = Object.freeze({
   schemaDigest: '40853e288704288e4c9830b3382b4a049fcd5686ac2e34f73a8f6d22b88b8ca5',
   completionHash: '88185ae31712ee93e849dc979c0ae57dc76fe56240bf5cce53538952f78ac6ef',
 });
+const emailRouterAnchor = Object.freeze({
+  "releaseId": "rapid-484bf019ff47-email-router-destination",
+  "manifestHash": "4827b3443d2ad32dcff24b0a4057ab7b45688e60e8157307d7ac6e53d61e99fd",
+  "prepared": 8593404658,
+  "approval": 8593574153,
+  "migration": 8593602116,
+  "postMigrationSmoke": 8593697512,
+  "promotion": 8593716737,
+  "live": 8593838931,
+  "completed": 8593839414,
+  "runId": 49749129896,
+  "schemaDigest": "40853e288704288e4c9830b3382b4a049fcd5686ac2e34f73a8f6d22b88b8ca5",
+  "completionHash": "1ac588b6a345f41c95491cbc8b8e352d59d4bd4ca9e474a8976feac8bcbc870d"
+});
 const fixedExtraCostAnchor = Object.freeze({
   releaseId: FIXED_EXTRA_COST_RELEASE.releaseId,
   manifestHash: '91cfaf0dc7ac012115781db621e190c13621f4b29351416598a2ca0cacab8ee5',
@@ -108,7 +122,7 @@ const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
+  return isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
@@ -294,8 +308,10 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const requiresWeekly = isDashboardClearContinuation(successor);
     const requiresBacklog = isWeeklyOutcomeContinuation(successor);
     const requiresTerms = isEmailRouterDestinationContinuation(successor);
+    const requiresEmailRouter = isAiModelCatalogContinuation(successor);
     const crossesBacklogLock = isBacklogAppReporterContinuation(successor);
-    const migrationAnchor = requiresTerms ? termsAnchor : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
+    const migrationAnchor = requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
+      : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
     requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
       && (atAnchor || depth < maximumOrdinaryPredecessors), error);
     seenShas.add(sha);
@@ -329,7 +345,10 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       continue;
     }
     requireCondition(original.previous.configurationDigest === configurationDigest,error);
-    if (requiresTerms) {
+    if (requiresEmailRouter) {
+      requireCondition(isEmailRouterDestinationContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (requiresTerms) {
       requireCondition(isTermsPilot(original) && original.previous.schemaDigest === schemaDigest, error);
     }
     else if (requiresFixedExtraCost) requireCondition(isFixedExtraCostContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
@@ -446,14 +465,14 @@ async function verifyOrdinaryReporterJournal({ github, chain, original, pin, dep
         evidenceDigest: recovered.evidenceDigest, verified: true, intentRecorded: true }]), error);
     return recovered;
   }
-  if (migrationAnchor === automationAnchor) {
+  if (migrationAnchor === automationAnchor || migrationAnchor === emailRouterAnchor) {
     const intent = event('prerequisites.intent');
     const submitting = event('prerequisites.database_submitting');
     const operationId = `${releaseId}-prerequisites`;
     const request = { planDigest: digest(original.prerequisites), candidateSha };
     const operations = prerequisite.result.completedOperations;
     requireCondition(ordered(approval, intent, submitting, migration)
-      && completion.payload.recordHash === automationAnchor.completionHash
+      && completion.payload.recordHash === migrationAnchor.completionHash
       && digest(intent.payload.data) === digest({ operationId, requestHash: digest(request), request })
       && digest(submitting.payload.data) === digest({ operationId, operationDigest: digest({ manifestHash, operationId, request }) })
       && operations?.length === 1 && operations[0]?.operationId === operationId
