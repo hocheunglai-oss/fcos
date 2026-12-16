@@ -331,12 +331,15 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     else if (crossesBacklogLock) requireCondition(isReleaseListAutomation(original), error);
     else if (atAnchor) requireCondition(isReleaseListReporterContinuation(original), error);
     else if (isTermsPilot(successor)) {
-      // Storage migration 82 replaced only filename, foldername and extension.
-      // Both full fingerprints and the preceding signed release are pinned.
+      // Verify the exact applied Terms migration linking the prior storage
+      // fingerprint to the current schema before accepting reporter continuity.
+      const { readTermsMigrationRecovery } = await import('./terms-migration-recovery.mjs');
+      const migrated = await readTermsMigrationRecovery({ github, manifest: successor });
       requireCondition(isRoutineAppReporterContinuation(original)
         && digest(original) === '9cf939698179f804f006d566ab25b77e5e95464cbfbf25415a2348ce0bc80248'
         && original.previous.schemaDigest === 'a90ffc4971a015a8f6c0ccce5635d532f553b6ca977acfd3f9e6b28866ab66b3'
-        && schemaDigest === '2afab6be52a4754295cf0b7b5b6ff59ab154c279ccf4c14bfc278c74abe22e93', error);
+        && migrated.baselineSchemaDigest === '2afab6be52a4754295cf0b7b5b6ff59ab154c279ccf4c14bfc278c74abe22e93'
+        && migrated.schemaDigest === schemaDigest && schemaDigest === '40853e288704288e4c9830b3382b4a049fcd5686ac2e34f73a8f6d22b88b8ca5', error);
     }
     else if (isRoutineAppReporterContinuation(successor) || isNomBWeeklyActivationContinuation(successor)) {
       requireCondition(original.previous.schemaDigest === schemaDigest

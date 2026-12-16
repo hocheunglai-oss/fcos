@@ -61,3 +61,52 @@ test('Terms stage reuse and promotion require the bound pre-migration receipt, t
   assert.throws(() => assertSmokeProof(proof, manifest, staged, { afterPrerequisites: true }));
   assert.notEqual(manifest.releaseId, 'rapid-1fc5a12704c3-terms-pilot');
 });
+
+import { needsDeferredSmoke } from '../scripts/lib/rapid-release/engine.mjs';
+
+test('migrated pilot requires full desktop evidence before approval and exact schema readback', () => {
+  const m = pilot();
+  assert.equal(needsDeferredSmoke(m), false);
+  assert.equal(needsDeferredSmoke({ prerequisites: m.prerequisites }), true);
+  const schemaDigest = m.previous.schemaDigest;
+  const prerequisite = { outcome: 'applied', operationId: m.releaseId + '-prerequisites',
+    result: { manifestHash: digest(m), passed: true, backwardCompatible: true,
+      database: { readbackVerified: true, destructiveRollback: false, schemaDigest } } };
+  assert.equal(dedicatedReporterSchemaDigest(m, 'promote', digest(m), prerequisite), schemaDigest);
+  for (const change of [{ schemaDigest: 'f'.repeat(64) }, { readbackVerified: false }, { destructiveRollback: true }]) {
+    const bad = structuredClone(prerequisite);
+    Object.assign(bad.result.database, change);
+    assert.throws(() => dedicatedReporterSchemaDigest(m, 'promote', digest(m), bad), /READBACK_REQUIRED/);
+  }
+});
+
+test('full pilot smoke binds the manager API read to the rendered Terms page', () => {
+  const m = { ...pilot(), build: { buildId: 'b'.repeat(64) } };
+  const staged = { id: 'dpl_terms' };
+  const path = '/api/functions/termsReviewList';
+  const proof = {
+    passed: true, deploymentId: staged.id, buildId: m.build.buildId, normalRole: true,
+    login: true, restrictedAccess: true, businessWrites: 0, modules: m.selection.modules,
+    monthlyOffice: { downloadVerified: true, tabsVerified: true, monthlyRowsVerified: true, hongKongCutoffVerified: true, outlinesVerified: true },
+    staffPaymentBinding: { deploymentId: staged.id, manifestHash: digest(m), httpStatus: 401 },
+    normalRoleEvidence: {
+      reads: [{ module: 'cashflow_forecast', path: '/api/functions/cashflowForecast', authenticated: true, status: 200, dataVerified: true },
+        { module: 'terms_management', path, authenticated: true, status: 200, dataVerified: true }],
+      desktopChecks: [{ module: 'terms_management', route: '/terms-management', rendered: true, businessSurface: true, dataSource: path }],
+    },
+    tradeFxStagedDenials: {
+      callback: { status: 404, code: 'SALESFORCE_COMPANY_FX_UNAVAILABLE' },
+      cashReport: { status: 403, code: 'FCOS_DEPLOYMENT_READ_ONLY' },
+    },
+  };
+  for (const afterPrerequisites of [false, true]) {
+    const verify = receipt => assertSmokeProof(receipt, m, staged, { afterPrerequisites });
+    assert.doesNotThrow(() => verify(proof));
+    for (const mutate of [e => e.reads.pop(), e => e.desktopChecks.pop(), e => e.desktopChecks[0].rendered = false,
+      e => e.reads[1].dataVerified = false, e => e.desktopChecks[0].dataSource = '/other']) {
+      const changed = structuredClone(proof);
+      mutate(changed.normalRoleEvidence);
+      assert.throws(() => verify(changed), /TERMS_PILOT_DESKTOP_EVIDENCE_REQUIRED/);
+    }
+  }
+});
