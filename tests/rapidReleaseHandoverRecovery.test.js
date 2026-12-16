@@ -22,7 +22,7 @@ const controllerSha = 'b'.repeat(40), recoverySha = 'c'.repeat(40), dispatcherSh
 const handoverBlob = 'f'.repeat(40), recoveryBlob = 'a'.repeat(40), stagedDeploymentId = 'dpl_staged';
 const guardSql = readFileSync(new URL('../scripts/rapid-release/handover-guard.sql', import.meta.url), 'utf8');
 
-async function fixture(t, { unstaged = false, reusedQualificationId = false } = {}) {
+async function fixture(t, { unstaged = false, stagedSuccessor = false, reusedQualificationId = false } = {}) {
   const pg = new PGlite();
   t.after(() => pg.close());
   await pg.exec(`create role anon; create role authenticated; create role service_role;
@@ -95,7 +95,8 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
     rapidJournal: { digest: handoverDigest([]), unresolvedProduction: 0, ignoredQualification: { releaseId: manifest.releaseId, manifestHash } } };
   const parentEvidence = { controllerSha: '9'.repeat(40) };
   const parentPlanHash = '0'.repeat(64);
-  if (unstaged) {
+  const isSuccessor = unstaged || stagedSuccessor;
+  if (isSuccessor) {
     delete plan.bootstrap;
     plan.supersedes = { deploymentId: 88, handoverId: 'active-parent', planHash: parentPlanHash,
       controllerSha: parentEvidence.controllerSha, databaseReceiptId: 2, nativeCoordinatorReadbackDigest: handoverDigest(parentEvidence) };
@@ -103,7 +104,7 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
       [parentPlanHash, JSON.stringify(parentEvidence)]);
   }
   if (reusedQualificationId) plan.rapidJournal.digest = handoverDigest([historical]);
-  const planHash = handoverDigest(plan), preparedReceiptId = unstaged ? 3 : 1, terminalRunId = 40, stageRecordId = unstaged ? 0 : 43, runId = 44;
+  const planHash = handoverDigest(plan), preparedReceiptId = isSuccessor ? 3 : 1, terminalRunId = 40, stageRecordId = unstaged ? 0 : 43, runId = 44;
   const stagedInput = unstaged ? 'none' : stagedDeploymentId;
   const originalRunId = 39, originalJobId = 47;
   const originalReview = { runId: originalRunId, jobId: originalJobId, dispatcherSha: originalDispatcherSha, workflowBlobSha: handoverBlob,
@@ -111,7 +112,7 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
     environmentId: environment.id, workflowPath: originalPath, observedAt: '2026-11-07T00:00:00Z', planHash };
   const originalEvidence = { review: originalReview, controllerSha, candidateSha: candidate.sha, buildId, artifactDigest,
     supersedes: plan.supersedes || null, historyDigest: plan.historyDigest, controlPreimage: plan.controlPreimage,
-    ...(unstaged ? {} : { bootstrap: reference }), guardDigest: prepared.guard.digest,
+    ...(isSuccessor ? {} : { bootstrap: reference }), guardDigest: prepared.guard.digest,
     qualificationDigest: null };
   await pg.query("insert into fcos_release_coordination.rapid_handover_receipts(handover_id,phase,plan_hash,evidence) values($1,'prepared',$2,$3::jsonb)",
     [plan.handoverId, planHash, JSON.stringify(originalEvidence)]);
@@ -150,9 +151,9 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
       }
       if (requestPath.endsWith('/approvals')) return f.noReview ? [] : [review];
       if (requestPath.includes('/environments/')) return { ...environment, protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: owner }] }] };
-      if (unstaged && requestPath.endsWith('/FCOS_RAPID_RELEASE_ENABLED')) return { value: 'true' };
-      if (unstaged && requestPath.endsWith('/FCOS_RAPID_RELEASE_HANDOVER_ID')) return { value: String(f.pointer || 88) };
-      if (unstaged && requestPath.endsWith('/deployments/88')) return { id: 88, creator: owner,
+      if (isSuccessor && requestPath.endsWith('/FCOS_RAPID_RELEASE_ENABLED')) return { value: 'true' };
+      if (isSuccessor && requestPath.endsWith('/FCOS_RAPID_RELEASE_HANDOVER_ID')) return { value: String(f.pointer || 88) };
+      if (isSuccessor && requestPath.endsWith('/deployments/88')) return { id: 88, creator: owner,
         payload: { ...plan.supersedes, kind: 'fcos_rapid_release_handover', repository: pins.repository,
           projectId: pins.projectId, teamId: pins.teamId } };
       if (requestPath.includes('/actions/variables/')) return f.active;
@@ -189,7 +190,7 @@ async function fixture(t, { unstaged = false, reusedQualificationId = false } = 
     async currentProduction() { return { id: f.live || previousProductionId }; },
     async project() { return { id: pins.projectId, accountId: pins.teamId, autoAssignCustomDomains: false }; },
     async rawDeployment() { return { id: stagedDeploymentId, url: stageUrl, target: 'production', projectId: pins.projectId, ownerId: pins.teamId,
-      readyState: 'READY', aliasAssigned: f.aliased || false, meta: { githubCommitSha: candidate.sha, fcosRapidBuildId: buildId,
+      readyState: 'READY', aliasAssigned: f.aliased || false, alias: f.stageAliases ?? [], meta: { githubCommitSha: candidate.sha, fcosRapidBuildId: buildId,
         fcosRapidArtifactDigest: artifactDigest, fcosHandoverPlanHash: planHash, fcosRapidManifestHash: manifestHash, fcosRapidOperationId: operationId } }; },
   };
   f.close = input => closePreparedHandover({ input: input || f.input, github, vercel, runId, dispatcherSha,
@@ -368,4 +369,20 @@ test('a prepared successor with no stage journal can close using the exact origi
   assert.equal(closed.phase, 'aborted');
   assert.equal(closed.evidence.closure.stage.stageJournalAbsent, true);
   assert.equal(closed.evidence.closure.stage.noSubmission, true);
+});
+
+
+test('a staged successor requires the exact alias-free deployment and closes only its prepared receipt', async t => {
+  const f = await fixture(t, { stagedSuccessor: true });
+  f.stageAliases = ['candidate.example.com'];
+  await assert.rejects(f.close(), /STAGE_READBACK_MISMATCH/);
+  assert.equal(f.opens, 0);
+  f.stageAliases = [];
+  const closed = await f.close();
+  assert.equal(closed.receiptId, 4);
+  const rows = (await f.pg.query('select phase,evidence from fcos_release_coordination.rapid_handover_receipts order by receipt_id')).rows;
+  assert.deepEqual(rows.map(row => row.phase), ['prepared', 'finalized', 'prepared', 'aborted']);
+  assert.equal(rows.at(-1).evidence.closure.kind, 'fcos_protected_staged_successor_abort');
+  assert.equal(rows.at(-1).evidence.closure.stage.stagedDeploymentId, stagedDeploymentId);
+  assert.deepEqual((await readHandoverSnapshot(f.pg)).guard, f.guard);
 });

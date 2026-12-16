@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       plan_json:
-        description: Original non-secret prepared bootstrap handover plan
+        description: Original non-secret prepared handover plan
         required: true
         type: string
       plan_hash:
@@ -66,12 +66,13 @@ jobs:
             const canonical=value=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).sort()):item);
             const check=value=>{if(!value)throw Error('QUALIFIED_INSTALLED_HANDOVER_RECOVERY_REQUIRED');};
             const sha=process.env.RECOVERY_SHA,plan=JSON.parse(process.env.PLAN_JSON);
-            const unstaged=Boolean(plan.supersedes)&&!plan.bootstrap;
+            const successor=Boolean(plan.supersedes)&&!plan.bootstrap;
+            const unstaged=process.env.STAGE_RECORD_ID==='0'&&process.env.STAGED_DEPLOYMENT_ID==='none';
             check(/^[a-f0-9]{40}$/.test(sha)&&/^[a-f0-9]{40}$/.test(plan.controllerSha)&&sha!==plan.controllerSha
-              &&plan.kind==='fcos_rapid_handover_plan'&&(unstaged || !plan.supersedes&&plan.bootstrap?.reference?.schemaVersion===2)
+              &&plan.kind==='fcos_rapid_handover_plan'&&(successor || !plan.supersedes&&plan.bootstrap?.reference?.schemaVersion===2)
               &&createHash('sha256').update(canonical(plan)).digest('hex')===process.env.PLAN_HASH
               &&[process.env.PREPARED_RECEIPT_ID,process.env.TERMINAL_RUN_ID].every(value=>/^[1-9][0-9]*$/.test(value)&&Number.isSafeInteger(Number(value)))
-              &&(unstaged ? process.env.STAGE_RECORD_ID==='0'&&process.env.STAGED_DEPLOYMENT_ID==='none'
+              &&(unstaged ? successor
                 : /^[1-9][0-9]*$/.test(process.env.STAGE_RECORD_ID)&&Number.isSafeInteger(Number(process.env.STAGE_RECORD_ID))
                   &&/^dpl_[A-Za-z0-9]+$/.test(process.env.STAGED_DEPLOYMENT_ID)));
             const {owner,repo}=context.repo;

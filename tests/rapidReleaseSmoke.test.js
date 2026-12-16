@@ -1211,3 +1211,20 @@ test('Updates recovery requires the exact candidate, separate journal and pinned
   assert.equal(fxBuildAdoptionRunId({ releaseId: routineReporterReleaseId(updatesRecoveryCandidate) }), null);
   assert.equal(sameRecoveredFxBuild({ candidateSha: updatesRecoveryCandidate, qualityPassed: true }, plan), false);
 });
+
+
+test('staged auth reports a fixed FCUNO reauthentication code without exposing response details', async () => {
+  const { requireStagedAuthContext } = await import('../scripts/lib/rapid-release/smoke.mjs');
+  const origin = 'https://fcos-fixture.vercel.app';
+  const url = () => `${origin}/api/functions/authContext`;
+  const status = () => 401;
+  const body = { code: 'FCUNO_IDENTITY_REAUTHENTICATION_REQUIRED', message: 'private detail' };
+  await assert.rejects(requireStagedAuthContext({ url, status, json: async () => body }, origin),
+    { code: 'SMOKE_FCUNO_REAUTHENTICATION_REQUIRED', message: 'SMOKE_FCUNO_REAUTHENTICATION_REQUIRED' });
+  await assert.rejects(requireStagedAuthContext({ url: () => 'https://elsewhere.example', status,
+    json: async () => assert.fail('Unexpected origin response was read') }, origin),
+  { code: 'SMOKE_LOGIN_NOT_PROVEN' });
+  await assert.rejects(requireStagedAuthContext({ url, status, json: async () => ({ code: 'OTHER' }) }, origin),
+    { code: 'SMOKE_LOGIN_NOT_PROVEN' });
+  await requireStagedAuthContext({ url, status: () => 200 }, origin);
+});
