@@ -12,7 +12,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  isTermsPilot, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
+  isTermsPilot, isEmailRouterDestinationContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
 
@@ -59,6 +59,14 @@ const backlogAnchor = Object.freeze({
   manifestHash: 'd0f5dd2bb207852709e29e065de95978df4328705163a2e65fcf7b86f02e51ec',
   prepared: 8501701281, promotion: 8501819670, live: 8501890559, completed: 8501890828,
 });
+const termsAnchor = Object.freeze({
+  releaseId: 'rapid-1fc5a12704c3-terms-pilot-surface',
+  manifestHash: 'e21271b610067245736fbae951fe0ff39eb2d276ab08ea861b8e8feaf73eada4',
+  prepared: 8588680073, approval: 8588911919, migration: 8588927749, postMigrationSmoke: 8589002049,
+  promotion: 8589017378, live: 8589111216, completed: 8589111401, runId: 49710213803,
+  schemaDigest: '40853e288704288e4c9830b3382b4a049fcd5686ac2e34f73a8f6d22b88b8ca5',
+  completionHash: '88185ae31712ee93e849dc979c0ae57dc76fe56240bf5cce53538952f78ac6ef',
+});
 const fixedExtraCostAnchor = Object.freeze({
   releaseId: FIXED_EXTRA_COST_RELEASE.releaseId,
   manifestHash: '91cfaf0dc7ac012115781db621e190c13621f4b29351416598a2ca0cacab8ee5',
@@ -100,7 +108,7 @@ const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
+  return isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
@@ -271,7 +279,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
   const seenShas = new Set([manifest.candidate.sha]);
   const seenDeployments = new Set();
   let successor = manifest;
-  let immediate, crossedWeeklyActivation = false;
+  let immediate, termsRecovery, crossedWeeklyActivation = false;
   for (let depth = 0; depth <= maximumOrdinaryPredecessors; depth += 1) {
     const { sha, deploymentId, configurationDigest, schemaDigest } = successor.previous;
     const atAnchor = sha === ROUTINE_SPEED_LIVE.sha && deploymentId === ROUTINE_SPEED_LIVE.deploymentId;
@@ -285,8 +293,9 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const requiresDashboard = isWeeklyCoverageContinuation(successor);
     const requiresWeekly = isDashboardClearContinuation(successor);
     const requiresBacklog = isWeeklyOutcomeContinuation(successor);
+    const requiresTerms = isEmailRouterDestinationContinuation(successor);
     const crossesBacklogLock = isBacklogAppReporterContinuation(successor);
-    const migrationAnchor = crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
+    const migrationAnchor = requiresTerms ? termsAnchor : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
     requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
       && (atAnchor || depth < maximumOrdinaryPredecessors), error);
     seenShas.add(sha);
@@ -320,7 +329,10 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       continue;
     }
     requireCondition(original.previous.configurationDigest === configurationDigest,error);
-    if (requiresFixedExtraCost) requireCondition(isFixedExtraCostContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    if (requiresTerms) {
+      requireCondition(isTermsPilot(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (requiresFixedExtraCost) requireCondition(isFixedExtraCostContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresDirectFiling) requireCondition(isDirectFilingContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresCutoff) requireCondition(isWeeklyCutoffContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
     else if (requiresBuyerScope) requireCondition(isBuyerScopeContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
@@ -334,7 +346,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       // Verify the exact applied Terms migration linking the prior storage
       // fingerprint to the current schema before accepting reporter continuity.
       const { readTermsMigrationRecovery } = await import('./terms-migration-recovery.mjs');
-      const migrated = await readTermsMigrationRecovery({ github, manifest: successor });
+      const migrated = termsRecovery ?? await readTermsMigrationRecovery({ github, manifest: successor });
       requireCondition(isRoutineAppReporterContinuation(original)
         && digest(original) === '9cf939698179f804f006d566ab25b77e5e95464cbfbf25415a2348ce0bc80248'
         && original.previous.schemaDigest === 'a90ffc4971a015a8f6c0ccce5635d532f553b6ca977acfd3f9e6b28866ab66b3'
@@ -350,7 +362,8 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       }
     }
     else requireCondition(isOrdinaryAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
-    verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, schemaDigest, migrationAnchor });
+    termsRecovery = await verifyOrdinaryReporterJournal({ github, chain, original, pin, deploymentId, schemaDigest, migrationAnchor })
+      ?? termsRecovery;
     if (atAnchor) return { immediate: immediate ?? original, anchor: original };
     immediate ??= original;
     successor = original;
@@ -358,7 +371,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
   throw new Error(error);
 }
 
-function verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, schemaDigest, migrationAnchor }) {
+async function verifyOrdinaryReporterJournal({ github, chain, original, pin, deploymentId, schemaDigest, migrationAnchor }) {
   const error = ordinaryLineageError;
   const { releaseId, manifestHash } = pin;
   requireCondition(!chain.some(row =>
@@ -419,6 +432,20 @@ function verifyOrdinaryReporterJournal({ chain, original, pin, deploymentId, sch
     && schemaDigest === migrationAnchor.schemaDigest
     && dedicatedReporterSchemaDigest(original, 'promote', manifestHash, prerequisite) === schemaDigest, error);
   assertSmokeProof(postMigrationSmoke.payload.data, original, staged, { afterPrerequisites: true });
+  if (migrationAnchor === termsAnchor) {
+    const intent = event('prerequisites.intent');
+    const operationId = `${releaseId}-prerequisites`;
+    const request = { planDigest: digest(original.prerequisites), candidateSha };
+    const { readTermsMigrationRecovery } = await import('./terms-migration-recovery.mjs');
+    const recovered = await readTermsMigrationRecovery({ github, manifest: original });
+    requireCondition(ordered(approval, intent, migration)
+      && recovered.schemaDigest === schemaDigest
+      && completion.payload.recordHash === termsAnchor.completionHash
+      && digest(intent.payload.data) === digest({ operationId, requestHash: digest(request), request })
+      && digest(prerequisite.result.completedOperations) === digest([{ operationId: recovered.operationId,
+        evidenceDigest: recovered.evidenceDigest, verified: true, intentRecorded: true }]), error);
+    return recovered;
+  }
   if (migrationAnchor === automationAnchor) {
     const intent = event('prerequisites.intent');
     const submitting = event('prerequisites.database_submitting');

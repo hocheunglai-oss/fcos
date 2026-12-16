@@ -119,3 +119,26 @@ test('readback retains compatibility with a complete legacy multi-file operation
   const recovered = await runReviewedMigrationTransaction({ ...input, mode: 'readback' }, options);
   assert.deepEqual(recovered, { ...applied, state: 'recovered' });
 });
+
+test('already-installed constraints can register exact SQL with no schema change', async () => {
+  const { input, options } = fixture(sql, { changesSchema: false });
+  options.schemaEffect = 'preserve';
+  options.readCatalog = async () => ({ state: 'unchanged', evidenceDigest: baselineSchemaDigest });
+  const readback = { ...input, mode: 'readback' };
+  assert.equal((await runReviewedMigrationTransaction(readback, options)).state, 'absent');
+  const applied = await runReviewedMigrationTransaction(input, options);
+  assert.equal(applied.schemaDigest, baselineSchemaDigest);
+  assert.deepEqual(await runReviewedMigrationTransaction(readback, options), { ...applied, state: 'recovered' });
+});
+
+test('schema-preserving registration refuses changed postconditions before writing the ledger', async () => {
+  const { input, options, ledger } = fixture(sql, { changesSchema: false });
+  let reads = 0;
+  options.schemaEffect = 'preserve';
+  options.readCatalog = async () => ({
+    state: 'unchanged',
+    evidenceDigest: ++reads === 1 ? baselineSchemaDigest : migratedSchemaDigest,
+  });
+  await assert.rejects(runReviewedMigrationTransaction(input, options), { code: 'FIXTURE_MIGRATED_SCHEMA_REQUIRED' });
+  assert.equal(ledger.length, 0);
+});

@@ -645,7 +645,46 @@ export function isTermsPilot(manifest) {
   return matchesReporterContinuation(manifest, TERMS_PILOT_RELEASE);
 }
 
-const appReporterReleases = [TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
+export const EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID = 'rapid-1fc5a12704c3-email-router-handover-qualification';
+export const EMAIL_ROUTER_DESTINATION_PREREQUISITES = Object.freeze({
+  "adapter": "email-router-destination-migration",
+  "adapterDigest": "292421b7d7461c739467aedc4c1c01894c5fee85c9a0cf1ce0b38978a60af849",
+  "plan": {
+    "migrations": [
+      {
+        "path": "supabase/migrations/20261216103000_emailrouter_destination_checks.sql",
+        "digest": "698457261beadf04262baf05b99170ebc0e18c8808e3af8a014b830fa62ca161",
+        "transactionEnvelope": true
+      }
+    ]
+  }
+});
+export const EMAIL_ROUTER_DESTINATION_RELEASE = Object.freeze({
+  "releaseId": "rapid-484bf019ff47-email-router-destination",
+  "candidate": {
+    "sha": "484bf019ff475d0b580965c84e8af38de7f6cbdb",
+    "sourceDigest": "10fe2832f73462f23cd8f1489c0392f97db83532f78215a6e67f8afecdb6adb2",
+    "lockDigest": "f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23"
+  },
+  "previous": {
+    "sha": "1fc5a12704c32cecacb28d74787c5bb66263a00d",
+    "deploymentId": "dpl_9xC96gUbjxkAu6qA1jj5T1qinNie",
+    "configurationDigest": "b7ea5dc24123760d682e20c7bcace894ab79ac2eb95081029a60fc1b746a708e",
+    "schemaDigest": "40853e288704288e4c9830b3382b4a049fcd5686ac2e34f73a8f6d22b88b8ca5"
+  },
+  "paths": [
+    "scripts/verify-migrations.mjs",
+    "supabase/migrations/20261216103000_emailrouter_destination_checks.sql"
+  ]
+});
+export function isEmailRouterDestinationContinuation(manifest) {
+  return matchesReporterContinuation(manifest, EMAIL_ROUTER_DESTINATION_RELEASE);
+}
+
+reporterHandoverAnchors.set(EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID,
+  [TERMS_PILOT_RELEASE.candidate, EMAIL_ROUTER_DESTINATION_RELEASE.previous, 'EMAIL_ROUTER_DESTINATION']);
+
+const appReporterReleases = [EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -827,6 +866,7 @@ export function isReleaseListReporterContinuation(manifest) {
 }
 
 export function isReleaseListControllerQualification(manifest) {
+  if (manifest?.releaseId === EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
@@ -846,7 +886,7 @@ export function isReleaseListControllerQualification(manifest) {
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
-  return isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
+  return isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
     || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
     || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
@@ -855,7 +895,8 @@ export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
 
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
   const baseline = manifest.previous.schemaDigest;
-  const releaseList = isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest);
+  const releaseList = isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest)
+    || isEmailRouterDestinationContinuation(manifest);
   if ((!releaseList && !isNomBWeeklyReporterContinuation(manifest)) || phase === 'stage') return baseline;
   if (prerequisite === undefined && (releaseList ? phase === 'pre-prerequisites' : phase === 'promote')) return baseline;
   const { database } = prerequisite?.result ?? {};
@@ -863,7 +904,9 @@ export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, pre
     && prerequisite.result.manifestHash === manifestHash && prerequisite.result.passed === true
     && prerequisite.result.backwardCompatible === true && database?.readbackVerified === true
     && database.destructiveRollback === false && /^[a-f0-9]{64}$/u.test(database.schemaDigest || '')
-    && (isTermsPilot(manifest)
+    && (isEmailRouterDestinationContinuation(manifest)
+      ? database.schemaDigest === baseline && baseline === EMAIL_ROUTER_DESTINATION_RELEASE.previous.schemaDigest
+      : isTermsPilot(manifest)
       ? database.schemaDigest === baseline && baseline === TERMS_PILOT_RELEASE.previous.schemaDigest
       : database.schemaDigest !== baseline), releaseList ? 'RELEASE_LIST_REPORTER_SCHEMA_READBACK_REQUIRED'
       : 'NOM_B_WEEKLY_REPORTER_SCHEMA_READBACK_REQUIRED');
@@ -977,6 +1020,16 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     return;
   }
   const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));
+  if (pin === EMAIL_ROUTER_DESTINATION_RELEASE) {
+    enforce(isEmailRouterDestinationContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
+      && isDeepStrictEqual(prerequisites, EMAIL_ROUTER_DESTINATION_PREREQUISITES)
+      && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === true && selection.normalRole === true
+      && selection.broad === true && isDeepStrictEqual(selection.modules, pilotModules)
+      && isDeepStrictEqual(paths, pin.paths), 'EMAIL_ROUTER_DESTINATION_REPORTER_SCOPE_INVALID');
+    return;
+  }
   if (pin === TERMS_PILOT_RELEASE) {
     enforce(isTermsPilot({ runtimeProfile: profile, releaseId, candidate, previous })
       && isDeepStrictEqual(prerequisites, pilotPrerequisites)
@@ -1113,7 +1166,7 @@ export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
     enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
   }
   return [
-    ...(isTermsPilot(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
+    ...(isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
       '--env', 'FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'] : []),
     ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
     '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,

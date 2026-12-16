@@ -151,6 +151,15 @@
       "database": true,
       "databaseWrite": true,
       "supportsDeferredStage": true
+    },
+    {
+      "id": "email-router-destination-migration",
+      "status": "qualified",
+      "sourceDigest": "292421b7d7461c739467aedc4c1c01894c5fee85c9a0cf1ce0b38978a60af849",
+      "path": "scripts/lib/rapid-release/email-router-destination-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
     }
   ]
 }
