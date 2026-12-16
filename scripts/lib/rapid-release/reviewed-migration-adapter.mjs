@@ -2,6 +2,7 @@ import { digest, isDigest, isSha, requireCondition, targets } from './contract.m
 import { assertPinnedDatabaseIdentity, openPinnedDatabase } from './database-connection.mjs';
 import { createDatabaseCredentialIntentStore } from './database-intent.mjs';
 import { githubClient } from './providers.mjs';
+import { readTermsMigrationRecovery, termsMigrationRecoveryReleaseId } from './terms-migration-recovery.mjs';
 
 const submissionEvent = 'prerequisites.database_submitting';
 const writerIdentity = "select session_user,current_user,current_database() as database,current_setting('transaction_read_only') as read_only";
@@ -30,7 +31,7 @@ export function reviewedMigrationAdapter({
   return async function applyReviewedPrerequisites({
     manifest, approval, journal, controllerDirectory, env, plan, authorization, databaseWriter, originalDatabaseOperation,
   }, { github = githubClient, connect = openWriter, verifyIdentity = assertPinnedDatabaseIdentity,
-    transact = transactMigration } = {}) {
+    transact = transactMigration, recoverTerms = readTermsMigrationRecovery } = {}) {
     const manifestHash = digest(manifest);
     const databasePlan = withSalesforce ? { migrations: plan?.migrations } : plan;
     check(digest(databasePlan) === digest(expectedPlan) && manifest.selection.database === true
@@ -56,14 +57,18 @@ export function reviewedMigrationAdapter({
     const markers = records.filter(record => record.event === submissionEvent);
     check(markers.length <= 1 && markers.every(record => digest(record.data) === digest(submission)),
       'SUBMISSION_BINDING_CHANGED');
-    const original = originalDatabaseOperation;
-    check(original === undefined || (withSalesforce && markers.length === 0
+    const termsRecovery = manifest.releaseId === termsMigrationRecoveryReleaseId;
+    check(!termsRecovery || (credentialsPrefix === 'TERMS_PILOT' && !withSalesforce
+      && markers.length === 0 && originalDatabaseOperation === undefined), 'TERMS_RECOVERY_READBACK_REQUIRED');
+    const nativeGitHub = github({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha });
+    const original = termsRecovery ? await recoverTerms({ github: nativeGitHub, manifest }) : originalDatabaseOperation;
+    check((!termsRecovery && original === undefined) || (original && (withSalesforce || termsRecovery) && markers.length === 0
       && original.operationId !== operationId && typeof original.operationId === 'string'
       && isDigest(original.operationDigest) && isDigest(original.baselineSchemaDigest)
-      && isDigest(original.schemaDigest) && original.schemaDigest === manifest.previous.schemaDigest),
+      && isDigest(original.schemaDigest) && original.schemaDigest === manifest.previous.schemaDigest
+      && (!termsRecovery || isDigest(original.evidenceDigest))),
     'ORIGINAL_SUBMISSION_BINDING_CHANGED');
 
-    const nativeGitHub = github({ token: env.GITHUB_TOKEN, candidateSha: manifest.candidate.sha });
     const migrationBytes = await Promise.all(migrations.map(async ({ path, digest: expected }) => {
       const file = await nativeGitHub.read(`/repos/${targets().repository}/contents/${path}?ref=${manifest.candidate.sha}`);
       check(file.path === path && file.encoding === 'base64' && typeof file.content === 'string',
@@ -78,7 +83,7 @@ export function reviewedMigrationAdapter({
       const assertConnection = async () => verifyIdentity((await db.query(writerIdentity)).rows[0], connection, { readOnly: false });
       const transaction = { db, migrationBytes, operationDigest: original?.operationDigest ?? operationDigest,
         baselineSchemaDigest: original?.baselineSchemaDigest ?? manifest.previous.schemaDigest, assertConnection };
-      if (!original && markers.length === 0) {
+      if (!termsRecovery && !original && markers.length === 0) {
         await transact({ ...transaction, mode: 'apply', async assertWriteAuthorized() {
           await databaseWriter.assertAuthorized();
           await assertConnection();
@@ -86,7 +91,8 @@ export function reviewedMigrationAdapter({
         } });
       }
       const result = await transact({ ...transaction, mode: 'readback' });
-      check(result.state === 'recovered' && (!original || result.schemaDigest === original.schemaDigest),
+      check(result.state === 'recovered' && (!original || result.schemaDigest === original.schemaDigest)
+        && (!termsRecovery || result.evidenceDigest === original.evidenceDigest),
         'ORIGINAL_SUBMISSION_REVIEW_REQUIRED');
       return { passed: true, manifestHash, backwardCompatible: true,
         completedOperations: [{ operationId: original?.operationId ?? operationId,

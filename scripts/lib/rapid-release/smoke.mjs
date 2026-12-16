@@ -460,10 +460,19 @@ async function verifyExistingDraftHeldDesktop(page) {
   requireFact(await panel.getByRole('button').count() === 0, 'SMOKE_EXISTING_DRAFT_DESKTOP_ACTION_VISIBLE');
 }
 
-async function verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }) {
+export async function verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }) {
   const spec = MODULE_SURFACES[module];
   requireFact(spec, 'MODULE_DESKTOP_COVERAGE_MISSING');
+  const termsRead = module === 'terms_management' ? page.waitForResponse(value => value.url() === `${origin}${moduleReaders[module].path}` && value.request().method() === 'POST', { timeout: 45000 }) : null;
   await page.goto(`${origin}${spec.route}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  let termsData;
+  if (termsRead) {
+    const response = await termsRead;
+    requireFact(response.status() === 200 && await response.finished() === null, 'SMOKE_MODULE_READ_FAILED');
+    const payload = await response.json();
+    requireFact(modulePayloadVerified(module, payload), 'SMOKE_MODULE_READ_FAILED');
+    termsData = payload.data ?? payload;
+  }
   requireFact(page.url() === `${origin}${spec.route}`, 'SMOKE_CANDIDATE_NAVIGATION_CHANGED');
   if (module === 'xero_portal' && groupedPetroleumRequired) {
     try {
@@ -482,7 +491,31 @@ async function verifyModuleDesktop({ page, origin, module, groupedPetroleumRequi
       && modulePayloadVerified(module, await response.json()), 'SMOKE_MODULE_READ_FAILED');
   }
   try {
-    if (module === 'settings') await page.getByLabel(/Annual financing rate/i).waitFor({ state: 'visible', timeout: 30000 });
+    if (module === 'terms_management') {
+      const search = page.getByLabel('Search agreements', { exact: true });
+      await search.waitFor({ state: 'visible', timeout: 30000 });
+      const panel = search.locator('..');
+      const buttons = panel.locator('button');
+      if (termsData.agreements.length === 0) {
+        await panel.getByText('No agreements found.', { exact: true }).waitFor({ state: 'visible', timeout: 30000 });
+        requireFact(await buttons.count() === 0, 'SMOKE_MODULE_DESKTOP_CONTENT_MISSING');
+      } else {
+        await buttons.first().waitFor({ state: 'visible', timeout: 30000 });
+        requireFact(await buttons.count() === termsData.agreements.length, 'SMOKE_MODULE_DESKTOP_CONTENT_MISSING');
+        for (const [index, agreement] of termsData.agreements.entries()) {
+          const button = buttons.nth(index);
+          const normalize = text => text.replace(/\s+/gu, ' ').trim();
+          requireFact(typeof agreement.title === 'string' && typeof agreement.customer === 'string'
+            && normalize(await button.locator('strong').innerText()) === normalize(agreement.title)
+            && normalize(await button.locator('span').innerText()) === normalize(agreement.customer),
+          'SMOKE_MODULE_DESKTOP_CONTENT_MISSING');
+        }
+      }
+      requireFact(await page.getByRole('alert').count() === 0
+        && await page.getByText('Unable to load agreements.', { exact: true }).count() === 0
+        && await page.getByText('Loading agreements…', { exact: true }).count() === 0, 'SMOKE_MODULE_DESKTOP_CONTENT_MISSING');
+    }
+    else if (module === 'settings') await page.getByLabel(/Annual financing rate/i).waitFor({ state: 'visible', timeout: 30000 });
     else if (module === 'xero_portal') {
       if (tradingFxRequired) {
         await page.getByRole('tab', { name: 'Accounting', exact: true }).click();
