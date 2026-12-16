@@ -24,10 +24,10 @@ export const VERIFIED_DATED_NOTES = [
 
 // Update this copy in the release candidate commit that introduces the changes.
 export const CANDIDATE_NOTES = {
-  title: 'Simpler Salesforce FX entry',
+  title: 'AI model settings and usage',
   changes: [
-    'Save buyer and supplier FX prices from the usual quote or STEM line editor.',
-    'Create a buyer proforma from Buyer Invoices and link it to the final invoice.',
-    'Record buyer receipts and supplier payments once in Salesforce Payments. FCOS uses the actual payment date for USD reporting and shows a pending value until Finance approves the rate.',
+    'Choose current OpenAI models or let FCOS select a model for each task.',
+    'See automatic routing choices and estimated model costs in Administration.',
+    'Keep saved model choices and historical usage when the model catalog expands.',
   ],
 };

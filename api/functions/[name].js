@@ -5146,6 +5146,7 @@ function serializeDashboardAiSettings(row = null, storageAvailable = true) {
     modelId: configuredModel,
     model: configuredModel === AUTO_AI_MODEL ? AI_MODEL_SELECTIONS[0] : dashboardAiModel(configuredModel),
     automaticRouting: automaticRoutingFor('dashboard_search'),
+    otherAutomaticRoutes: automaticRoutingFor('market_image', 'market_report', 'market_commentary', 'clause_drafting').routes,
     revision: Math.max(1, Number(row?.revision || 1)),
     updatedAt: row?.updated_at || null,
     updatedByEmail: row?.updated_by_email || null,
