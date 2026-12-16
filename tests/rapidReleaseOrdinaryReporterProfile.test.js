@@ -7,7 +7,10 @@ import {
   ORDINARY_REPORTER_QUALIFICATION_ID, RELEASE_LIST_REPORTER_RELEASE, ROUTINE_SPEED_LIVE,
   requireTradeFxRuntimeAdmission, requiresMonthlyOfficeWorkbookSmoke, requiresStaffPaymentStageBinding,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
+  AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, tradeFxRuntimeProfileArgs,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 
 const controllerSha = 'a'.repeat(40);
 const candidate = { sha: 'b'.repeat(40), sourceDigest: 'c'.repeat(64), lockDigest: RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest };
@@ -21,6 +24,25 @@ const base = {
   releaseId: ordinaryAppReporterReleaseId(candidate.sha), runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE,
   reportingActorHash, reporterConfigDigest,
 };
+
+test('Buyer Invoice overdue scope preserves the exact AI baseline and Terms pilot', async () => {
+  const selected = { ...base, candidate: { ...candidate, lockDigest: AI_MODEL_CATALOG_RELEASE.candidate.lockDigest },
+    releaseId: routineReporterReleaseId(candidate.sha), previous: AI_MODEL_CATALOG_LIVE,
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY, { id: 'terms_management', path: '/terms-management' }],
+    paths: reviewedRoutineReporterBlobs['buyer-invoice-overdue'].map(([path]) => path) };
+  const manifest = createManifest(selected);
+  assert(manifest.selection.modules.includes('terms_management'));
+  assert.equal(manifest.selection.database, false);
+  assert(tradeFxRuntimeProfileArgs(manifest, validateManifest(manifest)).includes('FCOS_TERMS_MODE=pilot'));
+  assert.throws(() => createManifest({ ...selected, previous: { ...selected.previous, schemaDigest: 'f'.repeat(64) } }),
+    /BUYER_INVOICE_OVERDUE_BASELINE_INVALID/);
+  assert.throws(() => createManifest({ ...selected, moduleInventory: DEFAULT_MODULE_INVENTORY }), /BUYER_INVOICE_OVERDUE_BASELINE_INVALID/);
+
+  const qualification = createManifest({ controllerSha, candidate: AI_MODEL_CATALOG_RELEASE.candidate,
+    previous: AI_MODEL_CATALOG_LIVE, publicEnvironment, paths: [], releaseId: BUYER_INVOICE_OVERDUE_QUALIFICATION_ID });
+  await requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'stage' }), /QUALIFICATION_ONLY/);
+});
 
 test('successive ordinary changes keep the same controller, reporter and required smoke checks', () => {
   const first = createManifest(base);
