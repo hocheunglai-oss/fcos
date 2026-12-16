@@ -24,10 +24,8 @@ export const VERIFIED_DATED_NOTES = [
 
 // Update this copy in the release candidate commit that introduces the changes.
 export const CANDIDATE_NOTES = {
-  title: 'AI model settings and usage',
+  title: 'Consistent Buyer Invoice overdue status',
   changes: [
-    'Choose current OpenAI models or let FCOS select a model for each task.',
-    'See automatic routing choices and estimated usage costs in Administration.',
-    'Keep saved model choices and historical usage when the model catalog expands.',
+    'Use the same overdue-day display and urgency thresholds in Buyer Invoices and the outstanding-invoice email report.',
   ],
 };
