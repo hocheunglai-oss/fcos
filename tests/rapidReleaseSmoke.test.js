@@ -52,7 +52,7 @@ const readPayloads = {
   buyer_invoices: { rows: [], today: '2026-11-06', dueThrough: '2026-12-06', daysAhead: 30 },
   unofficial_compensation: { accounts: [] }, incoming_payments: { rows: [], schemaWarnings: [] }, cashflow_forecast: { rows: [] },
   pnl: { rows: [{ id: 'fixture-stem' }], totals: { count: 1 } }, brokers: { rows: [] },
-  buyers_administrator: { accounts: [], users: [] }, master_contracts: { contracts: [] }, special_terms: { terms: [] },
+  buyers_administrator: { accounts: [], users: [] }, terms_management: { manager: true, userId: 'm', users: [{ id: 'm' }], agreements: [], references: [] }, master_contracts: { contracts: [] }, special_terms: { terms: [] },
   hedge_desk: { ...Object.fromEntries(['physicals', 'swaps', 'mops', 'clearing', 'counterparties', 'invoices', 'auditLogs'].map(key => [key, []])), capabilities: {}, expiryAutomation: { status: 'not_run', reason: 'deployment_read_only', readOnly: true } },
   email_router: { mailbox: { id: 'fixture-mailbox' }, destinations: [], groups: [] },
   settings: { settings: { revision: 1, annualInterestRatePct: 3, bankChargesUsd: { UBS: 1, DBS: 2 } } },
@@ -588,7 +588,11 @@ test('normal-only snapshot and saved Xero reads keep all mutation selectors and 
 });
 
 test('reviewed registry has genuine response contracts and deterministic bounded read bodies for every maintained ID', () => {
-  assert.deepEqual(Object.keys(MODULE_READERS).sort(), APP_MODULES.map(({ id }) => id).sort());
+  // The controller must support the pilot candidate before its application registry ships.
+  const candidateIds = new Set(APP_MODULES.map(({ id }) => id));
+  candidateIds.add('terms_management');
+  assert.deepEqual(Object.keys(MODULE_READERS).sort(), [...candidateIds].sort());
+  assert.equal(MODULE_SURFACES.terms_management.route, '/terms-management');
   for (const module of Object.keys(MODULE_READERS)) {
     assert.equal(moduleReaderPayloadVerified(module, readPayloads[module]), true, module);
     for (const data of [{}, { error: 'denied' }, { status: 'unavailable' }, { complete: false }, null])

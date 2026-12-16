@@ -20,6 +20,7 @@ export const MODULE_READERS = Object.freeze({
   brokers: reader('salesforceBrokerRegister', ['rows']),
   buyers_administrator: reader('accountManagersList', ['accounts', 'buyers']),
   master_contracts: reader('masterContractsList', ['contracts']),
+  terms_management: reader('termsReviewList', ['agreements', 'references']),
   special_terms: reader('specialTermsSummaryList', ['terms', 'items', 'rows'], 'module_data_read', { limit: 25 }),
   email_router: reader('emailRouterSettings', [], 'mailbox_configuration_read'),
   settings: reader('financeSettingsGet', [], 'finance_configuration_read'),
@@ -47,6 +48,9 @@ export function moduleReaderPayloadVerified(module, payload) {
     || (Array.isArray(data.unavailableSources) && data.unavailableSources.length > 0)
     || (Array.isArray(data.schemaWarnings) && data.schemaWarnings.some(warning =>
       module !== 'incoming_payments' || warning !== incomingPaymentSignAdvisory))) return false;
+  if (module === 'terms_management') return data.manager === true && typeof data.userId === 'string'
+    && data.userId.length > 0 && Array.isArray(data.users) && data.users.length === 1
+    && data.users[0]?.id === data.userId && Array.isArray(data.agreements) && Array.isArray(data.references);
   if (module === 'dashboard') return data.complete === true && Array.isArray(data.financials);
   if (module === 'markets') return data.complete === true && data.reportCompleteness?.complete === true
     && /^\d{4}-\d{2}-\d{2}$/.test(data.asOfDate || '') && Array.isArray(data.products) && data.products.length === 3
@@ -97,6 +101,7 @@ export const MODULE_SURFACES = Object.freeze({
   brokers: { route: '/brokers', heading: /Broker/i },
   buyers_administrator: { route: '/account-managers', heading: /Account Managers/i },
   master_contracts: { route: '/master-contracts', heading: /Master Contracts/i },
+  terms_management: { route: '/terms-management', heading: /T&C Management/i },
   special_terms: { route: '/special-terms', heading: /Special Terms/i },
   hedge_desk: { route: '/hedge-desk', heading: /Hedge Desk|Position control/i },
   email_router: { route: '/email-router', heading: /Email Router/i },

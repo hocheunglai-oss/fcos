@@ -55,6 +55,7 @@ const modulePaths = {
   disputes: ['src/pages/DisputeWorkflow', 'src/components/disputes/'], unofficial_compensation: ['src/pages/UnofficialCompensation'],
   incoming_payments: ['src/pages/PaymentCollections'], cashflow_forecast: ['src/pages/CashflowForecast'], pnl: ['src/pages/StemPnlReport'],
   brokers: ['src/pages/BrokerWorkspace'], buyers_administrator: ['src/pages/AccountManagers'], master_contracts: ['src/pages/MasterContracts'],
+  terms_management: ['src/pages/TermsManagement','src/components/terms/','api/_terms'],
   special_terms: ['src/pages/SpecialTerms', 'src/pages/SpecialTermEditor'], hedge_desk: ['src/pages/HedgeDesk', 'src/hedge/'],
 };
 export function selectChecks(paths, moduleInventory = DEFAULT_MODULE_INVENTORY, { runtimeProfile } = {}) {
