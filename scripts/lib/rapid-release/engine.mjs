@@ -100,6 +100,9 @@ export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites =
   }
   if (isAiModelCatalogContinuation(manifest)) {
     assertAiModelAccessProof(proof?.normalRoleEvidence?.aiModelAccess, staged);
+    const aiSettings = proof?.normalRoleEvidence?.aiSettingsDesktop;
+    requireCondition(aiSettings?.route === '/settings?section=ai' && aiSettings.rendered === true,
+      'SMOKE_AI_SETTINGS_DESKTOP_UNVERIFIED');
   }
   if (isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest)) {
     const evidence = proof?.normalRoleEvidence;
