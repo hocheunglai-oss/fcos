@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { isStaffPaymentStageRecovery, exactStaffPaymentActivation, isStaffPaymentBootstrapLocator, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
@@ -577,7 +578,74 @@ const reporterHandoverAnchors = new Map([
   [PROFORMA_DATE_CONTROLLER_QUALIFICATION_ID, [NOM_B_WEEKLY_REPORTER_RELEASE.candidate, PROFORMA_DATE_CONTROLLER_LIVE, 'PROFORMA_DATE']],
 ]);
 
-const appReporterReleases = [MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
+// This transition is limited to the reviewed pilot source, migration and live predecessor.
+export const TERMS_PILOT_RELEASE = Object.freeze({
+  "releaseId": "rapid-1fc5a12704c3-terms-pilot",
+  "candidate": {
+    "sha": "1fc5a12704c32cecacb28d74787c5bb66263a00d",
+    "sourceDigest": "f3ad022119deeed7134db5ec4bb9a8bd1cc4664cd662f13aa8834c627027c4de",
+    "lockDigest": "f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23"
+  },
+  "previous": {
+    "sha": "4a288be0f78cbdcb8365542bc6380ef915a743b7",
+    "deploymentId": "dpl_kBUka6ZwKGeLZwQnY9wGPM4CWgVp",
+    "schemaDigest": "2afab6be52a4754295cf0b7b5b6ff59ab154c279ccf4c14bfc278c74abe22e93",
+    "configurationDigest": "b7ea5dc24123760d682e20c7bcace894ab79ac2eb95081029a60fc1b746a708e"
+  },
+  "paths": [
+    "api/_graphEmail.js",
+    "api/_handlerPolicyRegistry.js",
+    "api/_termsDocuments.js",
+    "api/_termsHandlers.js",
+    "api/_termsManagement.js",
+    "api/_termsOutlook.js",
+    "api/_termsWorkflow.js",
+    "api/functions/[name].js",
+    "docs/terms-management-pilot.md",
+    "package-lock.json",
+    "package.json",
+    "scripts/check-terms-desktop.mjs",
+    "scripts/lib/rapid-release/contract.mjs",
+    "scripts/lib/rapid-release/normal-role-readers.mjs",
+    "src/App.jsx",
+    "src/components/Layout.jsx",
+    "src/components/terms/ReviewParts.jsx",
+    "src/components/terms/TermsTools.jsx",
+    "src/lib/AuthContext.jsx",
+    "src/lib/authModules.js",
+    "src/lib/workspaceStandards.js",
+    "src/pages/TermsManagement.jsx",
+    "supabase/migrations/20261216000100_terms_management.sql",
+    "tests/externalActionGates.test.js",
+    "tests/rapidReleaseSmoke.test.js",
+    "tests/termsDocuments.test.js",
+    "tests/termsWorkflow.test.js",
+    "vercel.json"
+  ]
+});
+const pilotPrerequisites = {
+  "adapter": "terms-pilot-migration",
+  "adapterDigest": "cd83c36e12f151375b43d0c3fd1dc47e0b9384090ddc6e131818c956aa3bd625",
+  "plan": {
+    "migrations": [
+      {
+        "path": "supabase/migrations/20261216000100_terms_management.sql",
+        "digest": "172b8ec0733dc1bf9f90a9e0b97fe41f9988f3d18cb3030e9fd363da27364d41"
+      }
+    ],
+    "deferSchemaDependentSmoke": true,
+    "deferredModules": [
+      "terms_management"
+    ],
+    "bootstrapFingerprint": "ce14d6c583add9ea1e435191f0f48036e0f1fdde2f2dd480ba9f5494efaa1a9d"
+  }
+};
+const pilotModules = ["admin", "brokers", "buyer_invoices", "buyers_administrator", "cashflow_forecast", "dashboard", "disputes", "email_router", "hedge_desk", "incoming_payments", "markets", "master_contracts", "pnl", "review", "settings", "special_terms", "terms_management", "unofficial_compensation"];
+export function isTermsPilot(manifest) {
+  return matchesReporterContinuation(manifest, TERMS_PILOT_RELEASE);
+}
+
+const appReporterReleases = [TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -778,7 +846,7 @@ export function isReleaseListControllerQualification(manifest) {
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
-  return isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
+  return isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
     || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
     || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
@@ -787,7 +855,7 @@ export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
 
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
   const baseline = manifest.previous.schemaDigest;
-  const releaseList = isReleaseListReporterContinuation(manifest);
+  const releaseList = isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest);
   if ((!releaseList && !isNomBWeeklyReporterContinuation(manifest)) || phase === 'stage') return baseline;
   if (prerequisite === undefined && (releaseList ? phase === 'pre-prerequisites' : phase === 'promote')) return baseline;
   const { database } = prerequisite?.result ?? {};
@@ -907,6 +975,16 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     return;
   }
   const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));
+  if (pin === TERMS_PILOT_RELEASE) {
+    enforce(isTermsPilot({ runtimeProfile: profile, releaseId, candidate, previous })
+      && isDeepStrictEqual(prerequisites, pilotPrerequisites)
+      && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === true && selection.normalRole === true
+      && selection.broad === true && isDeepStrictEqual(selection.modules, pilotModules)
+      && isDeepStrictEqual(paths, pin.paths), 'TERMS_PILOT_REPORTER_SCOPE_INVALID');
+    return;
+  }
   if (pin) {
     const monthly = pin === MONTHLY_OFFICE_REPORTER_RELEASE;
     const dashboard = pin === DASHBOARD_REPORTER_RELEASE;
@@ -1033,6 +1111,8 @@ export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
     enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
   }
   return [
+    ...(isTermsPilot(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
+      '--env', 'FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'] : []),
     ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
     '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,
     ...(usesTradeFxDedicatedReporter(manifest) ? [
