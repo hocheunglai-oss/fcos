@@ -580,7 +580,7 @@ const reporterHandoverAnchors = new Map([
 
 // This transition is limited to the reviewed pilot source, migration and live predecessor.
 export const TERMS_PILOT_RELEASE = Object.freeze({
-  "releaseId": "rapid-1fc5a12704c3-terms-pilot-deferred",
+  "releaseId": "rapid-1fc5a12704c3-terms-pilot-surface",
   "candidate": {
     "sha": "1fc5a12704c32cecacb28d74787c5bb66263a00d",
     "sourceDigest": "f3ad022119deeed7134db5ec4bb9a8bd1cc4664cd662f13aa8834c627027c4de",
@@ -589,7 +589,7 @@ export const TERMS_PILOT_RELEASE = Object.freeze({
   "previous": {
     "sha": "4a288be0f78cbdcb8365542bc6380ef915a743b7",
     "deploymentId": "dpl_kBUka6ZwKGeLZwQnY9wGPM4CWgVp",
-    "schemaDigest": "2afab6be52a4754295cf0b7b5b6ff59ab154c279ccf4c14bfc278c74abe22e93",
+    "schemaDigest": "40853e288704288e4c9830b3382b4a049fcd5686ac2e34f73a8f6d22b88b8ca5",
     "configurationDigest": "b7ea5dc24123760d682e20c7bcace894ab79ac2eb95081029a60fc1b746a708e"
   },
   "paths": [
@@ -863,7 +863,9 @@ export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, pre
     && prerequisite.result.manifestHash === manifestHash && prerequisite.result.passed === true
     && prerequisite.result.backwardCompatible === true && database?.readbackVerified === true
     && database.destructiveRollback === false && /^[a-f0-9]{64}$/u.test(database.schemaDigest || '')
-    && database.schemaDigest !== baseline, releaseList ? 'RELEASE_LIST_REPORTER_SCHEMA_READBACK_REQUIRED'
+    && (isTermsPilot(manifest)
+      ? database.schemaDigest === baseline && baseline === TERMS_PILOT_RELEASE.previous.schemaDigest
+      : database.schemaDigest !== baseline), releaseList ? 'RELEASE_LIST_REPORTER_SCHEMA_READBACK_REQUIRED'
       : 'NOM_B_WEEKLY_REPORTER_SCHEMA_READBACK_REQUIRED');
   return database.schemaDigest;
 }

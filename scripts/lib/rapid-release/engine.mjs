@@ -97,6 +97,16 @@ export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites =
   } else if (requiresReleaseListSmoke(manifest, afterPrerequisites)) {
     requireCondition(releaseListPassed(proof), 'SMOKE_RELEASE_LIST_HOLD_UNVERIFIED');
   }
+  if (isTermsPilot(manifest)) {
+    const evidence = proof?.normalRoleEvidence;
+    const api = evidence?.reads?.filter(row => row.module === 'terms_management');
+    const desktop = evidence?.desktopChecks?.filter(row => row.module === 'terms_management');
+    requireCondition(api?.length === 1 && api[0].path === '/api/functions/termsReviewList'
+      && api[0].authenticated === true && api[0].status === 200 && api[0].dataVerified === true
+      && desktop?.length === 1 && desktop[0].route === '/terms-management'
+      && desktop[0].rendered === true && desktop[0].businessSurface === true
+      && desktop[0].dataSource === api[0].path, 'TERMS_PILOT_DESKTOP_EVIDENCE_REQUIRED');
+  }
   if (requiresStaffPaymentStageBinding(manifest)) {
     requireCondition(proof?.staffPaymentBinding?.deploymentId === staged.id
       && proof.staffPaymentBinding.manifestHash === digest(manifest) && proof.staffPaymentBinding.httpStatus === 401,
@@ -164,6 +174,11 @@ export function assertRecordedStageProof(proof, manifest, staged, deferred, adop
     assertSmokeProof(proof, manifest, staged);
   }
 }
+// The pinned Terms successor already has its verified schema. Run the entire
+// desktop suite both before approval and again after migration readback.
+export function needsDeferredSmoke(manifest) {
+  return manifest.prerequisites?.plan?.deferSchemaDependentSmoke === true && !isTermsPilot(manifest);
+}
 export async function stageRelease({ manifest, journal, provider, build, smoke, beforeBootstrap, verifyStageBaseline,
   withStageOwnership = work => work(), verifyTradeFxRuntimeAdmission, readStemStageAdoption, handoverQualification = false }) {
   validateManifest(manifest); assertBuildReceipt(build, manifest);
@@ -207,7 +222,7 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
   requireCondition(ready.id === staged.id && ready.state === 'READY' && ready.buildId === build.buildId
     && ready.artifactDigest === build.artifactDigest && ready.sha === manifest.candidate.sha && ready.target === 'production', 'STAGED_BUILD_NOT_READY');
   const records = await journal.read();
-  const deferred = (manifest.selection.salesforce || manifest.selection.database) && manifest.prerequisites?.plan?.deferSchemaDependentSmoke === true;
+  const deferred = (manifest.selection.salesforce || manifest.selection.database) && needsDeferredSmoke(manifest);
   const acceptanceEvent = deferred ? 'stage.pre_bootstrap_passed' : 'smoke.passed';
   const existing = events(records).find(event => event.event === acceptanceEvent && event.data.deploymentId === ready.id);
   if (existing) assertRecordedStageProof(existing.data, manifest, ready, deferred, adoptStemStage);
@@ -301,7 +316,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   const preBootstrap = all.find(event => event.event === 'stage.pre_bootstrap_passed' && event.data.deploymentId === stagedReference?.id)?.data;
   const build = all.find(event => event.event === 'build.passed')?.data;
   const fullStage = all.find(event => event.event === 'smoke.passed' && event.data.deploymentId === stagedReference?.id);
-  const deferred = manifest.prerequisites?.plan?.deferSchemaDependentSmoke === true;
+  const deferred = needsDeferredSmoke(manifest);
   requireCondition(stagedReference && (deferred ? preBootstrap : fullStage), 'STAGED_ACCEPTANCE_REQUIRED');
   const acceptance = deferred ? preBootstrap : fullStage?.data;
   assertRecordedStageProof(acceptance, manifest, stagedReference, deferred, adoptedStemStage);

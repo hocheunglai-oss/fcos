@@ -1,4 +1,4 @@
-import { assertBuildReceipt, assertPreBootstrapProof, assertSmokeProof } from './engine.mjs';
+import { needsDeferredSmoke, assertBuildReceipt, assertPreBootstrapProof, assertSmokeProof } from './engine.mjs';
 import { assertStemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { assertFrozenWorkflow, assertNativeQualityProducer, assertPermanentHandover, freshApprovalDisposition, nativeWorkflowPath } from './providers.mjs';
 import { approvalWindowOpen, assertAuthorization, digest, requireCondition, targets } from './contract.mjs';
@@ -71,7 +71,7 @@ export async function checkApprovalReadiness({ github, manifest, journal, runId 
     attempt: native.run.run_attempt };
   const { staged, stagedCheck, approval } = evidence({ records, manifest });
   requireCondition(!approval, 'ORIGINAL_APPROVED_EXECUTION_REQUIRED');
-  if (manifest.prerequisites?.plan?.deferSchemaDependentSmoke === true) assertPreBootstrapProof(stagedCheck, manifest, staged);
+  if (needsDeferredSmoke(manifest)) assertPreBootstrapProof(stagedCheck, manifest, staged);
   else assertSmokeProof(stagedCheck, manifest, staged);
   const [jobs, gates, reviews, environment] = await Promise.all([
     github.read(`${native.endpoint}/attempts/${native.run.run_attempt}/jobs?per_page=100`),
