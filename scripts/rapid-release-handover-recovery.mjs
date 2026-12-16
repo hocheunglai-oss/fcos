@@ -33,15 +33,16 @@ const guardSqlDigest = handoverDigest(readFileSync(new URL('./rapid-release/hand
 function assertRecoveryTarget(input) {
   const { plan, planHash, recoverySha, preparedReceiptId, terminalRunId, stageRecordId, stagedDeploymentId } = input;
   assertPublicPayload(plan);
-  const unstaged = Boolean(plan?.supersedes) && !plan.bootstrap;
+  const successor = Boolean(plan?.supersedes) && !plan.bootstrap;
+  const unstaged = stageRecordId === 0 && stagedDeploymentId === 'none';
   check(isSha(recoverySha) && recoverySha !== plan?.controllerSha && positive(preparedReceiptId) && positive(terminalRunId)
-    && (unstaged ? stageRecordId === 0 && stagedDeploymentId === 'none' : positive(stageRecordId) && deploymentId(stagedDeploymentId))
+    && (unstaged ? successor : positive(stageRecordId) && deploymentId(stagedDeploymentId))
     && isDigest(planHash) && handoverDigest(plan) === planHash
     && plan.schemaVersion === 1 && plan.kind === 'fcos_rapid_handover_plan' && /^[a-z0-9-]{8,96}$/.test(plan.handoverId || '')
     && isSha(plan.controllerSha) && isSha(plan.candidateSha) && isDigest(plan.buildId) && isDigest(plan.artifactDigest)
     && same(plan.pins, handoverPins()) && plan.financialAuthority === false
     && plan.guardSqlDigest === guardSqlDigest && plan.controlPreimage?.mode === 'frozen'
-    && (unstaged || !plan.supersedes && plan.bootstrap?.reference?.schemaVersion === 2
+    && (successor || !plan.supersedes && plan.bootstrap?.reference?.schemaVersion === 2
       && plan.bootstrap.reference.kind === 'fcos_initial_bootstrap_successor_reference'
       && plan.bootstrap.reference.successor?.plan?.controllerSha === plan.controllerSha)
     && plan.rapidJournal?.unresolvedProduction === 0 && isDigest(plan.rapidJournal.ignoredQualification?.manifestHash)
@@ -170,7 +171,7 @@ async function verifyObservedStage({ input, github, vercel, actorIds }) {
   check(sameReleaseId.every(row => row.environment === journalEnvironment && row.sha === plan.candidateSha
     && row.creator?.id === actorIds[0] && row.creator.login === targets().account),
     'HANDOVER_RECOVERY_STAGE_JOURNAL_TARGET_MISMATCH');
-  const unstaged = Boolean(plan.supersedes);
+  const unstaged = stageRecordId === 0;
   // A wholly historical chain with this ID remains part of the approved
   // global audit. Only the unstaged path can prove the current manifest absent.
   const historicalOnly = unstaged && sameReleaseId.every(row => row.payload.manifestHash !== manifestHash);
@@ -213,6 +214,7 @@ async function verifyObservedStage({ input, github, vercel, actorIds }) {
   check(project.id === plan.pins.projectId && project.accountId === plan.pins.teamId && project.autoAssignCustomDomains === false
     && staged.id === stagedDeploymentId && staged.target === 'production' && staged.projectId === plan.pins.projectId
     && staged.ownerId === plan.pins.teamId && staged.readyState === 'READY' && staged.aliasAssigned === false
+    && (!plan.supersedes || Array.isArray(staged.alias) && staged.alias.length === 0)
     && typeof staged.url === 'string' && observed.url === `https://${staged.url}`
     && staged.meta?.githubCommitSha === plan.candidateSha && staged.meta.fcosRapidBuildId === plan.buildId
     && staged.meta.fcosRapidArtifactDigest === plan.artifactDigest && staged.meta.fcosHandoverPlanHash === planHash
@@ -295,7 +297,9 @@ export async function closePreparedHandover({ input, github, vercel, openDatabas
       if (plan.bootstrap) await verifyLockedBootstrapSuccessor({ db, github, bootstrapPlan: plan.bootstrap.plan,
         controllerSha: plan.controllerSha, reference: plan.bootstrap.reference });
       await assertProductionUnchanged({ plan, github, vercel });
-      const closure = { kind: plan.supersedes ? 'fcos_protected_unstaged_successor_abort' : 'fcos_protected_initial_handover_abort', binding, stage, originalReceiptDigest: handoverDigest(original),
+      let kind = 'fcos_protected_initial_handover_abort';
+      if (plan.supersedes) kind = stage.noSubmission ? 'fcos_protected_unstaged_successor_abort' : 'fcos_protected_staged_successor_abort';
+      const closure = { kind, binding, stage, originalReceiptDigest: handoverDigest(original),
         terminalJobId: terminalProof.job.id, terminalConclusion: terminalProof.run.conclusion, guardDigest: state.guard.digest,
         controlDigest: handoverDigest(state.control) };
       if (closed) {

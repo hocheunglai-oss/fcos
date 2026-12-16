@@ -37,6 +37,18 @@ const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.
   && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const fail = code => Object.assign(new Error(code), { code });
 function requireFact(value, code) { if (!value) throw fail(code); }
+
+export async function requireStagedAuthContext(response, origin) {
+  requireFact(response.url() === `${origin}/api/functions/authContext`, 'SMOKE_LOGIN_NOT_PROVEN');
+  if (response.status() === 401) {
+    const body = await response.json().catch(() => null);
+    if (body?.code === 'FCUNO_IDENTITY_REAUTHENTICATION_REQUIRED') {
+      throw fail('SMOKE_FCUNO_REAUTHENTICATION_REQUIRED');
+    }
+  }
+  requireFact(response.status() === 200, 'SMOKE_LOGIN_NOT_PROVEN');
+}
+
 const unique = values => [...new Set(values)].sort();
 
 function binding(manifest, staged) {
@@ -744,7 +756,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
       let actual;
       try {
         actual = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: 20000 });
-        requireFact(actual.url() === `${origin}/api/functions/authContext` && actual.status() === 200, 'SMOKE_LOGIN_NOT_PROVEN');
+        await requireStagedAuthContext(actual, origin);
         const authorization = await actual.json();
         assertIdentity(authorization, credentials, normal, modules);
         if (weeklyActivation) {
