@@ -62,14 +62,17 @@ const readPayloads = {
 
 // Fixtures replace browser/provider transports. They simulate the app-owned
 // bootstrap response and actual response events; they never establish live proof.
-function browserFixture({ labelOverride, missingLabelButton, badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, existingDraftActionVisible = false, existingDraftRouteRegression = false, marketReadTimeouts = 0, marketResponseStatus = 200, marketNavigationError = null, marketPageClosed = false, closeFirstMarketsFor = null, nativeGateFailure = false, runtimeFailure = false, websocketFailure = false, failContextCleanup = false, moduleReadTimeouts = {}, weeklyRuntimeResponse } = {}) {
+function browserFixture({ labelOverride, missingLabelButton, badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, existingDraftActionVisible = false, existingDraftRouteRegression = false, marketReadTimeouts = 0, marketResponseStatus = 200, marketNavigationError = null, marketPageClosed = false, closeFirstMarketsFor = null, nativeGateFailure = false, runtimeFailure = false, websocketFailure = false, failContextCleanup = false, moduleReadTimeouts = {}, weeklyRuntimeResponse, fcunoChallenges = 0, missingFreshPrompt = false } = {}) {
   const observations = { labelChecks: [], launches: [], reads: [], contextsClosed: 0, browsersClosed: 0, nativeAborts: 0 };
+  let remainingFcunoChallenges = fcunoChallenges;
+  observations.freshFcunoPrompts = [];
   const remainingTimeouts = { ...moduleReadTimeouts };
   let firstClosure = Boolean(closeFirstMarketsFor);
   const browserFactory = async options => {
     observations.launches.push(options);
     let routeHandler, pausedHandler, websocketHandler, pageErrorHandler, location = 'about:blank', email = '', password = '';
     const responseWaiters = [], urlWaiters = [];
+    let challengePending = false;
     const changeLocation = value => { location = value; for (const waiter of urlWaiters.splice(0)) { if (waiter.predicate(new URL(location))) waiter.resolve(); else urlWaiters.push(waiter); } };
     const requestOf = (url, method = 'GET', body = {}, type = 'fetch') => ({ url: () => url, method: () => method,
       resourceType: () => type, postData: () => JSON.stringify(body), headers: () => ({ 'content-type': 'application/json' }), frame: () => ({ page: () => page }) });
@@ -86,11 +89,23 @@ function browserFixture({ labelOverride, missingLabelButton, badIdentity = false
       const route = { request: () => request,
         continue: async () => {},
         abort: async () => { throw Object.assign(Error('PRIVATE_REQUEST_DETAIL'), { code: 'FIXTURE_NETWORK_ABORT' }); },
-        fulfill: async ({ response }) => emit(response),
+        fulfill: async ({ response }) => {
+          if (response.status() === 401 && response.url() === `${origin}/api/functions/authContext`) {
+            challengePending = true;
+            changeLocation(`${origin}/login?federated=1`);
+          }
+          emit(response);
+        },
         fetch: async (overrides = {}) => {
           const url = overrides.url || request.url();
           observations.reads.push({ url, method: overrides.method || request.method(), body: overrides.postData, timeout: overrides.timeout });
-          if (url.endsWith('/authContext')) return apiResponse(url, auth(), 200, request);
+          if (url.endsWith('/authContext')) {
+            if (remainingFcunoChallenges > 0) {
+              remainingFcunoChallenges -= 1;
+              return apiResponse(url, { code: 'FCUNO_IDENTITY_REAUTHENTICATION_REQUIRED' }, 401, request);
+            }
+            return apiResponse(url, auth(), 200, request);
+          }
           if (weeklyRuntimeResponse && url.endsWith('/missingNomBWeeklyRuntimeProof')) {
             observations.weeklyRuntimeRole = auth().user.user_type;
             assert.equal(overrides.maxRedirects,0);
@@ -146,7 +161,16 @@ function browserFixture({ labelOverride, missingLabelButton, badIdentity = false
       click: async () => {
         if (name === 'Receipts' || name === 'Accounting') return;
         if (name === 'Run') { emit(apiResponse(`${origin}/api/functions/stemPnl`, readPayloads.pnl)); return; }
-        if (name === 'Continue with FCUNO') { changeLocation(`${issuer}/admin`); return; }
+        if (name === 'Continue with FCUNO') {
+          if (challengePending) {
+            const prompt = missingFreshPrompt ? 'none' : 'login';
+            await simulate(requestOf(`${issuer}/api/oidc/authorize?prompt=${prompt}`, 'GET', {}, 'document'));
+            observations.freshFcunoPrompts.push(prompt);
+            challengePending = false;
+          }
+          changeLocation(`${issuer}/admin`);
+          return;
+        }
         assert.equal(name, 'Login');
         assert.ok(password.startsWith('PRIVATE_'));
         if (runtimeFailure) pageErrorHandler(Error('PRIVATE_RUNTIME_DETAIL'));
@@ -155,7 +179,7 @@ function browserFixture({ labelOverride, missingLabelButton, badIdentity = false
         if (optionalRequest) await pausedHandler({ requestId: 'optional-read', request: optionalRequest, resourceType: optionalRequest.type || 'XHR' });
         if (background && email !== ci.email) await pausedHandler({ requestId: 'automatic-mailbox-sync', request: { url: `${origin}/api/email-router-background-sync`, method: 'POST', headers: {}, postData: '{}' }, resourceType: 'fetch' });
         await simulate(requestOf(`${origin}/api/functions/authContext`, 'POST'));
-        changeLocation(`${origin}/`);
+        if (!challengePending) changeLocation(`${origin}/`);
       },
     });
     const page = {
@@ -1227,4 +1251,31 @@ test('staged auth reports a fixed FCUNO reauthentication code without exposing r
   await assert.rejects(requireStagedAuthContext({ url, status, json: async () => ({ code: 'OTHER' }) }, origin),
     { code: 'SMOKE_LOGIN_NOT_PROVEN' });
   await requireStagedAuthContext({ url, status: () => 200 }, origin);
+});
+
+
+test('one exact FCUNO challenge permits a fresh restricted sign-in on the same staged origin', async () => {
+  const fixture = browserFixture({ fcunoChallenges: 1 });
+  const proof = await runStagedSmoke({ manifest: manifest(), staged, env, fetchImpl: publicFetch(), browserFactory: fixture.browserFactory });
+  assert.equal(proof.restrictedEvidence.fcunoReauthenticated, true);
+  assert.equal(proof.restrictedEvidence.role, 'viewer');
+  assert.equal(proof.businessWrites, 0);
+  assert.deepEqual(fixture.observations.freshFcunoPrompts, ['login']);
+  assert.equal(fixture.observations.contextsClosed, 1);
+});
+
+test('a repeated FCUNO challenge never triggers a third sign-in', async () => {
+  const fixture = browserFixture({ fcunoChallenges: 2 });
+  await assert.rejects(runStagedSmoke({ manifest: manifest(), staged, env, fetchImpl: publicFetch(), browserFactory: fixture.browserFactory }),
+    { code: 'SMOKE_FCUNO_REAUTHENTICATION_REQUIRED' });
+  assert.deepEqual(fixture.observations.freshFcunoPrompts, ['login']);
+  assert.equal(fixture.observations.contextsClosed, 1);
+});
+
+
+test('the first-party FCUNO retry must send the pinned issuer a fresh-login prompt', async () => {
+  const fixture = browserFixture({ fcunoChallenges: 1, missingFreshPrompt: true });
+  await assert.rejects(runStagedSmoke({ manifest: manifest(), staged, env, fetchImpl: publicFetch(), browserFactory: fixture.browserFactory }),
+    { code: 'SMOKE_FCUNO_FRESH_PROMPT_REQUIRED' });
+  assert.deepEqual(fixture.observations.freshFcunoPrompts, ['none']);
 });

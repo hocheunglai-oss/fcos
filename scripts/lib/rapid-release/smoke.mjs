@@ -37,6 +37,10 @@ const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.
   && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const fail = code => Object.assign(new Error(code), { code });
 function requireFact(value, code) { if (!value) throw fail(code); }
+function exactPrompt(url) {
+  const prompts = url.searchParams.getAll('prompt');
+  return prompts.length === 1 && prompts[0] === 'login';
+}
 
 export async function requireStagedAuthContext(response, origin) {
   requireFact(response.url() === `${origin}/api/functions/authContext`, 'SMOKE_LOGIN_NOT_PROVEN');
@@ -401,7 +405,12 @@ async function installGate(context, policy, onAuthRequest, signals) {
       }
       const exclusion = optionalReadExclusion(url, request);
       if (exclusion) { excludedOptionalReads.add(exclusion); return false; }
-      if (stagedBrowserRequestAllowed(request, policy)) return true;
+      if (stagedBrowserRequestAllowed(request, policy)) {
+        if (url.origin === issuer && url.pathname === '/api/oidc/authorize' && request.method() === 'GET') {
+          policy.onIssuerAuthorize?.(url);
+        }
+        return true;
+      }
     } catch { /* Only fixed failure labels leave the harness. */ }
     blocked++; signals.gate_denial = true; return false;
   };
@@ -734,9 +743,14 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
   const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
   let aiModelAccess, aiSettingsDesktop, workNotifications, dashboardExpectedProfit, dashboardGpAxis, fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
-  const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
-  probeFailure.catch(() => {});
-  const probeSettled = new Promise(resolve => { resolveProbe = resolve; });
+  let probeFailure, probeSettled, reauthenticationRequired = false, reauthenticationInProgress = false, freshPromptSeen = false;
+  function resetSignInProbe() {
+    authProbed = false;
+    probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
+    probeFailure.catch(() => {});
+    probeSettled = new Promise(resolve => { resolveProbe = resolve; });
+  }
+  resetSignInProbe();
   try {
     const directory = await mkdtemp(join(env.RUNNER_TEMP || tmpdir(), 'fcos-rapid-smoke-'));
     privateEnv = { FCOS_E2E_STATE_DIR: directory, FCOS_E2E_STORAGE_STATE: join(directory, 'auth.json'), FCOS_E2E_PROTECTION_STATE: join(directory, 'protection.json') };
@@ -750,13 +764,23 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
         state: candidateProtectionState(await context.storageState(), origin) });
       await response.dispose();
     }
-    gate = await installGate(context, { origin, credentials, normal, monthlyOfficeYear, manifest, releaseListRequired }, async route => {
+    gate = await installGate(context, { origin, credentials, normal, monthlyOfficeYear, manifest, releaseListRequired,
+      onIssuerAuthorize: url => {
+        if (reauthenticationInProgress && exactPrompt(url)) freshPromptSeen = true;
+      },
+    }, async route => {
       if (authProbed) return false;
       authProbed = true;
       let actual;
       try {
         actual = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: 20000 });
-        await requireStagedAuthContext(actual, origin);
+        try { await requireStagedAuthContext(actual, origin); }
+        catch (error) {
+          if (diagnostic || reauthenticationInProgress || error.code !== 'SMOKE_FCUNO_REAUTHENTICATION_REQUIRED') throw error;
+          reauthenticationRequired = true;
+          await route.fulfill({ response: actual });
+          return true;
+        }
         const authorization = await actual.json();
         assertIdentity(authorization, credentials, normal, modules);
         if (weeklyActivation) {
@@ -829,15 +853,31 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
         })]);
     }
     const atIssuer = () => requireFact(new URL(page.url()).origin === issuer && new URL(page.url()).pathname === '/admin', 'SMOKE_PINNED_ISSUER_REQUIRED');
-    atIssuer(); await page.getByLabel('Username', { exact: true }).fill(credentials.email);
-    atIssuer(); await page.getByLabel('Password', { exact: true }).fill(credentials.password);
-    atIssuer();
-    phase = 'SIGN_IN';
-    const [authResponse] = await Promise.all([
-      Promise.race([page.waitForResponse(response => response.url() === `${origin}/api/functions/authContext` && response.request().method() === 'POST', { timeout: 90000 }), probeFailure]),
-      page.getByRole('button', { name: 'Login', exact: true }).click(),
-    ]);
-    await Promise.race([probeSettled, probeFailure]);
+    async function signInAtIssuer() {
+      atIssuer(); await page.getByLabel('Username', { exact: true }).fill(credentials.email);
+      atIssuer(); await page.getByLabel('Password', { exact: true }).fill(credentials.password);
+      atIssuer();
+      phase = 'SIGN_IN';
+      const [response] = await Promise.all([
+        Promise.race([page.waitForResponse(value => value.url() === `${origin}/api/functions/authContext` && value.request().method() === 'POST', { timeout: 90000 }), probeFailure]),
+        page.getByRole('button', { name: 'Login', exact: true }).click(),
+      ]);
+      await Promise.race([probeSettled, probeFailure]);
+      return response;
+    }
+    let authResponse = await signInAtIssuer();
+    if (reauthenticationRequired) {
+      requireFact(authResponse.status() === 401 && !probeError, 'SMOKE_LOGIN_NOT_PROVEN');
+      await page.waitForURL(url => url.origin === origin && url.pathname === '/login' && url.search === '?federated=1', { timeout: 30000 });
+      reauthenticationInProgress = true;
+      await Promise.all([
+        page.waitForURL(url => url.origin === issuer && url.pathname === '/admin', { timeout: 30000 }),
+        page.getByRole('button', { name: 'Continue with FCUNO', exact: true }).click(),
+      ]);
+      requireFact(freshPromptSeen, 'SMOKE_FCUNO_FRESH_PROMPT_REQUIRED');
+      resetSignInProbe();
+      authResponse = await signInAtIssuer();
+    }
     await page.waitForURL(url => url.origin === origin && url.pathname !== '/login', { timeout: 30000 });
     requireFact(authResponse.status() === 200 && authProbed && !probeError, probeError?.code || 'SMOKE_LOGIN_NOT_PROVEN');
     assertIdentity(await authResponse.json(), credentials, normal, modules);
@@ -960,6 +1000,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
       ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
+      ...(reauthenticationInProgress ? { fcunoReauthenticated: true } : {}),
       ...(aiModelAccess ? { aiModelAccess } : {}),
       ...(aiSettingsDesktop ? { aiSettingsDesktop } : {}),
       ...(weeklyRuntime ? { weeklyRuntime } : {}), ...(weeklyOutcome ? { weeklyOutcome } : {}), ...(releaseList ? { releaseList } : {}), ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
