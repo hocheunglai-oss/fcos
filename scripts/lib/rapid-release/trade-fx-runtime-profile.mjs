@@ -580,7 +580,7 @@ const reporterHandoverAnchors = new Map([
 
 // This transition is limited to the reviewed pilot source, migration and live predecessor.
 export const TERMS_PILOT_RELEASE = Object.freeze({
-  "releaseId": "rapid-1fc5a12704c3-terms-pilot",
+  "releaseId": "rapid-1fc5a12704c3-terms-pilot-deferred",
   "candidate": {
     "sha": "1fc5a12704c32cecacb28d74787c5bb66263a00d",
     "sourceDigest": "f3ad022119deeed7134db5ec4bb9a8bd1cc4664cd662f13aa8834c627027c4de",
