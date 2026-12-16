@@ -7,7 +7,8 @@ import { isStaffPaymentStageRecovery, staffPaymentStageRecovery } from './staff-
 import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBuild, stemProductionStageReceipt } from './fx-verified-build-adoption.mjs';
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
-import { isTermsPilot, isEmailRouterDestinationContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
+import { isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -97,7 +98,13 @@ export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites =
   } else if (requiresReleaseListSmoke(manifest, afterPrerequisites)) {
     requireCondition(releaseListPassed(proof), 'SMOKE_RELEASE_LIST_HOLD_UNVERIFIED');
   }
-  if (isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)) {
+  if (isAiModelCatalogContinuation(manifest)) {
+    assertAiModelAccessProof(proof?.normalRoleEvidence?.aiModelAccess, staged);
+    const aiSettings = proof?.normalRoleEvidence?.aiSettingsDesktop;
+    requireCondition(aiSettings?.route === '/settings?section=ai' && aiSettings.rendered === true,
+      'SMOKE_AI_SETTINGS_DESKTOP_UNVERIFIED');
+  }
+  if (isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest)) {
     const evidence = proof?.normalRoleEvidence;
     const api = evidence?.reads?.filter(row => row.module === 'terms_management');
     const desktop = evidence?.desktopChecks?.filter(row => row.module === 'terms_management');
@@ -334,7 +341,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   assertAuthorization(approval, manifest, staged);
   await provider.verifyApproval(approval, { manifest, staged });
   if (runtimeContinuation || dedicatedReporter) await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest),
-    phase:isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest) ? 'pre-prerequisites' : 'promote', staged,
+    phase:isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest) ? 'pre-prerequisites' : 'promote', staged,
     verify:verifyTradeFxRuntimeAdmission });
   const completeTradeFx = () => completeTradeFxCashWitness({
     manifest, approval, staged, journal, provider, verifyTradeFxCashWitness, publishReleaseLabel,
@@ -453,7 +460,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
       && proof.hourlyJobVerified === true && proof.flagVerified === true && proof.reporterGetVerified === true
       && proof.reporterUnauthenticatedGetDenied === true && proof.businessWrites === 0, 'STAFF_PAYMENT_PREALIAS_READINESS_UNVERIFIED');
   }
-  if (isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isNomBWeeklyReporterContinuation(manifest) || isReleaseListReporterContinuation(manifest)) {
+  if (isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isNomBWeeklyReporterContinuation(manifest) || isReleaseListReporterContinuation(manifest)) {
     await requireTradeFxRuntimeAdmission({ manifest, manifestHash: digest(manifest), phase: 'promote', staged,
       verify: verifyTradeFxRuntimeAdmission });
   }

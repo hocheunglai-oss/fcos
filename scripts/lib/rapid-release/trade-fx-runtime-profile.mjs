@@ -684,7 +684,65 @@ export function isEmailRouterDestinationContinuation(manifest) {
 reporterHandoverAnchors.set(EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID,
   [TERMS_PILOT_RELEASE.candidate, EMAIL_ROUTER_DESTINATION_RELEASE.previous, 'EMAIL_ROUTER_DESTINATION']);
 
-const appReporterReleases = [EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
+
+export const AI_MODEL_CATALOG_QUALIFICATION_ID = "rapid-484bf019ff47-ai-model-catalog-handover-qualification";
+export const AI_MODEL_CATALOG_PREREQUISITES = Object.freeze({
+  "adapter": "ai-model-catalog-migration",
+  "adapterDigest": "889f6775160179e65a3d725f22cc5208614c1af5b841fee749dbde74626911cd",
+  "plan": {
+    "migrations": [
+      {
+        "path": "supabase/migrations/20261216103100_ai_model_catalog.sql",
+        "digest": "2babfe5935c72b085ae1655d4385e9941e123e542abc937b1f95c865f0487635",
+        "transactionEnvelope": true
+      }
+    ]
+  }
+});
+export const AI_MODEL_CATALOG_RELEASE = Object.freeze({
+  "releaseId": "rapid-9802a2e589af-ai-model-catalog",
+  "candidate": {
+    "sha": "9802a2e589af5a815ee3726910ac7dff470fc571",
+    "sourceDigest": "0895d3f19425d51d74267d1a62b32fb7b64e117468825ab7ea1d867b3023537a",
+    "lockDigest": "f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23"
+  },
+  "previous": {
+    "configurationDigest": "b7ea5dc24123760d682e20c7bcace894ab79ac2eb95081029a60fc1b746a708e",
+    "schemaDigest": "40853e288704288e4c9830b3382b4a049fcd5686ac2e34f73a8f6d22b88b8ca5",
+    "sha": "484bf019ff475d0b580965c84e8af38de7f6cbdb",
+    "deploymentId": "dpl_6yVAB5HaSiUwysQeh95cZz18bbw1"
+  },
+  "paths": [
+    "api/_aiModelRouting.js",
+    "api/_dashboardAi.js",
+    "api/_marketAssistant.js",
+    "api/_openAiResponses.js",
+    "api/functions/[name].js",
+    "docs/ai-model-routing.md",
+    "e2e/ai-routing.spec.js",
+    "shared/aiModelCatalog.js",
+    "src/components/markets/MarketAssistantSettings.jsx",
+    "src/components/settings/AiModelSettingsCard.jsx",
+    "src/components/settings/SettingsAiModels.jsx",
+    "src/lib/datedReleaseNotes.js",
+    "src/pages/Settings.jsx",
+    "supabase/migrations/20261216103100_ai_model_catalog.sql",
+    "tests/aiModelAccess.test.js",
+    "tests/aiModelRouting.test.js",
+    "tests/aiModelRoutingDatabase.test.js",
+    "tests/dashboardAi.test.js",
+    "tests/marketAssistant.test.js"
+  ]
+});
+
+export function isAiModelCatalogContinuation(manifest) {
+  return matchesReporterContinuation(manifest, AI_MODEL_CATALOG_RELEASE);
+}
+
+reporterHandoverAnchors.set(AI_MODEL_CATALOG_QUALIFICATION_ID,
+  [EMAIL_ROUTER_DESTINATION_RELEASE.candidate, AI_MODEL_CATALOG_RELEASE.previous, 'AI_MODEL_CATALOG']);
+
+const appReporterReleases = [AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -866,7 +924,7 @@ export function isReleaseListReporterContinuation(manifest) {
 }
 
 export function isReleaseListControllerQualification(manifest) {
-  if (manifest?.releaseId === EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID) return true;
+  if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
@@ -886,7 +944,7 @@ export function isReleaseListControllerQualification(manifest) {
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
-  return isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
+  return isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
     || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
     || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
@@ -896,7 +954,7 @@ export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
   const baseline = manifest.previous.schemaDigest;
   const releaseList = isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest)
-    || isEmailRouterDestinationContinuation(manifest);
+    || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest);
   if ((!releaseList && !isNomBWeeklyReporterContinuation(manifest)) || phase === 'stage') return baseline;
   if (prerequisite === undefined && (releaseList ? phase === 'pre-prerequisites' : phase === 'promote')) return baseline;
   const { database } = prerequisite?.result ?? {};
@@ -1020,6 +1078,16 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     return;
   }
   const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));
+  if (pin === AI_MODEL_CATALOG_RELEASE) {
+    enforce(isAiModelCatalogContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
+      && isDeepStrictEqual(prerequisites, AI_MODEL_CATALOG_PREREQUISITES)
+      && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === true && selection.normalRole === true
+      && selection.broad === true && isDeepStrictEqual(selection.modules, pilotModules)
+      && isDeepStrictEqual(paths, pin.paths), 'AI_MODEL_CATALOG_REPORTER_SCOPE_INVALID');
+    return;
+  }
   if (pin === EMAIL_ROUTER_DESTINATION_RELEASE) {
     enforce(isEmailRouterDestinationContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
       && isDeepStrictEqual(prerequisites, EMAIL_ROUTER_DESTINATION_PREREQUISITES)
@@ -1166,7 +1234,7 @@ export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
     enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
   }
   return [
-    ...(isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
+    ...(isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
       '--env', 'FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'] : []),
     ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
     '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,

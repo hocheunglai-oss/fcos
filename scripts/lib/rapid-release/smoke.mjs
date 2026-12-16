@@ -5,7 +5,8 @@ import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.
 import { assertWeeklyActivationStage } from './nom-b-weekly-activation/activation-stage-admission.mjs';
 import { verifyStagedWeeklyRuntime } from './nom-b-weekly-activation/runtime-smoke-evidence.mjs';
 import { fixedExtraCostStemId, fixedExtraCostStemRoute, verifyFixedExtraCostDesktop } from './fixed-extra-cost-smoke.mjs';
-import { requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
+import { isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -28,6 +29,7 @@ const issuer = new URL(FCOS_CONNECTION_POLICY.integrations.fcunoIdentityFederati
 const canonicalOrigin = new URL(FCOS_CONNECTION_POLICY.attestation.endpoint).origin;
 const supabaseOrigin = `https://${fcosConnectionIdentifier('supabase', 'Project ref')}.supabase.co`;
 const baselineModules = ['dashboard', 'markets'];
+const aiSettingsRoute = '/settings?section=ai';
 const normalReadHandlers = new Set([...READ_ONLY_CI_HANDLERS, ...NORMAL_NAVIGATION_READS, ...Object.values(moduleReaders).map(reader => reader.path.split('/').pop())]);
 const readHandlers = new Set(READ_ONLY_CI_HANDLERS);
 const unsafeControl = /(?:create|update|delete|save|submit|approve|apply|sync|send|upload|execute|cancel|promote|write|mutation|refresh|reconcil|retry|resume|recover|finaliz|publish|process|rebuild|repair|reset|import|dispatch|trigger|invalidate|persist|rotate|provision)/i;
@@ -184,6 +186,8 @@ export function stagedBrowserRequestAllowed(request, { origin, credentials, norm
         return releaseListRequired && normal && method === 'POST' && !url.search && ['fetch','xhr'].includes(type)
           && headers['x-fcos-function-name'] === 'releaseList' && exactKeys(body,['action']) && body.action === 'list';
       }
+      if (url.pathname + url.search === aiSettingsRoute) return isAiModelCatalogContinuation(manifest)
+        && normal && method === 'GET' && type === 'document';
       if (url.pathname + url.search === releaseListDesktopRoute) return releaseListRequired && normal
         && method === 'GET' && type === 'document';
       if (url.pathname === fixedExtraCostStemRoute) {
@@ -195,6 +199,8 @@ export function stagedBrowserRequestAllowed(request, { origin, credentials, norm
           return normal && isFixedExtraCostContinuation(manifest) && method === 'POST' && !url.search
             && ['fetch', 'xhr'].includes(type) && exactKeys(body, ['stemId']) && body.stemId === fixedExtraCostStemId;
         }
+        if (name === 'marketAssistantSettingsGet') return normal && isAiModelCatalogContinuation(manifest)
+          && method === 'POST' && !url.search && ['fetch', 'xhr'].includes(type) && exactKeys(body, []);
         if (name === 'dashboardMonthlyOfficeReportExport') return normal && method === 'POST' && !url.search
           && ['fetch', 'xhr'].includes(type) && requiresMonthlyOfficeWorkbookSmoke(manifest) && Number.isInteger(monthlyOfficeYear)
           && exactKeys(body, ['year']) && body.year === monthlyOfficeYear;
@@ -715,7 +721,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
   let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
   const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
-  let workNotifications, dashboardExpectedProfit, dashboardGpAxis, fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
+  let aiModelAccess, aiSettingsDesktop, workNotifications, dashboardExpectedProfit, dashboardGpAxis, fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
   probeFailure.catch(() => {});
   const probeSettled = new Promise(resolve => { resolveProbe = resolve; });
@@ -764,6 +770,13 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
             denialReceipts = [{ path: mutation.path, status: 403, code: 'FCOS_DEPLOYMENT_READ_ONLY' }];
           } finally { await denial?.dispose(); }
           readNormalModules = async () => {
+            if (isAiModelCatalogContinuation(manifest)) {
+              const { response } = await routeRead(route, origin, '/api/functions/dashboardAiSettingsGet', {
+                verifyStagedModelAccess: true,
+              });
+              aiModelAccess = response.data ?? response;
+              assertAiModelAccessProof(aiModelAccess, staged);
+            }
             if (historyRequired) companyFxHistory = await verifyCompanyFxHistory(route, origin);
             if (signingRateRequired) {
               const [settings, history] = await Promise.all([
@@ -860,6 +873,15 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
       phase = 'DESKTOP_DASHBOARD';
       fixedExtraCost = await checkModule('dashboard', 'desktop', () => verifyFixedExtraCostDesktop({ page, origin }));
     }
+    if (normal && isAiModelCatalogContinuation(manifest)) {
+      phase = 'DESKTOP_AI_SETTINGS';
+      await page.goto(origin + aiSettingsRoute, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.getByRole('heading', { name: 'AI Models', exact: true }).waitFor({ state: 'visible', timeout: 30000 });
+      await page.getByRole('heading', { name: 'Other automatic model choices', exact: true })
+        .waitFor({ state: 'visible', timeout: 20000 });
+      requireFact(page.url() === origin + aiSettingsRoute, 'SMOKE_AI_SETTINGS_WRONG_ROUTE');
+      aiSettingsDesktop = { route: aiSettingsRoute, rendered: true };
+    }
     if (normal && requiresWorkNotificationsSmoke(manifest)) {
       phase = 'DESKTOP_DASHBOARD';
       workNotifications = await checkModule('dashboard', 'desktop', () => verifyWorkNotificationsDesktop({ page, origin }));
@@ -926,6 +948,8 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
       ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
+      ...(aiModelAccess ? { aiModelAccess } : {}),
+      ...(aiSettingsDesktop ? { aiSettingsDesktop } : {}),
       ...(weeklyRuntime ? { weeklyRuntime } : {}), ...(weeklyOutcome ? { weeklyOutcome } : {}), ...(releaseList ? { releaseList } : {}), ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
   } catch (error) {
     const cause = probeError || error;
