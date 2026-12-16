@@ -149,6 +149,21 @@ export function assertPreBootstrapProof(proof, manifest, staged) {
       .every(check => proof.completedChecks.includes(check)), 'PREBOOTSTRAP_STAGE_PROOF_REQUIRED');
   requireCondition(tradingFxSmokeVerified(proof, manifest), 'SMOKE_TRADING_FX_BOUNDARY_REQUIRED');
 }
+// A deferred Terms stage records only the checks possible before its schema exists.
+// Both stage reentry and promotion must validate that same receipt.
+export function assertRecordedStageProof(proof, manifest, staged, deferred, adoptedStemStage) {
+  if (deferred) {
+    assertPreBootstrapProof(proof, manifest, staged);
+    if (isTermsPilot(manifest)) return;
+  } else {
+    requireTradeFxStageDenials(manifest, proof);
+  }
+  if (manifest.paths?.includes('api/release-label.js') || adoptedStemStage || requiresStaffPaymentStageBinding(manifest)
+    || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
+    || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest)) {
+    assertSmokeProof(proof, manifest, staged);
+  }
+}
 export async function stageRelease({ manifest, journal, provider, build, smoke, beforeBootstrap, verifyStageBaseline,
   withStageOwnership = work => work(), verifyTradeFxRuntimeAdmission, readStemStageAdoption, handoverQualification = false }) {
   validateManifest(manifest); assertBuildReceipt(build, manifest);
@@ -195,10 +210,7 @@ export async function stageRelease({ manifest, journal, provider, build, smoke, 
   const deferred = (manifest.selection.salesforce || manifest.selection.database) && manifest.prerequisites?.plan?.deferSchemaDependentSmoke === true;
   const acceptanceEvent = deferred ? 'stage.pre_bootstrap_passed' : 'smoke.passed';
   const existing = events(records).find(event => event.event === acceptanceEvent && event.data.deploymentId === ready.id);
-  if (existing) requireTradeFxStageDenials(manifest, existing.data);
-  if (existing && deferred) assertPreBootstrapProof(existing.data, manifest, ready);
-  if (existing && (manifest.paths?.includes('api/release-label.js') || adoptStemStage || requiresStaffPaymentStageBinding(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
-    || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest))) assertSmokeProof(existing.data, manifest, ready);
+  if (existing) assertRecordedStageProof(existing.data, manifest, ready, deferred, adoptStemStage);
   if (!existing) {
     const live = await provider.currentProduction();
     requireCondition(live.id !== ready.id && live.id === manifest.previous.deploymentId, 'PRODUCTION_BASELINE_CHANGED');
@@ -292,10 +304,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   const deferred = manifest.prerequisites?.plan?.deferSchemaDependentSmoke === true;
   requireCondition(stagedReference && (deferred ? preBootstrap : fullStage), 'STAGED_ACCEPTANCE_REQUIRED');
   const acceptance = deferred ? preBootstrap : fullStage?.data;
-  requireTradeFxStageDenials(manifest, acceptance);
-  if (deferred) assertPreBootstrapProof(preBootstrap, manifest, stagedReference);
-  if (manifest.paths?.includes('api/release-label.js') || adoptedStemStage || requiresStaffPaymentStageBinding(manifest) || requiresSupplierBucketSmoke(manifest) || requiresGroupedPetroleumSmoke(manifest)
-    || requiresExistingDraftSmoke(manifest) || !deferred && requiresTradingFxSmoke(manifest)) assertSmokeProof(fullStage?.data, manifest, stagedReference);
+  assertRecordedStageProof(acceptance, manifest, stagedReference, deferred, adoptedStemStage);
   assertBuildReceipt(build, manifest);
   if (!usesTradeFxSignedRuntime(manifest) && all.some(event => event.event === 'release.complete') && publishReleaseLabel) {
     const label = await publishCompletedLabel({ manifest, journal, staged: stagedReference, publishReleaseLabel });
@@ -362,6 +371,9 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
       && (!isReleaseListReporterContinuation(manifest) || releaseListPassed(event.data))
       && (!signingRateRequired || isDigest(event.data.signingRateDigest))
       && (!historyRequired || event.data.companyFxHistory?.readVerified === true && event.data.companyFxHistory?.writeDenied === true));
+    if (savedSmoke && isTermsPilot(manifest)) {
+      assertSmokeProof(savedSmoke.data, manifest, staged, { afterPrerequisites: true });
+    }
     if (savedSmoke) signingRateDigest = savedSmoke.data.signingRateDigest;
     else {
       const currentStage = await provider.ready(staged.id);

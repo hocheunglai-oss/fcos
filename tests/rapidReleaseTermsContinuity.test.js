@@ -32,3 +32,32 @@ test('pilot binds exact source, lock, predecessor, reporting configuration and m
   assert.equal(dedicatedReporterSchemaDigest(m,'pre-prerequisites',digest(m)),pin.previous.schemaDigest);
   assert.throws(()=>dedicatedReporterSchemaDigest(m,'promote',digest(m)),/READBACK_REQUIRED/);
 });
+
+import { assertRecordedStageProof, assertSmokeProof } from '../scripts/lib/rapid-release/engine.mjs';
+
+test('Terms stage reuse and promotion require the bound pre-migration receipt, then full smoke', () => {
+  const manifest = { ...pilot(), build: { buildId: 'b'.repeat(64) } };
+  const staged = { id: 'dpl_pilot' };
+  const proof = {
+    passed: true, mode: 'pre_bootstrap', manifestHash: digest(manifest), deploymentId: staged.id,
+    buildId: manifest.build.buildId, isolationVerified: true, normalRole: true, businessWrites: 0,
+    bootstrapFingerprint: manifest.prerequisites.plan.bootstrapFingerprint,
+    deferredChecks: ['terms_management'],
+    completedModules: manifest.selection.modules.filter(name => name !== 'terms_management'),
+    completedChecks: ['runtime_identity', 'authenticated_login', 'authentication_denials', 'request_isolation'],
+    tradeFxStagedDenials: {
+      callback: { status: 404, code: 'SALESFORCE_COMPANY_FX_UNAVAILABLE' },
+      cashReport: { status: 403, code: 'FCOS_DEPLOYMENT_READ_ONLY' },
+    },
+  };
+  const check = receipt => assertRecordedStageProof(receipt, manifest, staged, true, false);
+  assert.doesNotThrow(() => check(proof));
+  for (const change of [{ manifestHash: '0'.repeat(64) }, { deploymentId: 'another' },
+    { deferredChecks: ['dashboard'] }, { completedModules: [] }, { normalRole: false },
+    { tradeFxStagedDenials: undefined }, { businessWrites: 1 }, { isolationVerified: false }]) {
+    assert.throws(() => check({ ...proof, ...change }), /PREBOOTSTRAP_STAGE_PROOF_REQUIRED|TRADE_FX_STAGE_DENIALS_UNVERIFIED/);
+  }
+  assert.throws(() => assertRecordedStageProof(proof, manifest, staged, false, false));
+  assert.throws(() => assertSmokeProof(proof, manifest, staged, { afterPrerequisites: true }));
+  assert.notEqual(manifest.releaseId, 'rapid-1fc5a12704c3-terms-pilot');
+});
