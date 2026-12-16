@@ -60,7 +60,10 @@ export async function runReviewedMigrationTransaction({
     let catalog = await readCatalog(db);
     await db.query("select set_config('search_path',$1,true)", [originalSearchPath]);
 
-    const isBaseline = ledger.length === 0 && schemaDigest === baselineSchemaDigest && catalog.state === 'baseline';
+    const preservesCatalog = schemaEffect === 'preserve' && catalog.state === 'unchanged';
+    const baselineCatalogDigest = catalog.evidenceDigest;
+    const isBaseline = ledger.length === 0 && schemaDigest === baselineSchemaDigest
+      && (catalog.state === 'baseline' || preservesCatalog);
     let state;
     if (mode === 'readback') {
       if (isBaseline) {
@@ -75,7 +78,7 @@ export async function runReviewedMigrationTransaction({
             && (legacyKeys || row.idempotency_key === migrationKey(schemaDigest, version))
             && Array.isArray(row.statements) && row.statements.length === 1 && row.statements[0] === sql;
         });
-        check(sameOperation && catalog.state === 'migrated'
+        check(sameOperation && (catalog.state === 'migrated' || preservesCatalog)
           && (schemaEffect !== 'preserve' || schemaDigest === baselineSchemaDigest), 'ORIGINAL_OPERATION_MISMATCH');
         state = 'recovered';
       }
@@ -85,7 +88,9 @@ export async function runReviewedMigrationTransaction({
       await assertWriteAuthorized();
       for (const { body } of migrations) await db.query(body);
       catalog = await readCatalog(db);
-      check(catalog.state === 'migrated', 'MIGRATED_SCHEMA_REQUIRED');
+      check(preservesCatalog
+        ? catalog.state === 'unchanged' && catalog.evidenceDigest === baselineCatalogDigest
+        : catalog.state === 'migrated', 'MIGRATED_SCHEMA_REQUIRED');
       await db.query("select set_config('search_path',$1,true)", [originalSearchPath]);
       schemaDigest = await readSchemaDigest(db, check);
       if (schemaEffect === 'preserve') {
