@@ -5,7 +5,8 @@ import { verifyDashboardGrossProfitChart } from './dashboard-gross-profit-smoke.
 import { assertWeeklyActivationStage } from './nom-b-weekly-activation/activation-stage-admission.mjs';
 import { verifyStagedWeeklyRuntime } from './nom-b-weekly-activation/runtime-smoke-evidence.mjs';
 import { fixedExtraCostStemId, fixedExtraCostStemRoute, verifyFixedExtraCostDesktop } from './fixed-extra-cost-smoke.mjs';
-import { requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
+import { isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -715,7 +716,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
   let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
   const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
-  let workNotifications, dashboardExpectedProfit, dashboardGpAxis, fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
+  let aiModelAccess, workNotifications, dashboardExpectedProfit, dashboardGpAxis, fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   const probeFailure = new Promise((_, reject) => { rejectProbe = reject; });
   probeFailure.catch(() => {});
   const probeSettled = new Promise(resolve => { resolveProbe = resolve; });
@@ -764,6 +765,13 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
             denialReceipts = [{ path: mutation.path, status: 403, code: 'FCOS_DEPLOYMENT_READ_ONLY' }];
           } finally { await denial?.dispose(); }
           readNormalModules = async () => {
+            if (isAiModelCatalogContinuation(manifest)) {
+              const { response } = await routeRead(route, origin, '/api/functions/dashboardAiSettingsGet', {
+                verifyStagedModelAccess: true,
+              });
+              aiModelAccess = response.data ?? response;
+              assertAiModelAccessProof(aiModelAccess, staged);
+            }
             if (historyRequired) companyFxHistory = await verifyCompanyFxHistory(route, origin);
             if (signingRateRequired) {
               const [settings, history] = await Promise.all([
@@ -926,6 +934,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
       ...(supplierBucketVerified ? { supplierBucketVerified } : {}), ...(groupedPetroleumVerified ? { groupedPetroleumVerified } : {}),
       ...(tradingFxVerified ? { tradingFxVerified } : {}), ...(signingRateDigest ? { signingRateDigest } : {}),
       ...(existingDraftDenialsVerified ? { existingDraftDenialsVerified } : {}),
+      ...(aiModelAccess ? { aiModelAccess } : {}),
       ...(weeklyRuntime ? { weeklyRuntime } : {}), ...(weeklyOutcome ? { weeklyOutcome } : {}), ...(releaseList ? { releaseList } : {}), ...(monthlyOfficeVerified ? { monthlyOfficeVerified } : {}), ...(dashboardGrossProfit ? { dashboardGrossProfit } : {}) };
   } catch (error) {
     const cause = probeError || error;
