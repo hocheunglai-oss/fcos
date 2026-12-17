@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyOutlookDeveePilotCredentials, verifyOutlookDeveePilotDecision } from '../scripts/lib/rapid-release/outlook-devee-pilot-owner.mjs';
+import { assertOutlookDeveePilotCaseCleanup, verifyOutlookDeveePilotCredentials,
+  verifyOutlookDeveePilotDecision } from '../scripts/lib/rapid-release/outlook-devee-pilot-owner.mjs';
+import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { fcosConnectionIdentifier } from '../config/fcosConnections.js';
 
 const sha = 'a'.repeat(40), planHash = 'b'.repeat(64), runId = 123;
@@ -19,9 +21,12 @@ function native() {
       deployment_branch_policy: { protected_branches: true }, protection_rules: [] }, reviews: [] };
 }
 test('requires owner dispatch, successful preflight, exact phase and sandbox gate', () => {
-  assert.match(verifyOutlookDeveePilotDecision(native()), /^[a-f0-9]{64}$/u);
-  const restore = native(); restore.phase = 'restore'; restore.run.display_title = `FCOS Outlook DEVEE pilot restore ${planHash}`;
-  assert.match(verifyOutlookDeveePilotDecision(restore), /^[a-f0-9]{64}$/u);
+  for (const phase of ['activate', 'install', 'grant-test-data', 'arm', 'disarm', 'cleanup', 'restore']) {
+    const value = native();
+    value.phase = phase;
+    value.run.display_title = `FCOS Outlook DEVEE pilot ${phase} ${planHash}`;
+    assert.match(verifyOutlookDeveePilotDecision(value), /^[a-f0-9]{64}$/u);
+  }
   for (const mutate of [
     x => { x.phase = 'production'; }, x => { x.run.run_attempt = 2; },
     x => { x.run.triggering_actor = { id: 1 }; }, x => { x.run.display_title += 'x'; },
@@ -29,6 +34,34 @@ test('requires owner dispatch, successful preflight, exact phase and sandbox gat
     x => { x.branch.protected = false; }, x => { x.gate.name = 'fcos-production-release'; },
     x => { x.gate.protection_rules = [{ type: 'required_reviewers' }]; }, x => { x.reviews.push({}); },
   ]) { const value = native(); mutate(value); assert.throws(() => verifyOutlookDeveePilotDecision(value)); }
+});
+
+test('cleanup requires the exact case disarm and resolves the separate rollback journal', async () => {
+  const operationId = 'd'.repeat(64);
+  const scopeId = 'a00' + '1'.repeat(15);
+  const scope = (event, action, data = {}) => ({ payload: { event: 'outlook_devee_scope_' + event,
+    data: { operationId: operationId + ':scope-' + action, planHash, ...data } } });
+  const opened = scope('create.intent', 'create');
+  const created = scope('create.result', 'create', { scopeId });
+  const removed = scope('delete.result', 'delete', { scopeId });
+  const records = [];
+  const append = event => {
+    const payload = { schemaVersion: 1, kind: 'fcos_rapid_release_event', manifestHash: planHash,
+      releaseId: 'outlook-devee-transaction-' + planHash.slice(0, 24), event, data: { operationId },
+      sequence: records.length, previousHash: records.at(-1)?.payload.recordHash ?? null };
+    records.push({ creator: actor, payload: { ...payload, recordHash: digest(payload) } });
+  };
+  let reads = 0;
+  const github = { candidateSha: sha, async pages() { reads++; return records; } };
+  await assertOutlookDeveePilotCaseCleanup(github, []);
+  await assert.rejects(assertOutlookDeveePilotCaseCleanup(github, [opened, created]), /OUTLOOK_DEVEE_CASE_DISARM_REQUIRED/);
+  assert.equal(reads, 0);
+  await assertOutlookDeveePilotCaseCleanup(github, [opened, created, removed]);
+  append('outlook_devee_transaction.intent');
+  append('outlook_devee_transaction.rollback');
+  await assert.rejects(assertOutlookDeveePilotCaseCleanup(github, [opened, created, removed]), /OUTLOOK_DEVEE_CASE_OUTCOME_UNRESOLVED/);
+  append('outlook_devee_transaction.result');
+  await assertOutlookDeveePilotCaseCleanup(github, [opened, created, removed]);
 });
 test('rejects mirror, QAT, Production and Supabase access credentials even when empty', () => {
   const user = fcosConnectionIdentifier('supabase', 'Database release read-only user');

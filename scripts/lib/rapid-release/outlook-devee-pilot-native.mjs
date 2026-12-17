@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, requireCondition as check } from './contract.mjs';
@@ -151,6 +151,31 @@ export function createOutlookPilotNative({ root, cwd, commandEnvironment }) {
 
   return {
     verifyIdentity, readInventory, query, enrollmentProvider,
+    runPilotAccessApex(target, source) {
+      requireEnvironment(target);
+      verifyIdentity(target);
+      check(typeof source === 'string' && source.length > 0 && source.length < 16000, 'OUTLOOK_PILOT_ACCESS_SOURCE_INVALID');
+      const directory = mkdtempSync(join(tmpdir(), 'fcos-outlook-devee-access-'));
+      try {
+        const file = join(directory, 'access.apex');
+        writeFileSync(file, source, { flag: 'wx', mode: 0o600 });
+        const result = sf(['apex', 'run', '--file', file, '--api-version', '67.0']);
+        check(result.compiled === true && result.success === true, 'OUTLOOK_PILOT_ACCESS_NATIVE_OUTCOME_UNKNOWN');
+        return 'committed';
+      } catch (failure) {
+        if (failure.status === 1 && typeof failure.stdout === 'string' && failure.stdout.length < 8000000) {
+          let result;
+          try { result = JSON.parse(failure.stdout); } catch { /* The outcome remains unknown. */ }
+          if (result?.status === 1 && result.name === 'executeCompileFailure'
+            && result.data?.compiled === false && result.data.success === false) return 'rolled-back';
+          if (result?.status === 1 && result.name === 'executeRuntimeFailure'
+            && result.data?.compiled === true && result.data.success === false) return 'rolled-back';
+        }
+        check(false, 'OUTLOOK_PILOT_ACCESS_NATIVE_OUTCOME_UNKNOWN');
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
     activeJobs: () => query("SELECT Id FROM DeployRequest WHERE Status NOT IN ('Succeeded','Failed','Canceled','SucceededPartial') LIMIT 10", true),
     prepare(target, phase) {
       requireEnvironment(target);

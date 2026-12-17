@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/fcos-outlook-devee-pilot*.yml'
       - 'scripts/release-outlook-devee-pilot.mjs'
+      - 'scripts/lib/rapid-release/journal.mjs'
       - 'scripts/lib/rapid-release/outlook-devee-pilot-*'
       - 'scripts/lib/rapid-release/outlook-devee-pilot-payload/**'
       - 'tests/outlookDeveePilot*.test.js'
@@ -25,5 +26,7 @@ jobs:
         with:
           node-version: 24.18.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Check exact DEVEE install and restore plans
+      - name: Check the protected DEVEE workflow script
+        run: node --check scripts/release-outlook-devee-pilot.mjs
+      - name: Test the protected DEVEE pilot operations
         run: node --test tests/outlookDeveePilot*.test.js
