@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { outlookDeveeTransactionPlan } from '../scripts/lib/rapid-release/outlook-devee-pilot-transaction.mjs';
-import { armOutlookDeveePilotScope, cleanupOutlookDeveePilotScope } from '../scripts/lib/rapid-release/outlook-devee-pilot-enrollment.mjs';
+import { armOutlookDeveePilotScope, cleanupOutlookDeveePilotScope, readArmedOutlookDeveePilotScope } from '../scripts/lib/rapid-release/outlook-devee-pilot-enrollment.mjs';
 const target = fcosSalesforceEnvironment('devee');
 const hex = 'a'.repeat(64), id = '005000000000000AAA', scopeId = 'a00000000000000AAA', now = 1800000000000;
 function fixture() {
@@ -38,4 +38,15 @@ test('uncertain deletion is reconciled only by absence without a retry', async()
   f.provider.deleteScope=async id=>{await del(id); throw Error('timeout')};
   await assert.rejects(cleanupOutlookDeveePilotScope(f.args),/timeout/);
   await cleanupOutlookDeveePilotScope(f.args); assert.deepEqual(f.counts(),[1,1]);
+});
+
+test('the browser can read a verified scope without ever arming or altering it', async () => {
+  const f = fixture();
+  await assert.rejects(readArmedOutlookDeveePilotScope(f.args), /OUTLOOK_SCOPE_NOT_ARMED/);
+  assert.deepEqual(f.counts(), [0, 0]);
+  await armOutlookDeveePilotScope(f.args);
+  assert.equal((await readArmedOutlookDeveePilotScope(f.args)).scopeId, scopeId);
+  f.rows[0].Nomination_Id__c = 'a00000000000001AAA';
+  await assert.rejects(readArmedOutlookDeveePilotScope(f.args), /OUTLOOK_SCOPE_READBACK_MISMATCH/);
+  assert.deepEqual(f.counts(), [1, 0]);
 });

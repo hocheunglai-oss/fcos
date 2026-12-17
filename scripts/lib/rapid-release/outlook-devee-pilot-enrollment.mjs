@@ -85,10 +85,26 @@ export async function armOutlookDeveePilotScope({ plan: input, assertOwner, jour
     await append(journal, [recorded], events.created, { ...data(plan), scopeId: response.id, reconciled: false }, assertOwner);
   }
   if (reconcile) return { scopeId: rows[0].Id, reconciled: true };
+  return enrollmentReadback(plan, rows[0].Id);
+}
+
+function enrollmentReadback(plan, scopeId) {
   return { orgId: plan.orgId, isSandbox: true, instanceUrl: target.instanceUrl, actorId: plan.actorId, username: pilot,
     active: true, isAdmin: false, scopeCount: 1, scopeName: 'RollbackPilot', nominationId: null,
     fileSha256: plan.fileSha256, requestHash: plan.hash, bridgeDigest: plan.bridgeDigest,
-    fixturePlanHash: plan.fixturePlanHash, expiresAt: plan.expiresAt, scopeId: rows[0].Id };
+    fixturePlanHash: plan.fixturePlanHash, expiresAt: plan.expiresAt, scopeId };
+}
+
+export async function readArmedOutlookDeveePilotScope({ plan: input, journal, provider, now = Date.now }) {
+  const plan = verifiedPlan(input);
+  check(now() < plan.expiresAt && plan.expiresAt <= now() + 900000, 'OUTLOOK_SCOPE_EXPIRED');
+  await verifyTarget(provider, plan);
+  const state = history(await journal.read(), plan);
+  check(state.created && !state.deletion, 'OUTLOOK_SCOPE_NOT_ARMED');
+  const rows = await scopes(provider);
+  check(rows.length === 1 && rows[0].Id === state.created.payload.data.scopeId && matches(rows[0], plan),
+    'OUTLOOK_SCOPE_READBACK_MISMATCH');
+  return enrollmentReadback(plan, rows[0].Id);
 }
 
 // Expiration does not prevent removal. A delete with unknown outcome is only

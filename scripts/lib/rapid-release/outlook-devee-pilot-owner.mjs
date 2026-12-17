@@ -80,3 +80,59 @@ export async function withOutlookDeveePilotOwner({ env, cwd, phase, planHash, ca
     return execute({ github, runId, controllerSha, handoverId, ownerDigest, assertOwner });
   });
 }
+
+// Local HTTPS task-pane work cannot run inside the Actions runner. Keep the
+// same coordinator lock and validate the actual protected arm evidence before
+// allowing the private process to submit the one bound DEVEE transaction.
+export function createOutlookDeveeBrowserOwner({ env, cwd, github, fixturePlan, scopeJournal, caseReceiptId, liveSha }) {
+  verifyOutlookDeveePilotCredentials(env);
+  const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
+  const controllerSha = git(cwd, ['rev-parse', 'HEAD']);
+  check(isSha(controllerSha) && isSha(liveSha) && github.candidateSha === liveSha
+    && !git(cwd, ['status', '--porcelain', '--untracked-files=no'])
+    && Number.isSafeInteger(handoverId) && handoverId > 0 && String(handoverId) === env.FCOS_RAPID_RELEASE_HANDOVER_ID
+    && Number.isSafeInteger(caseReceiptId) && caseReceiptId > 0,
+  'OUTLOOK_DEVEE_BROWSER_OWNER_INVALID');
+  return async (casePlan, execute) => {
+    check(casePlan.fixturePlanHash === fixturePlan.hash && casePlan.bridgeDigest === fixturePlan.installedBridge
+      && typeof execute === 'function', 'OUTLOOK_DEVEE_BROWSER_CASE_CHANGED');
+    await verifyProformaDateDeveeGithub(github);
+    return withPinnedReadOnlyDatabase({ env, lockStage: true }, async database => {
+      const assertOwner = async () => {
+        const [pointer, enabled, handover, branch, receipt, rows] = await Promise.all([
+          github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
+          github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_ENABLED'),
+          github.read(repo + '/deployments/' + handoverId),
+          github.read(repo + '/branches/main'),
+          github.read(repo + '/deployments/' + caseReceiptId),
+          scopeJournal.read(),
+        ]);
+        check(pointer.value === String(handoverId) && enabled.value === 'true'
+          && branch.protected === true && isSha(branch.commit?.sha) && owner(receipt.creator)
+          && receipt.id === caseReceiptId && receipt.sha === liveSha && receipt.ref === liveSha
+          && receipt.environment === 'fcos-outlook-devee-rollback-case-v1'
+          && digest(receipt.payload?.casePlan) === digest(casePlan),
+        'OUTLOOK_DEVEE_BROWSER_OWNER_CHANGED');
+        const prepared = rows.find(row => row.payload.event === 'release.prepared'
+          && row.payload.data.planHash === fixturePlan.hash);
+        const installed = rows.find(row => row.payload.event === 'release.waiting'
+          && row.payload.data.state === 'devee_pilot_installed' && row.payload.data.planHash === fixturePlan.hash);
+        const armed = rows.find(row => row.payload.event === 'outlook_devee_scope_create.result'
+          && row.payload.data.operationId === casePlan.requestKey + ':scope-create' && row.payload.data.planHash === casePlan.hash);
+        check(prepared?.payload.data.fixtureReceiptId === receipt.payload.fixtureReceiptId && installed && armed
+          && !rows.some(row => row.payload.event === 'release.complete'
+            || row.payload.data.operationId === casePlan.requestKey + ':scope-delete'),
+        'OUTLOOK_DEVEE_BROWSER_SCOPE_NOT_ARMED');
+        const active = assertPermanentHandover(handover, { controllerSha }, ownerId);
+        const [databaseProof, frozen] = await Promise.all([
+          verifyNativeHandoverDatabase(database, active),
+          assertFrozenWorkflow({ github, controllerSha, dispatcherSha: branch.commit.sha, path: workflow }),
+        ]);
+        return digest({ controllerSha, handoverId, caseReceiptId, casePlanHash: casePlan.hash,
+          scopeRecord: armed.payload.recordHash, databaseReceiptId: databaseProof.databaseReceiptId, workflowBlob: frozen.blobSha });
+      };
+      await assertOwner();
+      return execute(assertOwner);
+    });
+  };
+}
