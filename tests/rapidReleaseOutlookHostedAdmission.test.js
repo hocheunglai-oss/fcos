@@ -6,7 +6,8 @@ import { reviewedRoutineReporterBlobs, routineReporterScope, routineReporterRele
 import { createManifest, selectChecks, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { ROUTINE_SPEED_LIVE, RELEASE_LIST_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, inheritsStemFixedReporter } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
-const old = '5add24401aa36a144452a3df217db0864ca150ce', sha = 'a1ceddf6c6449d7bfad04d6e4585f471493aeeba';
+const old = '5add24401aa36a144452a3df217db0864ca150ce', first = 'a1ceddf6c6449d7bfad04d6e4585f471493aeeba';
+const sha = '7609aed6194e06cd1d8513f5fb37d21e14233587';
 const entries = reviewedRoutineReporterBlobs['outlook-hosted-nom-b'];
 const file = (path, hash) => ({ path, sha:hash, mode:'100644', type:'blob' });
 function fixture() {
@@ -15,13 +16,13 @@ function fixture() {
  const baseTree='c'.repeat(40), newTree='d'.repeat(40), lock='e'.repeat(40);
  const data={ repo, pr, before:{sha:baseTree,truncated:false,tree:[...entries.filter(x=>x[1]).map(x=>file(x[0],x[1])),file('package.json',lock),file('package-lock.json',lock)]},
   after:{sha:newTree,truncated:false,tree:[...entries.map(x=>file(x[0],x[2])),file('package.json',lock),file('package-lock.json',lock)]},
-  compare:{base_commit:{sha:old},merge_base_commit:{sha:old},status:'ahead',ahead_by:1,behind_by:0,total_commits:1,commits:[{sha,parents:[{sha:old}]}],files:entries.map(([filename,before])=>({filename,status:before?'modified':'added'}))} };
+  compare:{base_commit:{sha:old},merge_base_commit:{sha:old},status:'ahead',ahead_by:2,behind_by:0,total_commits:2,commits:[{sha:first,parents:[{sha:old}]},{sha,parents:[{sha:first}]}],files:entries.map(([filename,before])=>({filename,status:before?'modified':'added'}))} };
  const github={read:async route=>{
   if(route==='/repos/hocheunglai-oss/fcos')return data.repo;
   if(route.endsWith('/pulls?state=open&per_page=100&page=1'))return [data.pr];
   if(route.endsWith('/pulls/3'))return data.pr;
   if(route.endsWith('/git/ref/heads/main'))return {ref:'refs/heads/main',object:{type:'commit',sha:old}};
-  if(route.endsWith(`/git/commits/${sha}`))return {sha,parents:[{sha:old}],tree:{sha:newTree}};
+  if(route.endsWith(`/git/commits/${sha}`))return {sha,parents:[{sha:first}],tree:{sha:newTree}};
   if(route.endsWith(`/git/commits/${old}`))return {sha:old,tree:{sha:baseTree}};
   if(route.includes('/compare/'))return data.compare;
   if(route.endsWith(`/git/trees/${baseTree}?recursive=1`))return data.before;
@@ -31,8 +32,8 @@ function fixture() {
  return {data,github,manifest:{candidate:{sha},previous:{sha:old},paths:entries.map(x=>x[0]),releaseId:routineReporterReleaseId(sha)}};
 }
 test('exact reviewed hosted Outlook blobs and broad normal-role scope',async()=>{
- assert.equal(entries.length,16);
- assert.equal(createHash('sha256').update(JSON.stringify(entries)).digest('hex'),'6a34f39c8cff0b507431724006f6f0594ee5b31f43d770c40b45f0dbb17f4964');
+ assert.equal(entries.length,19);
+ assert.equal(createHash('sha256').update(JSON.stringify(entries)).digest('hex'),'6c8459a2a886e12cd3a70416c543fda56a81246ece06c529d2c937b96653a90d');
  const f=fixture(); assert.equal(routineReporterScope(f.manifest.paths),'outlook-hosted-nom-b');
  assert.equal((await verifyOrdinaryReporterSource(f)).candidate,sha);
  const selection=selectChecks(f.manifest.paths);
