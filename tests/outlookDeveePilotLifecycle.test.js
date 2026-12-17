@@ -186,3 +186,24 @@ test('hosted qualification installs locked dependencies before testing without p
   assert.match(protectedWorkflow, /environment: fcos-salesforce-sandbox-release/);
   assert.doesNotMatch(protectedWorkflow, /FCOS_RAPID_SALESFORCE_(?:QAT|PRODUCTION|MIRROR)|environment: fcos-production-release/);
 });
+
+test('the controller can qualify only against the unchanged live application', async () => {
+  const { OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_LIVE,
+    validateTradeFxRuntimeProfile, requireTradeFxRuntimeAdmission } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const manifest = {
+    releaseId: OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
+    candidate: { sha: OUTLOOK_DEVEE_PILOT_LIVE.sha,
+      sourceDigest: 'be5211c8f60aa40766eb8e7137e4a72657e8df24152b6cded14b4130774a9396',
+      lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23' },
+    previous: OUTLOOK_DEVEE_PILOT_LIVE,
+    selection: { salesforce: false, database: false, broad: false },
+    prerequisites: null,
+    paths: [],
+  };
+  assert.doesNotThrow(() => validateTradeFxRuntimeProfile(undefined, manifest));
+  assert.throws(() => validateTradeFxRuntimeProfile(undefined, { ...manifest, paths: ['api/outlook/nomination-filing.js'] }),
+    /OUTLOOK_DEVEE_PILOT_CONTROLLER_QUALIFICATION_SCOPE_INVALID/);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'production' }), /CONTROLLER_QUALIFICATION_ONLY/);
+});
