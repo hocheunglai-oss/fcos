@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 
 const MAX = 512 * 1024;
 const readResult = fn => new Promise((resolve, reject) => fn(r => r.status === 'succeeded' ? resolve(r.value) : reject(new Error('Outlook could not read the current email.'))));
@@ -24,10 +23,11 @@ export async function readCurrent(office) {
   if (text.length > 500000 || [email.subject,email.from,email.to,email.cc,email.date].some(x => x.length > 20000)) throw new Error('Email exceeds the local preview limit.');
   return { email, snapshot: await digest(encoder.encode(JSON.stringify(email))) };
 }
-export function renderBodyPdf(email) {
+export async function renderBodyPdf(email) {
   const text = `From: ${email.from}\nTo: ${email.to}\nCc: ${email.cc || '(none visible)'}\nDate: ${email.date}\nSubject: ${email.subject}\n\n${email.text}`;
   // jsPDF's standard font cannot faithfully render arbitrary Unicode. Refuse rather than corrupt the document.
   if (/[^\x09\x0a\x0d\x20-\x7e\xa0-\xff]/.test(text)) throw new Error('This email contains characters that cannot be faithfully rendered in the local PDF. Choose a PDF attachment instead.');
+  const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
   pdf.setFont('helvetica', 'normal'); pdf.setFontSize(10);
   let y = 42;
@@ -50,7 +50,7 @@ async function attachmentBytes(office, email, source) {
 export async function prepareSource(office, selected, source) {
   const before = await readCurrent(office);
   if (before.snapshot !== selected.snapshot) throw new Error('The email changed. Read and review it again.');
-  const output = source.kind === 'body' ? { bytes: renderBodyPdf(before.email), name: 'NOM B email body.pdf' } : await attachmentBytes(office, before.email, source);
+  const output = source.kind === 'body' ? { bytes: await renderBodyPdf(before.email), name: 'NOM B email body.pdf' } : await attachmentBytes(office, before.email, source);
   if (output.bytes.length > MAX) throw new Error('PDF exceeds the local preview limit.');
   const after = await readCurrent(office);
   if (after.snapshot !== selected.snapshot) throw new Error('The email changed. Read and review it again.');

@@ -1,33 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { availablePdfs, prepareSource, readCurrent, revalidateSource } from './hostedSources.js';
 
-GlobalWorkerOptions.workerSrc = workerUrl;
-function Preview({ bytes, onRendered }) {
-  const canvas = useRef(null);
-  const [pdf, setPdf] = useState(null), [page, setPage] = useState(1), [error, setError] = useState('');
-  useEffect(() => {
-    let active = true;
-    const loading = getDocument({ data: new Uint8Array(bytes), enableXfa: false, disableAutoFetch: true, disableStream: true, useSystemFonts: true });
-    loading.promise.then(doc => { if (active) { setPdf(doc); setPage(1); } }).catch(() => { if (active) setError('This PDF cannot be previewed.'); });
-    return () => { active = false; void loading.destroy(); };
-  }, [bytes]);
-  useEffect(() => {
-    if (!pdf || !canvas.current) return;
-    let active = true, cancel = () => {};
-    pdf.getPage(page).then(p => {
-      if (!active || !canvas.current) return;
-      const base = p.getViewport({ scale: 1 });
-      const viewport = p.getViewport({ scale: Math.min(1.5, 1600 / base.width, 2400 / base.height) });
-      const node = canvas.current; node.width = Math.ceil(viewport.width); node.height = Math.ceil(viewport.height);
-      const context = node.getContext('2d'); if (!context) throw new Error('Canvas unavailable');
-      const task = p.render({ canvas: node, canvasContext: context, viewport }); cancel = () => task.cancel();
-      return task.promise.then(() => { if (active) onRendered(); });
-    }).catch(e => { if (active && e?.name !== 'RenderingCancelledException') setError('This PDF page cannot be rendered.'); });
-    return () => { active = false; cancel(); };
-  }, [pdf, page, onRendered]);
-  return <div><div><button type="button" disabled={!pdf || page === 1} onClick={() => setPage(p => p - 1)}>Previous page</button> <span>{pdf ? `Page ${page} of ${pdf.numPages}` : 'Loading PDF…'}</span> <button type="button" disabled={!pdf || page === pdf.numPages} onClick={() => setPage(p => p + 1)}>Next page</button></div>{error && <p role="alert">{error}</p>}<canvas ref={canvas} aria-label={`PDF page ${page}`} style={{ maxWidth: '100%', height: 'auto' }} /></div>;
+const Preview = React.lazy(() => import('./PdfPreview.jsx'));
+class PreviewError extends React.Component {
+  constructor(props) { super(props); this.state = { failed: false }; }
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? <p role="alert">The PDF preview could not be loaded. Try again.</p> : this.props.children; }
 }
 
 export function HostedNomBReview({ filing, office = globalThis.Office }) {
@@ -70,7 +48,7 @@ export function HostedNomBReview({ filing, office = globalThis.Office }) {
       {availablePdfs(selected.email.attachments).map(a => <label key={a.id} style={{ display: 'block' }}><input type="radio" name="nom-b-source" checked={source?.kind === 'attachment' && source.id === a.id} onChange={() => { clear(); setSource({ kind: 'attachment', id: a.id }); }} /> {a.name}</label>)}
       <button type="button" disabled={!source} onClick={preview}>Preview selected NOM B</button></fieldset></>}
     {error && <p role="alert">{error}</p>}
-    {prepared && <section aria-label="NOM B PDF preview"><h2>{prepared.name}</h2><Preview key={prepared.sha256} bytes={prepared.bytes} onRendered={markRendered} />{filing?.review && <button type="button" disabled={!rendered || busy} onClick={proceed}>Continue in FCOS</button>}</section>}
+    {prepared && <section aria-label="NOM B PDF preview"><h2>{prepared.name}</h2><PreviewError key={prepared.sha256}><React.Suspense fallback={<p role="status">Loading PDF preview…</p>}><Preview bytes={prepared.bytes} onRendered={markRendered} /></React.Suspense></PreviewError>{filing?.review && <button type="button" disabled={!rendered || busy} onClick={proceed}>Continue in FCOS</button>}</section>}
   </section>;
 }
 export default HostedNomBReview;

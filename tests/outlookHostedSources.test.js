@@ -24,3 +24,9 @@ test('changed message and unsupported Unicode fail closed',async()=>{
  item.body.getAsync=(_type,cb)=>cb({status:'succeeded',value:'貨物'});
  const fresh=await readCurrent(office); await assert.rejects(prepareSource(office,fresh,{kind:'body'}),/cannot be faithfully rendered/);
 });
+test('body preview creates a PDF on demand', async () => {
+ const {office}=setup(); const selected=await readCurrent(office);
+ const prepared=await prepareSource(office,selected,{kind:'body'});
+ assert.equal(new TextDecoder().decode(prepared.bytes.slice(0,5)),'%PDF-');
+ assert.equal(prepared.sourceId,selected.snapshot);
+});
