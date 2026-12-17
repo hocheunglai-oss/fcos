@@ -117,8 +117,12 @@ export function routineReporterScope(paths) {
   return null;
 }
 
+export const outlookTermsRecoveryCandidate = '7609aed6194e06cd1d8513f5fb37d21e14233587';
+export const outlookTermsRecoveryId = 'rapid-7609aed6194e-routine-app-v2';
+
 export function routineReporterReleaseId(sha) {
-  return `rapid-${sha.slice(0, 12)}-routine-app-v1`;
+  // The first staging operation is journaled with an incomplete immutable runtime.
+  return sha === outlookTermsRecoveryCandidate ? outlookTermsRecoveryId : `rapid-${sha.slice(0, 12)}-routine-app-v1`;
 }
 
 // Only this already-qualified Updates candidate can use the separate recovery journal.

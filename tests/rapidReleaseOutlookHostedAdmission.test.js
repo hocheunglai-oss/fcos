@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordinary-reporter-source.mjs';
 import { reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { createManifest, selectChecks, targets } from '../scripts/lib/rapid-release/contract.mjs';
-import { ROUTINE_SPEED_LIVE, RELEASE_LIST_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, inheritsStemFixedReporter } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
+import { OUTLOOK_DEVEE_PILOT_LIVE, RELEASE_LIST_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, inheritsStemFixedReporter } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const old = '5add24401aa36a144452a3df217db0864ca150ce', first = 'a1ceddf6c6449d7bfad04d6e4585f471493aeeba';
 const sha = '7609aed6194e06cd1d8513f5fb37d21e14233587';
@@ -39,7 +40,7 @@ test('exact reviewed hosted Outlook blobs and broad normal-role scope',async()=>
  assert.equal((await verifyOrdinaryReporterSource(f)).candidate,sha);
  const selection=selectChecks(f.manifest.paths);
  assert.equal(selection.broad,true); assert.equal(selection.normalRole,true); assert.equal(selection.database,false); assert.equal(selection.salesforce,false);
- const manifest=createManifest({controllerSha:'a'.repeat(40),candidate:{sha,sourceDigest:'b'.repeat(64),lockDigest:RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest},previous:{...ROUTINE_SPEED_LIVE,sha:old},publicEnvironment:{VITE_SUPABASE_URL:`https://${targets().supabaseProject}.supabase.co`,VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_synthetic_qualification_only'},paths:f.manifest.paths,releaseId:f.manifest.releaseId,runtimeProfile:TRADE_FX_DEDICATED_REPORTER_PROFILE,reportingActorHash:STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash,reporterConfigDigest:STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest});
+ const manifest=createManifest({controllerSha:'a'.repeat(40),candidate:{sha,sourceDigest:'b'.repeat(64),lockDigest:RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest},previous:OUTLOOK_DEVEE_PILOT_LIVE,moduleInventory:[...DEFAULT_MODULE_INVENTORY,{id:'terms_management',path:'/terms-management'}],publicEnvironment:{VITE_SUPABASE_URL:`https://${targets().supabaseProject}.supabase.co`,VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_synthetic_qualification_only'},paths:f.manifest.paths,releaseId:f.manifest.releaseId,runtimeProfile:TRADE_FX_DEDICATED_REPORTER_PROFILE,reportingActorHash:STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash,reporterConfigDigest:STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest});
  assert.equal(inheritsStemFixedReporter(manifest),true); assert.equal(manifest.selection.broad,true); assert.equal(manifest.selection.normalRole,true);
 });
 test('refuses every altered before/after blob and unrelated paths',async()=>{
