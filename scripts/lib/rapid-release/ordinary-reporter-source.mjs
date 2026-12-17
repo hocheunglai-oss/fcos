@@ -98,6 +98,10 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   for (const path of new Set([...before.keys(), ...after.keys()])) {
     const a = before.get(path), b = after.get(path);
     if (a?.type === 'tree' && b?.type === 'tree' && a.mode === b.mode) continue;
+    // The recursive API includes directory nodes. The reviewed Outlook
+    // package creates new directories, but only the exact leaf blobs may change.
+    if (scope === 'outlook-hosted-nom-b' && !a && b?.type === 'tree' && b.mode === '040000'
+      && reviewedBlobs.some(([leaf, previous]) => previous === null && leaf.startsWith(path + '/'))) continue;
     if (a?.sha === b?.sha && a?.mode === b?.mode && a?.type === b?.type) continue;
     check(permitted.has(path) && b?.type === 'blob' && b.mode === '100644'
       && (!a || (a.type === 'blob' && a.mode === '100644')) && (path !== requiredApp || !!a), fail);

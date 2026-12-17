@@ -10,12 +10,13 @@ const old = '5add24401aa36a144452a3df217db0864ca150ce', first = 'a1ceddf6c6449d7
 const sha = '7609aed6194e06cd1d8513f5fb37d21e14233587';
 const entries = reviewedRoutineReporterBlobs['outlook-hosted-nom-b'];
 const file = (path, hash) => ({ path, sha:hash, mode:'100644', type:'blob' });
+const directory = path => ({path,sha:'f'.repeat(40),mode:'040000',type:'tree'});
 function fixture() {
  const repo={full_name:'hocheunglai-oss/fcos',id:1278654816,owner:{login:'hocheunglai-oss'}};
  const pr={state:'open',draft:false,number:3,user:{login:'hocheunglai-oss',id:265701760},head:{sha,repo},base:{sha:old,repo,ref:'main'}};
  const baseTree='c'.repeat(40), newTree='d'.repeat(40), lock='e'.repeat(40);
  const data={ repo, pr, before:{sha:baseTree,truncated:false,tree:[...entries.filter(x=>x[1]).map(x=>file(x[0],x[1])),file('package.json',lock),file('package-lock.json',lock)]},
-  after:{sha:newTree,truncated:false,tree:[...entries.map(x=>file(x[0],x[2])),file('package.json',lock),file('package-lock.json',lock)]},
+  after:{sha:newTree,truncated:false,tree:[...['outlook','src/outlook','src/outlookFiling'].map(directory),...entries.map(x=>file(x[0],x[2])),file('package.json',lock),file('package-lock.json',lock)]},
   compare:{base_commit:{sha:old},merge_base_commit:{sha:old},status:'ahead',ahead_by:2,behind_by:0,total_commits:2,commits:[{sha:first,parents:[{sha:old}]},{sha,parents:[{sha:first}]}],files:entries.map(([filename,before])=>({filename,status:before?'modified':'added'}))} };
  const github={read:async route=>{
   if(route==='/repos/hocheunglai-oss/fcos')return data.repo;
@@ -49,4 +50,15 @@ test('refuses every altered before/after blob and unrelated paths',async()=>{
  }
  const f=fixture(); f.data.after.tree.push(file('api/unrelated.js','9'.repeat(40))); await assert.rejects(verifyOrdinaryReporterSource(f),/ORDINARY_REPORTER_SOURCE_INVALID/);
  assert.equal(routineReporterScope([...f.manifest.paths,'api/unrelated.js']),null);
+});
+
+test('allows only new directories that contain reviewed added Outlook blobs',async()=>{
+ for(const entry of [directory('unreviewed'),directory('outlook/empty'),file('outlook/private.json','9'.repeat(40))]){
+  const f=fixture();
+  f.data.after.tree.push(entry);
+  await assert.rejects(verifyOrdinaryReporterSource(f),/ORDINARY_REPORTER_SOURCE_INVALID/);
+ }
+ const replaced=fixture();
+ replaced.data.before.tree.push(file('outlook','9'.repeat(40)));
+ await assert.rejects(verifyOrdinaryReporterSource(replaced),/ORDINARY_REPORTER_SOURCE_INVALID/);
 });
