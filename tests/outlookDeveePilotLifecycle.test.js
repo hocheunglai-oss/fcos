@@ -143,6 +143,17 @@ test('the immutable package pins one DEVEE bridge and three temporary cleanup co
   }
 });
 
+test('only the hash-pinned DEVEE restore purges pilot metadata during validation and apply', async () => {
+  const { outlookDeveePilotDeployArgs } = await import('../scripts/lib/rapid-release/outlook-devee-pilot-native.mjs');
+  for (const checkOnly of [true, false]) {
+    const restore = outlookDeveePilotDeployArgs('restore', '/exact-restore.zip', checkOnly);
+    assert.equal(restore.filter(arg => arg === '--purge-on-delete').length, 1);
+    assert.equal(restore.includes('--dry-run'), checkOnly);
+    assert.ok(!outlookDeveePilotDeployArgs('install', '/exact-install.zip', checkOnly).includes('--purge-on-delete'));
+  }
+  assert.throws(() => outlookDeveePilotDeployArgs('production', '/other.zip', false), /SUBMIT_REFUSED/);
+});
+
 test('native install proof requires both filing methods and exact component scope', async () => {
   const { verifyOutlookPilotNativeReport } = await import('../scripts/lib/rapid-release/outlook-devee-pilot-native.mjs');
   const { installOnly } = await import('../scripts/lib/rapid-release/outlook-devee-pilot-package.mjs');
