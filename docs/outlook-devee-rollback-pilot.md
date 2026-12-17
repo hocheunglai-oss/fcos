@@ -1,0 +1,13 @@
+# Outlook rollback pilot in DEVEE
+
+The pilot uses the temporary DEVEE bridge and its existing protected workflow. The Outlook pane sends only a reviewed PDF for the enrolled synthetic message. The bridge creates the synthetic account, port, STEM and Buyer nomination in the filing transaction, invokes the normal user-mode filing operation, verifies the file, link and temporary receipt, and rolls back the entire transaction before reporting success. The result is test evidence with temporary IDs for independent absence checks. It grants no authority to promote or enable Outlook filing.
+
+## Protected operation
+
+- Install the exact temporary bridge through the active, qualified controller using the existing owner-created fixture receipt. Verify the dedicated pilot, admin, provider, credential scope and preimages before activation or writes. The protected path stays in DEVEE.
+- Capture the native Outlook snapshot and approved PDF digest for one reviewed source. The owner-created `fcos-outlook-devee-rollback-case-v1` Deployment has the exact live SHA/ref and payload `{fixtureReceiptId,casePlan}`. The case plan is the canonical output of `outlookDeveeTransactionPlan`. Never add the message body, attachment bytes or credentials to the Deployment.
+- Use `arm` to journal and create one `RollbackPilot` scope after verifying the native actor, bridge, fixture plan and empty scope inventory. Use `disarm` on success, error or expiry. The disarm phase deletes only the bound row and reads back absence. An uncertain create may be bound to its one exact matching scope for cleanup. An uncertain write is never resubmitted automatically.
+- Mount the private Office handler only on the dedicated HTTPS loopback host. Bind its verified tenant and mailbox identity, exact Office item, durable journal and active DEVEE owner. Recheck ownership throughout the operation, preserve the original intent on timeout and never show a temporary Salesforce document link. Use an independently authenticated administrator to check absence with `queryAll` for every ID.
+- Repeat for the second distinct synthetic message and source. Choose the rollback mode explicitly. Restore the prior user and grant state, close the private host, and restore the original bridge. Check the captured baselines again. Do not stage until both original transaction journals, both scope removals and the verified bridge restoration pass. Check-only Apex and simulated Office inputs do not meet the live evidence requirement.
+
+PRODUCTION retains its disabled filing setting. No staging or release approval is implied by this runbook.
