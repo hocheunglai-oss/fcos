@@ -17,11 +17,22 @@ const sets = [
 const fixturePlan = { hash: digest('plan'), orgId: org.orgId, previousBridge: digest('prior'),
   installedBridge: digest('bridge'), removal: ['scoped-class', 'scoped-object', 'scoped-permissions'] };
 const expiry = 100_000;
+const permissionLicense = {
+  Id: '0PL1m00000074cQGAQ', DeveloperName: 'SalesforceAPIIntegrationPsl', MasterLabel: 'Salesforce API Integration',
+  Status: 'Active', TotalLicenses: 5, UsedLicenses: 3,
+};
+const licenseAssignment = {
+  Id: '2LA000000000001AAA', AssigneeId: actor, PermissionSetLicenseId: permissionLicense.Id,
+};
+const ownedLicense = { id: licenseAssignment.Id, permissionSetLicenseId: permissionLicense.Id };
 const event = (records, kind) => records.filter(r => r.payload.event === kind);
 
 function harness() {
   let clock = 90_000;
-  const state = { active: false, marker: null, bridge: false, assignments: [], scope: false, assignmentWrites: 0, uncertain: false, terminal: false };
+  const state = {
+    active: false, marker: null, bridge: false, assignments: [], licenseAssignments: [], permissionLicense: { ...permissionLicense },
+    scope: false, assignmentWrites: 0, uncertain: false, terminal: false,
+  };
   const rows = [];
   const journal = { read: async () => [...rows], append: async (type, data, options) => {
     assert.equal(options.expectedPreviousHash, rows.at(-1)?.payload.recordHash ?? null);
@@ -41,6 +52,14 @@ function harness() {
           PermissionsViewAllData: false, PermissionsModifyAllData: false } }];
       if (soql.includes('FROM PermissionSet WHERE')) return sets.slice(0, state.bridge ? 3 : 2).map(set => ({ ...set,
         PermissionsViewAllData: false, PermissionsModifyAllData: false }));
+      if (soql.includes('FROM PermissionSetLicense WHERE')) {
+        assert.ok(soql.endsWith(" WHERE Id='" + permissionLicense.Id + "'"));
+        return [state.permissionLicense];
+      }
+      if (soql.includes('FROM PermissionSetLicenseAssign WHERE')) {
+        assert.ok(soql.endsWith(" WHERE AssigneeId='" + actor + "'"));
+        return state.licenseAssignments;
+      }
       if (soql.includes('FROM PermissionSetAssignment') && soql.includes('WHERE AssigneeId=')) return state.assignments;
       if (soql.includes('WHERE PermissionSetId=')) return state.assignments.filter(row => row.PermissionSetId === sets[2].Id);
       if (soql.includes('FROM FCOS_Outlook_Pilot_Scope__c')) return state.scope ? [{ Id: 'scope' }] : [];
@@ -51,16 +70,27 @@ function harness() {
       assert.doesNotMatch(text, /FOR UPDATE/);
       state.assignmentWrites++;
       if (state.uncertain) throw Error('response lost');
-      if (state.terminal) return 'rolled-back';
+      if (state.terminal) return state.diagnostic ? { outcome: 'rolled-back', diagnostic: state.diagnostic } : 'rolled-back';
       const nextMarker = text.match(/updateUserOptions.AboutMe = '(FCOS-OUTLOOK-DEVEE-[a-f0-9]{64})';/)?.[1] ?? null;
       if (text.includes('new List<PermissionSetAssignment>')) {
+        assert.match(text, /permissionLicense.TotalLicenses > permissionLicense.UsedLicenses/);
+        assert.match(text, /insert new PermissionSetLicenseAssign\(AssigneeId = pilotUser.Id, PermissionSetLicenseId = permissionLicense.Id\);\ninsert new List<PermissionSetAssignment>/);
         state.active = true;
+        state.licenseAssignments = [{ ...licenseAssignment }];
         state.assignments = sets.slice(0, 2).map((set, index) => assignment(set, index + 1));
       } else if (text.includes('updateUserOptions.IsActive = false')) {
         assert.match(text, /scope still armed/);
+        if (state.licenseAssignments.length) {
+          assert.ok(text.includes("existingLicensesById.get(Id.valueOf('" + licenseAssignment.Id + "'))"));
+          assert.match(text, /delete existing;\ndelete existingLicenses;/);
+        } else assert.doesNotMatch(text, /delete existingLicenses/);
         state.active = false;
         state.assignments = [];
-      } else state.assignments.push(assignment(sets[2], 3));
+        state.licenseAssignments = [];
+      } else {
+        assert.ok(text.includes("existingLicensesById.get(Id.valueOf('" + licenseAssignment.Id + "'))"));
+        state.assignments.push(assignment(sets[2], 3));
+      }
       state.marker = nextMarker;
       if (state.loseCommittedAck) throw Error('response lost after commit');
       return 'committed';
@@ -79,14 +109,18 @@ function assignment(set, index) {
 
 test('exact activation, grant and expired cleanup use owned assignment IDs and close the access fence', async () => {
   const { state, run, rows, expire } = harness();
-  await run('activate');
+  const activation = await run('activate');
+  assert.deepEqual(activation.payload.data.ownedLicenseAssignments, [ownedLicense]);
   state.bridge = true;
-  await run('grant-test-data');
+  const grant = await run('grant-test-data');
+  assert.deepEqual(grant.payload.data.ownedLicenseAssignments, [ownedLicense]);
   assert.equal(state.assignments.length, 3);
   expire();
   const done = await run('cleanup');
   assert.equal(state.active, false);
   assert.deepEqual(state.assignments, []);
+  assert.deepEqual(state.licenseAssignments, []);
+  assert.deepEqual(done.payload.data.ownedLicenseAssignments, []);
   assert.equal((await run('cleanup')).id, done.id);
   assert.equal(state.assignmentWrites, 3);
   assert.equal(event(rows, 'outlook_devee_pilot_access_window.intent').length, 1);
@@ -147,8 +181,11 @@ test('terminal grant rejection is recorded only with an unchanged preimage and a
   await run('activate');
   state.bridge = true;
   state.terminal = true;
+  state.diagnostic = 'missing-license';
   await assert.rejects(run('grant-test-data'), /NATIVE_REJECTED_NO_EFFECT/);
   assert.equal(rows.at(-1).payload.data.outcome, 'no-effect');
+  assert.equal(rows.at(-1).payload.data.diagnostic, 'missing-license');
+  assert.deepEqual(state.licenseAssignments, [licenseAssignment]);
   state.terminal = false;
   await run('cleanup');
   assert.deepEqual(state.assignments, []);
@@ -166,7 +203,64 @@ test('lost committed grant is reconciled by its same-transaction pilot marker be
   assert.equal(state.active, false);
   assert.equal(state.marker, null);
   assert.equal(state.assignmentWrites, 3);
-  assert.ok(rows.some(row => row.payload.data.recovered === true && row.payload.data.phase === 'grant-test-data'));
+  const recovered = rows.find(row => row.payload.data.recovered === true && row.payload.data.phase === 'grant-test-data');
+  assert.deepEqual(recovered.payload.data.ownedLicenseAssignments, [ownedLicense]);
+  assert.deepEqual(state.licenseAssignments, []);
+});
+
+test('refuses to activate with missing capacity or an existing pilot license assignment', async () => {
+  const { state, rows, run } = harness();
+  state.permissionLicense.UsedLicenses = state.permissionLicense.TotalLicenses;
+  await assert.rejects(run('activate'), /PERMISSION_LICENSE_UNAVAILABLE/);
+  state.permissionLicense.UsedLicenses = 3;
+  state.permissionLicense.Status = 'Inactive';
+  await assert.rejects(run('activate'), /PERMISSION_LICENSE_MISMATCH/);
+  state.permissionLicense.Status = 'Active';
+  state.licenseAssignments = [licenseAssignment];
+  await assert.rejects(run('activate'), /ORIGINAL_PREIMAGE_CHANGED/);
+  assert.equal(state.assignmentWrites, 0);
+  assert.deepEqual(rows, []);
+});
+
+test('refuses to grant data or clean up a replacement or unrelated permission license', async () => {
+  const { state, run } = harness();
+  await run('activate');
+  state.bridge = true;
+  const replacement = { ...licenseAssignment, Id: '2LA000000000002AAA' };
+  state.licenseAssignments = [replacement];
+  await assert.rejects(run('grant-test-data'), /ACTIVATION_REQUIRED/);
+  await assert.rejects(run('cleanup'), /OWNED_ASSIGNMENT_MISMATCH/);
+  const unrelated = { ...replacement, PermissionSetLicenseId: '0PL000000000001AAA' };
+  state.licenseAssignments = [licenseAssignment, unrelated];
+  await assert.rejects(run('cleanup'), /OWNED_ASSIGNMENT_MISMATCH/);
+  assert.equal(state.assignmentWrites, 1);
+  assert.deepEqual(state.licenseAssignments, [licenseAssignment, unrelated]);
+});
+
+test('the pilot marker recovers a lost activation with its exact permission license for cleanup', async () => {
+  const { state, rows, run } = harness();
+  state.loseCommittedAck = true;
+  await assert.rejects(run('activate'), /response lost after commit/);
+  assert.deepEqual(state.licenseAssignments, [licenseAssignment]);
+  state.loseCommittedAck = false;
+  await run('cleanup');
+  assert.deepEqual(state.licenseAssignments, []);
+  assert.equal(state.assignmentWrites, 2);
+  const recovered = rows.find(row => row.payload.data.recovered === true && row.payload.data.phase === 'activate');
+  assert.deepEqual(recovered.payload.data.ownedLicenseAssignments, [ownedLicense]);
+});
+
+test('legacy activation can clean its original base sets with no permission license', async () => {
+  const { state, run } = harness();
+  const activation = await run('activate');
+  delete activation.payload.data.ownedLicenseAssignments;
+  state.licenseAssignments = [];
+  state.bridge = true;
+  await assert.rejects(run('grant-test-data'), /ACTIVATION_REQUIRED/);
+  await run('cleanup');
+  assert.deepEqual(state.licenseAssignments, []);
+  assert.equal(state.active, false);
+  assert.equal(state.assignmentWrites, 2);
 });
 
 test('protected workflow and Outlook owner use an exclusive DEVEE-specific lock and reject contention', async () => {

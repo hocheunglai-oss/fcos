@@ -175,6 +175,24 @@ test('readiness requires two distinct sources, two exact scope removals and veri
   assert.throws(() => verifyOutlookDeveePilotCompletion({ ...args, cases: [cases[0], cases[0]] }), /BOTH_SOURCES_REQUIRED/);
   assert.throws(() => verifyOutlookDeveePilotCompletion({ ...args, scopeJournal: scopeJournal.slice(1) }), /VERIFIED_CASE_REQUIRED/);
   assert.throws(() => verifyOutlookDeveePilotCompletion({ ...args, restoreJournal: [] }), /BRIDGE_RESTORE_REQUIRED/);
+
+  const separateWindows = cases.map((source, index) => {
+    const fixtureReceiptId = 100 + index;
+    const prepared = { payload: {
+      event: 'release.prepared', recordHash: digest(fixtureReceiptId), data: { planHash: hash, fixtureReceiptId },
+    } };
+    const complete = { payload: {
+      ...restoreJournal[0].payload, recordHash: digest({ fixtureReceiptId }),
+      data: { ...restoreJournal[0].payload.data, fixtureReceiptId },
+    } };
+    return {
+      ...source, fixtureReceiptId, scopeJournal: [prepared, scopeJournal[index]], restoreJournal: [prepared, complete],
+    };
+  });
+  assert.match(verifyOutlookDeveePilotCompletion({ fixturePlan, cases: separateWindows }).evidenceDigest, /^[0-9a-f]{64}$/);
+  const wrongWindow = { ...separateWindows[0], restoreJournal: separateWindows[1].restoreJournal };
+  assert.throws(() => verifyOutlookDeveePilotCompletion({ fixturePlan, cases: [wrongWindow, separateWindows[1]] }),
+    /BRIDGE_RESTORE_REQUIRED/);
 });
 
 test('private Outlook handler binds mailbox, origin, native snapshot and bytes to a rollback-only receipt', async () => {

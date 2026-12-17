@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
-import { outlookDeveeFixturePlan, runOutlookDeveeFixturePhase } from '../scripts/lib/rapid-release/outlook-devee-pilot-lifecycle.mjs';
+import { outlookDeveeFixtureJournalId, outlookDeveeFixturePlan, runOutlookDeveeFixturePhase } from '../scripts/lib/rapid-release/outlook-devee-pilot-lifecycle.mjs';
 
 const org = fcosSalesforceEnvironment('devee');
 const installedBridge = 'a'.repeat(64);
@@ -60,7 +60,7 @@ function fixture() {
     },
   };
   const run = phase => runOutlookDeveeFixturePhase({
-    phase, plan, provider, journal,
+    phase, plan, fixtureReceiptId: 8640360925, provider, journal,
     assertOwner: async () => { assert.equal(state.owner, true); return 'f'.repeat(64); },
     readInventory: async e => {
       pin(e);
@@ -143,6 +143,17 @@ test('the immutable package pins one DEVEE bridge and three temporary cleanup co
   }
 });
 
+test('only the hash-pinned DEVEE restore purges pilot metadata during validation and apply', async () => {
+  const { outlookDeveePilotDeployArgs } = await import('../scripts/lib/rapid-release/outlook-devee-pilot-native.mjs');
+  for (const checkOnly of [true, false]) {
+    const restore = outlookDeveePilotDeployArgs('restore', '/exact-restore.zip', checkOnly);
+    assert.equal(restore.filter(arg => arg === '--purge-on-delete').length, 1);
+    assert.equal(restore.includes('--dry-run'), checkOnly);
+    assert.ok(!outlookDeveePilotDeployArgs('install', '/exact-install.zip', checkOnly).includes('--purge-on-delete'));
+  }
+  assert.throws(() => outlookDeveePilotDeployArgs('production', '/other.zip', false), /SUBMIT_REFUSED/);
+});
+
 test('native install proof requires both filing methods and exact component scope', async () => {
   const { verifyOutlookPilotNativeReport } = await import('../scripts/lib/rapid-release/outlook-devee-pilot-native.mjs');
   const { installOnly } = await import('../scripts/lib/rapid-release/outlook-devee-pilot-package.mjs');
@@ -210,4 +221,9 @@ test('the controller can qualify only against the unchanged live application', a
     /OUTLOOK_DEVEE_PILOT_CONTROLLER_QUALIFICATION_SCOPE_INVALID/);
   await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'production' }), /CONTROLLER_QUALIFICATION_ONLY/);
+});
+
+test('the restored source package can be used in a new fixture without reusing its journal', () => {
+  assert.notEqual(outlookDeveeFixtureJournalId(plan, 8640360925), outlookDeveeFixtureJournalId(plan, 8640360926));
+  assert.throws(() => outlookDeveeFixtureJournalId(plan, undefined), /JOURNAL_ID_INVALID/);
 });

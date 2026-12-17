@@ -12,17 +12,25 @@ const baseSets = Object.freeze([
   Object.freeze({ id: '0PSHF000001LXRp4AO', name: 'FCOS_Nomination_Filing' }),
   Object.freeze({ id: '0PSHF000001dBuH4AU', name: 'FCOS_Outlook_DEVEE_NomB_App_Access' }),
 ]);
+const integrationPermissionLicense = Object.freeze({
+  id: '0PL1m00000074cQGAQ',
+  developerName: 'SalesforceAPIIntegrationPsl',
+  label: 'Salesforce API Integration',
+});
+const rollbackDiagnostics = new Set(['compile', 'missing-license', 'mixed-dml', 'assertion', 'runtime']);
 const temporaryName = 'FCOS_Outlook_Pilot_Test_Data';
 const salesforceId = value => typeof value === 'string' && /^[A-Za-z0-9]{18}$/.test(value);
 const permissionSetId = value => salesforceId(value) && value.startsWith('0PS');
 const same = (left, right) => digest(left) === digest(right);
 const validReceipt = value => Number.isSafeInteger(value) && value > 0;
-function apexFor({ phase, expiresAt, temporarySet, assignments, fixtureInstalled, oldMarker, newMarker }) {
+function apexFor({ phase, expiresAt, temporarySet, assignments, licenseAssignments, fixtureInstalled, oldMarker, newMarker }) {
   const sets = [...baseSets, ...(temporarySet ? [temporarySet] : [])];
   const assertionSets = sets.map(set =>
     `System.assertEquals(Id.valueOf('${set.id}'), knownSets.get('${set.name}'), 'Pilot access: permission set changed');`).join('\n');
   const assertionAssignments = assignments.map(row =>
     `System.assertEquals(Id.valueOf('${row.permissionSetId}'), existingById.get(Id.valueOf('${row.id}')), 'Pilot access: assignment changed');`).join('\n');
+  const assertionLicenses = licenseAssignments.map(row =>
+    `System.assertEquals(Id.valueOf('${row.permissionSetLicenseId}'), existingLicensesById.get(Id.valueOf('${row.id}')), 'Pilot access: license assignment changed');`).join('\n');
   const apexMarker = marker => {
     check(marker === null || /^FCOS-OUTLOOK-DEVEE-[a-f0-9]{64}$/.test(marker), 'OUTLOOK_PILOT_ACCESS_MARKER_MISMATCH');
     return marker === null ? 'null' : "'" + marker + "'";
@@ -39,7 +47,15 @@ update updateUserOptions;`;
   if (phase === 'activate') {
     effect = `UserLicense license = [SELECT TotalLicenses, UsedLicenses FROM UserLicense WHERE Name = 'Salesforce Integration' LIMIT 1];
 System.assert(license.TotalLicenses > license.UsedLicenses, 'Pilot access: no unused integration license');
+PermissionSetLicense permissionLicense = [SELECT Id, DeveloperName, MasterLabel, Status, TotalLicenses, UsedLicenses
+    FROM PermissionSetLicense WHERE Id = '${integrationPermissionLicense.id}'];
+System.assertEquals('${integrationPermissionLicense.developerName}', permissionLicense.DeveloperName, 'Pilot access: permission license changed');
+System.assertEquals('${integrationPermissionLicense.label}', permissionLicense.MasterLabel, 'Pilot access: permission license changed');
+System.assertEquals('Active', permissionLicense.Status, 'Pilot access: permission license inactive');
+System.assert(permissionLicense.UsedLicenses >= 0 && permissionLicense.TotalLicenses > permissionLicense.UsedLicenses,
+    'Pilot access: no unused API integration permission license');
 ${userUpdate(true)}
+insert new PermissionSetLicenseAssign(AssigneeId = pilotUser.Id, PermissionSetLicenseId = permissionLicense.Id);
 insert new List<PermissionSetAssignment>{
     new PermissionSetAssignment(AssigneeId = pilotUser.Id, PermissionSetId = Id.valueOf('${baseSets[0].id}')),
     new PermissionSetAssignment(AssigneeId = pilotUser.Id, PermissionSetId = Id.valueOf('${baseSets[1].id}'))
@@ -50,7 +66,9 @@ insert new List<PermissionSetAssignment>{
 ${userUpdate(true)}
 insert new PermissionSetAssignment(AssigneeId = pilotUser.Id, PermissionSetId = Id.valueOf('${temporarySet.id}'));`;
   } else {
-    effect = `delete existing;\n${userUpdate(false)}`;
+    effect = `delete existing;
+${licenseAssignments.length ? 'delete existingLicenses;' : ''}
+${userUpdate(false)}`;
   }
   const postSets = phase === 'cleanup' ? [] : phase === 'activate' ? baseSets : sets;
   const cleanScopeCheck = phase === 'cleanup'
@@ -91,6 +109,14 @@ for (PermissionSetAssignment row : existing) {
 }
 System.assertEquals(${assignments.length}, existingById.size(), 'Pilot access: assignment count changed');
 ${assertionAssignments}
+List<PermissionSetLicenseAssign> existingLicenses = [SELECT Id, PermissionSetLicenseId
+    FROM PermissionSetLicenseAssign WHERE AssigneeId = :pilotUser.Id];
+Map<Id, Id> existingLicensesById = new Map<Id, Id>();
+for (PermissionSetLicenseAssign row : existingLicenses) {
+    existingLicensesById.put(row.Id, row.PermissionSetLicenseId);
+}
+System.assertEquals(${licenseAssignments.length}, existingLicensesById.size(), 'Pilot access: license assignment count changed');
+${assertionLicenses}
 User updateUserOptions = new User(Id = pilotUser.Id);
 Integer emailInvocationsBefore = Limits.getEmailInvocations();
 ${effect}
@@ -108,6 +134,14 @@ for (PermissionSetAssignment row : finalAssignments) {
     }` : ''}
 }
 System.assert(expectedSets.isEmpty());
+List<PermissionSetLicenseAssign> finalLicenses = [SELECT Id, PermissionSetLicenseId
+    FROM PermissionSetLicenseAssign WHERE AssigneeId = :pilotUser.Id];
+System.assertEquals(${phase === 'cleanup' ? 0 : 1}, finalLicenses.size(), 'Pilot access: postimage license assignment count changed');
+${phase === 'cleanup' ? '' :
+    `System.assertEquals(Id.valueOf('${integrationPermissionLicense.id}'), finalLicenses[0].PermissionSetLicenseId,
+    'Pilot access: postimage permission license changed');`}
+${phase === 'grant-test-data' ?
+    `System.assert(existingLicensesById.containsKey(finalLicenses[0].Id), 'Pilot access: original license assignment changed');` : ''}
 User savedPilot = [SELECT IsActive,AboutMe FROM User WHERE Id = :pilotUser.Id];
 System.assertEquals(${phase !== 'cleanup'}, savedPilot.IsActive);
 System.assertEquals(${apexMarker(newMarker)}, savedPilot.AboutMe, 'Pilot access: postimage marker changed');
@@ -132,6 +166,25 @@ function assignmentProjection(rows) {
     && new Set(assignments.map(row => row.permissionSetId)).size === assignments.length,
   'OUTLOOK_PILOT_ACCESS_ASSIGNMENT_MISMATCH');
   return assignments;
+}
+
+function licenseAssignmentProjection(rows) {
+  return rows.map(row => {
+    check(salesforceId(row.Id) && row.AssigneeId === pilot.id && salesforceId(row.PermissionSetLicenseId)
+      && row.PermissionSetLicenseId.startsWith('0PL'), 'OUTLOOK_PILOT_ACCESS_LICENSE_ASSIGNMENT_MISMATCH');
+    return { id: row.Id, permissionSetLicenseId: row.PermissionSetLicenseId };
+  }).sort((left, right) => left.id.localeCompare(right.id));
+}
+
+function checkPermissionLicenseCapacity(native) {
+  const rows = native.query("SELECT Id,DeveloperName,MasterLabel,Status,TotalLicenses,UsedLicenses FROM PermissionSetLicense WHERE Id='"
+    + integrationPermissionLicense.id + "'");
+  const license = rows[0];
+  check(rows.length === 1 && license.Id === integrationPermissionLicense.id
+    && license.DeveloperName === integrationPermissionLicense.developerName && license.MasterLabel === integrationPermissionLicense.label
+    && license.Status === 'Active', 'OUTLOOK_PILOT_ACCESS_PERMISSION_LICENSE_MISMATCH');
+  check(Number.isSafeInteger(license.TotalLicenses) && Number.isSafeInteger(license.UsedLicenses)
+    && license.UsedLicenses >= 0 && license.TotalLicenses > license.UsedLicenses, 'OUTLOOK_PILOT_ACCESS_PERMISSION_LICENSE_UNAVAILABLE');
 }
 
 function readSnapshot(native, plan) {
@@ -160,12 +213,16 @@ function readSnapshot(native, plan) {
   'OUTLOOK_PILOT_ACCESS_BRIDGE_MISMATCH');
   const assignments = assignmentProjection(native.query("SELECT Id,PermissionSetId,PermissionSetGroupId,IsActive FROM PermissionSetAssignment"
     + " WHERE AssigneeId='" + pilot.id + "' AND (PermissionSet.IsOwnedByProfile=false OR PermissionSetGroupId!=null)"));
-  return { active: user.IsActive, marker: user.AboutMe, temporary, assignments, bridgeInstalled };
+  const licenseAssignments = licenseAssignmentProjection(native.query("SELECT Id,AssigneeId,PermissionSetLicenseId FROM PermissionSetLicenseAssign"
+    + " WHERE AssigneeId='" + pilot.id + "'"));
+  return { active: user.IsActive, marker: user.AboutMe, temporary, assignments, licenseAssignments, bridgeInstalled };
 }
 
 const permissionIds = assignments => assignments.map(row => row.permissionSetId).sort();
 const baseIds = baseSets.map(set => set.id).sort();
-const baseline = state => !state.active && state.marker === null && state.assignments.length === 0;
+const baseline = state => !state.active && state.marker === null
+  && state.assignments.length === 0 && state.licenseAssignments.length === 0;
+const hasIntegrationPermissionLicense = rows => rows.length === 1 && rows[0].permissionSetLicenseId === integrationPermissionLicense.id;
 
 function removeGuard(native, state) {
   if (state.bridgeInstalled) {
@@ -237,17 +294,24 @@ export async function runOutlookDeveePilotAccessPhase({
       if (!intent || acknowledged) continue;
       const prior = intent.payload.data.retainedAssignments;
       const expected = step === 'activate' ? baseIds : state.temporary && [...baseIds, state.temporary.id].sort();
+      const priorLicenses = intent.payload.data.retainedLicenseAssignments;
+      const matchingLicenses = priorLicenses === undefined
+        ? state.licenseAssignments.length === 0
+        : hasIntegrationPermissionLicense(state.licenseAssignments) && (step === 'activate'
+          ? same(priorLicenses, []) : same(state.licenseAssignments, priorLicenses));
       check(state.active && state.marker === markerFor(step) && expected && same(permissionIds(state.assignments), expected)
-        && Array.isArray(prior) && prior.every(entry => state.assignments.some(row => same(row, entry))),
+        && Array.isArray(prior) && prior.every(entry => state.assignments.some(row => same(row, entry))) && matchingLicenses,
       'OUTLOOK_PILOT_ACCESS_ORIGINAL_OPERATION_UNKNOWN');
       const recovered = await append(events.result, { fixtureReceiptId, phase: step, operationId: idFor(step), outcome: 'verified',
-        recovered: true, ownedAssignments: state.assignments, stateDigest: digest(state), ownerDigest });
+        recovered: true, ownedAssignments: state.assignments, ownedLicenseAssignments: state.licenseAssignments,
+        stateDigest: digest(state), ownerDigest });
       if (step === 'activate') activation = recovered;
       else granted = recovered;
     }
   }
   if (completed) {
     check(verified(completed) && same(state.assignments, completed.payload.data.ownedAssignments)
+      && same(state.licenseAssignments, completed.payload.data.ownedLicenseAssignments ?? [])
       && state.active === (phase !== 'cleanup') && state.marker === (phase === 'cleanup' ? null : markerFor(phase)),
     'OUTLOOK_PILOT_ACCESS_VERIFY_CHANGED');
     if (phase === 'cleanup') await close(state);
@@ -255,23 +319,28 @@ export async function runOutlookDeveePilotAccessPhase({
   }
   const ownedResult = verified(granted) ? granted : activation;
   const owned = verified(ownedResult) ? ownedResult.payload.data.ownedAssignments : [];
+  const ownedLicenses = (verified(ownedResult) && ownedResult.payload.data.ownedLicenseAssignments) || [];
   if (phase === 'activate') {
     check(!state.bridgeInstalled && baseline(state), 'OUTLOOK_PILOT_ACCESS_ORIGINAL_PREIMAGE_CHANGED');
   } else if (phase === 'grant-test-data') {
     check(state.bridgeInstalled && state.temporary && verified(activation) && state.active && state.marker === markerFor('activate')
-      && same(state.assignments, owned) && same(permissionIds(state.assignments), baseIds),
+      && same(state.assignments, owned) && same(permissionIds(state.assignments), baseIds)
+      && hasIntegrationPermissionLicense(state.licenseAssignments) && same(state.licenseAssignments, ownedLicenses),
     'OUTLOOK_PILOT_ACCESS_ACTIVATION_REQUIRED');
     check(native.query("SELECT Id FROM PermissionSetAssignment WHERE PermissionSetId='" + state.temporary.id + "' LIMIT 1").length === 0,
       'OUTLOOK_PILOT_ACCESS_TEMP_SET_ALREADY_ASSIGNED');
   } else {
     check((baseline(state) || state.active && verified(ownedResult) && state.marker === markerFor(ownedResult.payload.data.phase) && owned.length > 0
-      && same(state.assignments, owned)), 'OUTLOOK_PILOT_ACCESS_OWNED_ASSIGNMENT_MISMATCH');
+      && same(state.assignments, owned) && same(state.licenseAssignments, ownedLicenses)
+      && (ownedLicenses.length === 0 || hasIntegrationPermissionLicense(ownedLicenses))),
+    'OUTLOOK_PILOT_ACCESS_OWNED_ASSIGNMENT_MISMATCH');
   }
 
   if (started) {
     // A lost cleanup acknowledgement is recoverable only with exact baseline absence.
     check(phase === 'cleanup' && baseline(state), 'OUTLOOK_PILOT_ACCESS_ORIGINAL_OPERATION_UNKNOWN');
   }
+  if (phase === 'activate') checkPermissionLicenseCapacity(native);
   if (!opened) {
     check(phase === 'activate', 'OUTLOOK_PILOT_ACCESS_WINDOW_NOT_OPEN');
     await append(events.open, { fixtureReceiptId, operationId: windowId, ownerDigest, expiresAt: fixture.expiresAt,
@@ -282,28 +351,32 @@ export async function runOutlookDeveePilotAccessPhase({
   if (!baseline(state) || phase !== 'cleanup') {
     const newMarker = phase === 'cleanup' ? null : markerFor(phase);
     const source = apexFor({ phase, expiresAt: fixture.expiresAt, temporarySet: state.temporary,
-      assignments: state.assignments, fixtureInstalled: phase === 'grant-test-data', oldMarker: state.marker, newMarker });
+      assignments: state.assignments, licenseAssignments: state.licenseAssignments,
+      fixtureInstalled: phase === 'grant-test-data', oldMarker: state.marker, newMarker });
     await append(events.intent, { ...scope, ownerDigest, sourceDigest: digest(source), preimageDigest: digest(state),
-      retainedAssignments: state.assignments });
+      retainedAssignments: state.assignments, retainedLicenseAssignments: state.licenseAssignments });
     if (phase !== 'cleanup') withinWindow();
     ownerDigest = await assertOwner();
     check(isDigest(ownerDigest), 'OUTLOOK_PILOT_ACCESS_OWNER_REQUIRED');
     const outcome = await native.runPilotAccessApex(org, source);
     postimage = readSnapshot(native, fixturePlan);
-    if (outcome === 'rolled-back') {
+    if (outcome === 'rolled-back' || outcome?.outcome === 'rolled-back') {
       check(same(postimage, state), 'OUTLOOK_PILOT_ACCESS_FAILED_POSTIMAGE_MISMATCH');
-      await append(events.result, { ...scope, outcome: 'no-effect', stateDigest: digest(postimage), ownerDigest });
+      const diagnostic = rollbackDiagnostics.has(outcome?.diagnostic) ? { diagnostic: outcome.diagnostic } : {};
+      await append(events.result, { ...scope, outcome: 'no-effect', ...diagnostic, stateDigest: digest(postimage), ownerDigest });
       check(false, 'OUTLOOK_PILOT_ACCESS_NATIVE_REJECTED_NO_EFFECT');
     }
     check(outcome === 'committed', 'OUTLOOK_PILOT_ACCESS_ORIGINAL_OPERATION_UNKNOWN');
     const expectedSets = phase === 'activate' ? baseIds : phase === 'grant-test-data' ? [...baseIds, state.temporary.id].sort() : [];
+    const licenseMatches = phase === 'activate' ? hasIntegrationPermissionLicense(postimage.licenseAssignments)
+      : same(postimage.licenseAssignments, phase === 'cleanup' ? [] : ownedLicenses);
     check(postimage.active === (phase !== 'cleanup') && postimage.marker === newMarker && same(permissionIds(postimage.assignments), expectedSets)
-      && (phase !== 'grant-test-data' || owned.every(prior => postimage.assignments.some(current => same(current, prior)))),
+      && licenseMatches && (phase !== 'grant-test-data' || owned.every(prior => postimage.assignments.some(current => same(current, prior)))),
     'OUTLOOK_PILOT_ACCESS_POSTIMAGE_MISMATCH');
   }
   if (phase === 'cleanup') removeGuard(native, postimage);
   const result = await append(events.result, { ...scope, outcome: 'verified', ownedAssignments: postimage.assignments,
-    stateDigest: digest(postimage), ownerDigest });
+    ownedLicenseAssignments: postimage.licenseAssignments, stateDigest: digest(postimage), ownerDigest });
   if (phase === 'cleanup') await close(postimage);
   return result;
 }
@@ -314,7 +387,9 @@ export function outlookDeveePilotAccessCompileProbe(phase) {
   const references = phase === 'activate' ? [] : phase === 'grant-test-data' ? baseSets : [...baseSets, temporarySet];
   const assignments = references.map((set, index) => ({ id: '0Pa00000000000' + (index + 1) + 'AAA', permissionSetId: set.id }));
   const source = apexFor({ phase, expiresAt: 0, temporarySet: phase === 'activate' ? null : temporarySet,
-    assignments, fixtureInstalled: phase === 'grant-test-data',
+    assignments, licenseAssignments: phase === 'activate' ? [] : [{
+      id: '2LA000000000001AAA', permissionSetLicenseId: integrationPermissionLicense.id,
+    }], fixtureInstalled: phase === 'grant-test-data',
     oldMarker: phase === 'activate' ? null : 'FCOS-OUTLOOK-DEVEE-' + '1'.repeat(64),
     newMarker: phase === 'cleanup' ? null : 'FCOS-OUTLOOK-DEVEE-' + '2'.repeat(64) });
   return 'if (Test.isRunningTest()) {\n' + source + '\n}\n';

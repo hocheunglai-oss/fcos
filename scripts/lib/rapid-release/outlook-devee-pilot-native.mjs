@@ -14,6 +14,17 @@ const pilotObject = 'FCOS_Outlook_Pilot_Scope';
 const pilotPermissionSet = 'FCOS_Outlook_Pilot_Test_Data';
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
+export function outlookDeveePilotDeployArgs(phase, archive, checkOnly) {
+  check(['install', 'restore'].includes(phase) && typeof checkOnly === 'boolean',
+    'OUTLOOK_DEVEE_PACKAGE_SUBMIT_REFUSED');
+  return ['project', 'deploy', 'start', '--metadata-dir', archive, '--single-package', '--api-version', '67.0',
+    '--test-level', 'RunSpecifiedTests', '--tests', existingTests,
+    // The hash-pinned restore manifest removes only the isolated pilot metadata.
+    // A soft-deleted scope object still appears in the Tooling inventory.
+    ...(phase === 'restore' ? ['--purge-on-delete'] : ['--tests', pilotTests]),
+    ...(checkOnly ? ['--dry-run'] : []), '--async'];
+}
+
 export function verifyOutlookPilotNativeReport(report, id, { phase, checkOnly, submittedAt }) {
   const expectedTests = phase === 'install' ? [pilotTests, existingTests] : [existingTests];
   check(report.id === id && report.checkOnly === checkOnly && report.done === true
@@ -167,9 +178,15 @@ export function createOutlookPilotNative({ root, cwd, commandEnvironment }) {
           let result;
           try { result = JSON.parse(failure.stdout); } catch { /* The outcome remains unknown. */ }
           if (result?.status === 1 && result.name === 'executeCompileFailure'
-            && result.data?.compiled === false && result.data.success === false) return 'rolled-back';
+            && result.data?.compiled === false && result.data.success === false) return {outcome:'rolled-back', diagnostic:'compile'};
           if (result?.status === 1 && result.name === 'executeRuntimeFailure'
-            && result.data?.compiled === true && result.data.success === false) return 'rolled-back';
+            && result.data?.compiled === true && result.data.success === false) {
+            const detail = String(result.data.exceptionMessage ?? '');
+            const diagnostic = /MIXED_DML_OPERATION/.test(detail) ? 'mixed-dml'
+              : /LICENSE|licen[cs]e/.test(detail) ? 'missing-license'
+                : /Assertion Failed|AssertException/.test(detail) ? 'assertion' : 'runtime';
+            return {outcome:'rolled-back', diagnostic};
+          }
         }
         check(false, 'OUTLOOK_PILOT_ACCESS_NATIVE_OUTCOME_UNKNOWN');
       } finally {
@@ -206,10 +223,7 @@ export function createOutlookPilotNative({ root, cwd, commandEnvironment }) {
           check(readOutlookPilotPackage(root, phase).packageSha256 === packageSha256
             && digest(readFileSync(archive)) === archiveDigest,
             'OUTLOOK_DEVEE_CONVERTED_PACKAGE_CHANGED');
-          return sf(['project', 'deploy', 'start', '--metadata-dir', archive, '--single-package', '--api-version', '67.0',
-            '--test-level', 'RunSpecifiedTests', '--tests', existingTests,
-            ...(phase === 'install' ? ['--tests', pilotTests] : []),
-            ...(checkOnly ? ['--dry-run'] : []), '--async']);
+          return sf(outlookDeveePilotDeployArgs(phase, archive, checkOnly));
         },
         cleanup: () => rmSync(directory, { force: true, recursive: true }),
       };

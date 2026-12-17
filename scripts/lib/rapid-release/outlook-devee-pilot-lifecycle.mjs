@@ -10,6 +10,12 @@ const temporary = [
 const jobId = id => typeof id === 'string' && /^0Af[A-Za-z0-9]{15}$/.test(id);
 const checkpointKey = (plan, phase) => digest({ plan: plan.hash, phase });
 
+export function outlookDeveeFixtureJournalId(plan, fixtureReceiptId) {
+  check(isDigest(plan?.hash) && Number.isSafeInteger(fixtureReceiptId) && fixtureReceiptId > 0,
+    'OUTLOOK_DEVEE_FIXTURE_JOURNAL_ID_INVALID');
+  return 'outlook-devee-pilot-' + plan.hash.slice(0, 16) + '-' + fixtureReceiptId;
+}
+
 export function outlookDeveeFixturePlan({ orgId, installedBridge, previousBridge, installedDigest, cleanupDigest, removal }) {
   const env = fcosSalesforceEnvironment('devee');
   check(env.isSandbox === true && orgId === env.orgId
@@ -34,8 +40,9 @@ function assertInventory(inventory, plan, bridgeDigest, temporaryPresent) {
 // owner supplies the append-only journal, authenticated DEVEE provider and
 // the independently collected fixture cleanup proof.
 export async function runOutlookDeveeFixturePhase({
-  phase, plan, provider, journal, assertOwner, readInventory, readReady, readCleanup, now = () => new Date(),
+  phase, plan, fixtureReceiptId, provider, journal, assertOwner, readInventory, readReady, readCleanup, now = () => new Date(),
 }) {
+  outlookDeveeFixtureJournalId(plan, fixtureReceiptId);
   check(['install', 'restore'].includes(phase) && plan?.hash === outlookDeveeFixturePlan(plan).hash,
     'OUTLOOK_DEVEE_PHASE_REFUSED');
   const env = fcosSalesforceEnvironment('devee');
@@ -129,11 +136,11 @@ export async function runOutlookDeveeFixturePhase({
     await assertOwner();
     if (!install) {
       await journal.append('outlook_devee_fixture.result', {
-        operationId, planHash: plan.hash, environment: 'devee', deploymentId: applied.id, deploymentDigest,
+        operationId, planHash: plan.hash, fixtureReceiptId, environment: 'devee', deploymentId: applied.id, deploymentDigest,
       }, { idempotent: true });
     }
     return journal.append(install ? 'release.waiting' : 'release.complete', {
-      state: install ? 'devee_pilot_installed' : 'devee_pilot_restored', environment: 'devee', planHash: plan.hash,
+      state: install ? 'devee_pilot_installed' : 'devee_pilot_restored', environment: 'devee', planHash: plan.hash, fixtureReceiptId,
       validationId: validation.id, validationDigest, deploymentId: applied.id, deploymentDigest,
     }, { idempotent: true });
   } finally {
