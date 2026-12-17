@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { assertTradeFxRuntimeDeployment, tradeFxRuntimeProfileArgs } from './trade-fx-runtime-profile.mjs';
+import { assertOutlookTermsPilotDeployment, assertTradeFxRuntimeDeployment, tradeFxRuntimeProfileArgs } from './trade-fx-runtime-profile.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { handoverDigest } from './handover.mjs';
@@ -149,10 +149,11 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     requireCondition(path.startsWith('/v') && !path.includes('://'), 'VERCEL_ROUTE_INVALID');
     return JSON.parse(run(['api', `${path}${path.includes('?') ? '&' : '?'}teamId=${pins.teamId}`, '--method', 'GET', '--raw']));
   };
-  const inspect = id => {
+  const inspect = (id, { verifyTermsPilot = false } = {}) => {
     requireCondition(/^dpl_[A-Za-z0-9]+$/.test(id), 'DEPLOYMENT_ID_INVALID');
     const d = get(`/v13/deployments/${id}`);
     requireCondition(d.projectId === pins.projectId && d.ownerId === pins.teamId && d.target === 'production', 'DEPLOYMENT_TARGET_MISMATCH');
+    if (verifyTermsPilot && d.readyState === 'READY') assertOutlookTermsPilotDeployment(manifest, d);
     return { id: d.id, url: `https://${d.url}`, state: d.readyState, target: d.target,
       sha: d.meta?.githubCommitSha, buildId: d.meta?.fcosRapidBuildId, artifactDigest: d.meta?.fcosRapidArtifactDigest,
       operationId: d.meta?.fcosRapidOperationId, manifestHash: d.meta?.fcosRapidManifestHash,
@@ -311,7 +312,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     },
     async ready(id) {
       for (let attempt = 0; attempt < 120; attempt += 1) {
-        const d = inspect(id); if (['READY', 'ERROR', 'CANCELED'].includes(d.state)) return d;
+        const d = inspect(id, { verifyTermsPilot: true }); if (['READY', 'ERROR', 'CANCELED'].includes(d.state)) return d;
         await new Promise(resolve => setTimeout(resolve, 5000));
       }
       throw Error('DEPLOYMENT_READY_DEADLINE');
@@ -323,7 +324,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     },
     async currentProduction() {
       const alias=await provider.productionAliasFacts();
-      return inspect(alias.deploymentId);
+      return inspect(alias.deploymentId, { verifyTermsPilot: true });
     },
     async verifyApproval(receipt, context) {
       const actual = await nativeApproval({ github, manifest, staged: context.staged, env });

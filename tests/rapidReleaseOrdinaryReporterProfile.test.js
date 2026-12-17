@@ -8,8 +8,9 @@ import {
   requireTradeFxRuntimeAdmission, requiresMonthlyOfficeWorkbookSmoke, requiresStaffPaymentStageBinding,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, tradeFxRuntimeProfileArgs,
+  assertOutlookTermsPilotDeployment, carriesTermsPilot, OUTLOOK_DEVEE_PILOT_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
-import { reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 
 const controllerSha = 'a'.repeat(40);
@@ -42,6 +43,37 @@ test('Buyer Invoice overdue scope preserves the exact AI baseline and Terms pilo
     previous: AI_MODEL_CATALOG_LIVE, publicEnvironment, paths: [], releaseId: BUYER_INVOICE_OVERDUE_QUALIFICATION_ID });
   await requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'handover-qualification' });
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'stage' }), /QUALIFICATION_ONLY/);
+});
+
+test('Outlook recovery retains the installed Terms pilot and rejects the old staging identity', () => {
+  const options = {
+    ...base, candidate: { ...candidate, sha: outlookTermsRecoveryCandidate },
+    previous: OUTLOOK_DEVEE_PILOT_LIVE, releaseId: routineReporterReleaseId(outlookTermsRecoveryCandidate),
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY, { id: 'terms_management', path: '/terms-management' }],
+    paths: reviewedRoutineReporterBlobs['outlook-hosted-nom-b'].map(([path]) => path),
+  };
+  const manifest = createManifest(options);
+  assert.equal(manifest.releaseId, outlookTermsRecoveryId);
+  assert.equal(carriesTermsPilot(manifest), true);
+  assert.ok(manifest.selection.modules.includes('terms_management'));
+  const args = tradeFxRuntimeProfileArgs(manifest, validateManifest(manifest));
+  assert.equal(args.filter(arg => arg === 'FCOS_TERMS_MODE=pilot').length, 1);
+  assert.ok(args.includes('FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'));
+  const terms = ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'];
+  const observed = { id: 'dpl_StagedOutlook', meta: { githubCommitSha: outlookTermsRecoveryCandidate } };
+  assertOutlookTermsPilotDeployment(manifest, { ...observed, env: terms });
+  for (const env of [undefined, [], terms.slice(0, 1), terms.slice(1)]) {
+    assert.throws(() => assertOutlookTermsPilotDeployment(manifest, { ...observed, env }),
+      /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
+    assert.throws(() => assertOutlookTermsPilotDeployment(manifest, { id: manifest.previous.deploymentId, env }),
+      /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
+  }
+  assert.throws(() => createManifest({ ...options, releaseId: 'rapid-7609aed6194e-routine-app-v1' }),
+    /ROUTINE_APP_REPORTER_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...options, moduleInventory: DEFAULT_MODULE_INVENTORY }),
+    /OUTLOOK_TERMS_PILOT_BASELINE_INVALID/);
+  assert.throws(() => createManifest({ ...options, previous: { ...options.previous, deploymentId: 'dpl_Other' } }),
+    /OUTLOOK_TERMS_PILOT_BASELINE_INVALID/);
 });
 
 test('successive ordinary changes keep the same controller, reporter and required smoke checks', () => {
