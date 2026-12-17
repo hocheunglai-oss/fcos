@@ -7,6 +7,7 @@ export const EVENT_TYPES = Object.freeze(['release.prepared', 'quality.passed', 
   'staff_payment.schedule.intent', 'staff_payment.schedule.result', 'staff_payment.enable.intent', 'staff_payment.enable.result',
   'staff_payment.cutover_verified', 'release.complete', 'release.terminated', 'obstacle.detected', 'repair.attempted', 'repair.verified',
   'repair.disabled', 'release.waiting', 'salesforce.checkpoint', 'handover.completed',
+  'outlook_devee_fixture.intent', 'outlook_devee_fixture.result',
   'signing_setup.intent', 'signing_setup.result', 'signing_provider.intent', 'signing_provider.result',
   'nom_b_weekly_activation.intent', 'nom_b_weekly_activation.result', 'nom_b_weekly_setting.intent', 'nom_b_weekly_setting.result',
   'nom_b_weekly_stage.verified', 'nom_b_weekly_observation.verified', 'nom_b_weekly_live.verified', 'nom_b_weekly_configuration.verified', 'nom_b_weekly_recovery.admitted']);
