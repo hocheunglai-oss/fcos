@@ -76,6 +76,11 @@ export function createOutlookPilotNative({ root, cwd, commandEnvironment }) {
     const bridges = classes.filter(row => row.Name === originalBridge);
     check(bridges.length === 1 && bridges[0].Status === 'Active' && bridges[0].ApiVersion === 67,
       'OUTLOOK_DEVEE_NATIVE_BRIDGE_REQUIRED');
+    const guard = query("SELECT Body,Status FROM ApexTrigger WHERE Name='FCOSNominationReceiptGuard'", true);
+    check(guard.length === 1 && guard[0].Status === 'Active'
+      && digest(Buffer.from(guard[0].Body.replace(/\r\n/g, '\n').replace(/\n$/, '')))
+        === 'e2aec16077255d47491e7d99c3508b5c9a6292e1103a1fa4a3b92bc44492b60b',
+    'OUTLOOK_DEVEE_IMMUTABLE_RECEIPT_GUARD_CHANGED');
     const objects = query("SELECT Id FROM CustomObject WHERE DeveloperName='" + pilotObject + "'", true);
     const permission = query("SELECT Id FROM PermissionSet WHERE Name='" + pilotPermissionSet + "'");
     const temporaryPresent = [

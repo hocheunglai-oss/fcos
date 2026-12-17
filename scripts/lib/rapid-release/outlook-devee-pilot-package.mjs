@@ -11,7 +11,7 @@ const fileSets = {
   restore: [...base, 'destructiveChangesPost.xml'].sort(),
 };
 const expected = {
-  install: '4c3f2b0c7f721e2a0c825c1070bb23092e4412b4f3ae546b6fbec8f4cb43708d',
+  install: '4a188c4b5867493362f4c13256bb4164c77f413cc4625b7f1888325c10f6e63f',
   restore: '6263736672f8a2945860b176564e9af8cb03486904b406cf5a995dcf86ee45a9',
 };
 const bridgeExpected = {

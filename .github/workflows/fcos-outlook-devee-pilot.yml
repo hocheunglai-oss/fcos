@@ -16,6 +16,10 @@ on:
         description: Exact owner-created DEVEE pilot fixture receipt ID
         required: true
         type: string
+      cleanup_receipt:
+        description: Exact owner-created cleanup proof ID (restore only)
+        required: false
+        type: string
 permissions:
   contents: read
   actions: read
@@ -28,6 +32,7 @@ env:
   FCOS_OUTLOOK_DEVEE_PHASE: ${{ inputs.phase }}
   FCOS_OUTLOOK_DEVEE_PLAN_HASH: ${{ inputs.plan_hash }}
   FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT: ${{ inputs.fixture_receipt }}
+  FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT: ${{ inputs.cleanup_receipt }}
   FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
   FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
 

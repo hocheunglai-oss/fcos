@@ -489,5 +489,23 @@ private class FCOSOutlookDeveePilotTest {
         }
         System.assertEquals(1,reviewerParentLinks,'Independent reader must see the nomination link');
         System.assertEquals(0,[SELECT COUNT() FROM ContentDistribution WHERE ContentDocumentId=:reviewerDoc WITH USER_MODE]);
+
+        // The existing immutable receipt remains audit evidence when the
+        // synthetic nomination and its attachment are removed.
+        String key=hash(Blob.valueOf('outlook-dev-pilot-key'));
+        FCOS_Nomination_Filing__c audit=[SELECT Id,Actor__c,Nomination__c,Request_Hash__c
+            FROM FCOS_Nomination_Filing__c WHERE Request_Key__c=:key WITH SYSTEM_MODE];
+        System.assertEquals(nomination.Id,audit.Nomination__c);
+        delete docs[0];
+        delete linkedBuyer;
+        System.assertEquals(0,[SELECT COUNT() FROM ContentDocument WHERE Id=:reviewerDoc WITH SYSTEM_MODE]);
+        System.assertEquals(0,[SELECT COUNT() FROM Nomination__c WHERE Id=:nomination.Id WITH SYSTEM_MODE]);
+        FCOS_Nomination_Filing__c retained=[SELECT Id,Actor__c,Nomination__c,Request_Hash__c
+            FROM FCOS_Nomination_Filing__c WHERE Id=:audit.Id WITH SYSTEM_MODE];
+        System.assertEquals(null,retained.Nomination__c);
+        System.assertEquals(granted.Id,retained.Actor__c);
+        System.assertEquals(audit.Request_Hash__c,retained.Request_Hash__c);
+        Database.DeleteResult denied=Database.delete(retained,false);
+        System.assertEquals(false,denied.isSuccess(),'Audit receipt must remain immutable');
     }
 }

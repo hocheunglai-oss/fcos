@@ -176,3 +176,13 @@ test('native install proof requires both filing methods and exact component scop
     assert.throws(() => verifyOutlookPilotNativeReport(changed, id, options), /OUTLOOK_DEVEE_NATIVE/);
   }
 });
+
+test('hosted qualification installs locked dependencies before testing without provider credentials', async () => {
+  const { readFileSync } = await import('node:fs');
+  const qualification = readFileSync(new URL('../.github/workflows/fcos-outlook-devee-pilot-qualification.yml', import.meta.url), 'utf8');
+  assert.match(qualification, /- run: npm ci --ignore-scripts --no-audit --no-fund[\s\S]+run: node --test tests\/outlookDeveePilot/);
+  assert.doesNotMatch(qualification, /secrets\.|environment:|deployments: write/);
+  const protectedWorkflow = readFileSync(new URL('../.github/workflows/fcos-outlook-devee-pilot.yml', import.meta.url), 'utf8');
+  assert.match(protectedWorkflow, /environment: fcos-salesforce-sandbox-release/);
+  assert.doesNotMatch(protectedWorkflow, /FCOS_RAPID_SALESFORCE_(?:QAT|PRODUCTION|MIRROR)|environment: fcos-production-release/);
+});

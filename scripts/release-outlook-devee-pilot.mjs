@@ -21,6 +21,7 @@ const plan = readOutlookPilotPlan(root);
 const target = fcosSalesforceEnvironment('devee');
 const phase = env.FCOS_OUTLOOK_DEVEE_PHASE;
 const fixtureReceiptId = Number(env.FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT);
+const cleanupReceiptId = Number(env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT);
 const api = '/repos/' + targets().repository;
 const sfId = (value, prefix) => typeof value === 'string' && new RegExp('^' + prefix + '[A-Za-z0-9]{15}$').test(value);
 const exactKeys = (value, keys) => value && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -57,6 +58,21 @@ async function readiness(github, native, published) {
   return { orgId: target.orgId, nonAdmin: true, active: true, cleanupPrepared: true, evidenceDigest: digest(current) };
 }
 
+async function cleanupReceipt(github) {
+  const receipt = await github.read(api + '/deployments/' + cleanupReceiptId);
+  const data = receipt.payload;
+  check(receipt.id === cleanupReceiptId && receipt.sha === liveSha && receipt.ref === liveSha
+    && receipt.environment === 'fcos-outlook-devee-pilot-cleanup-v1'
+    && receipt.creator?.id === ownerId && receipt.creator.login === targets().account
+    && exactKeys(data, ['planHash', 'orgId', 'fixtureReceiptId', 'receiptKeys'])
+    && data.planHash === plan.hash && data.orgId === target.orgId && data.fixtureReceiptId === fixtureReceiptId
+    && Array.isArray(data.receiptKeys) && data.receiptKeys.length <= 2
+    && new Set(data.receiptKeys).size === data.receiptKeys.length
+    && data.receiptKeys.every(key => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)),
+  'OUTLOOK_DEVEE_CLEANUP_RECEIPT_REFUSED');
+  return data;
+}
+
 async function cleanupReadback(github, native, published) {
   const current = await fixtureReceipt(github);
   check(digest(published) === digest(current), 'OUTLOOK_DEVEE_FIXTURE_RECEIPT_CHANGED');
@@ -67,13 +83,17 @@ async function cleanupReadback(github, native, published) {
   const stems = native.query("SELECT Id FROM STEM__c WHERE Name LIKE '% - " + cohort[0] + "' OR Name LIKE '% - " + cohort[1] + "' LIMIT 1");
   const linked = native.query("SELECT Id FROM Nomination__c WHERE Name IN ('" + cohort.join("','") + "') LIMIT 1");
   const docs = native.query("SELECT Id FROM ContentVersion WHERE PathOnClient IN ('" + files.join("','") + "') LIMIT 1");
-  const receipts = native.query("SELECT Id FROM FCOS_Nomination_Filing__c WHERE Actor__c='" + current.pilotId + "' LIMIT 1");
+  const cleanup = await cleanupReceipt(github);
+  const receipts = native.query("SELECT Request_Key__c,Nomination__c,Slot__c FROM FCOS_Nomination_Filing__c WHERE Actor__c='" + current.pilotId + "' LIMIT 3");
+  check(receipts.length === cleanup.receiptKeys.length
+    && receipts.every(row => cleanup.receiptKeys.includes(row.Request_Key__c) && row.Nomination__c === null && row.Slot__c === 'NOM B'),
+  'OUTLOOK_DEVEE_IMMUTABLE_RECEIPT_READBACK_REFUSED');
   const users = native.query("SELECT Id,IsActive FROM User WHERE Id IN ('" + [current.pilotId, current.seatId].filter(Boolean).join("','") + "')");
   const seatRestored = users.some(row => row.Id === current.pilotId && row.IsActive === current.pilotWasActive)
     && (current.seatId === null || users.some(row => row.Id === current.seatId && row.IsActive === true));
   const out = { orgId: target.orgId, activeScopeCount: scopes.length, pilotAssignments: permissions.length + anyTempGrant.length,
-    fixtureRecords: stems.length + linked.length + docs.length + receipts.length, seatRestored };
-  return { ...out, evidenceDigest: digest({ published, out }) };
+    fixtureRecords: stems.length + linked.length + docs.length, seatRestored };
+  return { ...out, evidenceDigest: digest({ published, cleanup, out }) };
 }
 
 async function readJournalState(journal, fixture, preflight = false) {
@@ -92,12 +112,15 @@ const journalFor = github => new DeploymentJournal({ github, releaseId: 'outlook
 
 async function main() {
   check(['install', 'restore'].includes(phase) && plan.hash === env.FCOS_OUTLOOK_DEVEE_PLAN_HASH
-    && Number.isSafeInteger(fixtureReceiptId) && fixtureReceiptId > 0 && String(fixtureReceiptId) === env.FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT,
+    && Number.isSafeInteger(fixtureReceiptId) && fixtureReceiptId > 0 && String(fixtureReceiptId) === env.FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT
+    && (phase === 'install' ? !env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT
+      : Number.isSafeInteger(cleanupReceiptId) && cleanupReceiptId > 0 && String(cleanupReceiptId) === env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT),
   'OUTLOOK_DEVEE_EXACT_PLAN_REQUIRED');
   if (process.argv[2] === '--preflight') {
     const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: liveSha, actions: true });
     await verifyProformaDateDeveeGithub(github, { actions: true });
     const fixture = await fixtureReceipt(github);
+    if (phase === 'restore') await cleanupReceipt(github);
     const recordCount = await readJournalState(journalFor(github), fixture, true);
     console.log(JSON.stringify({ environment: 'devee', phase, planHash: plan.hash, fixtureReceiptId, recordCount }));
     return;
