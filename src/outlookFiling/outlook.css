@@ -1,0 +1,12 @@
+:root { font-family: system-ui, sans-serif; color: #14293c; background: #f7f9fc; font-size: 14px; }
+body { margin: 0; }
+main { box-sizing: border-box; max-width: 48rem; margin: 0 auto; padding: 1rem; }
+h1 { margin: 0 0 1rem; font-size: 1.35rem; }
+h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
+section { margin-block: .9rem; }
+label { display: block; margin-block: .6rem; }
+select { display: block; max-width: 100%; padding: .45rem; font: inherit; }
+button { margin: .3rem .3rem .3rem 0; padding: .45rem .7rem; font: inherit; }
+button:enabled { cursor: pointer; }
+a { color: #134e88; margin-right: .6rem; }
+[role=alert] { color: #872010; }

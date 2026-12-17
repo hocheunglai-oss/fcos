@@ -1,8 +1,9 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { build, defineConfig } from 'vite'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { resolveAuthRuntimePolicy } from './shared/authRuntimePolicy.js'
+import { verifyOutlookBuild } from './scripts/lib/outlook-build-budget.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -16,6 +17,36 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    {
+      name: 'fcos-outlook-standalone-build',
+      apply: 'build',
+      async closeBundle(error) {
+        if (error) return;
+        const dist = path.resolve(__dirname, 'dist');
+        await build({
+          configFile: false,
+          root: __dirname,
+          logLevel: 'warn',
+          publicDir: false,
+          plugins: [react()],
+          build: {
+            target: 'es2022',
+            outDir: dist,
+            emptyOutDir: false,
+            assetsDir: 'outlook/assets',
+            manifest: 'outlook/.vite/manifest.json',
+            rollupOptions: {
+              input: [
+                path.resolve(__dirname, 'outlook/nom-b.html'),
+                path.resolve(__dirname, 'outlook/nom-b-review.html'),
+              ],
+            },
+          },
+        });
+        const outlook = await verifyOutlookBuild(dist);
+        process.stdout.write(`[Outlook asset budget] ${outlook.bytes} bytes, ${outlook.gzip} gzip bytes.\n`);
+      },
+    },
     {
       name: 'fcos-public-supabase-config',
       configResolved({ env, command }) {
