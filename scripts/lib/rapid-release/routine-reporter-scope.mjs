@@ -25,6 +25,27 @@ export const dashboardGpAxisPaths = Object.freeze([
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'outlook-hosted-nom-b': [
+    ['vercel.json', 'a89285987cfecde6013012b23fcf6970e9930d6d', '6157a2219047e4516d465e8d51f9a28783b909f4'],
+    ['docs/outlook-hosted-nom-b.md', null, '19bf1129c69cb9810a25473a1c6a6bc6c1d779bc'],
+    ['outlook/nom-b-review.html', null, '30f1c04e09a4713a21550f07fad071f57094a8ae'],
+    ['outlook/nom-b.html', null, '19a074e45d38b10606884194a040cb19194d2d76'],
+    ['scripts/lib/outlook-build-budget.mjs', null, 'e6aeb1a00ff9bb4157d845d6a7bc262845cf5990'],
+    ['scripts/render-outlook-nom-b-manifest.mjs', null, '8e5ffeb48bb169f2421babb5cfabd229a96afec0'],
+    ['src/outlook/HostedNomBReview.jsx', null, 'faa54b52494e3806f60438c769b92cc2124117a8'],
+    ['src/outlook/PdfPreview.jsx', null, 'eb2e7b9bef57868d86811b6214d9f5b1660b70ef'],
+    ['src/outlook/hostedSources.js', null, 'b0dc17ccaaf1ce4e58a4ac6bda106e736a581f5f'],
+    ['src/outlookFiling/api.js', null, '36cb71b78877bba0c5784a6cfdc184417daf9921'],
+    ['src/outlookFiling/handoff.js', null, '7ea3b3f00f63ba5cdb2e032a2421cb098622c892'],
+    ['src/outlookFiling/outlook.css', null, '7ff144557596de38e55a436b308a3b3a8a03dd85'],
+    ['src/outlookFiling/pane.jsx', null, '9733ad04ab84d5f3acd5da1936970a22fcb89253'],
+    ['src/outlookFiling/review.jsx', null, '099c220ab71eef9bb3f158e5f2f2acfba60109a7'],
+    ['tests/outlookHostedBuildBudget.test.js', null, '890ea142945fc609a8deada12bc60e8c169d3203'],
+    ['tests/outlookHostedFilingConnection.test.js', null, '3c0cc395292c7bcdf4e8520d16aae22c28d170ee'],
+    ['tests/outlookHostedHandoff.test.js', null, 'fe44afd824d4f36693fe647466741acd9565af33'],
+    ['tests/outlookHostedSources.test.js', null, 'c4eea73b69ed1b7205dbcee5870bab8ad25bd0ab'],
+    ['vite.config.js', '99eb1eeb3b8fdd8061070391e86856106cc8c808', '7578b88d1bc97a638f385530d1ea4330a1a58025'],
+  ],
   'buyer-invoice-overdue': [
     ['api/functions/[name].js', 'ee4e3b388a370367b4db6b4c172ff3b64b3c1d67', 'd64dc2cd7d0767ad8dddcb4f9f1cfae675feee0c'],
     ['src/lib/buyerInvoiceHorizon.js', '21edcf5d6d65ad31ae5d3845620aa9faf3251aff', 'c81dd42c712edf400889576b57a4b83f88d9bbc1'],
