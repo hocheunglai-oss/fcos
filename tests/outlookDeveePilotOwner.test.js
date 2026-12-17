@@ -41,3 +41,19 @@ test('rejects mirror, QAT, Production and Supabase access credentials even when 
   assert.throws(() => verifyOutlookDeveePilotCredentials({ ...env, FCOS_RAPID_SUPABASE_ACCESS_TOKEN: 'token' }));
   assert.throws(() => verifyOutlookDeveePilotCredentials({ ...env, FCOS_RAPID_DATABASE_URL: 'postgres://wrong@example.invalid/db' }));
 });
+
+
+test('Outlook sandbox owner verifies the exact frozen workflow instead of refusing its path', async () => {
+  const { assertFrozenWorkflow } = await import('../scripts/lib/rapid-release/providers.mjs');
+  const controllerSha = 'a'.repeat(40);
+  const dispatcherSha = 'b'.repeat(40);
+  const path = '.github/workflows/fcos-outlook-devee-pilot.yml';
+  const github = { async read(request) {
+    assert.ok(request.includes('/contents/' + path));
+    return { type: 'file', sha: 'c'.repeat(40) };
+  } };
+  const proof = await assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path });
+  assert.equal(proof.path, path);
+  await assert.rejects(assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path: '.github/workflows/unknown.yml' }),
+    /FROZEN_WORKFLOW_IDENTITY_REQUIRED/);
+});

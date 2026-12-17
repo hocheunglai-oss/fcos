@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, requireCondition as check } from './contract.mjs';
 import { deleteOnly, installOnly, readOutlookPilotPackage } from './outlook-devee-pilot-package.mjs';
@@ -35,7 +37,8 @@ export function verifyOutlookPilotNativeReport(report, id, { phase, checkOnly, s
   }
   const methods = report.details?.runTestResult?.successes ?? [];
   check(expectedTests.every(name => methods.some(row => row.name === name))
-    && (phase === 'restore' || ['filesSyntheticEmailBodyPdfThroughPublicWrapper', 'filesSyntheticNominationThroughPublicWrapper']
+    && (phase === 'restore' || ['filesSyntheticEmailBodyPdfThroughPublicWrapper', 'filesSyntheticNominationThroughPublicWrapper',
+      'rollsBackNativeBodyFixture', 'rollsBackNativeAttachmentFixture']
       .every(method => methods.some(row => row.name === pilotTests && row.methodName === method))),
   'OUTLOOK_DEVEE_NATIVE_TEST_COVERAGE_CHANGED');
   return { reportDigest: digest({ id, checkOnly, written, removed, methods, createdDate: report.createdDate }) };
@@ -92,26 +95,98 @@ export function createOutlookPilotNative({ root, cwd, commandEnvironment }) {
     return { orgId: org.orgId, isSandbox: true, bridgeDigest, temporaryPresent };
   }
 
+  const scopeObject = pilotObject + '__c';
+  const scopeFields = ['Id', 'Name', 'Organization_Id__c', 'Actor_Id__c', 'File_SHA256__c',
+    'Stem_Digest__c', 'Expires_At__c', 'Nomination_Id__c'];
+
+  function enrollmentProvider(target, pilotId) {
+    requireEnvironment(target);
+    check(/^005[A-Za-z0-9]{15}$/.test(pilotId), 'OUTLOOK_DEVEE_CASE_ACTOR_INVALID');
+    return {
+      readIdentity() {
+        verifyIdentity(target);
+        const admins = query("SELECT Id,IsActive,Profile.PermissionsModifyAllData FROM User WHERE Username='" + org.username + "'");
+        check(admins.length === 1, 'OUTLOOK_DEVEE_NATIVE_TARGET_REFUSED');
+        return { orgId: org.orgId, isSandbox: true, username: org.username, instanceUrl: org.instanceUrl,
+          active: admins[0].IsActive, isAdmin: admins[0].Profile.PermissionsModifyAllData };
+      },
+      readPilot() {
+        const [actor] = query("SELECT Id,Username,IsActive,Profile.PermissionsModifyAllData,Profile.PermissionsViewAllData"
+          + " FROM User WHERE Id='" + pilotId + "'");
+        if (!actor) return null;
+        const assignments = query("SELECT PermissionSet.Name,PermissionSet.PermissionsModifyAllData,PermissionSet.PermissionsViewAllData"
+          + " FROM PermissionSetAssignment WHERE AssigneeId='" + pilotId + "' AND IsActive=true");
+        check(['FCOS_Nomination_Filing', 'FCOS_Outlook_Pilot_Test_Data'].every(name =>
+          assignments.some(row => row.PermissionSet.Name === name))
+          && actor.Profile.PermissionsModifyAllData === false && actor.Profile.PermissionsViewAllData === false
+          && assignments.every(row => row.PermissionSet.PermissionsModifyAllData === false && row.PermissionSet.PermissionsViewAllData === false),
+        'OUTLOOK_DEVEE_CASE_ACTOR_PERMISSIONS_INVALID');
+        return { id: actor.Id, username: actor.Username, active: actor.IsActive, isAdmin: false };
+      },
+      readBridgeDigest: () => readInventory(target).bridgeDigest,
+      readScopes() {
+        const records = query('SELECT ' + scopeFields.join(',') + ' FROM ' + scopeObject + ' LIMIT 2');
+        for (const row of records) if (row.Expires_At__c) row.Expires_At__c = new Date(row.Expires_At__c).toISOString();
+        return { done: true, records, totalSize: records.length };
+      },
+      createScope(fields) {
+        check(Object.keys(fields).length === 7 && fields.Name === 'RollbackPilot' && fields.Organization_Id__c === org.orgId
+          && fields.Actor_Id__c === pilotId && fields.Nomination_Id__c === null
+          && /^[a-f0-9]{64}$/.test(fields.File_SHA256__c) && /^[a-f0-9]{64}$/.test(fields.Stem_Digest__c)
+          && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(fields.Expires_At__c)
+          && Date.parse(fields.Expires_At__c) > Date.now() && Date.parse(fields.Expires_At__c) <= Date.now() + 900000,
+        'OUTLOOK_DEVEE_CASE_SCOPE_INVALID');
+        const values = scopeFields.filter(key => key !== 'Id' && key !== 'Nomination_Id__c')
+          .map(key => key + '=' + fields[key]).join(' ');
+        const result = sf(['data', 'create', 'record', '--sobject', scopeObject, '--values', values]);
+        return { id: result.id, success: result.success };
+      },
+      deleteScope(id) {
+        check(/^[A-Za-z0-9]{18}$/.test(id), 'OUTLOOK_DEVEE_CASE_SCOPE_INVALID');
+        const result = sf(['data', 'delete', 'record', '--sobject', scopeObject, '--record-id', id]);
+        return { id: result.id, success: result.success };
+      },
+    };
+  }
+
   return {
-    verifyIdentity, readInventory, query,
+    verifyIdentity, readInventory, query, enrollmentProvider,
     activeJobs: () => query("SELECT Id FROM DeployRequest WHERE Status NOT IN ('Succeeded','Failed','Canceled','SucceededPartial') LIMIT 10", true),
     prepare(target, phase) {
       requireEnvironment(target);
-      const { packageSha256 } = readOutlookPilotPackage(root, phase);
+      const { packageSha256, paths } = readOutlookPilotPackage(root, phase);
+      const directory = mkdtempSync(join(tmpdir(), 'fcos-outlook-devee-zip-'));
+      const archive = join(directory, 'package.zip');
+      const source = join(root, phase);
+      let archiveDigest;
+      try {
+        execFileSync('zip', ['-X', '-q', archive, ...paths], { cwd: source, stdio: 'pipe' });
+        const entries = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' }).trim().split('\n').sort();
+        check(same(entries, paths) && entries.includes('package.xml'), 'OUTLOOK_DEVEE_ZIP_LAYOUT_INVALID');
+        for (const path of entries) {
+          const bytes = execFileSync('unzip', ['-p', archive, path]);
+          check(bytes.equals(readFileSync(join(source, path))), 'OUTLOOK_DEVEE_ZIP_BYTES_INVALID');
+        }
+        archiveDigest = digest(readFileSync(archive));
+      } catch (error) {
+        rmSync(directory, { force: true, recursive: true });
+        throw error;
+      }
       return {
         packageSha256,
         submit({ checkOnly, validationId }) {
           verifyIdentity(target);
           check(typeof checkOnly === 'boolean' && (checkOnly ? validationId === null : /^0Af[A-Za-z0-9]{15}$/.test(validationId)),
             'OUTLOOK_DEVEE_PACKAGE_SUBMIT_REFUSED');
-          check(readOutlookPilotPackage(root, phase).packageSha256 === packageSha256,
+          check(readOutlookPilotPackage(root, phase).packageSha256 === packageSha256
+            && digest(readFileSync(archive)) === archiveDigest,
             'OUTLOOK_DEVEE_CONVERTED_PACKAGE_CHANGED');
-          return sf(['project', 'deploy', 'start', '--metadata-dir', join(root, phase), '--api-version', '67.0',
+          return sf(['project', 'deploy', 'start', '--metadata-dir', archive, '--single-package', '--api-version', '67.0',
             '--test-level', 'RunSpecifiedTests', '--tests', existingTests,
             ...(phase === 'install' ? ['--tests', pilotTests] : []),
             ...(checkOnly ? ['--dry-run'] : []), '--async']);
         },
-        cleanup: () => {},
+        cleanup: () => rmSync(directory, { force: true, recursive: true }),
       };
     },
     verifiedReport(target, id, options) {
