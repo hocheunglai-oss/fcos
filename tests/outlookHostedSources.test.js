@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+import { availablePdfs, readCurrent, prepareSource, revalidateSource } from '../src/outlook/hostedSources.js';
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
+const bytes = new TextEncoder().encode('%PDF-test');
+function setup() {
+  const a = { id:'a', name:'nom.pdf', contentType:'application/pdf', size:bytes.length, attachmentType:'file', isInline:false };
+  const item = { itemId:'message', itemType:'message', subject:'Nomination', attachments:[a], body:{getAsync:(_type, cb)=>cb({status:'succeeded',value:'First line\nQuoted line'})}, getAllInternetHeadersAsync:cb=>cb({status:'succeeded',value:'From: sender@example.com\r\nTo: recipient@example.com\r\nDate: today'}), getAttachmentContentAsync:(_id,cb)=>cb({status:'succeeded',value:{format:'base64',content:Buffer.from(bytes).toString('base64')}}) };
+  return { office:{context:{requirements:{isSetSupported:()=>true},mailbox:{item}}}, item, a };
+}
+test('only ordinary safe PDF attachments are selectable',()=>{
+ const {a} = setup(); const convert = x => ({id:x.id,name:x.name,mime:x.contentType,size:x.size,kind:x.attachmentType,inline:x.isInline});
+ assert.equal(availablePdfs([convert(a),convert({...a,id:'cloud',attachmentType:'cloud'}),convert({...a,id:'inline',isInline:true}),convert({...a,id:'bad',name:'../x.pdf'})]).length,1);
+});
+test('attachment is re-read and changed content is rejected',async()=>{
+ const {office,item} = setup(); const selected=await readCurrent(office); const prepared=await prepareSource(office,selected,{kind:'attachment',id:'a'});
+ item.getAttachmentContentAsync=(_id,cb)=>cb({status:'succeeded',value:{format:'base64',content:Buffer.from('%PDF-else').toString('base64')}});
+ await assert.rejects(revalidateSource(office,selected,prepared),/changed/);
+});
+test('changed message and unsupported Unicode fail closed',async()=>{
+ const {office,item}=setup(); const selected=await readCurrent(office); item.subject='Changed';
+ await assert.rejects(prepareSource(office,selected,{kind:'body'}),/changed/);
+ item.body.getAsync=(_type,cb)=>cb({status:'succeeded',value:'貨物'});
+ const fresh=await readCurrent(office); await assert.rejects(prepareSource(office,fresh,{kind:'body'}),/cannot be faithfully rendered/);
+});

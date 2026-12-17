@@ -40,6 +40,11 @@ export default defineConfig({
     minify: 'terser',
     terserOptions: { ecma: 2022, compress: { passes: 3 } },
     rollupOptions: {
+      input: {
+        app: path.resolve(__dirname, 'index.html'),
+        outlookNomB: path.resolve(__dirname, 'outlook/nom-b.html'),
+        outlookNomBReview: path.resolve(__dirname, 'outlook/nom-b-review.html'),
+      },
       output: {
         manualChunks(id) {
           // Shared quota formatting must not pull the lazy credit retry back into the campaign.
