@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: "Install the temporary DEVEE bridge, or restore it after pilot cleanup"
+        description: "Install or restore the temporary bridge, or arm or disarm one DEVEE rollback fixture"
         required: true
         type: choice
-        options: [install, restore]
+        options: [install, arm, disarm, restore]
       plan_hash:
         description: Exact DEVEE-only package plan digest
         required: true
@@ -15,6 +15,10 @@ on:
       fixture_receipt:
         description: Exact owner-created DEVEE pilot fixture receipt ID
         required: true
+        type: string
+      transaction_receipt:
+        description: Exact owner-created rollback-case plan receipt ID (arm or disarm)
+        required: false
         type: string
       cleanup_receipt:
         description: Exact owner-created cleanup proof ID (restore only)
@@ -32,6 +36,7 @@ env:
   FCOS_OUTLOOK_DEVEE_PHASE: ${{ inputs.phase }}
   FCOS_OUTLOOK_DEVEE_PLAN_HASH: ${{ inputs.plan_hash }}
   FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT: ${{ inputs.fixture_receipt }}
+  FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT: ${{ inputs.transaction_receipt }}
   FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT: ${{ inputs.cleanup_receipt }}
   FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
   FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}

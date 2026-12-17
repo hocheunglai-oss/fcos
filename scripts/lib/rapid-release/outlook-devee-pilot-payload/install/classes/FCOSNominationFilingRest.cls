@@ -2,11 +2,25 @@
 @RestResource(urlMapping='/fcos/nomination-filing/v1/*')
 global with sharing class FCOSNominationFilingRest {
     private static final Integer MAX_BYTES = 524288;
+    // Keep this exact org ID in parity with fcosSalesforceEnvironment('devee').orgId.
+    private static final Id ROLLBACK_FIXTURE_ORG = '00D1m0000008kioEAA';
+    private static final String FIXTURE_NAME = 'FCOS OUTLOOK ROLLBACK PILOT';
+    private static final Map<String,String> FIXTURE_FILENAMES = new Map<String,String>{
+        'attachment'=>'FCOS-DEVEE-synthetic-NOM-B.pdf', 'body'=>'FCOS-DEVEE-synthetic-body-NOM-B.pdf'
+    };
     @TestVisible private static Boolean writingReceipt = false;
+    @TestVisible private static String fixtureTestDiagnostic;
     public static Boolean permitsReceiptInsert() { return writingReceipt; }
     global class Destination { public Id recordId; public String slot; public String environment; }
     global class FileInput { public String id; public String sourceId; public String name; public String mime; public Integer size; public String sha256; public String base64; }
     global class RequestInput { public String requestKey; public String requestHash; public Destination destination; public Id salesforceUserId; public String expectedSnapshot; public FileInput file; }
+    private class FixtureInput {
+        public String requestKey;
+        public String requestHash;
+        public Id salesforceUserId;
+        public String sourceKind;
+        public FileInput file;
+    }
     private class FilingRejectedException extends Exception {}
 
     private static void requireUser(Id userId) {
@@ -190,7 +204,7 @@ global with sharing class FCOSNominationFilingRest {
             writeJson(200,snapshot(current,slot,false));
         } catch(Exception failure) { writeJson(403,new Map<String,Object>{'code'=>'FILING_READ_REJECTED'}); }
     }
-    // Private domain operation; the sole production caller checks requireUser first.
+    // Both public paths check requireUser before entering the private filing operation.
     // Tests exercise real binder/snapshot/receipt behavior without assigning any permissions.
     @TestVisible private static Map<String,Object> commitAuthorizedFile(RequestInput input) {
             return commitScopedFile(input, false, null);
@@ -242,7 +256,176 @@ global with sharing class FCOSNominationFilingRest {
             finally { writingReceipt=false; }
             return result;
     }
+
+    private static void requireRollbackEnrollment(FixtureInput input) {
+        if ((Id)UserInfo.getOrganizationId() != ROLLBACK_FIXTURE_ORG
+            || [SELECT COUNT() FROM Organization WHERE Id=:ROLLBACK_FIXTURE_ORG AND IsSandbox=true WITH SYSTEM_MODE] != 1) {
+            throw new FilingRejectedException('FIXTURE_DEVEE_REQUIRED');
+        }
+        requireUser(input.salesforceUserId);
+        List<FCOS_Outlook_Pilot_Scope__c> scopes = [
+            SELECT Name, CreatedById, LastModifiedById, Organization_Id__c, Actor_Id__c, Nomination_Id__c,
+                File_SHA256__c, Stem_Digest__c, Expires_At__c
+            FROM FCOS_Outlook_Pilot_Scope__c WITH SYSTEM_MODE LIMIT 2 FOR UPDATE
+        ];
+        if (scopes.size() != 1 || !'RollbackPilot'.equals(scopes[0].Name)) {
+            throw new FilingRejectedException('FIXTURE_SCOPE_REQUIRED');
+        }
+        FCOS_Outlook_Pilot_Scope__c scope = scopes[0];
+        Datetime now = System.now();
+        if (scope.Expires_At__c == null || scope.Expires_At__c <= now || scope.Expires_At__c > now.addMinutes(15)
+            || (Id)scope.Organization_Id__c != ROLLBACK_FIXTURE_ORG || (Id)scope.Actor_Id__c != UserInfo.getUserId()
+            || !String.isBlank(scope.Nomination_Id__c) || scope.CreatedById != scope.LastModifiedById
+            || [SELECT COUNT() FROM User WHERE Id=:scope.CreatedById AND IsActive=true
+                AND Profile.PermissionsModifyAllData=true WITH SYSTEM_MODE] != 1) {
+            throw new FilingRejectedException('FIXTURE_SCOPE_REQUIRED');
+        }
+        String fileName = FIXTURE_FILENAMES.get(input.sourceKind);
+        if (String.isBlank(input.requestHash) || !Pattern.matches('[a-f0-9]{64}',input.requestHash)
+            || !input.requestHash.equals(scope.Stem_Digest__c) || input.file == null || fileName == null
+            || !fileName.equals(input.file.name) || !'application/pdf'.equals(input.file.mime)
+            || String.isBlank(input.file.sha256) || !Pattern.matches('[a-f0-9]{64}',input.file.sha256)
+            || !input.file.sha256.equals(scope.File_SHA256__c)) {
+            throw new FilingRejectedException('FIXTURE_FILE_NOT_AUTHORIZED');
+        }
+        String expectedKey = digest(Blob.valueOf('fcos-outlook-devee-rollback-v1|'
+            + input.requestHash + '|' + input.sourceKind + '|' + input.file.sha256));
+        if (!expectedKey.equals(input.requestKey)) throw new FilingRejectedException('FIXTURE_KEY_NOT_AUTHORIZED');
+        validateFile(input.file);
+    }
+
+    private static List<Integer> outboundUsage() {
+        return new List<Integer>{Limits.getCallouts(), Limits.getEmailInvocations(), Limits.getPublishImmediateDML(),
+            Limits.getMobilePushApexCalls(), Limits.getFutureCalls(), Limits.getQueueableJobs()};
+    }
+
+    private static Map<String,Object> createAndFileFixture(FixtureInput fixture, List<Integer> beforeOutbound) {
+        Account account;
+        Port__c port;
+        STEM__c stem;
+        Nomination__c destination;
+        // Only fixture graph creation uses fixed system DML. Reenable existing triggers before filing.
+        Boolean previous = ContextManager.skipTriggers;
+        ContextManager.skipTriggers = true;
+        try {
+            Id accountType = Schema.SObjectType.Account.getRecordTypeInfosByDeveloperName().get('Buyer_Supplier').getRecordTypeId();
+            account = new Account(Name=FIXTURE_NAME, RecordTypeId=accountType, Inactive_Suspended__c=false, OwnerId=UserInfo.getUserId());
+            Database.insert(account, AccessLevel.SYSTEM_MODE);
+            port = new Port__c(Name=FIXTURE_NAME, Port_Area__c='SINGAPORE', Country__c='SINGAPORE');
+            Database.insert(port, AccessLevel.SYSTEM_MODE);
+            // The minimal API profile has no default STEM record type.
+            stem = new STEM__c(Name=FIXTURE_NAME, RecordTypeId=FCBStatic.ORIGINATED_STEM_RT_ID,
+                Account__c=account.Id, Port__c=port.Id, Delivery_Date__c=Date.today());
+            Database.insert(stem, AccessLevel.SYSTEM_MODE);
+            Id buyerType = Schema.SObjectType.Nomination__c.getRecordTypeInfosByDeveloperName().get('Buyer').getRecordTypeId();
+            destination = new Nomination__c(Name=FIXTURE_NAME, OwnerId=UserInfo.getUserId(), Account__c=account.Id,
+                STEM__c=stem.Id, RecordTypeId=buyerType, Port__c=port.Id, Expected_Delivery_Date__c=Date.today(),
+                Received__c='🔴', Deprecated__c=false);
+            Database.insert(destination, AccessLevel.SYSTEM_MODE);
+        } finally {
+            ContextManager.skipTriggers = previous;
+        }
+        if (!beforeOutbound.equals(outboundUsage())) throw new FilingRejectedException('FIXTURE_OUTBOUND_ACTIVITY');
+
+        // SetNameAndKeyStem owns the Originated STEM title. Verify its fresh reference and fixed synthetic parents.
+        STEM__c named = [SELECT Name, Account__c, Port__c, Enquiry__c, RefCode__c FROM STEM__c WHERE Id=:stem.Id WITH SYSTEM_MODE];
+        if (named.Account__c != account.Id || named.Port__c != port.Id || named.Enquiry__c != null) {
+            throw new FilingRejectedException('FIXTURE_STEM_PARENT_CHANGED');
+        }
+        String reference = named.RefCode__c;
+        if (String.isBlank(reference) || String.isBlank(named.Name) || !named.Name.startsWith(reference + ' - ')) {
+            throw new FilingRejectedException('FIXTURE_REFERENCE_UNAVAILABLE');
+        }
+        Nomination__c current = nomination(destination.Id, 'NOM B', false);
+        if (current.STEM__c != stem.Id || !named.Name.equals(current.STEM__r.Name)) {
+            throw new FilingRejectedException('FIXTURE_NOMINATION_STEM_CHANGED');
+        }
+        if (current.Received__c != '🔴') throw new FilingRejectedException('FIXTURE_NOMINATION_STATUS_CHANGED');
+        Map<String,Object> before = snapshot(current, 'NOM B', false);
+        if (before.get('documentId') != null) throw new FilingRejectedException('FIXTURE_NOMINATION_SLOT_OCCUPIED');
+        RequestInput input = new RequestInput();
+        input.requestKey = fixture.requestKey;
+        input.requestHash = fixture.requestHash;
+        input.salesforceUserId = fixture.salesforceUserId;
+        input.destination = new Destination();
+        input.destination.recordId = destination.Id;
+        input.destination.slot = 'NOM B';
+        input.destination.environment = 'devee';
+        input.expectedSnapshot = (String)before.get('fingerprint');
+        input.file = fixture.file;
+        String enrolled = digest(Blob.valueOf(String.valueOf(stem.Id) + '|' + reference.trim().toUpperCase()));
+        Map<String,Object> result = commitScopedFile(input, true, enrolled);
+        if (!beforeOutbound.equals(outboundUsage())) throw new FilingRejectedException('FIXTURE_OUTBOUND_ACTIVITY');
+
+        Map<String,Object> receipt = (Map<String,Object>)result.get('receipt');
+        Id documentId = (Id)(String)receipt.get('contentDocumentId');
+        Id versionId = (Id)(String)receipt.get('contentVersionId');
+        verifyFixtureFiling(destination.Id, documentId, versionId);
+        Id actor = UserInfo.getUserId();
+        FCOS_Nomination_Filing__c audit = [SELECT Id FROM FCOS_Nomination_Filing__c
+            WHERE Actor__c=:actor AND Nomination__c=:destination.Id AND Request_Key__c=:fixture.requestKey
+                AND Request_Hash__c=:fixture.requestHash AND Slot__c='NOM B' WITH SYSTEM_MODE];
+        // Deliberately omit the domain receipt and its URLs. These IDs are for independent absence verification.
+        return new Map<String,Object>{'orgId'=>ROLLBACK_FIXTURE_ORG, 'salesforceUserId'=>actor,
+            'requestKey'=>fixture.requestKey, 'requestHash'=>fixture.requestHash, 'sourceKind'=>fixture.sourceKind,
+            'sha256'=>fixture.file.sha256, 'accountId'=>account.Id, 'portId'=>port.Id, 'stemId'=>stem.Id,
+            'nominationId'=>destination.Id, 'contentDocumentId'=>documentId, 'contentVersionId'=>versionId, 'receiptId'=>audit.Id};
+    }
+
+    private static void verifyFixtureFiling(Id nominationId, Id documentId, Id versionId) {
+        Id actor = UserInfo.getUserId();
+        ContentVersion version = [SELECT CreatedById, FirstPublishLocationId, IsLatest, ContentDocumentId, PublishStatus
+            FROM ContentVersion WHERE Id=:versionId WITH SYSTEM_MODE];
+        if (version.CreatedById != actor || version.FirstPublishLocationId != actor || !version.IsLatest
+            || version.ContentDocumentId != documentId || version.PublishStatus != 'P'
+            || [SELECT COUNT() FROM ContentVersion WHERE ContentDocumentId=:documentId WITH SYSTEM_MODE] != 1
+            || [SELECT COUNT() FROM ContentDistribution WHERE ContentDocumentId=:documentId WITH SYSTEM_MODE] != 0) {
+            throw new FilingRejectedException('FIXTURE_FILE_TOPOLOGY_CHANGED');
+        }
+        Integer parentLinks = 0;
+        for (ContentDocumentLink link : [SELECT LinkedEntityId, ShareType, Visibility
+            FROM ContentDocumentLink WHERE ContentDocumentId=:documentId WITH SYSTEM_MODE]) {
+            if (link.LinkedEntityId == nominationId && link.ShareType == 'V' && link.Visibility == 'AllUsers') {
+                parentLinks++;
+            } else if (link.LinkedEntityId != actor) {
+                throw new FilingRejectedException('FIXTURE_FILE_TOPOLOGY_CHANGED');
+            }
+        }
+        if (parentLinks != 1 || [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId=:nominationId WITH SYSTEM_MODE] != 1) {
+            throw new FilingRejectedException('FIXTURE_FILE_TOPOLOGY_CHANGED');
+        }
+    }
+
+    private static void postFixture() {
+        if (Test.isRunningTest()) fixtureTestDiagnostic = null;
+        try {
+            Blob body = RestContext.request.requestBody;
+            if (body == null || body.size() > 1048576) throw new FilingRejectedException('REQUEST_TOO_LARGE');
+            FixtureInput input = (FixtureInput)JSON.deserializeStrict(body.toString(), FixtureInput.class);
+            requireRollbackEnrollment(input);
+            List<Integer> beforeOutbound = outboundUsage();
+            Map<String,Object> result;
+            Savepoint point = Database.setSavepoint();
+            try {
+                result = createAndFileFixture(input, beforeOutbound);
+            } finally {
+                Database.rollback(point);
+            }
+            result.put('rolledBack', true);
+            writeJson(200, result);
+        } catch (Exception failure) {
+            if (Test.isRunningTest()) {
+                fixtureTestDiagnostic = failure.getTypeName() + ' at line ' + failure.getLineNumber() + ': ' + failure.getMessage();
+            }
+            writeJson(409, new Map<String,Object>{'errorCode'=>'FCOS_FIXTURE_REJECTED'});
+        }
+    }
+
     @HttpPost global static void post() {
+        if (RestContext.request.requestURI.endsWith('/fcos/nomination-filing/v1/fixture')) {
+            postFixture();
+            return;
+        }
         Savepoint point=Database.setSavepoint();
         try {
             if(RestContext.request.requestBody.size()>1048576) throw new FilingRejectedException('REQUEST_TOO_LARGE');

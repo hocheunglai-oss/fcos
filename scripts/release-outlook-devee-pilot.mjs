@@ -10,6 +10,8 @@ import { withOutlookDeveePilotOwner } from './lib/rapid-release/outlook-devee-pi
 import { readOutlookPilotPlan } from './lib/rapid-release/outlook-devee-pilot-package.mjs';
 import { createOutlookPilotNative } from './lib/rapid-release/outlook-devee-pilot-native.mjs';
 import { runOutlookDeveeFixturePhase } from './lib/rapid-release/outlook-devee-pilot-lifecycle.mjs';
+import { outlookDeveeTransactionPlan } from './lib/rapid-release/outlook-devee-pilot-transaction.mjs';
+import { armOutlookDeveePilotScope, cleanupOutlookDeveePilotScope } from './lib/rapid-release/outlook-devee-pilot-enrollment.mjs';
 
 const liveSha = '5add24401aa36a144452a3df217db0864ca150ce';
 const ownerId = 265701760;
@@ -21,6 +23,8 @@ const plan = readOutlookPilotPlan(root);
 const target = fcosSalesforceEnvironment('devee');
 const phase = env.FCOS_OUTLOOK_DEVEE_PHASE;
 const fixtureReceiptId = Number(env.FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT);
+const transactionReceiptId = Number(env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT);
+const scopePhase = ['arm', 'disarm'].includes(phase);
 const cleanupReceiptId = Number(env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT);
 const api = '/repos/' + targets().repository;
 const sfId = (value, prefix) => typeof value === 'string' && new RegExp('^' + prefix + '[A-Za-z0-9]{15}$').test(value);
@@ -56,6 +60,22 @@ async function readiness(github, native, published) {
     + " AND IsActive=true LIMIT 1");
   check(elevated.length === 0, 'OUTLOOK_DEVEE_NONADMIN_PILOT_NOT_READY');
   return { orgId: target.orgId, nonAdmin: true, active: true, cleanupPrepared: true, evidenceDigest: digest(current) };
+}
+
+async function transactionReceipt(github, fixture) {
+  const receipt = await github.read(api + '/deployments/' + transactionReceiptId);
+  const data = receipt.payload;
+  check(receipt.id === transactionReceiptId && receipt.sha === liveSha && receipt.ref === liveSha
+    && receipt.environment === 'fcos-outlook-devee-rollback-case-v1'
+    && receipt.creator?.id === ownerId && receipt.creator.login === targets().account
+    && exactKeys(data, ['fixtureReceiptId', 'casePlan'])
+    && data.fixtureReceiptId === fixtureReceiptId, 'OUTLOOK_DEVEE_CASE_RECEIPT_INVALID');
+  const casePlan = data.casePlan;
+  const parsed = outlookDeveeTransactionPlan(casePlan);
+  check(digest(casePlan) === digest(parsed) && parsed.actorId === fixture.pilotId && parsed.orgId === fixture.orgId
+    && parsed.fixturePlanHash === plan.hash && parsed.bridgeDigest === plan.installedBridge,
+  'OUTLOOK_DEVEE_CASE_RECEIPT_INVALID');
+  return parsed;
 }
 
 async function cleanupReceipt(github) {
@@ -97,7 +117,7 @@ async function cleanupReadback(github, native, published) {
 }
 
 async function readJournalState(journal, fixture, preflight = false) {
-  await journal.assertNoUnresolvedOtherRelease();
+  if (phase !== 'disarm') await journal.assertNoUnresolvedOtherRelease();
   const rows = await journal.read();
   const first = rows[0]?.payload;
   check(rows.length === 0 ? phase === 'install' : first.event === 'release.prepared'
@@ -111,16 +131,19 @@ const journalFor = github => new DeploymentJournal({ github, releaseId: 'outlook
   manifestHash: plan.hash, actorIds: [botId], otherReleaseActorIds: [botId, ownerId] });
 
 async function main() {
-  check(['install', 'restore'].includes(phase) && plan.hash === env.FCOS_OUTLOOK_DEVEE_PLAN_HASH
+  check(['install', 'arm', 'disarm', 'restore'].includes(phase) && plan.hash === env.FCOS_OUTLOOK_DEVEE_PLAN_HASH
     && Number.isSafeInteger(fixtureReceiptId) && fixtureReceiptId > 0 && String(fixtureReceiptId) === env.FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT
-    && (phase === 'install' ? !env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT
-      : Number.isSafeInteger(cleanupReceiptId) && cleanupReceiptId > 0 && String(cleanupReceiptId) === env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT),
+    && (phase === 'restore' ? Number.isSafeInteger(cleanupReceiptId) && cleanupReceiptId > 0
+      && String(cleanupReceiptId) === env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT : !env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT)
+    && (scopePhase ? Number.isSafeInteger(transactionReceiptId) && transactionReceiptId > 0
+      && String(transactionReceiptId) === env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT : !env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT),
   'OUTLOOK_DEVEE_EXACT_PLAN_REQUIRED');
   if (process.argv[2] === '--preflight') {
     const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: liveSha, actions: true });
     await verifyProformaDateDeveeGithub(github, { actions: true });
     const fixture = await fixtureReceipt(github);
     if (phase === 'restore') await cleanupReceipt(github);
+    if (scopePhase) await transactionReceipt(github, fixture);
     const recordCount = await readJournalState(journalFor(github), fixture, true);
     console.log(JSON.stringify({ environment: 'devee', phase, planHash: plan.hash, fixtureReceiptId, recordCount }));
     return;
@@ -144,6 +167,25 @@ async function main() {
         check(active.length === 0, 'OUTLOOK_DEVEE_CONCURRENT_DEPLOYMENT');
         return result;
       };
+      if (scopePhase) {
+        check(rows.some(({ payload }) => payload.event === 'release.waiting' && payload.data.state === 'devee_pilot_installed'
+          && payload.data.planHash === plan.hash) && !rows.some(({ payload }) => payload.event === 'release.complete'),
+        'OUTLOOK_DEVEE_CASE_BRIDGE_NOT_INSTALLED');
+        const casePlan = await transactionReceipt(github, fixture);
+        const operation = phase === 'arm' ? armOutlookDeveePilotScope : cleanupOutlookDeveePilotScope;
+        const options = { plan: casePlan, journal, assertOwner: verifyOwner,
+          provider: native.enrollmentProvider(target, fixture.pilotId) };
+        if (phase === 'disarm') {
+          const priorCreate = rows.filter(({ payload }) => payload.data.operationId === casePlan.requestKey + ':scope-create');
+          if (priorCreate.some(({ payload }) => payload.event === 'outlook_devee_scope_create.intent')
+            && !priorCreate.some(({ payload }) => payload.event === 'outlook_devee_scope_create.result')) {
+            await armOutlookDeveePilotScope({ ...options, reconcile: true });
+          }
+        }
+        await operation(options);
+        console.log(JSON.stringify({ environment: 'devee', phase, casePlanHash: casePlan.hash }));
+        return;
+      }
       if (!rows.length) {
         const proof = await readiness(github, native, fixture);
         await verifyOwner();

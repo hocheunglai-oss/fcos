@@ -21,7 +21,7 @@ export function verifyOutlookDeveePilotCredentials(env) {
 }
 
 export function verifyOutlookDeveePilotDecision({ run, jobs, branch, gate, reviews, runId, dispatcherSha, phase, planHash }) {
-  check(['install', 'restore'].includes(phase) && isDigest(planHash), 'OUTLOOK_DEVEE_PILOT_PLAN_INVALID');
+  check(['install', 'arm', 'disarm', 'restore'].includes(phase) && isDigest(planHash), 'OUTLOOK_DEVEE_PILOT_PLAN_INVALID');
   check(run?.id === runId && run.repository?.id === repositoryId && run.repository.full_name === targets().repository
     && run.head_sha === dispatcherSha && run.head_branch === 'main' && run.run_attempt === 1
     && run.event === 'workflow_dispatch' && run.status === 'in_progress'
@@ -41,7 +41,7 @@ export function verifyOutlookDeveePilotDecision({ run, jobs, branch, gate, revie
 }
 
 export async function withOutlookDeveePilotOwner({ env, cwd, phase, planHash, candidateSha, execute }) {
-  check(['install', 'restore'].includes(phase) && isDigest(planHash) && isSha(candidateSha)
+  check(['install', 'arm', 'disarm', 'restore'].includes(phase) && isDigest(planHash) && isSha(candidateSha)
     && typeof execute === 'function', 'OUTLOOK_DEVEE_PILOT_PLAN_INVALID');
   verifyOutlookDeveePilotCredentials(env);
   const dispatcherSha = env.GITHUB_SHA;

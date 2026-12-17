@@ -57,7 +57,9 @@ private class FCOSOutlookDeveePilotTest {
         User granted=makeUser('FCOSPilotGranted',profile.Id);
         User denied=makeUser('FCOSPilotDenied',profile.Id);
         User alternate=makeUser('FCOSPilotAlternate',profile.Id);
-        insert new List<User>{granted,denied,alternate};
+        Profile adminProfile=[SELECT Id FROM Profile WHERE Name='System Administrator' AND PermissionsModifyAllData=true LIMIT 1];
+        User scopeAdmin=makeUser('FCOSPilotScopeAdmin',adminProfile.Id);
+        insert new List<User>{granted,denied,alternate,scopeAdmin};
         PermissionSetLicense integrationLicense=[SELECT Id FROM PermissionSetLicense
             WHERE MasterLabel='Salesforce API Integration' LIMIT 1];
         insert new List<PermissionSetLicenseAssign>{
@@ -211,12 +213,21 @@ private class FCOSOutlookDeveePilotTest {
         System.assertEquals(0,[SELECT COUNT() FROM ContentVersion WHERE CreatedById=:granted.Id]);
     }
 
+    private static Blob syntheticAttachmentPdf() {
+        return EncodingUtil.base64Decode('JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggNzUgPj4Kc3RyZWFtCkJUIC9GMSAxOCBUZiA3MiA3MjAgVGQgKEZDT1MgREVWRUUgT3V0bG9vayBGaWxpbmcgLSBTeW50aGV0aWMgTk9NIEIpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDAzMTEgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0MzUKJSVFT0YK');
+    }
+
     @IsTest static void filesSyntheticNominationThroughPublicWrapper() {
-        assertSyntheticFiling(EncodingUtil.base64Decode('JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggNzUgPj4Kc3RyZWFtCkJUIC9GMSAxOCBUZiA3MiA3MjAgVGQgKEZDT1MgREVWRUUgT3V0bG9vayBGaWxpbmcgLSBTeW50aGV0aWMgTk9NIEIpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDAzMTEgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0MzUKJSVFT0YK'),
+        assertSyntheticFiling(syntheticAttachmentPdf(),
             '93739d082cacc9e4e82354188ea4dc0f276555e5da9d364297a8825b46f3fc2f','FCOS-DEVEE-synthetic-NOM-B.pdf',618);
     }
 
     @IsTest static void filesSyntheticEmailBodyPdfThroughPublicWrapper() {
+        assertSyntheticFiling(syntheticEmailBodyPdf(),
+            'abeb00ff1a6c2afb7c69fdd1b6287b2cd555b7bb0e3bbcb894389dd65f719ecb','FCOS-DEVEE-synthetic-body-NOM-B.pdf',90393);
+    }
+
+    private static Blob syntheticEmailBodyPdf() {
         List<String> encoded=new List<String>{
                 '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',
                 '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',
@@ -250,8 +261,134 @@ private class FCOSOutlookDeveePilotTest {
                 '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LTIwMy4xMjUgLTQyOC4yMjI2NiAxNzAwLjE5NTMgMTI3MS40ODQzOF0KL0ZvbnRGaWxlMiAzMyAwIFI+PgplbmRvYmoKMzUgMCBvYmoKPDwvVHlwZSAvRm9udAovRm9udERlc2NyaXB0b3IgMzQgMCBSCi9CYXNlRm9udCAvRkFBQUFBK1RpbWVzLVJvbWFuCi9TdWJ0eXBlIC9DSURGb250VHlwZTIKL0NJRFRvR0lETWFwIC9JZGVudGl0eQovQ0lEU3lzdGVtSW5mbyA8PC9SZWdpc3RyeSAoQWRvYmUpCi9PcmRlcmluZyAoSWRlbnRpdHkpCi9TdXBwbGVtZW50IDA+PgovVyBbMCBbNzIyLjE2Nzk3XSAxOCBbMjc3LjgzMjAzIDAgNTAwXV0KL0RXIDI1MD4+CmVuZG9iagozNiAwIG9iago8PC9GaWx0ZXIgL0ZsYXRlRGVjb2RlCi9MZW5ndGggMjQxPj4gc3RyZWFtCnicXZBNasQwDIX3PoWWM4vBTtJlMJQMhiz6Q9M5gGMrGUMjG8dZ5PbFzjCFLiT4kJ54erzrrz25BPwzejNggsmRjbj6LRqEEWdHrKrBOpMeVLpZdGC866/DviZcepo8a1sA/oWzW1Pc4fRq/Yhnxj+ixehohtOtG86MD1sIP7ggJRBMSrA4Md696fCuFwReZJfeIiWX9sutG/42vveAUBeuDjfGW1yDNhg1zchaIYSQ0CqllGRI9t+8OVTjZO46lu1GQitELWSmqj5IHfRSqKnKpYcm38y/Pw2bLUakVAIqJrM9R/jMMPiQVbl+AWhDdJsKZW5kc3RyZWFtCmVuZG9iago5IDAgb2JqCjw8L1R5cGUgL0ZvbnQKL1N1YnR5cGUgL1R5cGUwCi9CYXNlRm9udCAvRkFBQUFBK1RpbWVzLVJvbWFuCi9FbmNvZGluZyAvSWRlbnRpdHktSAovRGVzY2VuZGFudEZvbnRzIFszNSAwIFJdCi9Ub1VuaWNvZGUgMzYgMCBSPj4KZW5kb2JqCnhyZWYKMCAzNwowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMTI5MiAwMDAwMCBuIAowMDAwMDAwMTk0IDAwMDAwIG4gCjAwMDAwMjI4ODAgMDAwMDAgbiAKMDAwMDAzNzU5MiAwMDAwMCBuIAowMDAwMDUwOTE2IDAwMDAwIG4gCjAwMDAwNzQ1NjIgMDAwMDAgbiAKMDAwMDA4NDgwNyAwMDAwMCBuIAowMDAwMDg5NDMyIDAwMDAwIG4gCjAwMDAwMDAyMzEgMDAwMDAgbiAKMDAwMDAwMTU1NiAwMDAwMCBuIAowMDAwMDAxNjEyIDAwMDAwIG4gCjAwMDAwMDE3MzEgMDAwMDAgbiAKMDAwMDAyMTY2NyAwMDAwMCBuIAowMDAwMDIxOTAzIDAwMDAwIG4gCjAwMDAwMjI0NzkgMDAwMDAgbiAKMDAwMDAyMzAxOSAwMDAwMCBuIAowMDAwMDM2NTMzIDAwMDAwIG4gCjAwMDAwMzY3NzUgMDAwMDAgbiAKMDAwMDAzNzIyNSAwMDAw',
                 'MCBuIAowMDAwMDM3NzM2IDAwMDAwIG4gCjAwMDAwNDk5MDggMDAwMDAgbiAKMDAwMDA1MDE1MCAwMDAwMCBuIAowMDAwMDUwNTQ3IDAwMDAwIG4gCjAwMDAwNTEwNjAgMDAwMDAgbiAKMDAwMDA3MzIyNSAwMDAwMCBuIAowMDAwMDczNDYxIDAwMDAwIG4gCjAwMDAwNzQxNDYgMDAwMDAgbiAKMDAwMDA3NDcwMSAwMDAwMCBuIAowMDAwMDgzOTYyIDAwMDAwIG4gCjAwMDAwODQyMDQgMDAwMDAgbiAKMDAwMDA4NDQ4NSAwMDAwMCBuIAowMDAwMDg0OTUxIDAwMDAwIG4gCjAwMDAwODg2MzggMDAwMDAgbiAKMDAwMDA4ODg2OSAwMDAwMCBuIAowMDAwMDg5MTIwIDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSAzNwovUm9vdCAxMiAwIFIKL0luZm8gMSAwIFI+PgpzdGFydHhyZWYKODk1NzUKJSVFT0YK'
         };
-        assertSyntheticFiling(EncodingUtil.base64Decode(String.join(encoded,'')),
-            'abeb00ff1a6c2afb7c69fdd1b6287b2cd555b7bb0e3bbcb894389dd65f719ecb','FCOS-DEVEE-synthetic-body-NOM-B.pdf',90393);
+        return EncodingUtil.base64Decode(String.join(encoded,''));
+    }
+
+    private static void enrollRollbackScope(FCOS_Outlook_Pilot_Scope__c scope) {
+        System.runAs(actor('FCOSPilotScopeAdmin')) {
+            Database.insert(scope, AccessLevel.SYSTEM_MODE);
+        }
+    }
+
+    private static Map<String,Object> rollbackIntent(Id userId, String sourceKind, String fileName, Blob bytes) {
+        String planHash=hash(Blob.valueOf('FCOS test rollback plan '+sourceKind));
+        String fileHash=hash(bytes);
+        return new Map<String,Object>{'requestKey'=>rollbackKey(planHash,sourceKind,fileHash), 'requestHash'=>planHash,
+            'salesforceUserId'=>userId, 'sourceKind'=>sourceKind, 'file'=>new Map<String,Object>{
+                'id'=>'synthetic-file', 'sourceId'=>'synthetic-source', 'name'=>fileName, 'mime'=>'application/pdf',
+                'size'=>bytes.size(), 'sha256'=>fileHash, 'base64'=>EncodingUtil.base64Encode(bytes)}};
+    }
+
+    private static String rollbackKey(String planHash, String sourceKind, String fileHash) {
+        return hash(Blob.valueOf('fcos-outlook-devee-rollback-v1|'+planHash+'|'+sourceKind+'|'+fileHash));
+    }
+
+    private static FCOS_Outlook_Pilot_Scope__c rollbackScope(Id actorId, Map<String,Object> intent) {
+        Map<String,Object> file=(Map<String,Object>)intent.get('file');
+        return new FCOS_Outlook_Pilot_Scope__c(Name='RollbackPilot', Organization_Id__c=UserInfo.getOrganizationId(),
+            Actor_Id__c=String.valueOf(actorId), Stem_Digest__c=(String)intent.get('requestHash'),
+            File_SHA256__c=(String)file.get('sha256'), Expires_At__c=System.now().addMinutes(10));
+    }
+
+    private static Map<String,Object> postRollbackFixture(Map<String,Object> intent, Integer expectedStatus) {
+        request('fixture','POST');
+        RestContext.request.requestBody=Blob.valueOf(JSON.serialize(intent));
+        FCOSNominationFilingRest.post();
+        System.assertEquals(expectedStatus,RestContext.response.statusCode,
+            'Unexpected rollback fixture status: '+FCOSNominationFilingRest.fixtureTestDiagnostic);
+        return response();
+    }
+
+    private static void assertRollbackFixture(String sourceKind, String fileName, Blob bytes) {
+        User granted=actor('FCOSPilotGranted');
+        Map<String,Object> intent=rollbackIntent(granted.Id,sourceKind,fileName,bytes);
+        FCOS_Outlook_Pilot_Scope__c scope=rollbackScope(granted.Id,intent);
+        enrollRollbackScope(scope);
+        Map<String,Object> result;
+        Test.startTest();
+        System.runAs(granted) {
+            Boolean previous=ContextManager.skipTriggers;
+            result=postRollbackFixture(intent,200);
+            System.assertEquals(previous,ContextManager.skipTriggers,'Fixture setup must restore trigger state');
+            System.assertEquals(false,FCOSNominationFilingRest.permitsReceiptInsert());
+            System.assertEquals(0,Limits.getCallouts());
+            System.assertEquals(0,Limits.getEmailInvocations());
+            System.assertEquals(0,Limits.getPublishImmediateDML());
+            System.assertEquals(0,Limits.getFutureCalls());
+            System.assertEquals(0,Limits.getQueueableJobs());
+        }
+        Test.stopTest();
+        System.assertEquals(new Set<String>{'orgId','salesforceUserId','requestKey','requestHash','sourceKind','sha256',
+            'rolledBack','accountId','portId','stemId','nominationId','contentDocumentId','contentVersionId','receiptId'},result.keySet());
+        System.assertEquals(UserInfo.getOrganizationId(),result.get('orgId'));
+        System.assertEquals(String.valueOf(granted.Id),result.get('salesforceUserId'));
+        System.assertEquals(intent.get('requestKey'),result.get('requestKey'));
+        System.assertEquals(intent.get('requestHash'),result.get('requestHash'));
+        System.assertEquals(sourceKind,result.get('sourceKind'));
+        System.assertEquals(hash(bytes),result.get('sha256'));
+        System.assertEquals(true,result.get('rolledBack'));
+        Map<String,Schema.SObjectType> objects=new Map<String,Schema.SObjectType>{
+            'accountId'=>Account.SObjectType, 'portId'=>Port__c.SObjectType, 'stemId'=>STEM__c.SObjectType,
+            'nominationId'=>Nomination__c.SObjectType, 'contentDocumentId'=>ContentDocument.SObjectType,
+            'contentVersionId'=>ContentVersion.SObjectType, 'receiptId'=>FCOS_Nomination_Filing__c.SObjectType
+        };
+        for (String key : objects.keySet()) {
+            Id temporaryId=(Id)(String)result.get(key);
+            System.assertEquals(objects.get(key),temporaryId.getSObjectType());
+            System.assertEquals(0,Database.countQuery('SELECT COUNT() FROM '+objects.get(key).getDescribe().getName()
+                +' WHERE Id=:temporaryId ALL ROWS',AccessLevel.SYSTEM_MODE), 'Temporary row survived rollback: '+key);
+        }
+        System.assertEquals(1,[SELECT COUNT() FROM FCOS_Outlook_Pilot_Scope__c WHERE Id=:scope.Id WITH SYSTEM_MODE]);
+    }
+
+    @IsTest static void rollsBackNativeAttachmentFixture() {
+        assertRollbackFixture('attachment','FCOS-DEVEE-synthetic-NOM-B.pdf',syntheticAttachmentPdf());
+    }
+
+    @IsTest static void rollsBackNativeBodyFixture() {
+        assertRollbackFixture('body','FCOS-DEVEE-synthetic-body-NOM-B.pdf',syntheticEmailBodyPdf());
+    }
+
+    private static void assertRollbackRejected(Map<String,Object> intent) {
+        Integer before=Limits.getDmlStatements();
+        System.assertEquals(new Map<String,Object>{'errorCode'=>'FCOS_FIXTURE_REJECTED'},postRollbackFixture(intent,409));
+        System.assertEquals(before,Limits.getDmlStatements(),'The request must be refused before a savepoint or any fixture DML');
+    }
+
+    @IsTest static void rejectsUnapprovedRollbackInputsBeforeDml() {
+        User granted=actor('FCOSPilotGranted');
+        Map<String,Object> intent=rollbackIntent(granted.Id,'attachment','FCOS-DEVEE-synthetic-NOM-B.pdf',syntheticAttachmentPdf());
+        System.runAs(granted) { assertRollbackRejected(intent); }
+
+        FCOS_Outlook_Pilot_Scope__c scope=rollbackScope(granted.Id,intent);
+        enrollRollbackScope(scope);
+        System.runAs(granted) {
+            Map<String,Object> wrongFile=rollbackIntent(granted.Id,'attachment','FCOS-DEVEE-synthetic-NOM-B.pdf',syntheticEmailBodyPdf());
+            assertRollbackRejected(wrongFile);
+            Map<String,Object> wrongKind=rollbackIntent(granted.Id,'body','FCOS-DEVEE-synthetic-NOM-B.pdf',syntheticAttachmentPdf());
+            wrongKind.put('requestHash',intent.get('requestHash'));
+            wrongKind.put('requestKey',rollbackKey((String)intent.get('requestHash'),'body',hash(syntheticAttachmentPdf())));
+            assertRollbackRejected(wrongKind);
+            String wrongPlan=hash(Blob.valueOf('another plan'));
+            String key=(String)intent.get('requestKey');
+            String plan=(String)intent.get('requestHash');
+            intent.put('requestHash',wrongPlan);
+            intent.put('requestKey',rollbackKey(wrongPlan,'attachment',hash(syntheticAttachmentPdf())));
+            assertRollbackRejected(intent);
+            intent.put('requestHash',plan);
+            assertRollbackRejected(intent);
+            intent.put('requestKey',key);
+            intent.put('destination',new Map<String,Object>{'slot'=>'NOM B'});
+            assertRollbackRejected(intent);
+            intent.remove('destination');
+        }
+
+        enrollRollbackScope(new FCOS_Outlook_Pilot_Scope__c(Name='ActivePilot'));
+        System.runAs(granted) { assertRollbackRejected(intent); }
+        String fixtureName='FCOS OUTLOOK ROLLBACK PILOT';
+        String requestKey=(String)intent.get('requestKey');
+        System.assertEquals(0,[SELECT COUNT() FROM Nomination__c WHERE Name=:fixtureName WITH SYSTEM_MODE]);
+        System.assertEquals(0,[SELECT COUNT() FROM FCOS_Nomination_Filing__c WHERE Request_Key__c=:requestKey WITH SYSTEM_MODE]);
     }
 
     private static void assertSyntheticFiling(Blob bytes, String expectedHash, String fixtureName, Integer expectedSize) {

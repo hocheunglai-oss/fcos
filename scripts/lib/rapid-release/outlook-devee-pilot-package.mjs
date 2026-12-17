@@ -11,11 +11,11 @@ const fileSets = {
   restore: [...base, 'destructiveChangesPost.xml'].sort(),
 };
 const expected = {
-  install: '4a188c4b5867493362f4c13256bb4164c77f413cc4625b7f1888325c10f6e63f',
+  install: '622aa04909385dbbe631dfd8ad1c7d60c8b00a41a5ea830c2c09e4fbc8936bf0',
   restore: '6263736672f8a2945860b176564e9af8cb03486904b406cf5a995dcf86ee45a9',
 };
 const bridgeExpected = {
-  install: 'f5373a91633e1efe010301e4254f252ff93bc8ef7ab60863739cbb7d779d649b',
+  install: '636c048f51fcce500f84569fe77015d0e439875a07c98f82b0b363f25b0d3814',
   restore: '822eebfd90068b20458193000c57d506f3e175994918469e587dd6243c48a942',
 };
 export const deleteOnly = Object.freeze([
@@ -43,7 +43,7 @@ export function readOutlookPilotPackage(root, phase) {
   check(packageSha256 === expected[phase], 'OUTLOOK_DEVEE_CONVERTED_PACKAGE_CHANGED');
   const body = files[base[0]].toString('utf8').replace(/\r\n/g, '\n').replace(/\n$/, '');
   check(digest(Buffer.from(body)) === bridgeExpected[phase], 'OUTLOOK_DEVEE_BRIDGE_CHANGED');
-  return { packageSha256 };
+  return { packageSha256, paths };
 }
 
 export function readOutlookPilotPlan(root) {

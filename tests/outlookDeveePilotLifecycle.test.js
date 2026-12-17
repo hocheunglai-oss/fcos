@@ -161,6 +161,8 @@ test('native install proof requires both filing methods and exact component scop
         { name: 'FCOSNominationFilingRestTest', methodName: 'attachment' },
         { name: 'FCOSOutlookDeveePilotTest', methodName: 'filesSyntheticEmailBodyPdfThroughPublicWrapper' },
         { name: 'FCOSOutlookDeveePilotTest', methodName: 'filesSyntheticNominationThroughPublicWrapper' },
+        { name: 'FCOSOutlookDeveePilotTest', methodName: 'rollsBackNativeBodyFixture' },
+        { name: 'FCOSOutlookDeveePilotTest', methodName: 'rollsBackNativeAttachmentFixture' },
       ] },
     },
   };
