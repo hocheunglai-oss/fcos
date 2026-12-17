@@ -25,6 +25,24 @@ export const dashboardGpAxisPaths = Object.freeze([
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'outlook-hosted-nom-b': [
+    ['vercel.json', 'a89285987cfecde6013012b23fcf6970e9930d6d', '25107bb04779b2787abe8d716e7a51dc628e66b9'],
+    ['docs/outlook-hosted-nom-b.md', null, '19bf1129c69cb9810a25473a1c6a6bc6c1d779bc'],
+    ['outlook/nom-b-review.html', null, '30f1c04e09a4713a21550f07fad071f57094a8ae'],
+    ['outlook/nom-b.html', null, '19a074e45d38b10606884194a040cb19194d2d76'],
+    ['scripts/render-outlook-nom-b-manifest.mjs', null, '8e5ffeb48bb169f2421babb5cfabd229a96afec0'],
+    ['src/outlook/HostedNomBReview.jsx', null, 'e31bc00c53593d2dc6b0625122105c8293b3ac43'],
+    ['src/outlook/hostedSources.js', null, 'dcc27ffbdf03c410a3b5d0e99da6748e0513bb65'],
+    ['src/outlookFiling/api.js', null, '36cb71b78877bba0c5784a6cfdc184417daf9921'],
+    ['src/outlookFiling/handoff.js', null, '7ea3b3f00f63ba5cdb2e032a2421cb098622c892'],
+    ['src/outlookFiling/outlook.css', null, '7ff144557596de38e55a436b308a3b3a8a03dd85'],
+    ['src/outlookFiling/pane.jsx', null, '9733ad04ab84d5f3acd5da1936970a22fcb89253'],
+    ['src/outlookFiling/review.jsx', null, '099c220ab71eef9bb3f158e5f2f2acfba60109a7'],
+    ['tests/outlookHostedFilingConnection.test.js', null, '3c0cc395292c7bcdf4e8520d16aae22c28d170ee'],
+    ['tests/outlookHostedHandoff.test.js', null, 'fe44afd824d4f36693fe647466741acd9565af33'],
+    ['tests/outlookHostedSources.test.js', null, 'eacdb730cd7fc489b9204ef0b0119c2b0ade351d'],
+    ['vite.config.js', '99eb1eeb3b8fdd8061070391e86856106cc8c808', 'a70ccf9268a726114633038d9c7d54897714b68b'],
+  ],
   'buyer-invoice-overdue': [
     ['api/functions/[name].js', 'ee4e3b388a370367b4db6b4c172ff3b64b3c1d67', 'd64dc2cd7d0767ad8dddcb4f9f1cfae675feee0c'],
     ['src/lib/buyerInvoiceHorizon.js', '21edcf5d6d65ad31ae5d3845620aa9faf3251aff', 'c81dd42c712edf400889576b57a4b83f88d9bbc1'],
