@@ -9,7 +9,7 @@ import { verifyProformaDateDeveeGithub } from './lib/rapid-release/proforma-date
 import { assertOutlookDeveePilotCaseCleanup, withOutlookDeveePilotOwner } from './lib/rapid-release/outlook-devee-pilot-owner.mjs';
 import { readOutlookPilotPlan } from './lib/rapid-release/outlook-devee-pilot-package.mjs';
 import { createOutlookPilotNative } from './lib/rapid-release/outlook-devee-pilot-native.mjs';
-import { runOutlookDeveeFixturePhase } from './lib/rapid-release/outlook-devee-pilot-lifecycle.mjs';
+import { outlookDeveeFixtureJournalId, runOutlookDeveeFixturePhase } from './lib/rapid-release/outlook-devee-pilot-lifecycle.mjs';
 import { outlookDeveeTransactionPlan } from './lib/rapid-release/outlook-devee-pilot-transaction.mjs';
 import { armOutlookDeveePilotScope, cleanupOutlookDeveePilotScope } from './lib/rapid-release/outlook-devee-pilot-enrollment.mjs';
 import { runOutlookDeveePilotAccessPhase } from './lib/rapid-release/outlook-devee-pilot-access.mjs';
@@ -110,9 +110,7 @@ async function cleanupReceipt(github) {
     && receipt.creator?.id === ownerId && receipt.creator.login === targets().account
     && exactKeys(data, ['planHash', 'orgId', 'fixtureReceiptId', 'receiptKeys'])
     && data.planHash === plan.hash && data.orgId === target.orgId && data.fixtureReceiptId === fixtureReceiptId
-    && Array.isArray(data.receiptKeys) && data.receiptKeys.length <= 2
-    && new Set(data.receiptKeys).size === data.receiptKeys.length
-    && data.receiptKeys.every(key => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)),
+    && Array.isArray(data.receiptKeys) && data.receiptKeys.length === 0,
   'OUTLOOK_DEVEE_CLEANUP_RECEIPT_REFUSED');
   return data;
 }
@@ -128,10 +126,10 @@ async function cleanupReadback(github, native, published) {
   const linked = native.query("SELECT Id FROM Nomination__c WHERE Name IN ('" + cohort.join("','") + "') LIMIT 1");
   const docs = native.query("SELECT Id FROM ContentVersion WHERE PathOnClient IN ('" + files.join("','") + "') LIMIT 1");
   const cleanup = await cleanupReceipt(github);
-  const receipts = native.query("SELECT Request_Key__c,Nomination__c,Slot__c FROM FCOS_Nomination_Filing__c WHERE Actor__c='" + current.pilotId + "' LIMIT 3");
-  check(receipts.length === cleanup.receiptKeys.length
-    && receipts.every(row => cleanup.receiptKeys.includes(row.Request_Key__c) && row.Nomination__c === null && row.Slot__c === 'NOM B'),
-  'OUTLOOK_DEVEE_IMMUTABLE_RECEIPT_READBACK_REFUSED');
+  // Rollback-only cases must leave no receipt. The REST admin can read the
+  // standard CreatedById field without receiving private receipt field access.
+  const receipts = native.query("SELECT Id FROM FCOS_Nomination_Filing__c WHERE CreatedById='" + current.pilotId + "' LIMIT 1");
+  check(receipts.length === 0, 'OUTLOOK_DEVEE_IMMUTABLE_RECEIPT_READBACK_REFUSED');
   const users = native.query("SELECT Id,IsActive FROM User WHERE Id='" + current.pilotId + "'");
   const seatRestored = users.length === 1 && users[0].Id === current.pilotId && users[0].IsActive === current.pilotWasActive;
   const out = { orgId: target.orgId, activeScopeCount: scopes.length, pilotAssignments: permissions.length + anyTempGrant.length,
@@ -172,7 +170,7 @@ async function readJournalState(github, journal, fixture, mailboxReadiness) {
   return rows;
 }
 
-const journalFor = github => new DeploymentJournal({ github, releaseId: 'outlook-devee-pilot-' + plan.hash.slice(0, 16),
+const journalFor = github => new DeploymentJournal({ github, releaseId: outlookDeveeFixtureJournalId(plan, fixtureReceiptId),
   manifestHash: plan.hash, actorIds: [botId], otherReleaseActorIds: [botId, ownerId] });
 
 async function main() {
@@ -244,7 +242,7 @@ async function main() {
         return;
       }
       const result = await runOutlookDeveeFixturePhase({
-        phase, plan, provider: native, journal, assertOwner: verifyOwner,
+        phase, plan, fixtureReceiptId, provider: native, journal, assertOwner: verifyOwner,
         readInventory: native.readInventory, readReady: () => readiness(github, native, fixture),
         readCleanup: () => cleanupReadback(github, native, fixture),
       });
