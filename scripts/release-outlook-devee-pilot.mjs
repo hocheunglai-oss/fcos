@@ -1,17 +1,18 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
-import { digest, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
+import { digest, isDigest, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { DeploymentJournal } from './lib/rapid-release/journal.mjs';
 import { githubClient } from './lib/rapid-release/providers.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { verifyProformaDateDeveeGithub } from './lib/rapid-release/proforma-date-devee-owner.mjs';
-import { withOutlookDeveePilotOwner } from './lib/rapid-release/outlook-devee-pilot-owner.mjs';
+import { assertOutlookDeveePilotCaseCleanup, withOutlookDeveePilotOwner } from './lib/rapid-release/outlook-devee-pilot-owner.mjs';
 import { readOutlookPilotPlan } from './lib/rapid-release/outlook-devee-pilot-package.mjs';
 import { createOutlookPilotNative } from './lib/rapid-release/outlook-devee-pilot-native.mjs';
 import { runOutlookDeveeFixturePhase } from './lib/rapid-release/outlook-devee-pilot-lifecycle.mjs';
 import { outlookDeveeTransactionPlan } from './lib/rapid-release/outlook-devee-pilot-transaction.mjs';
 import { armOutlookDeveePilotScope, cleanupOutlookDeveePilotScope } from './lib/rapid-release/outlook-devee-pilot-enrollment.mjs';
+import { runOutlookDeveePilotAccessPhase } from './lib/rapid-release/outlook-devee-pilot-access.mjs';
 
 const liveSha = '5add24401aa36a144452a3df217db0864ca150ce';
 const ownerId = 265701760;
@@ -23,14 +24,19 @@ const plan = readOutlookPilotPlan(root);
 const target = fcosSalesforceEnvironment('devee');
 const phase = env.FCOS_OUTLOOK_DEVEE_PHASE;
 const fixtureReceiptId = Number(env.FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT);
+const mailboxReadinessReceiptId = Number(env.FCOS_OUTLOOK_DEVEE_MAILBOX_READINESS_RECEIPT);
 const transactionReceiptId = Number(env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT);
+const accessPhase = ['activate', 'grant-test-data', 'cleanup'].includes(phase);
+const needsMailboxReadiness = ['activate', 'grant-test-data'].includes(phase);
 const scopePhase = ['arm', 'disarm'].includes(phase);
 const cleanupReceiptId = Number(env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT);
 const api = '/repos/' + targets().repository;
-const sfId = (value, prefix) => typeof value === 'string' && new RegExp('^' + prefix + '[A-Za-z0-9]{15}$').test(value);
+const pilotId = '005HF000006ZAaXYAW';
+const pilotUsername = 'fcos-outlook-pilot@cosulich.com.hk.devee';
 const exactKeys = (value, keys) => value && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const cohort = ['FCOS OUTLOOK PILOT BODY', 'FCOS OUTLOOK PILOT PDF'];
 const files = ['FCOS-DEVEE-synthetic-body-NOM-B.pdf', 'FCOS-DEVEE-synthetic-NOM-B.pdf'];
+const requiredReceipt = (value, raw) => Number.isSafeInteger(value) && value > 0 && String(value) === raw;
 
 async function fixtureReceipt(github) {
   const receipt = await github.read(api + '/deployments/' + fixtureReceiptId);
@@ -40,19 +46,36 @@ async function fixtureReceipt(github) {
     && receipt.creator?.id === ownerId && receipt.creator.login === targets().account
     && exactKeys(p, ['planHash', 'orgId', 'pilotId', 'seatId', 'pilotWasActive', 'expiresAt', 'cleanupPrepared'])
     && p.planHash === plan.hash && p.orgId === target.orgId
-    && sfId(p.pilotId, '005') && (p.seatId === null || sfId(p.seatId, '005') && p.seatId !== p.pilotId)
-    && typeof p.pilotWasActive === 'boolean' && p.cleanupPrepared === true && Number.isSafeInteger(p.expiresAt),
+    && p.pilotId === pilotId && p.seatId === null && p.pilotWasActive === false
+    && p.cleanupPrepared === true && Number.isSafeInteger(p.expiresAt),
   'OUTLOOK_DEVEE_FIXTURE_RECEIPT_REFUSED');
-  if (phase === 'install') check(p.expiresAt > Date.now() && p.expiresAt <= Date.now() + 900000,
-    'OUTLOOK_DEVEE_FIXTURE_WINDOW_INVALID');
   return p;
+}
+
+function assertFixtureWindow(fixture) {
+  const now = Date.now();
+  check(fixture.expiresAt > now && fixture.expiresAt <= now + 900000, 'OUTLOOK_DEVEE_FIXTURE_WINDOW_INVALID');
+}
+
+async function mailboxReadinessReceipt(github, fixture) {
+  const receipt = await github.read(api + '/deployments/' + mailboxReadinessReceiptId);
+  const data = receipt.payload;
+  check(receipt.id === mailboxReadinessReceiptId && receipt.sha === liveSha && receipt.ref === liveSha
+    && receipt.environment === 'fcos-outlook-devee-pilot-mailbox-v1'
+    && receipt.creator?.id === ownerId && receipt.creator.login === targets().account
+    && exactKeys(data, ['planHash', 'orgId', 'fixtureReceiptId', 'pilotId', 'expiresAt', 'evidenceDigest'])
+    && data.planHash === plan.hash && data.orgId === fixture.orgId && data.fixtureReceiptId === fixtureReceiptId
+    && data.pilotId === fixture.pilotId && data.expiresAt === fixture.expiresAt && isDigest(data.evidenceDigest),
+  'OUTLOOK_DEVEE_MAILBOX_READINESS_RECEIPT_REFUSED');
+  return { receiptId: receipt.id, digest: digest(data) };
 }
 
 async function readiness(github, native, published) {
   const current = await fixtureReceipt(github);
   check(digest(published) === digest(current), 'OUTLOOK_DEVEE_FIXTURE_RECEIPT_CHANGED');
+  assertFixtureWindow(current);
   const [actor] = native.query("SELECT Id,Username,IsActive,Profile.PermissionsModifyAllData,Profile.PermissionsViewAllData FROM User WHERE Id='" + current.pilotId + "'");
-  check(actor?.Id === current.pilotId && actor.Username.endsWith('.devee') && actor.Username !== target.username
+  check(actor?.Id === current.pilotId && actor.Username === pilotUsername
     && actor.IsActive === true && actor.Profile.PermissionsModifyAllData === false
     && actor.Profile.PermissionsViewAllData === false, 'OUTLOOK_DEVEE_NONADMIN_PILOT_NOT_READY');
   const elevated = native.query("SELECT Id FROM PermissionSetAssignment WHERE AssigneeId='" + current.pilotId
@@ -73,7 +96,8 @@ async function transactionReceipt(github, fixture) {
   const casePlan = data.casePlan;
   const parsed = outlookDeveeTransactionPlan(casePlan);
   check(digest(casePlan) === digest(parsed) && parsed.actorId === fixture.pilotId && parsed.orgId === fixture.orgId
-    && parsed.fixturePlanHash === plan.hash && parsed.bridgeDigest === plan.installedBridge,
+    && parsed.fixturePlanHash === plan.hash && parsed.bridgeDigest === plan.installedBridge
+    && parsed.expiresAt <= fixture.expiresAt,
   'OUTLOOK_DEVEE_CASE_RECEIPT_INVALID');
   return parsed;
 }
@@ -98,7 +122,7 @@ async function cleanupReadback(github, native, published) {
   check(digest(published) === digest(current), 'OUTLOOK_DEVEE_FIXTURE_RECEIPT_CHANGED');
   const scopes = native.query('SELECT Id FROM FCOS_Outlook_Pilot_Scope__c LIMIT 1');
   const permissions = native.query("SELECT Id FROM PermissionSetAssignment WHERE AssigneeId='" + current.pilotId
-    + "' AND PermissionSet.Name IN ('FCOS_Outlook_Pilot_Test_Data','FCOS_Nomination_Filing') LIMIT 1");
+    + "' AND (PermissionSet.IsOwnedByProfile = false OR PermissionSetGroupId != null) LIMIT 1");
   const anyTempGrant = native.query("SELECT Id FROM PermissionSetAssignment WHERE PermissionSet.Name='FCOS_Outlook_Pilot_Test_Data' LIMIT 1");
   const stems = native.query("SELECT Id FROM STEM__c WHERE Name LIKE '% - " + cohort[0] + "' OR Name LIKE '% - " + cohort[1] + "' LIMIT 1");
   const linked = native.query("SELECT Id FROM Nomination__c WHERE Name IN ('" + cohort.join("','") + "') LIMIT 1");
@@ -108,22 +132,43 @@ async function cleanupReadback(github, native, published) {
   check(receipts.length === cleanup.receiptKeys.length
     && receipts.every(row => cleanup.receiptKeys.includes(row.Request_Key__c) && row.Nomination__c === null && row.Slot__c === 'NOM B'),
   'OUTLOOK_DEVEE_IMMUTABLE_RECEIPT_READBACK_REFUSED');
-  const users = native.query("SELECT Id,IsActive FROM User WHERE Id IN ('" + [current.pilotId, current.seatId].filter(Boolean).join("','") + "')");
-  const seatRestored = users.some(row => row.Id === current.pilotId && row.IsActive === current.pilotWasActive)
-    && (current.seatId === null || users.some(row => row.Id === current.seatId && row.IsActive === true));
+  const users = native.query("SELECT Id,IsActive FROM User WHERE Id='" + current.pilotId + "'");
+  const seatRestored = users.length === 1 && users[0].Id === current.pilotId && users[0].IsActive === current.pilotWasActive;
   const out = { orgId: target.orgId, activeScopeCount: scopes.length, pilotAssignments: permissions.length + anyTempGrant.length,
     fixtureRecords: stems.length + linked.length + docs.length, seatRestored };
   return { ...out, evidenceDigest: digest({ published, cleanup, out }) };
 }
 
-async function readJournalState(journal, fixture, preflight = false) {
-  if (phase !== 'disarm') await journal.assertNoUnresolvedOtherRelease();
+async function readJournalState(github, journal, fixture, mailboxReadiness) {
+  if (!['disarm', 'cleanup'].includes(phase)) await journal.assertNoUnresolvedOtherRelease();
   const rows = await journal.read();
   const first = rows[0]?.payload;
-  check(rows.length === 0 ? phase === 'install' : first.event === 'release.prepared'
+  check(rows.length === 0 ? phase === 'activate' : first.event === 'release.prepared'
     && first.data.planHash === plan.hash && first.data.fixtureReceiptId === fixtureReceiptId
-    && first.data.fixtureDigest === digest(fixture), 'OUTLOOK_DEVEE_ORIGINAL_SCOPE_CHANGED');
-  if (preflight) return rows.length;
+    && first.data.fixtureDigest === digest(fixture)
+    && (!mailboxReadiness || first.data.mailboxReadinessDigest === mailboxReadiness.digest), 'OUTLOOK_DEVEE_ORIGINAL_SCOPE_CHANGED');
+  const accessEvent = (event, step) => rows.some(({ payload }) => payload.event === 'outlook_devee_pilot_access.' + event
+    && payload.data.phase === step && payload.data.fixtureReceiptId === fixtureReceiptId
+    && (event !== 'result' || payload.data.outcome === 'verified'));
+  const installed = rows.some(({ payload }) => payload.event === 'release.waiting' && payload.data.state === 'devee_pilot_installed'
+    && payload.data.planHash === plan.hash);
+  check(!rows.some(({ payload }) => payload.event === 'release.complete'), 'OUTLOOK_DEVEE_FIXTURE_ALREADY_RESTORED');
+  if (['activate', 'install', 'grant-test-data', 'arm'].includes(phase)) {
+    check(!accessEvent('intent', 'cleanup'), 'OUTLOOK_DEVEE_PILOT_CLEANUP_STARTED');
+    assertFixtureWindow(fixture);
+  }
+  if (['install', 'grant-test-data', 'arm'].includes(phase)) {
+    check(accessEvent('result', 'activate'), 'OUTLOOK_DEVEE_PILOT_ACTIVATION_REQUIRED');
+  }
+  if (['grant-test-data', 'arm', 'disarm', 'restore'].includes(phase)) {
+    check(installed, 'OUTLOOK_DEVEE_CASE_BRIDGE_NOT_INSTALLED');
+  }
+  if (phase === 'arm') check(accessEvent('result', 'grant-test-data'), 'OUTLOOK_DEVEE_PILOT_TEST_DATA_GRANT_REQUIRED');
+  if (phase === 'restore') {
+    check(accessEvent('result', 'cleanup') && rows.some(({ payload }) => payload.event === 'outlook_devee_pilot_access_window.result'
+      && payload.data.fixtureReceiptId === fixtureReceiptId && payload.data.outcome === 'verified'), 'OUTLOOK_DEVEE_PILOT_CLEANUP_REQUIRED');
+  }
+  if (['cleanup', 'restore'].includes(phase)) await assertOutlookDeveePilotCaseCleanup(github, rows);
   return rows;
 }
 
@@ -131,29 +176,32 @@ const journalFor = github => new DeploymentJournal({ github, releaseId: 'outlook
   manifestHash: plan.hash, actorIds: [botId], otherReleaseActorIds: [botId, ownerId] });
 
 async function main() {
-  check(['install', 'arm', 'disarm', 'restore'].includes(phase) && plan.hash === env.FCOS_OUTLOOK_DEVEE_PLAN_HASH
-    && Number.isSafeInteger(fixtureReceiptId) && fixtureReceiptId > 0 && String(fixtureReceiptId) === env.FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT
-    && (phase === 'restore' ? Number.isSafeInteger(cleanupReceiptId) && cleanupReceiptId > 0
-      && String(cleanupReceiptId) === env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT : !env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT)
-    && (scopePhase ? Number.isSafeInteger(transactionReceiptId) && transactionReceiptId > 0
-      && String(transactionReceiptId) === env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT : !env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT),
+  check((accessPhase || scopePhase || ['install', 'restore'].includes(phase)) && plan.hash === env.FCOS_OUTLOOK_DEVEE_PLAN_HASH
+    && requiredReceipt(fixtureReceiptId, env.FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT)
+    && (needsMailboxReadiness ? requiredReceipt(mailboxReadinessReceiptId, env.FCOS_OUTLOOK_DEVEE_MAILBOX_READINESS_RECEIPT)
+      : !env.FCOS_OUTLOOK_DEVEE_MAILBOX_READINESS_RECEIPT)
+    && (phase === 'restore' ? requiredReceipt(cleanupReceiptId, env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT) : !env.FCOS_OUTLOOK_DEVEE_CLEANUP_RECEIPT)
+    && (scopePhase ? requiredReceipt(transactionReceiptId, env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT)
+      : !env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT),
   'OUTLOOK_DEVEE_EXACT_PLAN_REQUIRED');
   if (process.argv[2] === '--preflight') {
     const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: liveSha, actions: true });
     await verifyProformaDateDeveeGithub(github, { actions: true });
     const fixture = await fixtureReceipt(github);
+    const mailboxReadiness = needsMailboxReadiness ? await mailboxReadinessReceipt(github, fixture) : null;
     if (phase === 'restore') await cleanupReceipt(github);
     if (scopePhase) await transactionReceipt(github, fixture);
-    const recordCount = await readJournalState(journalFor(github), fixture, true);
+    const recordCount = (await readJournalState(github, journalFor(github), fixture, mailboxReadiness)).length;
     console.log(JSON.stringify({ environment: 'devee', phase, planHash: plan.hash, fixtureReceiptId, recordCount }));
     return;
   }
   check(process.argv.length === 2, 'OUTLOOK_DEVEE_BAD_COMMAND');
   await withOutlookDeveePilotOwner({ env, cwd, phase, planHash: plan.hash, candidateSha: liveSha, execute: async owner => {
-    const { github, runId, assertOwner } = owner;
+    const { github, runId, controllerSha, handoverId, assertOwner } = owner;
     const fixture = await fixtureReceipt(github);
+    const mailboxReadiness = needsMailboxReadiness ? await mailboxReadinessReceipt(github, fixture) : null;
     const journal = journalFor(github);
-    const rows = await readJournalState(journal, fixture);
+    const rows = await readJournalState(github, journal, fixture, mailboxReadiness);
     const directory = mkdtempSync(join(env.RUNNER_TEMP, 'fcos-outlook-devee-'));
     try {
       const auth = authenticateHostedSalesforce({
@@ -167,10 +215,19 @@ async function main() {
         check(active.length === 0, 'OUTLOOK_DEVEE_CONCURRENT_DEPLOYMENT');
         return result;
       };
+      if (accessPhase) {
+        if (!rows.length) {
+          const ownerDigest = await verifyOwner();
+          await journal.append('release.prepared', { environment: 'devee', planHash: plan.hash, runId,
+            fixtureReceiptId, fixtureDigest: digest(fixture), mailboxReadinessDigest: mailboxReadiness.digest, ownerDigest },
+          { expectedPreviousHash: null });
+        }
+        const result = await runOutlookDeveePilotAccessPhase({ phase, fixture, fixtureReceiptId, fixturePlan: plan,
+          mailboxReadiness, native, journal, assertOwner: verifyOwner, controllerSha, handoverId });
+        console.log(JSON.stringify({ environment: 'devee', phase, accessReceiptId: result.id }));
+        return;
+      }
       if (scopePhase) {
-        check(rows.some(({ payload }) => payload.event === 'release.waiting' && payload.data.state === 'devee_pilot_installed'
-          && payload.data.planHash === plan.hash) && !rows.some(({ payload }) => payload.event === 'release.complete'),
-        'OUTLOOK_DEVEE_CASE_BRIDGE_NOT_INSTALLED');
         const casePlan = await transactionReceipt(github, fixture);
         const operation = phase === 'arm' ? armOutlookDeveePilotScope : cleanupOutlookDeveePilotScope;
         const options = { plan: casePlan, journal, assertOwner: verifyOwner,
@@ -185,12 +242,6 @@ async function main() {
         await operation(options);
         console.log(JSON.stringify({ environment: 'devee', phase, casePlanHash: casePlan.hash }));
         return;
-      }
-      if (!rows.length) {
-        const proof = await readiness(github, native, fixture);
-        await verifyOwner();
-        await journal.append('release.prepared', { environment: 'devee', planHash: plan.hash, runId,
-          fixtureReceiptId, fixtureDigest: digest(fixture), evidenceDigest: proof.evidenceDigest }, { expectedPreviousHash: null });
       }
       const result = await runOutlookDeveeFixturePhase({
         phase, plan, provider: native, journal, assertOwner: verifyOwner,

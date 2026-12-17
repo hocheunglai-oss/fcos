@@ -1,16 +1,24 @@
-import { fcosConnectionIdentifier } from '../../../config/fcosConnections.js';
+import { fcosConnectionIdentifier, fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './compatibility.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { assertFrozenWorkflow, assertPermanentHandover, githubClient, nativeWorkflowPath } from './providers.mjs';
 import { verifyProformaDateDeveeGithub } from './proforma-date-devee-owner.mjs';
+import { DeploymentJournal, pendingOperations } from './journal.mjs';
 
 const repositoryId = 1278654816;
 const ownerId = 265701760;
 const productionGateId = 23178773471;
 const gateName = 'fcos-salesforce-sandbox-release';
 const workflow = '.github/workflows/fcos-outlook-devee-pilot.yml';
+const phases = ['activate', 'install', 'grant-test-data', 'arm', 'disarm', 'cleanup', 'restore'];
 const repo = '/repos/' + targets().repository;
 const owner = user => user?.id === ownerId && user.login === targets().account;
+
+export async function lockOutlookDeveePilot(db) {
+  const { rows } = await db.query('select pg_try_advisory_xact_lock(hashtext($1), hashtext($2)) as acquired',
+    ['fcos-outlook-devee-pilot-v1', fcosSalesforceEnvironment('devee').orgId]);
+  check(rows.length === 1 && rows[0].acquired === true, 'OUTLOOK_DEVEE_PILOT_ALREADY_RUNNING');
+}
 
 export function verifyOutlookDeveePilotCredentials(env) {
   check(URL.parse(env.FCOS_RAPID_DATABASE_URL || '')?.username === fcosConnectionIdentifier('supabase', 'Database release read-only user')
@@ -21,7 +29,7 @@ export function verifyOutlookDeveePilotCredentials(env) {
 }
 
 export function verifyOutlookDeveePilotDecision({ run, jobs, branch, gate, reviews, runId, dispatcherSha, phase, planHash }) {
-  check(['install', 'arm', 'disarm', 'restore'].includes(phase) && isDigest(planHash), 'OUTLOOK_DEVEE_PILOT_PLAN_INVALID');
+  check(phases.includes(phase) && isDigest(planHash), 'OUTLOOK_DEVEE_PILOT_PLAN_INVALID');
   check(run?.id === runId && run.repository?.id === repositoryId && run.repository.full_name === targets().repository
     && run.head_sha === dispatcherSha && run.head_branch === 'main' && run.run_attempt === 1
     && run.event === 'workflow_dispatch' && run.status === 'in_progress'
@@ -40,8 +48,30 @@ export function verifyOutlookDeveePilotDecision({ run, jobs, branch, gate, revie
   return digest({ runId, dispatcherSha, phase, planHash, environmentId: gate.id, nativeOwnerDispatch: run.actor.id });
 }
 
+export async function assertOutlookDeveePilotCaseCleanup(github, scopeRows) {
+  const casePlans = new Set();
+  for (const { payload } of scopeRows) {
+    if (payload.event !== 'outlook_devee_scope_create.intent') continue;
+    const { operationId, planHash } = payload.data;
+    check(isDigest(planHash) && /^[a-f0-9]{64}:scope-create$/.test(operationId), 'OUTLOOK_DEVEE_CASE_SCOPE_PROOF_INVALID');
+    const requestKey = operationId.slice(0, 64);
+    const created = scopeRows.filter(row => row.payload.event === 'outlook_devee_scope_create.result'
+      && row.payload.data.operationId === operationId && row.payload.data.planHash === planHash);
+    const removed = scopeRows.filter(row => row.payload.event === 'outlook_devee_scope_delete.result'
+      && row.payload.data.operationId === requestKey + ':scope-delete' && row.payload.data.planHash === planHash);
+    check(created.length === 1 && removed.length === 1 && /^[a-zA-Z0-9]{18}$/.test(created[0].payload.data.scopeId)
+      && created[0].payload.data.scopeId === removed[0].payload.data.scopeId, 'OUTLOOK_DEVEE_CASE_DISARM_REQUIRED');
+    casePlans.add(planHash);
+  }
+  await Promise.all([...casePlans].map(async planHash => {
+    const journal = new DeploymentJournal({ github, releaseId: 'outlook-devee-transaction-' + planHash.slice(0, 24),
+      manifestHash: planHash, actorIds: [ownerId] });
+    check(pendingOperations(await journal.read()).length === 0, 'OUTLOOK_DEVEE_CASE_OUTCOME_UNRESOLVED');
+  }));
+}
+
 export async function withOutlookDeveePilotOwner({ env, cwd, phase, planHash, candidateSha, execute }) {
-  check(['install', 'arm', 'disarm', 'restore'].includes(phase) && isDigest(planHash) && isSha(candidateSha)
+  check(phases.includes(phase) && isDigest(planHash) && isSha(candidateSha)
     && typeof execute === 'function', 'OUTLOOK_DEVEE_PILOT_PLAN_INVALID');
   verifyOutlookDeveePilotCredentials(env);
   const dispatcherSha = env.GITHUB_SHA;
@@ -62,6 +92,7 @@ export async function withOutlookDeveePilotOwner({ env, cwd, phase, planHash, ca
   const active = assertPermanentHandover(handover, { controllerSha }, ownerId);
   const frozen = await assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path: workflow });
   return withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {
+    await lockOutlookDeveePilot(db);
     const route = repo + '/actions/runs/' + runId;
     const assertOwner = async () => {
       verifyOutlookDeveePilotCredentials(env);
@@ -98,6 +129,7 @@ export function createOutlookDeveeBrowserOwner({ env, cwd, github, fixturePlan, 
       && typeof execute === 'function', 'OUTLOOK_DEVEE_BROWSER_CASE_CHANGED');
     await verifyProformaDateDeveeGithub(github);
     return withPinnedReadOnlyDatabase({ env, lockStage: true }, async database => {
+      await lockOutlookDeveePilot(database);
       const assertOwner = async () => {
         const [pointer, enabled, handover, branch, receipt, rows] = await Promise.all([
           github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
@@ -117,10 +149,14 @@ export function createOutlookDeveeBrowserOwner({ env, cwd, github, fixturePlan, 
           && row.payload.data.planHash === fixturePlan.hash);
         const installed = rows.find(row => row.payload.event === 'release.waiting'
           && row.payload.data.state === 'devee_pilot_installed' && row.payload.data.planHash === fixturePlan.hash);
+        const granted = rows.find(row => row.payload.event === 'outlook_devee_pilot_access.result'
+          && row.payload.data.phase === 'grant-test-data' && row.payload.data.outcome === 'verified'
+          && row.payload.data.fixtureReceiptId === receipt.payload.fixtureReceiptId);
         const armed = rows.find(row => row.payload.event === 'outlook_devee_scope_create.result'
           && row.payload.data.operationId === casePlan.requestKey + ':scope-create' && row.payload.data.planHash === casePlan.hash);
-        check(prepared?.payload.data.fixtureReceiptId === receipt.payload.fixtureReceiptId && installed && armed
+        check(prepared?.payload.data.fixtureReceiptId === receipt.payload.fixtureReceiptId && installed && granted && armed
           && !rows.some(row => row.payload.event === 'release.complete'
+            || (row.payload.event === 'outlook_devee_pilot_access.intent' && row.payload.data.phase === 'cleanup')
             || row.payload.data.operationId === casePlan.requestKey + ':scope-delete'),
         'OUTLOOK_DEVEE_BROWSER_SCOPE_NOT_ARMED');
         const active = assertPermanentHandover(handover, { controllerSha }, ownerId);
@@ -129,7 +165,8 @@ export function createOutlookDeveeBrowserOwner({ env, cwd, github, fixturePlan, 
           assertFrozenWorkflow({ github, controllerSha, dispatcherSha: branch.commit.sha, path: workflow }),
         ]);
         return digest({ controllerSha, handoverId, caseReceiptId, casePlanHash: casePlan.hash,
-          scopeRecord: armed.payload.recordHash, databaseReceiptId: databaseProof.databaseReceiptId, workflowBlob: frozen.blobSha });
+          scopeRecord: armed.payload.recordHash, grantRecord: granted.payload.recordHash,
+          databaseReceiptId: databaseProof.databaseReceiptId, workflowBlob: frozen.blobSha });
       };
       await assertOwner();
       return execute(assertOwner);

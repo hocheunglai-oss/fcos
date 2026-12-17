@@ -186,6 +186,8 @@ test('hosted qualification installs locked dependencies before testing without p
   assert.doesNotMatch(qualification, /secrets\.|environment:|deployments: write/);
   const protectedWorkflow = readFileSync(new URL('../.github/workflows/fcos-outlook-devee-pilot.yml', import.meta.url), 'utf8');
   assert.match(protectedWorkflow, /environment: fcos-salesforce-sandbox-release/);
+  assert.match(protectedWorkflow, /options: \[activate, install, grant-test-data, arm, disarm, cleanup, restore\]/);
+  assert.match(protectedWorkflow, /FCOS_OUTLOOK_DEVEE_MAILBOX_READINESS_RECEIPT: \$\{\{ inputs\.mailbox_readiness_receipt \}\}/);
   assert.doesNotMatch(protectedWorkflow, /FCOS_RAPID_SALESFORCE_(?:QAT|PRODUCTION|MIRROR)|environment: fcos-production-release/);
 });
 
