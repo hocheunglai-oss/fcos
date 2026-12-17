@@ -167,9 +167,15 @@ export function createOutlookPilotNative({ root, cwd, commandEnvironment }) {
           let result;
           try { result = JSON.parse(failure.stdout); } catch { /* The outcome remains unknown. */ }
           if (result?.status === 1 && result.name === 'executeCompileFailure'
-            && result.data?.compiled === false && result.data.success === false) return 'rolled-back';
+            && result.data?.compiled === false && result.data.success === false) return {outcome:'rolled-back', diagnostic:'compile'};
           if (result?.status === 1 && result.name === 'executeRuntimeFailure'
-            && result.data?.compiled === true && result.data.success === false) return 'rolled-back';
+            && result.data?.compiled === true && result.data.success === false) {
+            const detail = String(result.data.exceptionMessage ?? '');
+            const diagnostic = /MIXED_DML_OPERATION/.test(detail) ? 'mixed-dml'
+              : /LICENSE|licen[cs]e/.test(detail) ? 'missing-license'
+                : /Assertion Failed|AssertException/.test(detail) ? 'assertion' : 'runtime';
+            return {outcome:'rolled-back', diagnostic};
+          }
         }
         check(false, 'OUTLOOK_PILOT_ACCESS_NATIVE_OUTCOME_UNKNOWN');
       } finally {

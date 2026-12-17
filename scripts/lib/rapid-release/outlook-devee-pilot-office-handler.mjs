@@ -1,5 +1,6 @@
 import { readArmedOutlookDeveePilotScope } from './outlook-devee-pilot-enrollment.mjs';
 import { createOutlookDeveeBrowserOwner } from './outlook-devee-pilot-owner.mjs';
+import { outlookDeveeFixtureJournalId } from './outlook-devee-pilot-lifecycle.mjs';
 import { DeploymentJournal } from './journal.mjs';
 import { digest, requireCondition as check } from './contract.mjs';
 import { createOutlookDeveeTransactionProvider, outlookDeveeTransactionPlan, runOutlookDeveeTransaction } from './outlook-devee-pilot-transaction.mjs';
@@ -90,10 +91,10 @@ export function createOutlookDeveeOfficeFixtureHandler({
 }
 
 export function createProtectedOutlookDeveeOfficeFixture({
-  env, cwd, github, fixturePlan, liveSha, caseReceiptId, plan, origin, mailbox, officeItemId,
+  env, cwd, github, fixturePlan, liveSha, fixtureReceiptId, caseReceiptId, plan, origin, mailbox, officeItemId,
   nativeEnrollmentProvider, independentAdmin, acquirePilotAccess, verifyMailbox,
 }) {
-  const scopeJournal = new DeploymentJournal({ github, releaseId: 'outlook-devee-pilot-' + fixturePlan.hash.slice(0, 16),
+  const scopeJournal = new DeploymentJournal({ github, releaseId: outlookDeveeFixtureJournalId(fixturePlan, fixtureReceiptId),
     manifestHash: fixturePlan.hash, actorIds: [41898282] });
   const journal = new DeploymentJournal({ github, releaseId: 'outlook-devee-transaction-' + plan.hash.slice(0, 24),
     manifestHash: plan.hash, actorIds: [265701760] });

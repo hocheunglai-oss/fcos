@@ -172,9 +172,27 @@ export function createOutlookDeveeTransactionProvider({ acquirePilotAccess, fetc
 // Call from the pilot staging admission after validating both native journal
 // chains and the original bridge restore receipt with their allowed actors.
 export function verifyOutlookDeveePilotCompletion({ fixturePlan, cases: completedCases, scopeJournal, restoreJournal }) {
-  check(completedCases?.length === 2 && Array.isArray(scopeJournal) && Array.isArray(restoreJournal),
-    'OUTLOOK_DEVEE_BOTH_SOURCES_REQUIRED');
-  const proofs = completedCases.map(({ plan: input, journal }) => {
+  check(completedCases?.length === 2, 'OUTLOOK_DEVEE_BOTH_SOURCES_REQUIRED');
+  const scopeOrRestore = (chain, event, fixtureReceiptId) => {
+    check(Array.isArray(chain), 'OUTLOOK_DEVEE_BRIDGE_RESTORE_REQUIRED');
+    const matches = chain.filter(row => row.payload.event === event
+      && row.payload.data.planHash === fixturePlan.hash
+      && (fixtureReceiptId === undefined || row.payload.data.fixtureReceiptId === fixtureReceiptId));
+    check(matches.length === 1 && isDigest(matches[0].payload.recordHash), 'OUTLOOK_DEVEE_BRIDGE_RESTORE_REQUIRED');
+    return matches[0].payload;
+  };
+  const proofs = completedCases.map(({ plan: input, journal, fixtureReceiptId, scopeJournal: caseScope, restoreJournal: caseRestore }) => {
+    const isolated = fixtureReceiptId !== undefined;
+    check(!isolated || Number.isSafeInteger(fixtureReceiptId) && fixtureReceiptId > 0
+      && Array.isArray(caseScope) && Array.isArray(caseRestore), 'OUTLOOK_DEVEE_FIXTURE_WINDOW_INVALID');
+    const currentScope = isolated ? caseScope : scopeJournal;
+    const currentRestore = isolated ? caseRestore : restoreJournal;
+    if (isolated) {
+      const scopeStart = scopeOrRestore(currentScope, 'release.prepared', fixtureReceiptId);
+      const restoreStart = scopeOrRestore(currentRestore, 'release.prepared', fixtureReceiptId);
+      check(scopeStart.recordHash === restoreStart.recordHash, 'OUTLOOK_DEVEE_FIXTURE_WINDOW_INVALID');
+    }
+    check(Array.isArray(currentScope), 'OUTLOOK_DEVEE_VERIFIED_CASE_REQUIRED');
     const plan = outlookDeveeTransactionPlan(input);
     check(input.hash === plan.hash && input.requestKey === plan.requestKey
       && plan.fixturePlanHash === fixturePlan.hash && plan.bridgeDigest === fixturePlan.installedBridge,
@@ -189,19 +207,18 @@ export function verifyOutlookDeveePilotCompletion({ fixturePlan, cases: complete
     const rollback = select(journal, 'outlook_devee_transaction.rollback', plan.requestKey);
     verifyNative(plan, rollback.data.native);
     const verified = select(journal, 'outlook_devee_transaction.result', plan.requestKey);
-    const removal = select(scopeJournal, 'outlook_devee_scope_delete.result', plan.requestKey + ':scope-delete');
+    const removal = select(currentScope, 'outlook_devee_scope_delete.result', plan.requestKey + ':scope-delete');
     check(intent.data.mode === mode && rollback.data.mode === mode && verified.data.mode === mode
       && verified.data.sourceKind === plan.sourceKind && isDigest(verified.data.absenceDigest)
       && isId(removal.data.scopeId), 'OUTLOOK_DEVEE_VERIFIED_CASE_REQUIRED');
+    const restored = scopeOrRestore(currentRestore, 'release.complete', fixtureReceiptId);
+    check(restored.data.state === 'devee_pilot_restored' && restored.data.environment === 'devee'
+      && isDigest(restored.data.deploymentDigest), 'OUTLOOK_DEVEE_BRIDGE_RESTORE_REQUIRED');
     return { sourceKind: plan.sourceKind, sourceDigest: plan.sourceDigest,
-      result: verified.recordHash, removedScope: removal.recordHash };
+      result: verified.recordHash, removedScope: removal.recordHash, restored: restored.recordHash };
   });
   check(new Set(proofs.map(proof => proof.sourceKind)).size === 2
     && new Set(proofs.map(proof => proof.sourceDigest)).size === 2, 'OUTLOOK_DEVEE_BOTH_SOURCES_REQUIRED');
-  const restored = restoreJournal.filter(row => row.payload.event === 'release.complete'
-    && row.payload.data.state === 'devee_pilot_restored' && row.payload.data.planHash === fixturePlan.hash
-    && row.payload.data.environment === 'devee' && isDigest(row.payload.data.deploymentDigest));
-  check(restored.length === 1 && isDigest(restored[0].payload.recordHash), 'OUTLOOK_DEVEE_BRIDGE_RESTORE_REQUIRED');
   return { mode, fixturePlanHash: fixturePlan.hash,
-    evidenceDigest: digest({ proofs, restored: restored[0].payload.recordHash }) };
+    evidenceDigest: digest({ proofs, restored: proofs.map(proof => proof.restored) }) };
 }
