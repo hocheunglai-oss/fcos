@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fieldPermissions><editable>false</editable><field>Nomination__c.Deprecated__c</field><readable>true</readable></fieldPermissions>
+    <fieldPermissions><editable>true</editable><field>Nomination__c.Received__c</field><readable>true</readable></fieldPermissions>
+    <fieldPermissions><editable>false</editable><field>Nomination__c.STEM__c</field><readable>true</readable></fieldPermissions>
+    <label>FCOS Outlook Check Only Synthetic Data Access</label>
+    <objectPermissions><allowCreate>false</allowCreate><allowDelete>false</allowDelete><allowEdit>false</allowEdit><allowRead>true</allowRead><modifyAllRecords>false</modifyAllRecords><object>Account</object><viewAllRecords>false</viewAllRecords></objectPermissions>
+    <objectPermissions><allowCreate>false</allowCreate><allowDelete>false</allowDelete><allowEdit>true</allowEdit><allowRead>true</allowRead><modifyAllRecords>false</modifyAllRecords><object>Nomination__c</object><viewAllRecords>false</viewAllRecords></objectPermissions>
+    <objectPermissions><allowCreate>false</allowCreate><allowDelete>false</allowDelete><allowEdit>false</allowEdit><allowRead>true</allowRead><modifyAllRecords>false</modifyAllRecords><object>STEM__c</object><viewAllRecords>false</viewAllRecords></objectPermissions>
+</PermissionSet>

@@ -1,0 +1,28 @@
+name: FCOS Outlook DEVEE pilot qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fcos-outlook-devee-pilot*.yml'
+      - 'scripts/release-outlook-devee-pilot.mjs'
+      - 'scripts/lib/rapid-release/outlook-devee-pilot-*'
+      - 'scripts/lib/rapid-release/outlook-devee-pilot-payload/**'
+      - 'tests/outlookDeveePilot*.test.js'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    if: github.repository == 'hocheunglai-oss/fcos' && github.repository_id == '1278654816'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - name: Check exact DEVEE install and restore plans
+        run: node --test tests/outlookDeveePilot*.test.js

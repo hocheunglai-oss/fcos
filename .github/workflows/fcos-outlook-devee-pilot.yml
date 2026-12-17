@@ -1,0 +1,131 @@
+name: FCOS Outlook DEVEE pilot
+run-name: FCOS Outlook DEVEE pilot ${{ inputs.phase }} ${{ inputs.plan_hash }}
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "Install the temporary DEVEE bridge, or restore it after pilot cleanup"
+        required: true
+        type: choice
+        options: [install, restore]
+      plan_hash:
+        description: Exact DEVEE-only package plan digest
+        required: true
+        type: string
+      fixture_receipt:
+        description: Exact owner-created DEVEE pilot fixture receipt ID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+concurrency:
+  group: fcos-production-release
+  cancel-in-progress: false
+  queue: max
+env:
+  FCOS_OUTLOOK_DEVEE_PHASE: ${{ inputs.phase }}
+  FCOS_OUTLOOK_DEVEE_PLAN_HASH: ${{ inputs.plan_hash }}
+  FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT: ${{ inputs.fixture_receipt }}
+  FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+  FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+
+jobs:
+  preflight:
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' &&
+      github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      controller: ${{ steps.controller.outputs.sha }}
+    steps:
+      - name: Pin the active controller and workflow before checkout
+        id: controller
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$FCOS_RAPID_RELEASE_HANDOVER_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$FCOS_OUTLOOK_DEVEE_FIXTURE_RECEIPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$FCOS_OUTLOOK_DEVEE_PLAN_HASH" =~ ^[a-f0-9]{64}$ ]]
+          repo="/repos/$GITHUB_REPOSITORY"
+          controller="$(gh api "$repo/deployments/$FCOS_RAPID_RELEASE_HANDOVER_ID" --jq '.payload.controllerSha')"
+          [[ "$controller" =~ ^[a-f0-9]{40}$ ]]
+          workflow="$repo/contents/.github/workflows/fcos-outlook-devee-pilot.yml"
+          test "$(gh api "$workflow?ref=$GITHUB_SHA" --jq .sha)" = "$(gh api "$workflow?ref=$controller" --jq .sha)"
+          echo "sha=$controller" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.controller.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check fixture ownership and release journal without Salesforce credentials
+        run: node scripts/release-outlook-devee-pilot.mjs --preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  pilot:
+    needs: preflight
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' &&
+      github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: fcos-salesforce-sandbox-release
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    steps:
+      - name: Recheck the frozen controller after entering the sandbox environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROLLER: ${{ needs.preflight.outputs.controller }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$FCOS_RAPID_RELEASE_HANDOVER_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$CONTROLLER" =~ ^[a-f0-9]{40}$ ]]
+          repo="/repos/$GITHUB_REPOSITORY"
+          test "$CONTROLLER" = "$(gh api "$repo/deployments/$FCOS_RAPID_RELEASE_HANDOVER_ID" --jq '.payload.controllerSha')"
+          workflow="$repo/contents/.github/workflows/fcos-outlook-devee-pilot.yml"
+          test "$(gh api "$workflow?ref=$GITHUB_SHA" --jq .sha)" = "$(gh api "$workflow?ref=$CONTROLLER" --jq .sha)"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.preflight.outputs.controller }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm install --global @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
+      - name: Write the pinned coordinator CA
+        run: >-
+          node -e 'require("node:fs").writeFileSync(process.env.RUNNER_TEMP +
+          "/outlook-devee-ca.pem", process.env.FCOS_CA, {flag:"wx",mode:0o600})'
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+      - name: Execute the exact protected DEVEE phase
+        run: node scripts/release-outlook-devee-pilot.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/outlook-devee-ca.pem
+          FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY }}
