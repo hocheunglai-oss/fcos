@@ -150,3 +150,17 @@ test('BIMCO prefill only admits the reviewed successor and retains both pilot se
 test('baseline inspection runs before a candidate manifest exists', () => {
   assert.doesNotThrow(() => assertOutlookTermsPilotDeployment(undefined, { id: 'dpl_baseline' }));
 });
+
+test('Variable Charges BDN scope retains the Terms pilot and both affected smoke surfaces', () => {
+  const paths = reviewedRoutineReporterBlobs['variable-charge-bdn-delivery'].map(([path]) => path);
+  const input = { ...base, paths, releaseId: routineReporterReleaseId(candidate.sha),
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY, { id: 'terms_management', path: '/terms-management' }] };
+  const manifest = createManifest(input);
+  assert.equal(carriesTermsPilot(manifest), true);
+  assert.ok(manifest.selection.modules.includes('buyer_invoices'));
+  assert.ok(tradeFxRuntimeProfileArgs(manifest, validateManifest(manifest)).includes('FCOS_TERMS_MODE=pilot'));
+  assert.throws(() => assertOutlookTermsPilotDeployment(manifest, { id: manifest.previous.deploymentId, env: [] }),
+    /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
+  assert.throws(() => createManifest({ ...input, moduleInventory: DEFAULT_MODULE_INVENTORY }), /VARIABLE_CHARGE_BDN_SMOKE_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...input, paths: [...paths, 'api/_decisionDashboard.js'] }), /ROUTINE_APP_REPORTER_SCOPE_INVALID/);
+});

@@ -774,14 +774,21 @@ function isBimcoPrefill(manifest) {
   return routineReporterScope(manifest?.paths) === 'bimco-prefill' && isRoutineAppReporterContinuation(manifest);
 }
 
+function isVariableChargeBdnDelivery(manifest) {
+  return routineReporterScope(manifest?.paths) === 'variable-charge-bdn-delivery'
+    && isRoutineAppReporterContinuation(manifest);
+}
+
 export function carriesTermsPilot(manifest) {
   return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
-    || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoPrefill(manifest);
+    || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoPrefill(manifest)
+    || isVariableChargeBdnDelivery(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoPrefill(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
+  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoPrefill(manifest)
+    && !isVariableChargeBdnDelivery(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
   enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
     'OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH');
@@ -1162,6 +1169,10 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && Object.entries(BIMCO_PREFILL_BASELINE).every(([key, value]) => previous?.[key] === value)
         && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
         && selection?.modules.includes('terms_management'), 'BIMCO_PREFILL_BASELINE_INVALID');
+    }
+    if (routineReporterScope(paths) === 'variable-charge-bdn-delivery') {
+      enforce(['terms_management', 'buyer_invoices'].every(id => selection?.modules.includes(id)),
+        'VARIABLE_CHARGE_BDN_SMOKE_SCOPE_INVALID');
     }
     if (routineReporterScope(paths) === 'buyer-invoice-overdue') {
       enforce(Object.entries(AI_MODEL_CATALOG_LIVE).every(([key, value]) => previous?.[key] === value)

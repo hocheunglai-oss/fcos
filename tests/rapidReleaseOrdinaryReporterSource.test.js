@@ -330,3 +330,23 @@ test('FCOS Updates admission binds the reviewed live and candidate release-note 
     }
   }
 });
+
+test('Variable Charges BDN scope verifies each reviewed application blob', async () => {
+  const pins = [
+    ['api/_variableCharges.js', '5c877cbb3c2092423edfb639521c05d4fcd5f021', 'dcf74104da9adcf2f74f7c5cbb289e8ea8a924cd'],
+    ['src/components/payments/VariableCharges.jsx', '1408d67b662b0e4fb8bad3e5e0ba2e81a330feba', '10b9a5e484fff3d3e5abbf2fad0cd994c37fd6c0'],
+    ['src/lib/pageMethodologies.js', 'fac33bd81b257dc7f02d10b7aed751d60a4f3bf7', '57c5b7171064d3ea386c89b34826554f298ef9e4'],
+    ['tests/shipAgentCharges.test.js', '55f876864692fcd0b251bd9a12324e5f5874957f', '333408ea76fb554a0b54a2d58cd808cd66231c2c'],
+  ];
+  const f = reviewedBlobFixture(pins);
+  assert.equal(routineReporterScope(f.manifest.paths), 'variable-charge-bdn-delivery');
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  for (const tree of [f.data.baseTree, f.data.newTree]) {
+    for (const blob of tree.tree.filter(({ path }) => f.manifest.paths.includes(path))) {
+      const original = blob.sha;
+      blob.sha = '9'.repeat(40);
+      await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+      blob.sha = original;
+    }
+  }
+});
