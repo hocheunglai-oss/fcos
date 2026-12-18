@@ -757,14 +757,25 @@ function isOutlookTermsRecovery(manifest) {
     && routineReporterScope(manifest.paths) === 'outlook-hosted-nom-b';
 }
 
+export const BIMCO_PREFILL_BASELINE = Object.freeze({
+  sha: '7609aed6194e06cd1d8513f5fb37d21e14233587',
+  deploymentId: 'dpl_72TWpro2VeM8KP5wrwC5dLUpv4Fr',
+  configurationDigest: AI_MODEL_CATALOG_LIVE.configurationDigest,
+  schemaDigest: AI_MODEL_CATALOG_LIVE.schemaDigest,
+});
+
+function isBimcoPrefill(manifest) {
+  return routineReporterScope(manifest?.paths) === 'bimco-prefill' && isRoutineAppReporterContinuation(manifest);
+}
+
 export function carriesTermsPilot(manifest) {
   return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
-    || isOutlookTermsRecovery(manifest);
+    || isOutlookTermsRecovery(manifest) || isBimcoPrefill(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if (!isOutlookTermsRecovery(manifest) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
+  if ((!isOutlookTermsRecovery(manifest) && !isBimcoPrefill(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
   enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
     'OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH');
@@ -1099,6 +1110,12 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       enforce(routineReporterScope(paths) === 'outlook-hosted-nom-b'
         && Object.entries(OUTLOOK_DEVEE_PILOT_LIVE).every(([key,value]) => previous?.[key] === value)
         && selection?.modules.includes('terms_management'), 'OUTLOOK_TERMS_PILOT_BASELINE_INVALID');
+    }
+    if (routineReporterScope(paths) === 'bimco-prefill') {
+      enforce(candidate?.sha === '7541a95c7ea7d62a1bd1fd4c2eed6c5c78a8d1b3'
+        && Object.entries(BIMCO_PREFILL_BASELINE).every(([key, value]) => previous?.[key] === value)
+        && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
+        && selection?.modules.includes('terms_management'), 'BIMCO_PREFILL_BASELINE_INVALID');
     }
     if (routineReporterScope(paths) === 'buyer-invoice-overdue') {
       enforce(Object.entries(AI_MODEL_CATALOG_LIVE).every(([key, value]) => previous?.[key] === value)
