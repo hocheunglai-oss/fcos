@@ -299,6 +299,45 @@ test('any non-cancelled product line keeps the STEM on Delivery Date readiness',
   assert.equal(readiness.actionBasis, 'delivery_date');
 });
 
+test('product review uses the latest complete BDN date only when the STEM delivery date is blank', () => {
+  const actionability = variableChargeInternals.variableChargeActionability;
+  const live = {
+    stem: { Delivery_Date__c: null },
+    allLineItems: [{ BDN_Delivery_Date__c: '2026-12-14' }, { BDN_Delivery_Date__c: '2026-12-15' }],
+  };
+  assert.equal(actionability(live, '2026-12-15').ready, false);
+  assert.deepEqual(actionability(live, '2026-12-16'), {
+    hasProductLineItems: true,
+    deliveryRequired: true,
+    actionBasis: 'bdn_delivery_date',
+    actionBasisDate: '2026-12-15',
+    actionableOn: '2026-12-16',
+    ready: true,
+  });
+  assert.equal(actionability({ ...live, allLineItems: [live.allLineItems[0], {}] }, '2026-12-16').ready, false);
+  const withStemDate = actionability({ ...live, stem: { Delivery_Date__c: '2026-12-17' } }, '2026-12-16');
+  assert.equal(withStemDate.actionBasis, 'delivery_date');
+  assert.equal(withStemDate.actionableOn, '2026-12-18');
+  assert.equal(withStemDate.ready, false);
+});
+
+test('a BDN correction changes reviewed fingerprints only when the STEM depends on BDNs', () => {
+  const original = {
+    stem: { Delivery_Date__c: null }, accounts: [], nominations: [], lineItems: [], extraCosts: [],
+    allLineItems: [{ Id: 'a012x0000000001AAA', BDN_Delivery_Date__c: '2026-12-15' }],
+  };
+  const corrected = { ...original, allLineItems: [{ ...original.allLineItems[0], BDN_Delivery_Date__c: '2026-12-16' }] };
+  for (const fingerprint of [
+    variableChargeInternals.liveFingerprint,
+    variableChargeInternals.supplierLiveFingerprint,
+    variableChargeInternals.buyerChargeLiveFingerprint,
+  ]) {
+    assert.notEqual(fingerprint(original), fingerprint(corrected));
+    const stem = { Delivery_Date__c: '2026-12-15' };
+    assert.equal(fingerprint({ ...original, stem }), fingerprint({ ...corrected, stem }));
+  }
+});
+
 test('proformas and credit notes bypass final-invoice classification', () => {
   assert.equal(variableChargeInternals.finalInvoice({ Name: '00001T-P-1', Proforma__c: true }), false);
   assert.equal(variableChargeInternals.finalInvoice({ Name: '00001T-CN-1', Proforma__c: false }), false);

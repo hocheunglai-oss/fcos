@@ -249,6 +249,7 @@ function caseStemReference(caseRow) {
 function actionBasisLabel(caseRow) {
   const basis = text(valueOf(caseRow, ['actionBasis', 'action_basis']));
   if (basis === 'delivery_date') return 'Delivery date';
+  if (basis === 'bdn_delivery_date') return 'BDN Delivery Date';
   if (basis === 'latest_schedule_date') return 'Latest ETA / ETB / ETCD / ETD';
   if (basis === 'enquiry_created_date') return 'Enquiry created date';
   return 'Action basis';

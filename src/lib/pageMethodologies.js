@@ -451,7 +451,7 @@ export const PAYMENT_COLLECTIONS_METHODOLOGIES = {
     sections: [
       {
         title: 'Review timing',
-        body: 'For a product-bearing STEM, Review Starts is one calendar day after the Salesforce Delivery Date. For an extra-cost-only STEM, Review Starts is one calendar day after the latest date in the ETA, ETB, ETCD, or ETD ranges. If every schedule date is missing, FCOS uses the Hong Kong Enquiry Created Date. Product workflows are due on the existing next-Hong-Kong-business-day basis; extra-cost-only cases have no workflow due date.',
+        body: 'For a product-bearing STEM, Review Starts is one calendar day after the Salesforce Delivery Date. If that field is blank, FCOS uses the latest BDN Delivery Date once every active product line has one. For an extra-cost-only STEM, Review Starts is one calendar day after the latest date in the ETA, ETB, ETCD, or ETD ranges. If every schedule date is missing, FCOS uses the Hong Kong Enquiry Created Date. Product workflows are due on the existing next-Hong-Kong-business-day basis; extra-cost-only cases have no workflow due date.',
       },
       {
         title: 'Live case detection',
