@@ -465,6 +465,31 @@ test('monthly P&L includes every active extra cost once regardless of its suppli
   assert.equal(dashboardMonthlyInvoiceFinancials({ Id: 'zero', QLIK_STEM_Line_Item_Total_Cost__c: 70 }, amounts).supplier, 6);
 });
 
+test('monthly GP retains the cost of active fuel lines a final supplier invoice does not cover', () => {
+  const amounts = dashboardMonthlyInvoiceAmounts({
+    buyerInvoices: [], commissionInvoices: [],
+    supplierInvoices: [
+      { Id: 'final', STEM__c: 'partial', Invoice_Amount__c: 33036.95 },
+      { Id: 'draft', STEM__c: 'partial', Invoice_Amount__c: 12345, Proforma__c: true },
+      { Id: 'historical', STEM__c: 'unlinked', Invoice_Amount__c: 500 },
+    ],
+    extraCosts: [{ STEM__c: 'partial', Line_Total_Buy__c: 1500 }],
+    lineItems: [
+      { STEM__c: 'partial', Supplier_Invoice__c: 'final', buyAmount: 31755 },
+      { STEM__c: 'partial', Supplier_Invoice__c: 'draft', buyAmount: 253350 },
+      { STEM__c: 'partial', buyAmount: 12345, Cancelled__c: true },
+      { STEM__c: 'unlinked', buyAmount: 450 },
+      { STEM__c: 'forecast', buyAmount: 700 },
+    ],
+  });
+  const finance = dashboardMonthlyInvoiceFinancials({ Id: 'partial' }, amounts,
+    { buyer: 291150, supplier: 285105, brokerCommissions: 0 });
+  assert.equal(finance.supplier.toFixed(2), '287886.95');
+  assert.equal(finance.netPnl.toFixed(2), '3263.05');
+  assert.equal(dashboardMonthlyInvoiceFinancials({ Id: 'unlinked' }, amounts).supplier, 500);
+  assert.equal(dashboardMonthlyInvoiceFinancials({ Id: 'forecast' }, amounts, { supplier: 700 }).supplier, 700);
+});
+
 test('the monthly invoice-based trend rounds each component after aggregation', () => {
   const trend = dashboardMonthlyFinancialTrend([
     { deliveryDate: '2026-07-01', currency: 'USD', buyer: 10.004, supplier: 2.004, brokerCommissions: 0.008, netPnl: 7.992 },

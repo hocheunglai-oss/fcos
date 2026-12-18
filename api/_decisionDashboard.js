@@ -185,18 +185,25 @@ function dashboardInvoiceAmounts(rows, field, include = () => true) {
   return amounts;
 }
 
-export function dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices, extraCosts }) {
+export function dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices, extraCosts, lineItems = [] }) {
   const eligibleSupplierInvoices = supplierInvoices.filter(row =>
     row.STEM__c && row.Proforma__c !== true && hasDashboardAmount(row.Invoice_Amount__c));
   const invoicedStemById = new Map(eligibleSupplierInvoices.filter(row => row.Id).map(row => [row.Id, row.STEM__c]));
   // A link covers the charge only when the linked document contributes to this STEM's invoice total.
   const uncoveredExtraCosts = dashboardInvoiceAmounts(extraCosts, 'Line_Total_Buy__c', row =>
     row.Cancelled__c !== true && invoicedStemById.get(row.Supplier_Invoice__c) !== row.STEM__c);
+  const activeLines = lineItems.filter(row => row.Cancelled__c !== true);
+  const covered = row => Boolean(row.STEM__c) && invoicedStemById.get(row.Supplier_Invoice__c) === row.STEM__c;
+  const stemsWithCoveredLines = new Set(activeLines.filter(covered).map(row => row.STEM__c));
+  // A final invoice linked to one fuel line does not replace the cost of other lines.
+  const uncoveredLineCosts = dashboardInvoiceAmounts(activeLines, 'buyAmount', row =>
+    stemsWithCoveredLines.has(row.STEM__c) && !covered(row));
   return {
     buyer: dashboardInvoiceAmounts(buyerInvoices, 'Amount__c', row => row.Proforma__c !== true && row.Deprecated__c !== true),
     supplier: dashboardInvoiceAmounts(eligibleSupplierInvoices, 'Invoice_Amount__c'),
     brokerCommissions: dashboardInvoiceAmounts(commissionInvoices, 'Invoice_Amount__c'),
     uncoveredExtraCosts,
+    uncoveredLineCosts,
   };
 }
 
@@ -206,7 +213,8 @@ export function dashboardMonthlyInvoiceFinancials(stem, amounts, expectedFallbac
       ? expectedFallback[field]
       : DASHBOARD_MONTHLY_CALCULATED_FIELDS[field].reduce((sum, key) => sum + finite(stem[key]), 0));
   const buyer = choose('buyer');
-  const supplier = choose('supplier') + (amounts.uncoveredExtraCosts.get(stem.Id) ?? 0);
+  const supplier = choose('supplier') + (amounts.uncoveredLineCosts.get(stem.Id) ?? 0)
+    + (amounts.uncoveredExtraCosts.get(stem.Id) ?? 0);
   const brokerCommissions = choose('brokerCommissions');
   return { buyer, supplier, brokerCommissions, netPnl: buyer - supplier - brokerCommissions };
 }

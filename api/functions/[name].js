@@ -8263,6 +8263,7 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
   const lineItemUomField = findDashboardUomField(lineItemDescribe.fields, 'lineItem');
   const productUomField = findDashboardUomField(productDescribe.fields || [], 'product');
   const lineSelect = ['Id', 'CreatedDate', 'STEM__c', 'Cancelled__c', 'Supplier_Invoice__c', 'Supplier_Name__c', 'Original_Supplier__c', 'Quantity__c', 'Quantity_Delivered_Per_BDN__c', 'Quantity_Max__c', 'Quantity_in_MT__c', 'Unit_of_Measure__c', 'Is_Quantity_Range__c', 'Total_Price__c', 'Total_Cost__c', 'Price_Per_Unit__c', 'Cost_Per_Unit__c', 'Unit_Sell_At__c', 'Unit_Buy_At__c', 'Unit_Cost__c', 'Commission_Cost__c', 'Buyers_Brokers_Commission_Per_Unit__c', 'Suppliers_Brokers_Commission_Per_Unit__c'].filter((field) => lineFields.has(field));
+  if (!exporting) lineSelect.push(...['QLIK_Quantity__c', 'QLIK_Quantity_in_MT__c'].filter(field => lineFields.has(field)));
   if (lineSupplier.valid) lineSelect.push(lineSupplier.fieldName);
   if (lineSupplier.valid && lineSupplier.relationshipName) lineSelect.push(`${lineSupplier.relationshipName}.Name`);
   if (lineSupplier.valid && lineSupplier.relationshipName) lineSelect.push(`${lineSupplier.relationshipName}.Inactive_Suspended__c`);
@@ -8296,7 +8297,9 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
       : item)
     : [];
   const monthlyAmounts = monthlyInvoiceBasis
-    ? dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices, extraCosts: invoiceBasisExtraCosts })
+    ? dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices, extraCosts: invoiceBasisExtraCosts,
+      lineItems: lineItems.map(item => ({ STEM__c: item.STEM__c, Cancelled__c: item.Cancelled__c, Supplier_Invoice__c: item.Supplier_Invoice__c,
+        buyAmount: lineBuyAmount(item, !undeliveredStemIds.has(item.STEM__c)) })) })
     : null;
   const salesforceCompletedAt = Date.now();
   const lineByStem = new Map();
