@@ -36,6 +36,7 @@ function liveRow({ mode, buyerPrice = 2150 }) {
     Supplier__c: supplierId,
     LastModifiedDate: lastModifiedDate,
     Description__c: null,
+    Product2Id__r: { Name: mode === 'per_unit' ? 'LAUNCH SERVICE' : 'BASIC CALLING COST' },
     Lumpsum_Cost__c: mode === 'fixed' ? 1771 : null,
     Lumpsum_Price__c: mode === 'fixed' ? buyerPrice : null,
     Unit_Cost__c: mode === 'per_unit' ? 177.1 : null,
@@ -58,7 +59,7 @@ function update({ mode, buyerPrice, supplierCost }) {
   return payload;
 }
 
-async function write({ mode, includeBuyerFields, buyerPrice, supplierCost }) {
+async function write({ mode, includeBuyerFields, buyerPrice, supplierCost, omitQuantity = false }) {
   const requests = [];
   const context = vm.createContext({
     Object,
@@ -71,6 +72,7 @@ async function write({ mode, includeBuyerFields, buyerPrice, supplierCost }) {
     Promise,
     text,
     numeric,
+    rowProductName: (row) => row.Product2Id__r?.Name,
     httpError: (message) => new Error(message),
     activeProducts: async () => [],
     queryAll: async () => [{ Id: '0122x0000000001AAA' }],
@@ -111,7 +113,9 @@ async function write({ mode, includeBuyerFields, buyerPrice, supplierCost }) {
     lineItems: [],
     extraCosts: [liveRow({ mode })],
   };
-  await context.writer({ extraCostUpdates: [update({ mode, buyerPrice, supplierCost })] }, live, supplierId, {}, { includeBuyerFields });
+  const changes = update({ mode, buyerPrice, supplierCost });
+  if (omitQuantity) delete changes.quantity;
+  await context.writer({ extraCostUpdates: [changes] }, live, supplierId, {}, { includeBuyerFields });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].length, 1);
   return requests[0][0].body;
@@ -140,3 +144,8 @@ for (const mode of ['fixed', 'per_unit']) {
     assert.equal(Object.hasOwn(patch, buyerField), false);
   });
 }
+
+test('a missing per-unit quantity identifies the charge and the supplier leg', async () => {
+  await assert.rejects(write({ mode: 'per_unit', includeBuyerFields: true, supplierCost: 180, omitQuantity: true }),
+    /Supplier Leg · LAUNCH SERVICE: quantity is required/);
+});
