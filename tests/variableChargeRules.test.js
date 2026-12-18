@@ -69,6 +69,24 @@ test('Anchorage Dues uses explicit buyer decisions', () => {
   );
 });
 
+test('DOLPHIN fixed Anchorage Dues with blank lump sums takes a zero fixed buyer charge', () => {
+  const row = {
+    Id: 'a042x0000000001AAA', Supplier__c: '0012x0000000001AAA',
+    Product2Id__r: { Name: 'ANCHORAGE DUES' }, Fixed__c: true, Quantity__c: 1,
+    Lumpsum_Cost__c: null, Lumpsum_Price__c: null, Anchorage_Buyer_Default_USD__c: 0,
+    LastModifiedDate: '2026-12-05T01:00:00.000+0000',
+  };
+  const { extraCostUpdates } = variableChargeInternals.applyAnchorageBuyerDefaults(
+    { extraCostUpdates: [] }, [row],
+    [{ sourceId: row.Id, buyerChargeDecision: 'include' }],
+    { hongKongDelivery: true },
+  );
+  assert.deepEqual(extraCostUpdates, [{
+    extraCostId: row.Id, expectedLastModifiedDate: row.LastModifiedDate,
+    pricingType: 'fixed', buyerPrice: 0,
+  }]);
+});
+
 test('server applies the independent buyer default and writes zero when Anchorage Dues is excluded', () => {
   const row = {
     Id: 'a042x0000000001AAA', Supplier__c: '0012x0000000001AAA',

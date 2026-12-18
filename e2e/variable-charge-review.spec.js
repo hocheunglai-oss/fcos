@@ -1,26 +1,59 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('variable charge review draft transitions', () => {
+  test.skip(({ isMobile }) => isMobile, 'Desktop review layout.');
+  const edit = (page) => page.getByRole('button', { name: 'Edit charges, decisions and review notes' }).click();
+  const done = (page) => page.getByRole('button', { name: 'Done', exact: true }).click();
+  const review = (page) => page.getByRole('button', { name: 'Continue to review' }).click();
+  const back = (page) => page.getByRole('button', { name: 'Back to charges' }).click();
+  const gmBoth = async (page, reason) => {
+    await review(page);
+    if (reason) await page.getByRole('textbox', { name: 'Reason for both legs (optional)' }).fill(reason);
+    await page.getByRole('button', { name: 'Review Both Legs as GM' }).click();
+    await expect(page.getByText('GM review active for both legs.')).toBeVisible();
+    expect(await page.evaluate(() => window.variableChargeFixture.requests)).toEqual([]);
+    await back(page);
+    await edit(page);
+  };
+  const toApproval = async (page) => {
+    await done(page);
+    await review(page);
+  };
+
   test.skip(process.env.FCOS_E2E_VARIABLE_CHARGE_FIXTURE !== '1', 'Opt-in local fixture with all operations stubbed.');
 
   test('DOLPHIN 09 approves both legs with zero Anchorage Dues after saving Light Dues', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=dolphin');
     const approveBoth = page.getByRole('button', { name: 'Approve Both', exact: true });
+    await expect(page.getByRole('heading', { name: 'Charges by leg' })).toBeVisible();
     const reviewBothLegs = async () => {
+      await edit(page);
       for (const name of ['BASIC CALLING COST', 'ANCHORAGE DUES', 'LIGHT DUES']) {
         await page.getByRole('group', { name: `${name} supplier review` }).getByRole('button', { name: 'Correct', exact: true }).click();
       }
       await expect(page.getByRole('group', { name: 'ANCHORAGE DUES buyer review' }).getByRole('button', { name: 'Charge Buyer' })).toHaveAttribute('aria-pressed', 'true');
       await page.locator('#supplier-review-note-0012x0000000001AAA').fill('Supplier charges reviewed');
       await page.locator('#buyer-review-note-0012x0000000001AAA').fill('Light Dues included in basic calling cost');
+      await toApproval(page);
     };
     await reviewBothLegs();
-    const blocker = page.getByText('Click Save calculated Light Dues in Hong Kong statutory charges before approving.', { exact: true });
+    const blocker = page.getByText('Use Save Anchorage & Light Dues before approving.', { exact: true });
     await expect(blocker).toBeVisible();
     await expect(approveBoth).toBeDisabled();
-    await page.getByRole('button', { name: 'Save calculated Light Dues', exact: true }).click();
-    await expect(blocker).toHaveCount(0);
+    await back(page);
+    const save = page.getByRole('button', { name: 'Save Anchorage & Light Dues', exact: true });
+    await expect(save).toBeInViewport();
+    await save.click();
+    await expect.poll(() => page.evaluate(() => window.variableChargeFixture.statutorySaves)).toEqual([
+      expect.objectContaining({
+        name: 'variableChargesStatutorySave',
+        anchorageRows: [expect.objectContaining({ extraCostId: 'a042x0000000002AAA' })],
+        lightDuesRows: [expect.objectContaining({ extraCostId: 'a042x0000000003AAA' })],
+      }),
+    ]);
+    await expect(save).toBeEnabled();
     await reviewBothLegs();
+    await expect(blocker).toHaveCount(0);
     await expect(approveBoth).toBeEnabled();
     await approveBoth.click();
     await expect.poll(() => page.evaluate(() => window.variableChargeFixture.requests.length)).toBe(1);
@@ -33,11 +66,7 @@ test.describe('variable charge review draft transitions', () => {
 
   test('Approve Both defaults the description and keeps an unchanged buyer price', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html');
-    await page.getByRole('button', { name: 'Review Supplier Leg as GM' }).click();
-    await page.getByRole('dialog').getByRole('combobox').click();
-    await page.getByRole('option', { name: 'Both legs', exact: true }).click();
-    await page.getByRole('textbox', { name: 'Reason', exact: true }).fill('Both invoices checked by GM');
-    await page.getByRole('button', { name: 'Start Review', exact: true }).click();
+    await gmBoth(page);
     await page.getByRole('button', { name: 'Edit Cost', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue('BASIC CALLING COST');
     await expect(page.locator('label').filter({ hasText: /^Description/ })).toContainText('*');
@@ -48,27 +77,34 @@ test.describe('variable charge review draft transitions', () => {
     await page.getByRole('button', { name: 'Correct', exact: true }).click();
     await page.locator('#supplier-review-note-0012x0000000001AAA').fill('Supplier invoice reviewed');
     const approveBoth = page.getByRole('button', { name: 'Approve Both', exact: true });
+    await toApproval(page);
     // An unchanged, included buyer charge gets the standard review note.
-    await expect(approveBoth).toBeEnabled();
     await expect(approveBoth).toBeEnabled();
     await approveBoth.click();
     await expect.poll(() => page.evaluate(() => window.variableChargeFixture.requests.length)).toBe(1);
     const payload = await page.evaluate(() => window.variableChargeFixture.requests[0]);
     expect(payload.cost.extraCostUpdates[0]).toMatchObject({ supplierCost: 1809.25, description: 'BASIC CALLING COST' });
     expect(payload.buyerCharge.extraCostUpdates).toEqual([]);
+    expect(payload.gmReviewId).toBe('synthetic-paired-review');
+    expect(payload.gmOverrideReason).toBeNull();
   });
 
   test('GM supplier approval keeps an edited cost after Correct on an existing charge without a description', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html');
+    await review(page);
+    await page.getByText('Review one leg as GM', { exact: true }).click();
     await page.getByRole('button', { name: 'Review Supplier Leg as GM' }).click();
     await page.getByRole('textbox', { name: 'Reason', exact: true }).fill('Supplier invoice checked by GM');
     await page.getByRole('button', { name: 'Start Review', exact: true }).click();
+    await back(page);
+    await edit(page);
     const supplier = page.getByRole('group', { name: 'BASIC CALLING COST supplier review' });
     await supplier.getByRole('button', { name: 'Edit Cost', exact: true }).click();
     await page.getByRole('textbox', { name: 'Supplier Fixed Cost (USD)', exact: true }).fill('1888.25');
     await supplier.getByRole('button', { name: 'Correct', exact: true }).click();
-    await expect(page.getByText('USD 1,888.25', { exact: true })).toBeVisible();
+    await expect(page.getByRole('dialog').getByText('USD 1,888.25', { exact: true })).toBeVisible();
     await page.locator('#supplier-review-note-0012x0000000001AAA').fill('Supplier invoice reviewed');
+    await toApproval(page);
     const approve = page.getByRole('button', { name: 'Approve Supplier Costs', exact: true });
     await expect(approve).toBeEnabled();
     await approve.click();
@@ -84,12 +120,7 @@ test.describe('variable charge review draft transitions', () => {
 
   test('Correct and cancellation undo preserve independent buyer edits during GM review of both legs', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html');
-    await page.getByRole('button', { name: 'Review Supplier Leg as GM' }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByRole('combobox').click();
-    await page.getByRole('option', { name: 'Both legs', exact: true }).click();
-    await page.getByRole('textbox', { name: 'Reason', exact: true }).fill('Both invoices checked by GM');
-    await page.getByRole('button', { name: 'Start Review', exact: true }).click();
+    await gmBoth(page, 'Both invoices checked by GM');
     const supplier = page.getByRole('group', { name: 'BASIC CALLING COST supplier review' });
     const buyer = page.getByRole('group', { name: 'BASIC CALLING COST buyer review' });
     await buyer.getByRole('button', { name: 'Charge Buyer', exact: true }).click();
@@ -104,16 +135,18 @@ test.describe('variable charge review draft transitions', () => {
     await page.getByRole('button', { name: 'Remove Extra Cost', exact: true }).click();
     await supplier.getByRole('button', { name: 'Correct', exact: true }).click();
     await expect(buyer.getByRole('button', { name: 'Do Not Charge', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('USD 1,900.00', { exact: true })).toBeVisible();
+    await expect(page.getByRole('dialog').getByText('USD 1,900.00', { exact: true })).toBeVisible();
     await buyer.getByRole('button', { name: 'Charge Buyer', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Buyer Fixed Charge (USD)', exact: true })).toHaveValue('2300');
     await page.locator('#supplier-review-note-0012x0000000001AAA').fill('Supplier invoice checked');
     await page.locator('#buyer-review-note-0012x0000000001AAA').fill('Buyer invoice checked');
+    await toApproval(page);
     const approveBoth = page.getByRole('button', { name: 'Approve Both', exact: true });
     await expect(approveBoth).toBeEnabled();
     await approveBoth.click();
     await expect.poll(() => page.evaluate(() => window.variableChargeFixture.requests.length)).toBe(1);
     const payload = await page.evaluate(() => window.variableChargeFixture.requests[0]);
+    expect(payload.gmOverrideReason).toBe('Both invoices checked by GM');
     expect(payload.cost.rowOutcomes[0].outcome).toBe('changed');
     expect(payload.cost.extraCostUpdates[0].supplierCost).toBe(1900);
     expect(payload.cost.extraCostUpdates[0].description).toBe('BASIC CALLING COST');

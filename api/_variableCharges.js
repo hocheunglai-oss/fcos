@@ -2113,6 +2113,65 @@ export async function saveVariableChargeLightDues(body, context) {
   return { lightDues: lightDuesEvidence(refreshed, settings), savedAt: new Date().toISOString() };
 }
 
+// Save both statutory calculations in one Salesforce transaction. The second read
+// rejects changes to the calculation basis before the conditional row writes.
+export async function saveVariableChargeStatutory(body, context) {
+  const live = await liveCaseForStem(body?.stemId, context);
+  if (!isHongKongStem(live.stem)) throw httpError('Statutory-charge verification applies only to Hong Kong deliveries.', 409, 'NOT_HONG_KONG_DELIVERY');
+  await assertStatutoryEvidenceAuthority(live, context);
+  const anchorageRows = live.extraCosts.filter(isAnchorageDuesRow);
+  const lightRows = live.extraCosts.filter(isLightDuesRow);
+  if (!anchorageRows.length && !lightRows.length) throw httpError('No active statutory charge was found.', 404, 'STATUTORY_CHARGE_NOT_FOUND');
+  if (!Array.isArray(body?.anchorageRows) || !Array.isArray(body?.lightDuesRows)) throw httpError('Both statutory charge row lists are required.', 400, 'STATUTORY_ROWS_REQUIRED');
+  if (body.anchorageRows.length !== anchorageRows.length || body.lightDuesRows.length !== lightRows.length) throw httpError('Statutory charge rows changed. Refresh and try again.', 409, 'STATUTORY_SCOPE_CHANGED');
+  const settings = await variableChargeSettings(context.client);
+  const inputs = anchorageInputRows({ rows: body.anchorageRows }, anchorageRows);
+  const lightById = new Map(body.lightDuesRows.map((row) => [text(row?.extraCostId || row?.id, 18), row]));
+  if (lightById.size !== lightRows.length || lightRows.some((row) => !lightById.has(row.Id))) throw httpError('Save every active LIGHT DUES entry together.', 409, 'LIGHT_DUES_SCOPE_CHANGED');
+  let calculation = null;
+  if (inputs.length) {
+    calculation = calculateHongKongAnchorageDues({ nrt: live.stem.Vessel__r?.NRT__c, periods: inputs, allocations: inputs.map((row) => ({ id: row.id, amountHkd: row.allocationHkd })) });
+    if (!calculation.complete) throw httpError(calculation.errors[0] || 'Anchorage dues could not be calculated.', 400, 'ANCHORAGE_CALCULATION_INCOMPLETE', calculation.errors);
+    if (!calculation.allocationComplete) throw httpError('Allocate the calculated total across all agent rows. Allocations must match within HKD 0.10.', 400, 'ANCHORAGE_ALLOCATION_INCOMPLETE', calculation);
+  }
+  const allocationById = new Map((calculation?.allocations || []).map((row) => [row.id, row.amountHkd]));
+  const buyerAllocationById = new Map((calculation?.buyer?.allocations || []).map((row) => [row.id, row.amountUsd]));
+  const revisedById = new Map(inputs.map((input) => [input.id, input]));
+  const revisedLive = { ...live, extraCosts: live.extraCosts.map((row) => revisedById.has(row.Id) ? { ...row, Anchorage_Arrival__c: revisedById.get(row.Id).arrival } : row) };
+  const requests = inputs.map((input, index) => ({
+    method: 'PATCH', url: `/services/data/${getApiVersion()}/sobjects/STEM_Extra_Cost__c/${input.id}`, referenceId: `anchorage${index + 1}`,
+    httpHeaders: lastModifiedHeaders(input.row.LastModifiedDate),
+    body: { Anchorage_Arrival__c: input.arrival, Anchorage_Departure__c: input.departure, Anchorage_Location__c: input.location,
+      Anchorage_Dues_Allocation_HKD__c: allocationById.get(input.id), Anchorage_NRT_Snapshot__c: calculation.nrt,
+      Anchorage_USD_HKD_Rate__c: settings.usdHkdRate, Anchorage_FX_Settings_Revision__c: settings.revision,
+      Anchorage_Calculation_Version__c: ANCHORAGE_CALCULATION_VERSION, Anchorage_Buyer_Default_USD__c: buyerAllocationById.get(input.id),
+      Anchorage_Buyer_Rate_USD__c: ANCHORAGE_BUYER_RATE_USD_PER_NRT_HOUR, Anchorage_Buyer_Calc_Version__c: ANCHORAGE_BUYER_CALCULATION_VERSION },
+  }));
+  for (const [index, row] of lightRows.entries()) {
+    if (text(lightById.get(row.Id)?.expectedLastModifiedDate, 80) !== text(row.LastModifiedDate, 80)) throw httpError('A Light Dues row changed after it was opened. Refresh and try again.', 409, 'LIGHT_DUES_ROW_CHANGED');
+    const { entryDate } = lightDuesArrivalEvidence(revisedLive, row);
+    const result = calculateHongKongLightDues({ nrt: live.stem.Vessel__r?.NRT__c, category: LIGHT_DUES_CATEGORY_ALL_OTHER, entryDate });
+    if (!result.complete) throw httpError(result.errors[0], 400, 'LIGHT_DUES_CALCULATION_INCOMPLETE', result.errors);
+    requests.push({ method: 'PATCH', url: `/services/data/${getApiVersion()}/sobjects/STEM_Extra_Cost__c/${row.Id}`, referenceId: `lightDues${index + 1}`,
+      httpHeaders: lastModifiedHeaders(row.LastModifiedDate), body: { Light_Dues_Entry_Date__c: result.entryDate, Light_Dues_Category__c: result.category,
+        Light_Dues_NRT_Snapshot__c: result.nrt, Light_Dues_Rate_HKD__c: result.rateHkdPerHundredNrt, Light_Dues_Amount_HKD__c: result.amountHkd,
+        Light_Dues_USD_HKD_Rate__c: settings.usdHkdRate, Light_Dues_FX_Settings_Revision__c: settings.revision, Light_Dues_Calculation_Version__c: LIGHT_DUES_CALCULATION_VERSION } });
+  }
+  if (requests.length > 25) throw httpError('A maximum of 25 statutory charge rows may be saved atomically.', 400, 'COMPOSITE_LIMIT_EXCEEDED');
+  const fresh = await liveCaseForStem(body?.stemId, context);
+  await assertStatutoryEvidenceAuthority(fresh, context);
+  const freshSettings = await variableChargeSettings(context.client);
+  const basis = (value) => JSON.stringify({ hongKong: isHongKongStem(value.stem), vessel: value.stem.Vessel__c, nrt: value.stem.Vessel__r?.NRT__c, vesselRevision: value.stem.Vessel__r?.LastModifiedDate,
+    rows: value.extraCosts.filter((row) => isAnchorageDuesRow(row) || isLightDuesRow(row)).map((row) => [row.Id, row.Supplier__c, row.LastModifiedDate]).sort((a, b) => a[0].localeCompare(b[0])) });
+  if (basis(live) !== basis(fresh) || settings.revision !== freshSettings.revision || settings.usdHkdRate !== freshSettings.usdHkdRate) throw httpError('Statutory calculation evidence changed. Refresh and try again.', 409, 'STATUTORY_EVIDENCE_CHANGED');
+  requireExternalActionGate('salesforce_write');
+  const response = await sfRequest('/composite', { method: 'POST', body: { allOrNone: true, compositeRequest: requests } });
+  const results = response?.compositeResponse;
+  if (!Array.isArray(results) || results.length !== requests.length || results.some((row) => !Number.isInteger(row?.httpStatusCode) || row.httpStatusCode < 200 || row.httpStatusCode >= 300)) throw httpError('Salesforce could not confirm the atomic statutory charge save.', 502, 'STATUTORY_SALESFORCE_WRITE_FAILED');
+  const refreshed = await liveCaseForStem(body?.stemId, context);
+  return { anchorage: anchorageEvidence(refreshed, settings), lightDues: lightDuesEvidence(refreshed, settings), savedAt: new Date().toISOString() };
+}
+
 function operationIdentity(body) {
   const operationId = text(body?.operationId, 64);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId)) {
@@ -2307,6 +2366,12 @@ function findExtra(live, id, lastModifiedDate) {
   return row;
 }
 
+function storedExtraCostPricing(row) {
+  return row.Fixed__c === true || row.Lumpsum_Cost__c != null || row.Lumpsum_Price__c != null
+    ? 'fixed'
+    : 'per_unit';
+}
+
 async function salesforceChargeWrites(body, live, { supplierId = null, wholeCase = false } = {}) {
   if ((!supplierId && wholeCase !== true) || (supplierId && wholeCase === true)) {
     throw httpError('Buyer-charge writes require an exact supplier or an explicit legacy whole-case scope.', 400, 'BUYER_WRITE_SCOPE_REQUIRED');
@@ -2326,7 +2391,7 @@ async function salesforceChargeWrites(body, live, { supplierId = null, wholeCase
     if (supplierId && current.Supplier__c !== supplierId) {
       throw httpError('Buyer-charge changes must use this exact supplier\'s current charge rows.', 403, 'SUPPLIER_SCOPE_MISMATCH');
     }
-    const currentMode = current.Lumpsum_Cost__c != null || current.Lumpsum_Price__c != null ? 'fixed' : 'per_unit';
+    const currentMode = storedExtraCostPricing(current);
     const requestedMode = (update.pricingType || update.pricingMode) === 'per_unit' ? 'per_unit' : 'fixed';
     if (requestedMode !== currentMode) {
       throw httpError('The Buyer Trader cannot change supplier pricing basis, quantity, or UOM. Reverify the supplier stage first.', 409, 'SUPPLIER_PRICING_BASIS_LOCKED');
@@ -2514,7 +2579,7 @@ async function salesforceSupplierChargeWrites(body, live, supplierId, context, {
       bodyPatch.Unit_Cost__c = null;
       if (buyerEditRequested) bodyPatch.Lumpsum_Price__c = numeric(update.buyerPrice ?? update.price ?? update.fixedBuyerAmount, 'Fixed buyer price');
     } else {
-      bodyPatch.Quantity__c = numeric(update.quantity, 'Quantity', { positive: true, nullable: false });
+      bodyPatch.Quantity__c = numeric(update.quantity, `Supplier Leg · ${rowProductName(current) || current.Id}: quantity`, { positive: true, nullable: false });
       bodyPatch.Unit_of_Measure__c = text(update.unitOfMeasure || current.Unit_of_Measure__c, 40) || '1.';
       bodyPatch.Unit_Cost__c = supplierInput?.usdAmount ?? numeric(update.supplierCost ?? update.cost ?? update.unitPrice, 'Supplier unit cost');
       bodyPatch.Lumpsum_Cost__c = null;
@@ -2545,10 +2610,10 @@ async function salesforceSupplierChargeWrites(body, live, supplierId, context, {
     if (mode === 'fixed') {
       create.Lumpsum_Cost__c = supplierInput?.usdAmount ?? numeric(addition.supplierCost ?? addition.cost ?? addition.fixedAmount, 'Fixed supplier cost');
       if (includeBuyerFields) create.Lumpsum_Price__c = numeric(addition.buyerPrice ?? addition.price ?? addition.fixedBuyerAmount, 'Fixed buyer price');
-      create.Quantity__c = numeric(addition.quantity ?? 1, 'Quantity', { positive: true, nullable: false });
+      create.Quantity__c = numeric(addition.quantity === '' ? 1 : addition.quantity ?? 1, 'Quantity', { positive: true, nullable: false });
       create.Unit_of_Measure__c = text(addition.unitOfMeasure, 40) || '1.';
     } else {
-      create.Quantity__c = numeric(addition.quantity, 'Quantity', { positive: true, nullable: false });
+      create.Quantity__c = numeric(addition.quantity, `Supplier Leg · ${text(addition.description, 160) || 'new charge'}: quantity`, { positive: true, nullable: false });
       create.Unit_of_Measure__c = text(addition.unitOfMeasure, 40) || '1.';
       create.Unit_Cost__c = supplierInput?.usdAmount ?? numeric(addition.supplierCost ?? addition.cost ?? addition.unitPrice, 'Supplier unit cost');
       if (includeBuyerFields) create.Unit_Price__c = numeric(addition.buyerPrice ?? addition.price ?? addition.buyerUnitPrice, 'Buyer unit price');
@@ -2876,7 +2941,9 @@ function mergePairedWrites(costBody, buyerBody) {
   for (const update of [...(costBody?.extraCostUpdates || []), ...(buyerBody?.extraCostUpdates || [])]) {
     const id = text(update?.extraCostId || update?.id, 18);
     if (!id) continue;
-    byId.set(id, { ...(byId.get(id) || {}), ...update, extraCostId: id });
+    const previous = byId.get(id);
+    const pricingType = previous?.pricingType || previous?.pricingMode || update.pricingType || update.pricingMode;
+    byId.set(id, { ...previous, ...update, extraCostId: id, pricingType });
   }
   const additionsByKey = new Map();
   for (const addition of [...(costBody?.extraCostAdds || []), ...(buyerBody?.extraCostAdds || [])]) {
@@ -2913,7 +2980,7 @@ async function validateCostSide(body, supplierRows) {
     if (!text(addition?.reviewLocalId || addition?.localId, 64)) throw httpError('Every new supplier charge needs a stable local identity.', 400, 'ADDITION_ID_REQUIRED');
     if (!text(addition?.productId, 18)) throw httpError('Choose a Salesforce Product for every new supplier charge.', 400, 'PRODUCT_REQUIRED');
     numeric(addition?.supplierCost ?? addition?.cost ?? addition?.fixedAmount ?? addition?.unitPrice, 'Supplier cost', { nullable: false });
-    if ((addition?.pricingType || addition?.pricingMode) === 'per_unit') numeric(addition?.quantity, 'Quantity', { positive: true, nullable: false });
+    if ((addition?.pricingType || addition?.pricingMode) === 'per_unit') numeric(addition?.quantity, `Supplier Leg · ${text(addition.description, 160) || 'new charge'}: quantity`, { positive: true, nullable: false });
     if (!costNote && !reviewEvidence(addition).reference) throw httpError('The cost side requires a supplier note for every new charge.', 400, 'COST_NOTE_REQUIRED');
   }
   return { body: normalized, reviews };
@@ -2960,7 +3027,7 @@ function applyHongKongBuyerDefaults(body, supplierRows, { hongKongDelivery = fal
     if (!review) continue;
     const product = canonicalChargeProduct(rowProductName(row));
     const bundleSupport = isBasicCallingBundleSupportRow(row, bundleSupplierIds);
-    const storedPricingType = row.Lumpsum_Cost__c != null || row.Lumpsum_Price__c != null ? 'fixed' : 'per_unit';
+    const storedPricingType = storedExtraCostPricing(row);
     const pricingType = bundleSupport && product === PORT_CLEARANCE_EXTENSION ? 'fixed' : storedPricingType;
     const existing = updatesById.get(row.Id) || {};
     let buyerPrice = null;
@@ -3033,7 +3100,7 @@ async function validateBuyerSide(body, supplierRows, files, { hongKongDelivery =
     const decision = text(review.buyerChargeDecision, 32).toLowerCase();
     if (!['include', 'exclude'].includes(decision)) throw httpError('Choose Charge Buyer or Do Not Charge for every buyer charge.', 400, 'BUYER_CHARGE_DECISION_REQUIRED');
     if (hongKongDelivery && row?.Supplier__c && isAnchorageDuesRow(row) && decision === 'include') {
-      const pricingType = row.Lumpsum_Cost__c != null || row.Lumpsum_Price__c != null ? 'fixed' : 'per_unit';
+      const pricingType = storedExtraCostPricing(row);
       const update = extraCostUpdates.get(row.Id);
       const buyerPrice = update
         ? finiteAmount(update.buyerPrice ?? update.price ?? update.fixedBuyerAmount ?? update.buyerUnitPrice)
@@ -3256,6 +3323,47 @@ export async function assignVariableChargeSides(body, context) {
   return result;
 }
 
+export async function startVariableChargeGmReviewBoth(body, context) {
+  if (!pairedWorkflowEnabled()) throw httpError('The paired Variable Charges workflow is not enabled yet.', 409, 'PAIRED_WORKFLOW_DISABLED');
+  const stemId = text(body?.stemId, 18);
+  const supplierId = text(body?.supplierId, 18);
+  const operationId = operationIdentity(body);
+  const gm = await activeGeneralManager(context.client, context.profile.id);
+  if (!gm.isGeneralManager) throw httpError('Only the active General Manager may review both legs as GM.', 403, 'GENERAL_MANAGER_REQUIRED');
+  const live = await liveCaseForStem(stemId, context);
+  if (!(live.supplierRequirements || []).some((row) => row.supplierId === supplierId && row.effectiveRequired)) {
+    throw httpError('This exact supplier is not required in Variable Charges.', 409, 'SUPPLIER_STAGE_NOT_REQUIRED');
+  }
+  const states = await sideStatesForSupplier(context, stemId, supplierId, ['cost', 'buyer_charge']);
+  const caseId = states[0].case_id;
+  const revisions = Object.fromEntries(states.map((state) => [state.side, Number(state.revision)]));
+  const reason = text(body?.gmOverrideReason, 1000);
+  const eventKey = `gm-review-both:${operationId}`;
+  const metadata = { supplierAccountId: supplierId, revisions, reasonProvided: Boolean(reason), ...(reason ? { reason } : {}) };
+  const { error } = await context.client.from('variable_charge_events').upsert({
+    case_id: caseId, event_type: 'gm_review_both_started', event_key: eventKey,
+    summary: 'General Manager opened review of both Variable Charges legs.',
+    metadata, actor_user_id: context.profile.id, actor_email: context.profile.email,
+  }, { onConflict: 'case_id,event_key', ignoreDuplicates: true });
+  if (error) throw error;
+  await requirePairedGmReview(context, { caseId, gmReviewId: operationId, supplierId, revisions, reason });
+  return { gmReviewId: operationId };
+}
+
+async function requirePairedGmReview(context, { caseId, gmReviewId, supplierId, revisions, reason }) {
+  const id = operationIdentity({ operationId: gmReviewId });
+  const { data, error } = await context.client.from('variable_charge_events')
+    .select('actor_user_id,metadata').eq('case_id', caseId).eq('event_type','gm_review_both_started')
+    .eq('event_key', `gm-review-both:${id}`).maybeSingle();
+  if (error) throw error;
+  if (!data || data.actor_user_id !== context.profile.id || data.metadata?.supplierAccountId !== supplierId
+    || data.metadata?.revisions?.cost !== revisions.cost || data.metadata?.revisions?.buyer_charge !== revisions.buyer_charge
+    || text(data.metadata?.reason, 1000) !== reason) {
+    throw httpError('Review both legs as GM again before approving them.', 409, 'GM_PAIRED_REVIEW_REQUIRED');
+  }
+  return id;
+}
+
 export async function confirmVariableChargeSides(body, context) {
   if (!pairedWorkflowEnabled()) throw httpError('The paired Variable Charges workflow is not enabled yet.', 409, 'PAIRED_WORKFLOW_DISABLED');
   const stemId = text(body?.stemId, 18);
@@ -3273,7 +3381,17 @@ export async function confirmVariableChargeSides(body, context) {
   const overrideReason = text(body?.gmOverrideReason || body?.reason, 1000);
   const normalAuthority = states.every((state) => state.assigned_user_id === context.profile.id)
     && !VIEW_ONLY_USER_TYPES.has(text(context.profile?.user_type).toLowerCase());
-  if (!normalAuthority && !(gm.isGeneralManager && overrideReason.length >= 5)) {
+  const pairedGmReview = body?.gmReviewBoth === true;
+  let gmReviewId = null;
+  if (pairedGmReview) {
+    if (!gm.isGeneralManager || sides.length !== 2) {
+      throw httpError('Only the active General Manager may use a shared review for both legs.', 403, 'GENERAL_MANAGER_REQUIRED');
+    }
+    gmReviewId = await requirePairedGmReview(context, {
+      caseId: states[0].case_id, gmReviewId: body?.gmReviewId, supplierId, revisions, reason: overrideReason,
+    });
+  }
+  if (!normalAuthority && !gmReviewId && !(gm.isGeneralManager && overrideReason.length >= 5)) {
     if (gm.isGeneralManager) throw httpError('A General Manager override reason of at least 5 characters is required.', 400, 'GM_REASON_REQUIRED');
     throw httpError('Only the current assignee may confirm each selected side.', 403, 'SIDE_ASSIGNEE_REQUIRED');
   }
@@ -3316,6 +3434,7 @@ export async function confirmVariableChargeSides(body, context) {
     costWrites: costReview?.body?.extraCostUpdates || [], buyerWrites: buyerReview?.body?.extraCostUpdates || [],
     additions: costReview?.body?.extraCostAdds || [], cancellations: costReview?.body?.cancellations || [],
     overrideReason: normalAuthority ? null : overrideReason,
+    ...(gmReviewId ? { gmReviewId } : {}),
   });
   const reservation = await reserveOperation(context.client, { operationId, type: 'side_confirm', stemId, fingerprint: requestFingerprint, actorId: context.profile.id });
   if (reservation?.status === 'succeeded') return reservation.result || {};
@@ -3347,7 +3466,7 @@ export async function confirmVariableChargeSides(body, context) {
           expectedBuyerFingerprint: buyerSnapshot?.buyerFingerprint || buyerSnapshot?.fingerprint || null,
           expectedStemLastModifiedAt: apexUtcTimestamp(refreshed.stem.LastModifiedDate, { required: true, label: 'STEM' }),
           expectedStageLastModifiedAt: apexUtcTimestamp(refreshedRequirement?.lastModifiedAt, { label: 'Supplier stage' }),
-          gmOverrideReason: normalAuthority ? null : overrideReason,
+          gmOverrideReason: normalAuthority || (gmReviewId && overrideReason.length < 5) ? null : overrideReason,
         },
       });
       const confirmedLive = await liveCaseForStem(stemId, context);
@@ -3384,6 +3503,7 @@ export async function confirmVariableChargeSides(body, context) {
       salesforceStageLastModifiedAt: salesforceResult?.lastModifiedAt || null,
       rowByRowReviewed: true,
       noteRecorded: true,
+      ...(gmReviewId ? { gmReviewId } : {}),
       evidencePresent: (side === 'cost' ? costReview?.reviews : buyerReview?.reviews)?.some((review) => reviewEvidence(review).evidenceDocumentIds.length > 0) || false,
     }));
     const { data, error } = await context.client.rpc('record_variable_charge_side_confirmations', {
