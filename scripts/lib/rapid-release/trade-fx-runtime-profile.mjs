@@ -875,10 +875,10 @@ export const VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES = Object.freeze({
 });
 
 export const VARIABLE_CHARGE_PAIRED_GM_RELEASE = Object.freeze({
-  releaseId: 'rapid-0be68bfc8532-variable-charge-paired-gm',
+  releaseId: 'rapid-e02323cac82a-variable-charge-paired-gm',
   candidate: {
-    sha: '0be68bfc85324de54c740ac76804b004c3929cf4',
-    sourceDigest: '881bae2870b328b731995493aa710ae2054a2e0b87ea23ee7329e3dafe7f9323',
+    sha: 'e02323cac82a2fe6037147e25e6257171e2b20f6',
+    sourceDigest: 'cba35c3f0b39cbd35dee6e9bd39cd3db418795ef27c92a51b92b9addc20f698d',
     lockDigest: elektraBdnLiveSource.lockDigest,
   },
   previous: ELEKTRA_BDN_LIVE,
@@ -891,6 +891,7 @@ export const VARIABLE_CHARGE_PAIRED_GM_RELEASE = Object.freeze({
     'src/components/payments/VariableCharges.jsx',
     'src/lib/variableChargeRules.js',
     'supabase/migrations/20261218080000_variable_charge_paired_gm_review.sql',
+    'tests/variableChargePairedWrites.test.js',
     'tests/variableChargeRules.test.js',
   ],
 });
