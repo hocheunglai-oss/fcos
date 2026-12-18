@@ -16,9 +16,10 @@ import { verifyProformaDateDeveeGithub } from './lib/rapid-release/proforma-date
 import { publishSalesforceMetadataMirror } from './lib/rapid-release/salesforce-metadata-release-mirror.mjs';
 import { readSalesforceMetadataEvidenceOwner, salesforceMetadataDecision, salesforceMetadataWorkflow, verifyRetiredSalesforceProduction, withSalesforceMetadataReleaseOwner } from
   './lib/rapid-release/salesforce-metadata-release-owner.mjs';
-import { assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, loadRoutineSalesforceMetadataCandidate, salesforceSandboxEvidenceProof, verifySalesforceMetadataReleasePlan } from
+import { assertNomBSchemaSandboxPhase, assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, loadRoutineSalesforceMetadataCandidate, salesforceSandboxEvidenceProof, verifySalesforceMetadataReleasePlan } from
   './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
+import { executeNomBSchemaSandboxHosted } from './lib/rapid-release/outlook-nom-b-schema-sandbox-hosted.mjs';
 import { matchesHistoricalRoutineSalesforceReport, normalizeRoutineSalesforceReport } from
   './lib/rapid-release/salesforce-native-report-proof.mjs';
 
@@ -56,6 +57,7 @@ function readInputs(env, cwd) {
     'SALESFORCE_METADATA_RELEASE_RECOVERY_PHASE_CHANGED');
   check(!binding.sandboxPreflightOnly || (phase === 'sandbox' && sandboxReceiptId === null),
     'SALESFORCE_METADATA_SANDBOX_PREFLIGHT_SCOPE_REQUIRED');
+  assertNomBSchemaSandboxPhase(binding, phase, sandboxReceiptId);
   const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
   return { ...binding, phase, sandboxReceiptId, decision, ...(anchored && activeController !== binding.controllerSha ? { executorControllerSha: activeController } : {}) };
 }
@@ -332,6 +334,11 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   await assertCandidateRef(github, scope.candidateSha);
   await assertLive(scope);
   const chain = await journal.read();
+  if (scope.nomBSchemaSandbox) {
+    check(chain.length === 0, 'SALESFORCE_NOM_B_SCHEMA_ORIGINAL_RUN_REQUIRED');
+    await journal.assertNoUnresolvedOtherRelease();
+    return executeNomBSchemaSandboxHosted({ env, scope, cwd, source, ownership, journal, assertLive });
+  }
   await reviewStageChain(journal, chain, scope);
   if (scope.sandboxPreflightOnly) {
     check(chain.length === 0, 'SALESFORCE_METADATA_SANDBOX_PREFLIGHT_ALREADY_JOURNALED');

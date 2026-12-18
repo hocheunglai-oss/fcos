@@ -13,6 +13,7 @@ import {
   assertOutlookTermsPilotDeployment, carriesTermsPilot, OUTLOOK_DEVEE_PILOT_LIVE,
   ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, ELEKTRA_BDN_LIVE, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
   VARIABLE_CHARGE_PAIRED_GM_RELEASE, VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES,
+  ELEKTRA_POST_DOLPHIN_LIVE, NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
@@ -292,4 +293,17 @@ test('ELEKTRA and Outlook DEVEE controller qualification uses the unmodified liv
     await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /QUALIFICATION_ONLY/);
     assert.throws(() => createManifest({ ...input, releaseId, paths: ['api/_variableCharges.js'] }), scopeError);
   }
+});
+
+
+test('NOM B schema qualification preserves the unchanged live build and cannot promote', async () => {
+  const options = { controllerSha, candidate: VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate,
+    previous: ELEKTRA_POST_DOLPHIN_LIVE, publicEnvironment, paths: [], releaseId: NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID };
+  const manifest = createManifest(options);
+  validateManifest(manifest);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /QUALIFICATION_ONLY/u);
+  assert.throws(() => createManifest({ ...options, paths: ['api/outlook/nomination-filing.js'] }), /NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+  assert.throws(() => createManifest({ ...options, previous: { ...options.previous, deploymentId: 'dpl_other' } }),
+    /NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
 });

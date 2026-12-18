@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforcePlan } from '../../deploy-salesforce-reviewed-manifest.mjs';
 import { safeProjectFile } from '../salesforce-reviewed-release.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check } from './contract.mjs';
+import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
+import { NOM_B_BRIDGE_CANDIDATE, verifyNomBSchemaSandboxPlan } from './outlook-nom-b-schema-sandbox-plan.mjs';
 
 export const salesforceMetadataManifestKind = 'fcos-salesforce-metadata-release/v1';
 const manifestKeys = ['kind', 'releaseId', 'candidateSha', 'controllerSha', 'liveAppSha', 'priorMirror',
@@ -68,7 +70,9 @@ const supportedComponents = /^(?:ApexClass|ApexPage|FlexiPage|Layout|LightningCo
 export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, activeController, candidateSha }) {
   const adopting = Object.hasOwn(manifest || {}, 'adoptedSandbox');
   const probing = Object.hasOwn(manifest || {}, 'sandboxPreflightOnly');
-  const keys = [...manifestKeys, ...(adopting ? ['adoptedSandbox'] : []), ...(probing ? ['sandboxPreflightOnly'] : [])];
+  const nomBSchema = Object.hasOwn(manifest || {}, 'nomBSchemaSandbox');
+  const keys = [...manifestKeys, ...(adopting ? ['adoptedSandbox'] : []), ...(probing ? ['sandboxPreflightOnly'] : []),
+    ...(nomBSchema ? ['nomBSchemaSandbox'] : [])];
   check(exactKeys(manifest, keys) && (!probing || (manifest.sandboxPreflightOnly === true && !adopting))
     && manifest.kind === salesforceMetadataManifestKind
     && releaseId(manifest.releaseId) && isSha(activeController) && manifest.controllerSha === activeController
@@ -77,6 +81,10 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
     && isDigest(manifest.reviewedFingerprint) && isDigest(manifest.ownedSourceSha256) && isDigest(manifest.convertedPackageSha256)
     && metadataPath(manifest.manifestPath, '.xml') && metadataPath(manifest.reviewPath, '.json'),
   'SALESFORCE_METADATA_RELEASE_PLAN_CHANGED');
+  if (nomBSchema) check(!adopting && !probing && manifest.nomBSchemaSandbox?.bridgeSourceSha === NOM_B_BRIDGE_CANDIDATE
+    && manifest.manifestPath === 'manifest/outlook-nom-b-pilot-bridge.xml'
+    && exactKeys(manifest.nomBSchemaSandbox, ['bridgeSourceSha', 'bootstrapManifestSha256', 'convertedBootstrapSha256'])
+    && ['bootstrapManifestSha256', 'convertedBootstrapSha256'].every(key => isDigest(manifest.nomBSchemaSandbox[key])), 'SALESFORCE_NOM_B_SCHEMA_PLAN_REFUSED');
   const mirror = manifest.priorMirror;
   check(exactKeys(mirror, mirrorKeys) && Number.isSafeInteger(mirror.pullRequest) && mirror.pullRequest > 0
     && isSha(mirror.commit) && isDigest(mirror.ownedSourceSha256), 'SALESFORCE_METADATA_RELEASE_MIRROR_REQUIRED');
@@ -132,7 +140,8 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
     liveAppSha: manifest.liveAppSha, manifestPath: manifest.manifestPath, reviewPath: manifest.reviewPath,
     reviewedFingerprint: manifest.reviewedFingerprint, ownedSourceSha256: manifest.ownedSourceSha256,
     convertedPackageSha256: manifest.convertedPackageSha256,
-    priorMirror: { ...mirror }, ...(adoptedSandbox && { adoptedSandbox }), ...(probing && { sandboxPreflightOnly: true }) };
+    priorMirror: { ...mirror }, ...(adoptedSandbox && { adoptedSandbox }), ...(probing && { sandboxPreflightOnly: true }),
+    ...(nomBSchema && { nomBSchemaSandbox: { ...manifest.nomBSchemaSandbox } }) };
 }
 
 export function salesforceSandboxEvidenceProof({ scope, sandbox, ownership }) {
@@ -187,10 +196,37 @@ export function loadRoutineSalesforceMetadataCandidate({ cwd, binding }) {
     }
   }
   if (referencePaths.length) tracked(referencePaths);
-  const plan = verifyRoutineSalesforceMetadataScope(binding, loadReviewedSalesforcePlan({
-    cwd, manifestPath: binding.manifestPath, reviewPath: binding.reviewPath,
-  }));
+  const plan = loadReviewedSalesforcePlan({ cwd, manifestPath: binding.manifestPath, reviewPath: binding.reviewPath });
+  if (binding.nomBSchemaSandbox) {
+    check(plan.binding.baselineSourceTreeHash === binding.priorMirror.ownedSourceSha256
+      && review.bootstrap?.manifestPath === 'manifest/outlook-nom-b-pilot-schema-bootstrap.xml'
+      && git(cwd, ['merge-base', NOM_B_BRIDGE_CANDIDATE, 'HEAD']) === NOM_B_BRIDGE_CANDIDATE
+      && !git(cwd, ['diff', '--name-only', NOM_B_BRIDGE_CANDIDATE, 'HEAD', '--', 'force-app/main/default',
+        binding.manifestPath, review.bootstrap.manifestPath]),
+    'SALESFORCE_NOM_B_SCHEMA_BASELINE_REFUSED');
+    const evidence = nomBSchemaPackageEvidence(binding);
+    const sandbox = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce').environments[0];
+    verifyNomBSchemaSandboxPlan({ ...evidence, reviewed: plan, target: sandbox,
+      actualPackageSha256: binding.convertedPackageSha256 });
+  } else verifyRoutineSalesforceMetadataScope(binding, plan);
   check(!plan.review.nativeDeveeDesktop, 'SALESFORCE_METADATA_RELEASE_NATIVE_DESKTOP_SCOPE_REQUIRED');
   assertSalesforceProductionSettingCompatibility(cwd, plan);
   return plan;
+}
+
+export function assertNomBSchemaSandboxPhase(binding, phase, sandboxReceiptId) {
+  check(!binding.nomBSchemaSandbox || (phase === 'sandbox' && sandboxReceiptId === null),
+    'SALESFORCE_NOM_B_SCHEMA_SANDBOX_PHASE_REQUIRED');
+}
+
+export function nomBSchemaPackageEvidence(binding) {
+  const expected = {
+    candidateSha: binding.candidateSha, controllerSha: binding.controllerSha,
+    reviewedFingerprint: binding.reviewedFingerprint, sourceTreeHash: binding.ownedSourceSha256,
+    bridgeSourceSha: binding.nomBSchemaSandbox.bridgeSourceSha,
+    convertedPackageSha256: binding.convertedPackageSha256,
+    bootstrapSha256: binding.nomBSchemaSandbox.bootstrapManifestSha256,
+    convertedBootstrapSha256: binding.nomBSchemaSandbox.convertedBootstrapSha256,
+  };
+  return { expected, admission: { ...expected, phase: 'sandbox', production: false, assignments: false } };
 }
