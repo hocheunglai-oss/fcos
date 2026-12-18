@@ -1516,7 +1516,7 @@ async function storedCases(client, stemIds = null) {
 async function storedSideStates(client, stemIds) {
   if (!stemIds?.length) return [];
   const { data, error } = await client.from('variable_charge_side_states').select([
-    'id', 'stem_id', 'supplier_account_id', 'side', 'default_assignee_user_id',
+    'id', 'case_id', 'stem_id', 'supplier_account_id', 'side', 'default_assignee_user_id',
     'assigned_user_id', 'assignment_source', 'status', 'source_fingerprint',
     'salesforce_stage_last_modified_at', 'revision', 'updated_at',
   ].join(',')).in('stem_id', stemIds);
@@ -2949,7 +2949,8 @@ function expectedSideRevisions(body, sides) {
 async function sideStatesForSupplier(context, stemId, supplierId, sides) {
   const rows = await storedSideStates(context.client, [stemId]);
   const selected = rows.filter((row) => row.supplier_account_id === supplierId && sides.includes(row.side));
-  if (selected.length !== sides.length) {
+  if (selected.length !== sides.length || !selected[0]?.case_id
+    || selected.some((row) => row.case_id !== selected[0].case_id)) {
     throw httpError('The paired workflow is not synchronized yet. Refresh Variable Charges and retry.', 409, 'SIDE_STATE_NOT_SYNCHRONIZED');
   }
   return selected;
@@ -3347,6 +3348,10 @@ export async function assignVariableChargeSides(body, context) {
   return result;
 }
 
+function pairedGmReviewBinding(operationId, revisions, reason) {
+  return createHash('sha256').update(`${operationId}:${revisions.cost}:${revisions.buyer_charge}:${reason}`).digest('hex');
+}
+
 export async function startVariableChargeGmReviewBoth(body, context) {
   if (!pairedWorkflowEnabled()) throw httpError('The paired Variable Charges workflow is not enabled yet.', 409, 'PAIRED_WORKFLOW_DISABLED');
   const stemId = text(body?.stemId, 18);
@@ -3363,7 +3368,11 @@ export async function startVariableChargeGmReviewBoth(body, context) {
   const revisions = Object.fromEntries(states.map((state) => [state.side, Number(state.revision)]));
   const reason = text(body?.gmOverrideReason, 1000);
   const eventKey = `gm-review-both:${operationId}`;
-  const metadata = { supplierAccountId: supplierId, revisions, reasonProvided: Boolean(reason), ...(reason ? { reason } : {}) };
+  const metadata = {
+    supplierAccountId: supplierId,
+    reasonProvided: Boolean(reason),
+    pairedReviewBinding: pairedGmReviewBinding(operationId, revisions, reason),
+  };
   const { error } = await context.client.from('variable_charge_events').upsert({
     case_id: caseId, event_type: 'gm_review_both_started', event_key: eventKey,
     summary: 'General Manager opened review of both Variable Charges legs.',
@@ -3381,8 +3390,7 @@ async function requirePairedGmReview(context, { caseId, gmReviewId, supplierId, 
     .eq('event_key', `gm-review-both:${id}`).maybeSingle();
   if (error) throw error;
   if (!data || data.actor_user_id !== context.profile.id || data.metadata?.supplierAccountId !== supplierId
-    || data.metadata?.revisions?.cost !== revisions.cost || data.metadata?.revisions?.buyer_charge !== revisions.buyer_charge
-    || text(data.metadata?.reason, 1000) !== reason) {
+    || data.metadata?.pairedReviewBinding !== pairedGmReviewBinding(id, revisions, reason)) {
     throw httpError('Review both legs as GM again before approving them.', 409, 'GM_PAIRED_REVIEW_REQUIRED');
   }
   return id;
@@ -3457,7 +3465,7 @@ export async function confirmVariableChargeSides(body, context) {
     costReviews: costReview?.reviews || [], buyerReviews: buyerReview?.reviews || [],
     costWrites: costReview?.body?.extraCostUpdates || [], buyerWrites: buyerReview?.body?.extraCostUpdates || [],
     additions: costReview?.body?.extraCostAdds || [], cancellations: costReview?.body?.cancellations || [],
-    overrideReason: normalAuthority ? null : overrideReason,
+    overrideReason: gmReviewId || !normalAuthority ? overrideReason : null,
     ...(gmReviewId ? { gmReviewId } : {}),
   });
   const reservation = await reserveOperation(context.client, { operationId, type: 'side_confirm', stemId, fingerprint: requestFingerprint, actorId: context.profile.id });
@@ -3537,7 +3545,7 @@ export async function confirmVariableChargeSides(body, context) {
       p_sides: confirmationRows,
       p_actor_user_id: context.profile.id,
       p_actor_email: context.profile.email,
-      p_override_reason: normalAuthority ? null : overrideReason,
+      p_override_reason: gmReviewId || !normalAuthority ? overrideReason : null,
     });
     if (error) {
       if (/changed after it was opened|revision/i.test(error.message || '')) throw httpError(error.message, 409, 'SIDE_REVISION_CONFLICT');
@@ -3897,6 +3905,7 @@ export const variableChargeInternals = {
   nextHongKongBusinessDay,
   variableChargeActionability,
   plainLanguageWorkflow,
+  pairedGmReviewBinding,
   supplierLiveFingerprint,
   supplierInputForPort,
   requiredAgentCurrency,

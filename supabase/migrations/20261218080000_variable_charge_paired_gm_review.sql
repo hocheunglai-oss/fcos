@@ -10,6 +10,47 @@ alter table public.variable_charge_events
     'side_confirmed', 'side_invalidated', 'side_reopened', 'gm_review_both_started'
   ));
 
+alter table public.variable_charge_events
+  drop constraint if exists variable_charge_events_paired_review_binding_check;
+alter table public.variable_charge_events
+  add constraint variable_charge_events_paired_review_binding_check
+  check ((event_type = 'gm_review_both_started') = (metadata ? 'pairedReviewBinding'));
+
+-- The event stores a digest, with the existing redaction checks kept in force.
+create or replace function public.variable_charge_assert_event_metadata(p_metadata jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public, pg_temp
+as $$
+declare
+  v_key text;
+begin
+  if jsonb_typeof(coalesce(p_metadata, '{}'::jsonb)) <> 'object' then
+    raise exception 'Variable Charges event metadata must be an object.' using errcode = '22023';
+  end if;
+  for v_key in select jsonb_object_keys(coalesce(p_metadata, '{}'::jsonb)) loop
+    if v_key not in (
+      'caseState', 'previousState', 'reasonProvided', 'evidencePresent',
+      'chargeToBuyer', 'resolution', 'sourceChanged', 'assignmentChanged',
+      'notificationState', 'operationStatus', 'side', 'supplierAccountId',
+      'targetRole', 'combinedConfirmation', 'postWriteRecovery', 'pairedReviewBinding'
+    ) then
+      raise exception 'Variable Charges event metadata may contain only redacted workflow fields.' using errcode = '22023';
+    end if;
+  end loop;
+  if p_metadata ? 'pairedReviewBinding' and (
+    jsonb_typeof(p_metadata->'pairedReviewBinding') is distinct from 'string'
+    or (p_metadata->>'pairedReviewBinding') !~ '^[0-9a-f]{64}$'
+  ) then
+    raise exception 'Variable Charges paired review binding must be a SHA-256 digest.' using errcode = '22023';
+  end if;
+end;
+$$;
+
+revoke all on function public.variable_charge_assert_event_metadata(jsonb) from public, anon, authenticated;
+grant execute on function public.variable_charge_assert_event_metadata(jsonb) to service_role;
+
 create or replace function public.record_variable_charge_side_confirmations(
   p_operation_id uuid,
   p_stem_id text,
@@ -37,6 +78,7 @@ declare
   v_salesforce_modified_at timestamptz;
   v_already_synchronized boolean;
   v_paired_review_key text;
+  v_paired_review_binding text;
   v_paired_gm_review boolean := false;
   v_reason_present boolean := nullif(btrim(coalesce(p_override_reason, '')), '') is not null;
   v_override boolean := char_length(btrim(coalesce(p_override_reason, ''))) >= 5;
@@ -64,6 +106,14 @@ begin
        or not exists (select 1 from public.collaboration_roles where role = 'general_manager' and active and user_id = v_actor.id) then
       raise exception 'Paired review requires both legs and the active General Manager.' using errcode = '42501';
     end if;
+    select encode(extensions.digest(convert_to(
+      v_paired_review_key || ':' ||
+      (max((entry->>'expectedRevision')::bigint) filter (where entry->>'side' = 'cost'))::text || ':' ||
+      (max((entry->>'expectedRevision')::bigint) filter (where entry->>'side' = 'buyer_charge'))::text || ':' ||
+      coalesce(p_override_reason, ''),
+      'UTF8'), 'sha256'), 'hex')
+      into v_paired_review_binding
+    from jsonb_array_elements(p_sides) entry;
     v_paired_gm_review := true;
     v_override := true;
   end if;
@@ -120,8 +170,7 @@ begin
         and event.event_key = 'gm-review-both:' || v_paired_review_key
         and event.actor_user_id = v_actor.id
         and event.metadata->>'supplierAccountId' = btrim(p_supplier_account_id)
-        and event.metadata->'revisions'->>v_side = v_expected_revision::text
-        and coalesce(event.metadata->>'reason', '') = btrim(coalesce(p_override_reason, ''))
+        and event.metadata->>'pairedReviewBinding' = v_paired_review_binding
     ) then
       raise exception 'Review both legs as GM again before approving them.' using errcode = '42501';
     end if;

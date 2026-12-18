@@ -441,3 +441,15 @@ test('Variable Charges exposes separate supplier statutory and buyer NRT-hour an
     assert.match(integrationPermission, new RegExp(`STEM_Extra_Cost__c\\.${field}`));
   }
 });
+
+test('paired GM audit binds the optional reason and each leg revision to the exact review', () => {
+  const binding = variableChargeInternals.pairedGmReviewBinding;
+  const reviewId = '4a2099d3-a47d-4fdc-9266-07383be91cab';
+  const revisions = { cost: 6, buyer_charge: 9 };
+  const approved = binding(reviewId, revisions, '');
+  assert.match(approved, /^[a-f0-9]{64}$/);
+  assert.equal(binding(reviewId, { buyer_charge: 9, cost: 6 }, ''), approved);
+  assert.notEqual(binding(reviewId, { ...revisions, cost: 7 }, ''), approved);
+  assert.notEqual(binding(reviewId, { ...revisions, buyer_charge: 10 }, ''), approved);
+  assert.notEqual(binding(reviewId, revisions, '經理審核: OK'), approved);
+});
