@@ -5,7 +5,7 @@ import { verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordin
 import { reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { createManifest, selectChecks, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
-import { OUTLOOK_DEVEE_PILOT_LIVE, RELEASE_LIST_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, OUTLOOK_NATIVE_HANDOFF_LIVE, carriesTermsPilot, assertOutlookTermsPilotDeployment, inheritsStemFixedReporter } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { OUTLOOK_DEVEE_PILOT_LIVE, RELEASE_LIST_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, OUTLOOK_NATIVE_HANDOFF_LIVE, OUTLOOK_AFTER_BIMCO_LIVE, carriesTermsPilot, assertOutlookTermsPilotDeployment, inheritsStemFixedReporter } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const old = '5add24401aa36a144452a3df217db0864ca150ce', first = 'a1ceddf6c6449d7bfad04d6e4585f471493aeeba';
 const sha = '7609aed6194e06cd1d8513f5fb37d21e14233587';
@@ -80,6 +80,11 @@ test('native Outlook fix binds its exact candidate and carries the live Terms pi
  };
  const manifest = createManifest(options);
  assert.equal(carriesTermsPilot(manifest), true);
+ const afterBimcoSha = '68f709ee89bb002eb5e75bc378c07d1bfb057dac';
+ const afterBimcoOptions = {...options, candidate:{...options.candidate,sha:afterBimcoSha},releaseId:routineReporterReleaseId(afterBimcoSha)};
+ assert.equal(carriesTermsPilot(createManifest({...afterBimcoOptions,previous:OUTLOOK_AFTER_BIMCO_LIVE})),true);
+ assert.throws(() => createManifest(afterBimcoOptions), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);
+ assert.throws(() => createManifest({...options,previous:OUTLOOK_AFTER_BIMCO_LIVE}), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);
  assert.equal(routineReporterScope([...paths, 'api/unrelated.js']), null);
  assert.throws(() => createManifest({...options, previous:OUTLOOK_DEVEE_PILOT_LIVE}), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);
  assert.throws(() => createManifest({...options, candidate:{...options.candidate,lockDigest:'c'.repeat(64)}}), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);

@@ -758,7 +758,7 @@ function isOutlookTermsRecovery(manifest) {
 }
 
 function isOutlookNativeHandoffFix(manifest) {
-  return manifest?.candidate?.sha === 'a778db43dc2ea60677f052e9844d6e51d8308c90'
+  return outlookNativeHandoffBaselines.has(manifest?.candidate?.sha)
     && isRoutineAppReporterContinuation(manifest)
     && routineReporterScope(manifest.paths) === 'outlook-native-handoff-fix';
 }
@@ -821,6 +821,24 @@ const outlookNativeHandoffSource = Object.freeze({
 });
 reporterHandoverAnchors.set(OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID,
   [outlookNativeHandoffSource, OUTLOOK_NATIVE_HANDOFF_LIVE, 'OUTLOOK_NATIVE_HANDOFF']);
+
+export const OUTLOOK_AFTER_BIMCO_LIVE = Object.freeze({
+  ...OUTLOOK_NATIVE_HANDOFF_LIVE,
+  sha: '7541a95c7ea7d62a1bd1fd4c2eed6c5c78a8d1b3',
+  deploymentId: 'dpl_7fH8G4odHehejDHr2SGorZTq4Nmc',
+});
+export const OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID = 'rapid-7541a95c7ea7-outlook-native-handoff-qualification';
+const outlookAfterBimcoSource = Object.freeze({
+  sha: OUTLOOK_AFTER_BIMCO_LIVE.sha,
+  sourceDigest: 'd8c2ca0ed1b521806c8e60055d64f52319b209361e4a056b89ca2b7ce2b2e217',
+  lockDigest: outlookNativeHandoffSource.lockDigest,
+});
+reporterHandoverAnchors.set(OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
+  [outlookAfterBimcoSource, OUTLOOK_AFTER_BIMCO_LIVE, 'OUTLOOK_AFTER_BIMCO']);
+const outlookNativeHandoffBaselines = new Map([
+  ['a778db43dc2ea60677f052e9844d6e51d8308c90', OUTLOOK_NATIVE_HANDOFF_LIVE],
+  ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
+]);
 
 const appReporterReleases = [AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
@@ -1006,7 +1024,7 @@ export function isReleaseListReporterContinuation(manifest) {
 export function isReleaseListControllerQualification(manifest) {
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
-    OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+    OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
@@ -1135,7 +1153,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     }
     if (routineReporterScope(paths) === 'outlook-native-handoff-fix') {
       enforce(isOutlookNativeHandoffFix({ runtimeProfile: profile, releaseId, candidate, paths })
-        && Object.entries(OUTLOOK_NATIVE_HANDOFF_LIVE).every(([key,value]) => previous?.[key] === value)
+        && Object.entries(outlookNativeHandoffBaselines.get(candidate.sha)).every(([key,value]) => previous?.[key] === value)
         && candidate?.lockDigest === outlookNativeHandoffSource.lockDigest
         && selection?.modules.includes('terms_management'), 'OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID');
     }
