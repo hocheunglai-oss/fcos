@@ -2,7 +2,7 @@ import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
 
 // Admission only: callers must independently verify the controller, candidate,
 // reviewed plan and converted package, and enforce ownership and journaling.
-export const NOM_B_BRIDGE_CANDIDATE = '0c8f1d5e8791f5306f79cfc9ce546af7d65cda57';
+export const NOM_B_BRIDGE_CANDIDATE = '40f781f8842332e0eea4621a74939e7c277747ba';
 export const NOM_B_BRIDGE_COMPONENTS = Object.freeze([
   'ApexClass:FCOSNominationFilingRest',
   'ApexClass:FCOSNominationFilingRestTest',
