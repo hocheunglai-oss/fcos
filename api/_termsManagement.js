@@ -112,6 +112,14 @@ async function parse(name, bytes) {
   check(/\.(pdf|docx)$/i.test(name), 'Use PDF or Word DOCX');
   return parseDocument({ bytes, mimeType: /pdf$/i.test(name) ? 'application/pdf' : docx });
 }
+// Review orders contain customer-specific strategy. Never return them in general library access.
+export function visibleReference(record, manager, env = process.env) {
+  if (manager && env.FCOS_TERMS_MODE === 'pilot' && env.FCOS_TERMS_MANAGER_SHA256) return record;
+  const visible = { ...record };
+  delete visible.reviewOrder;
+  return visible;
+}
+
 export async function termsRequest(b, { client, profile }, can) {
   const isManager = authorize(b.action, profile);
   const userId = profile.id;
@@ -139,7 +147,7 @@ export async function termsRequest(b, { client, profile }, can) {
       manager: isManager,
       agreements,
       users: users.map(({ id, name }) => ({ id, name })),
-      references: records.filter((r) => r.library).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      references: records.filter((r) => r.library).map((r) => visibleReference(r, isManager)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       notifications: agreements.flatMap((a) => a.notifications),
       mailboxes: mailboxes(profile),
     };

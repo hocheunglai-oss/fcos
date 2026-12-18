@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Help as HelpTable } from './ReviewParts';
 
+import PositionQueue from './PositionQueue';
+import { positionPriority } from './positionPriority.js';
 import { positionDraft } from './positionDraft.js';
 
 const input = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
@@ -20,6 +22,8 @@ export default function TermsTools({ tab, data, agreement, version, call, busy }
     [refClause, setRefClause] = useState('');
   const [draftId, setDraftId] = useState('');
   const reference = data.references?.find((r) => r.id === referenceId) || data.references?.[0];
+  const [tier, setTier] = useState(1);
+  const priorities = positionPriority(data.manager, reference, agreement, version);
   const edits = useRef(new Map());
   const draft = data.manager && positionDraft(reference, refClause);
   const initial = draft && (edits.current.get(draft.key) ?? draft.values);
@@ -59,6 +63,7 @@ export default function TermsTools({ tab, data, agreement, version, call, busy }
             className={input}
             value={reference?.id || ''}
             onChange={(e) => {
+              setTier(1);
               setReferenceId(e.target.value);
               setRefClause('');
             }}
@@ -72,6 +77,8 @@ export default function TermsTools({ tab, data, agreement, version, call, busy }
         </div>
         {reference && (
           <>
+            {priorities && <PositionQueue rows={priorities} customer={agreement.customer} selected={refClause}
+              tier={tier} filter={setTier} select={setRefClause} />}
             <select
               aria-label="Reference clause"
               className={`${input} mt-3`}
