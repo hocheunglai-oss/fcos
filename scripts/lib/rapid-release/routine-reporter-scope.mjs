@@ -25,6 +25,11 @@ export const dashboardGpAxisPaths = Object.freeze([
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'bimco-prefill': [
+    ['src/components/terms/TermsTools.jsx', '1564aeb58258e7e59b2d75a23d000ec963a99438', '4ce61de5f53ae7b50f26099fbe84f26c2515de53'],
+    ['src/components/terms/positionDraft.js', null, '6af41a83b1a15cbe7645811ab8d76ac6d728da4b'],
+    ['tests/termsPositionDraft.test.js', null, '98cc6432410a6cb6f62d569281bdc3687244648c'],
+  ],
   'outlook-hosted-nom-b': [
     ['vercel.json', 'a89285987cfecde6013012b23fcf6970e9930d6d', '6157a2219047e4516d465e8d51f9a28783b909f4'],
     ['docs/outlook-hosted-nom-b.md', null, '19bf1129c69cb9810a25473a1c6a6bc6c1d779bc'],

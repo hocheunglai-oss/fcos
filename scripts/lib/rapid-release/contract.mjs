@@ -1,3 +1,4 @@
+import { routineReporterScope } from './routine-reporter-scope.mjs';
 import { createHash } from 'node:crypto';
 import { requiresDashboardExpectedProfitSmoke, ROUTINE_APP_HANDOVER_QUALIFICATION_ID, REVIEWED_ROSTER_QUALIFICATION_ID, isReviewedRosterContinuation, FIXED_EXTRA_COST_QUALIFICATION_ID, isFixedExtraCostContinuation, DIRECT_FILING_QUALIFICATION_ID, isDirectFilingContinuation, WEEKLY_CUTOFF_QUALIFICATION_ID, isWeeklyCutoffContinuation, BUYER_SCOPE_QUALIFICATION_ID, isBuyerScopeContinuation, WEEKLY_COVERAGE_QUALIFICATION_ID, isWeeklyCoverageContinuation, DASHBOARD_CLEAR_QUALIFICATION_ID, isDashboardClearContinuation, validateTradeFxRuntimeProfile, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
 import { execFileSync } from 'node:child_process';
@@ -182,6 +183,11 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
   if (prerequisites !== null) requireCondition((selection.salesforce || selection.database)
     && /^[a-z][a-z0-9-]{3,64}$/.test(prerequisites.adapter || '') && isDigest(prerequisites.adapterDigest)
     && prerequisites.plan && Object.getPrototypeOf(prerequisites.plan) === Object.prototype, 'PREREQUISITE_DESCRIPTOR_INVALID');
+  // A terms component path selects smoke coverage even if the route is missing.
+  if (routineReporterScope(paths) === 'bimco-prefill') {
+    requireCondition(modules.some(m => m.id === 'terms_management' && m.path === '/terms-management'),
+      'BIMCO_PREFILL_REGISTRY_INVALID');
+  }
   // A Dashboard source path adds its ID to selection even if the registry
   // omits its route. Check the registry itself for both sides of this handover.
   if (requiresDashboardExpectedProfitSmoke({ releaseId, runtimeProfile, candidate, paths })
