@@ -61,7 +61,7 @@
   "dependencyReview": {
     "complete": true,
     "reviewer": "FCOS BDN and QAT fixture recovery review",
-    "evidence": "Original protected sandbox 50229050077 installed the BDN service and tests in DEVEE and verified mirror 2c710c30. QAT check-only failed before HTTP because the shared Quote-close test setup tried to upload Seasearcher reports. The direct synthetic STEM fixture uses existing test factory helpers and bypasses triggers only during synthetic fixture insertion. DEVEE validation 0AfHF000007QNhh0AG passed all 46 tests. QAT and Production retain their pre-release review baselines."
+    "evidence": "Original protected sandbox 50229050077 installed the BDN service and tests in DEVEE and verified mirror 2c710c30. QAT check-only failed before HTTP because the shared Quote-close test setup tried to upload Seasearcher reports. The direct synthetic STEM fixture uses existing test factory helpers and bypasses triggers only during synthetic fixture insertion. DEVEE validation 0AfHF000007QNhh0AG passed all 46 tests. QAT and Production retain their pre-release review baselines. Native baseline readback uses the exact new split retrieval in all three orgs. The only resulting projection difference is the two Sales Support class-access entries omitted from the stable retrieve when their classes are retrieved separately. No Profile is in the deployment manifest."
   },
   "testPlan": {
     "level": "RunSpecifiedTests",
@@ -77,7 +77,6 @@
     "devee": {
       "orgId": "00D1m0000008kioEAA",
       "baseline": {
-        "inventoryHash": "3bf8fb682c1c36e3d54664f8e4b01c519f1d4b75f46ae1e850af57d4f2809166",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -5908,8 +5907,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "a2cb94fe582b1719a2abd4e1a482fe6077db0bc050a2c7dc670a00b599d7b0e5",
-            "size": 171461
+            "sha256": "1761dd62ca0e01d97f231d5164bb24b075303a9cb4866d34aee32da95b54f1fb",
+            "size": 171208
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -6299,10 +6298,10 @@
             "sha256": "adf36b535e9f1311b8362b5c35b9f62f0eee3e7511296d1e14bbf5a637255132",
             "size": 178
           }
-        }
+        },
+        "inventoryHash": "96643d31fdae404a288b344d97270b736bebb68b7c29f15c5e54c420cd1dd6e6"
       },
       "final": {
-        "inventoryHash": "35c1bb5f3afde916c428b463fa77a0d46eb766fff458b8304275308762c400cb",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -12133,8 +12132,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "a2cb94fe582b1719a2abd4e1a482fe6077db0bc050a2c7dc670a00b599d7b0e5",
-            "size": 171461
+            "sha256": "1761dd62ca0e01d97f231d5164bb24b075303a9cb4866d34aee32da95b54f1fb",
+            "size": 171208
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -12524,13 +12523,13 @@
             "sha256": "adf36b535e9f1311b8362b5c35b9f62f0eee3e7511296d1e14bbf5a637255132",
             "size": 178
           }
-        }
+        },
+        "inventoryHash": "632f194c356e51294e55e6c428ccad79bac418443363de76213370a2baf114ef"
       }
     },
     "qat": {
       "orgId": "00D1s0000008lFEEAY",
       "baseline": {
-        "inventoryHash": "3af4c5eb8020fe6fe62e4992755d56c4f1c5381eb7a53e6ead238ffcc80422f4",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -18357,8 +18356,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "154c46fe61fb81b915e0083a85ee90927df169e1d4aa8064286e157163a2045d",
-            "size": 171098
+            "sha256": "be193f7945c7087899dadeae38e616cf87cb167892a8eab271e9a1d79b1828a7",
+            "size": 170845
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -18748,10 +18747,10 @@
             "sha256": "adf36b535e9f1311b8362b5c35b9f62f0eee3e7511296d1e14bbf5a637255132",
             "size": 178
           }
-        }
+        },
+        "inventoryHash": "ec5ad59741cb9b26710db5060d40e4b9cfa8ed2ba0cd399eaac800b438a1d310"
       },
       "final": {
-        "inventoryHash": "1d64ecd66d44465b85987379717429a164e15407fe8b4d0e016bd458ebca2610",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -24578,8 +24577,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "154c46fe61fb81b915e0083a85ee90927df169e1d4aa8064286e157163a2045d",
-            "size": 171098
+            "sha256": "be193f7945c7087899dadeae38e616cf87cb167892a8eab271e9a1d79b1828a7",
+            "size": 170845
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -24969,13 +24968,13 @@
             "sha256": "adf36b535e9f1311b8362b5c35b9f62f0eee3e7511296d1e14bbf5a637255132",
             "size": 178
           }
-        }
+        },
+        "inventoryHash": "8e45c3b7c042e1c6bd739e0fe8a5c5ca120186ec8e531ffc399199b55425120a"
       }
     },
     "production": {
       "orgId": "00D2x000000Ei4oEAC",
       "baseline": {
-        "inventoryHash": "1913b55a5b8e1a49e741f20081c6e466138f191431c9b00c8d4941509df70c70",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -30814,8 +30813,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "70a618a416c83c701be3561a674a58ac4bf702bec48c486a8a39a24ed4a218c6",
-            "size": 171757
+            "sha256": "f377167d8880fb2773cf052337c72deed4f831f66c9abc6b27645d367ef32060",
+            "size": 171504
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -31205,10 +31204,10 @@
             "sha256": "adf36b535e9f1311b8362b5c35b9f62f0eee3e7511296d1e14bbf5a637255132",
             "size": 178
           }
-        }
+        },
+        "inventoryHash": "b0d449f51cb3e2c78b24507edc8aad324b547dadfb99042f6283a6e8b1cb7af7"
       },
       "final": {
-        "inventoryHash": "1684cba52d0c6a1fcc81d886dec9c1a250d624e9979172c2f70bc0643d399347",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -37047,8 +37046,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "70a618a416c83c701be3561a674a58ac4bf702bec48c486a8a39a24ed4a218c6",
-            "size": 171757
+            "sha256": "f377167d8880fb2773cf052337c72deed4f831f66c9abc6b27645d367ef32060",
+            "size": 171504
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -37438,12 +37437,13 @@
             "sha256": "adf36b535e9f1311b8362b5c35b9f62f0eee3e7511296d1e14bbf5a637255132",
             "size": 178
           }
-        }
+        },
+        "inventoryHash": "38827db2f9e154736f1cb7caf943cf2a2e4289996abfc090618bf239513a3b34"
       }
     }
   },
   "inventoryManifests": {
-    "3bf8fb682c1c36e3d54664f8e4b01c519f1d4b75f46ae1e850af57d4f2809166": {
+    "96643d31fdae404a288b344d97270b736bebb68b7c29f15c5e54c420cd1dd6e6": {
       "path": "manifest/elektra-bdn-inventory.xml",
       "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
@@ -37451,7 +37451,7 @@
         "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     },
-    "35c1bb5f3afde916c428b463fa77a0d46eb766fff458b8304275308762c400cb": {
+    "632f194c356e51294e55e6c428ccad79bac418443363de76213370a2baf114ef": {
       "path": "manifest/elektra-bdn-inventory.xml",
       "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
@@ -37459,7 +37459,7 @@
         "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     },
-    "3af4c5eb8020fe6fe62e4992755d56c4f1c5381eb7a53e6ead238ffcc80422f4": {
+    "ec5ad59741cb9b26710db5060d40e4b9cfa8ed2ba0cd399eaac800b438a1d310": {
       "path": "manifest/elektra-bdn-inventory.xml",
       "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
@@ -37467,7 +37467,7 @@
         "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     },
-    "1d64ecd66d44465b85987379717429a164e15407fe8b4d0e016bd458ebca2610": {
+    "8e45c3b7c042e1c6bd739e0fe8a5c5ca120186ec8e531ffc399199b55425120a": {
       "path": "manifest/elektra-bdn-inventory.xml",
       "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
@@ -37475,7 +37475,7 @@
         "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     },
-    "1913b55a5b8e1a49e741f20081c6e466138f191431c9b00c8d4941509df70c70": {
+    "b0d449f51cb3e2c78b24507edc8aad324b547dadfb99042f6283a6e8b1cb7af7": {
       "path": "manifest/elektra-bdn-inventory.xml",
       "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
@@ -37483,7 +37483,7 @@
         "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     },
-    "1684cba52d0c6a1fcc81d886dec9c1a250d624e9979172c2f70bc0643d399347": {
+    "38827db2f9e154736f1cb7caf943cf2a2e4289996abfc090618bf239513a3b34": {
       "path": "manifest/elektra-bdn-inventory.xml",
       "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
