@@ -774,14 +774,21 @@ function isBimcoPrefill(manifest) {
   return routineReporterScope(manifest?.paths) === 'bimco-prefill' && isRoutineAppReporterContinuation(manifest);
 }
 
+function isVariableChargeBdnDelivery(manifest) {
+  return routineReporterScope(manifest?.paths) === 'variable-charge-bdn-delivery'
+    && isRoutineAppReporterContinuation(manifest);
+}
+
 export function carriesTermsPilot(manifest) {
   return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
-    || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoPrefill(manifest);
+    || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoPrefill(manifest)
+    || isVariableChargeBdnDelivery(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoPrefill(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
+  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoPrefill(manifest)
+    && !isVariableChargeBdnDelivery(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
   enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
     'OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH');
@@ -835,6 +842,16 @@ const outlookAfterBimcoSource = Object.freeze({
 });
 reporterHandoverAnchors.set(OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
   [outlookAfterBimcoSource, OUTLOOK_AFTER_BIMCO_LIVE, 'OUTLOOK_AFTER_BIMCO']);
+export const ELEKTRA_BDN_LIVE = Object.freeze({
+  ...OUTLOOK_AFTER_BIMCO_LIVE,
+  sha: '68f709ee89bb002eb5e75bc378c07d1bfb057dac',
+  deploymentId: 'dpl_9VAEfHcEjX6pKHARkpmEDW4QmUAy',
+});
+export const ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID = 'rapid-68f709ee89bb-elektra-bdn-controller-qualification';
+reporterHandoverAnchors.set(ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID,
+  [{ ...outlookAfterBimcoSource, sha: ELEKTRA_BDN_LIVE.sha,
+    sourceDigest: '1f81ffa39147f12b2b7218682affb650708e3ab8e2615977689349f1b17e37dd' }, ELEKTRA_BDN_LIVE, 'ELEKTRA_BDN']);
+
 const outlookNativeHandoffBaselines = new Map([
   ['a778db43dc2ea60677f052e9844d6e51d8308c90', OUTLOOK_NATIVE_HANDOFF_LIVE],
   ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
@@ -1024,7 +1041,8 @@ export function isReleaseListReporterContinuation(manifest) {
 export function isReleaseListControllerQualification(manifest) {
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
-    OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+    OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
+    ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
@@ -1162,6 +1180,10 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && Object.entries(BIMCO_PREFILL_BASELINE).every(([key, value]) => previous?.[key] === value)
         && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
         && selection?.modules.includes('terms_management'), 'BIMCO_PREFILL_BASELINE_INVALID');
+    }
+    if (routineReporterScope(paths) === 'variable-charge-bdn-delivery') {
+      enforce(['terms_management', 'buyer_invoices'].every(id => selection?.modules.includes(id)),
+        'VARIABLE_CHARGE_BDN_SMOKE_SCOPE_INVALID');
     }
     if (routineReporterScope(paths) === 'buyer-invoice-overdue') {
       enforce(Object.entries(AI_MODEL_CATALOG_LIVE).every(([key, value]) => previous?.[key] === value)
