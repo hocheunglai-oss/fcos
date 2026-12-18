@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Help as HelpTable } from './ReviewParts';
+
+import { positionDraft } from './positionDraft.js';
 
 const input = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
 const button = 'rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40';
@@ -18,6 +20,9 @@ export default function TermsTools({ tab, data, agreement, version, call, busy }
     [refClause, setRefClause] = useState('');
   const [draftId, setDraftId] = useState('');
   const reference = data.references?.find((r) => r.id === referenceId) || data.references?.[0];
+  const edits = useRef(new Map());
+  const draft = data.manager && positionDraft(reference, refClause);
+  const initial = draft && (edits.current.get(draft.key) ?? draft.values);
   async function upload(event, action, extra = {}) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -108,9 +113,10 @@ export default function TermsTools({ tab, data, agreement, version, call, busy }
                   <p>Fallback: {p.fallback}</p>
                 </div>
               ))}
-            {data.manager && reference.kind === 'bimco' && refClause && (
+            {draft && (
               <form
-                key={`${reference.id}:${refClause}`}
+                key={draft.key}
+                onChange={(e) => edits.current.set(draft.key, fields(e))}
                 className="mt-4 space-y-2"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -122,10 +128,28 @@ export default function TermsTools({ tab, data, agreement, version, call, busy }
                 }}
               >
                 <h4 className="font-medium">Publish FC position</h4>
-                <textarea required name="wording" className={input} placeholder="Preferred wording" />
-                <textarea required name="minimum" className={input} placeholder="Minimum protection" />
-                <textarea required name="fallback" className={input} placeholder="Fallback" />
-                <button className={button} disabled={busy}>
+                <p className="text-sm text-slate-600">
+                  {draft.approved ? 'Starting from the latest approved position.' : 'Review and edit the proposal before approval.'}
+                  {' '}Edits stay here while you switch clauses. Changing agreements or versions, or reloading, discards unpublished edits.
+                </p>
+                {[
+                  ['wording', 'Preferred wording', 5],
+                  ['minimum', 'Minimum protection', 3],
+                  ['fallback', 'Fallback', 3],
+                ].map(([name, label, rows]) => (
+                  <label key={name} className="block text-sm font-medium">
+                    {label}
+                    <textarea
+                      required
+                      name={name}
+                      defaultValue={initial[name]}
+                      rows={rows}
+                      className={input}
+                      placeholder={label}
+                    />
+                  </label>
+                ))}
+                <button type="submit" disabled={busy} className={button}>
                   Approve position
                 </button>
               </form>
