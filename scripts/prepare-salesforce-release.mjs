@@ -186,6 +186,7 @@ async function prepare({ mode, manifest, candidate }) {
     candidateSha: manifest.candidateSha });
   loadRoutineSalesforceMetadataCandidate({ cwd: candidate, binding: scope });
   check(!scope.sandboxPreflightOnly, 'SALESFORCE_ROUTINE_SANDBOX_PREFLIGHT_REQUIRES_EXPLICIT_NATIVE_DISPATCH');
+  check(!scope.nomBSchemaSandbox, 'SALESFORCE_NOM_B_SCHEMA_REQUIRES_SANDBOX_DISPATCH');
 
   // The hosted Production evidence step rechecks each immutable sandbox job and
   // current inventory. This command only selects evidence and submits workflow runs.
