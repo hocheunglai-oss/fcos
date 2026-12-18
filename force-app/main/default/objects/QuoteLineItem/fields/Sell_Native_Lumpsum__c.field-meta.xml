@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Sell_Native_Lumpsum__c</fullName>
+    <description>Price evidence in the native currency of the linked guarded v2 trading side. Leave blank for legacy records.</description>
+    <label>Sell Native Lump Sum</label>
+    <precision>18</precision>
+    <scale>6</scale>
+    <type>Number</type>
+</CustomField>

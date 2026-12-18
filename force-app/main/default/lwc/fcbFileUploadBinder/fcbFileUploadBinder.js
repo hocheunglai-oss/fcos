@@ -45,9 +45,9 @@ export default class FcbFileUploadBinder extends LightningElement {
     }
 
     @api
-    async bindWithParent() {
+    async bindWithParent(bindFile = uploadFile) {
         if (this.fileId) {
-            await uploadFile({
+            await bindFile({
                 fileId: this.fileId,
                 relatedTo: this.relatedTo,
                 title: this.uploaderValue,
@@ -55,7 +55,9 @@ export default class FcbFileUploadBinder extends LightningElement {
             });
             await refreshApex(this.wiredFileUrls);
             this.handleReset();
+            return true;
         }
+        return false;
     }
 
     removeFile() {

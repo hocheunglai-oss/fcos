@@ -1,0 +1,102 @@
+.slds-table td,
+.slds-table th {
+    padding: 0.25rem 0.25rem;
+}
+
+.slds-input {
+    padding: 0 0.25rem 0 0.5rem;
+}
+
+.total-col{
+    text-align: right;
+}
+
+.light-purple-bg{
+    background-color: rgb(203, 195, 227);
+}
+.charge-desktop {
+    display: none;
+}
+
+@media (min-width: 768px) {
+    .charge-mobile {
+        display: none;
+    }
+
+    .charge-desktop {
+        display: block;
+        padding: 0 1rem;
+    }
+
+    .charge-head,
+    .charge-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 2rem;
+        gap: 1rem;
+    }
+
+    .charge-head {
+        padding: 0.7rem 0.85rem;
+        color: #52627a;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+    }
+
+    .charge-row {
+        padding: 1rem 0.85rem;
+        border: 1px solid #dce3ed;
+        border-radius: 0.5rem;
+        margin-bottom: 0.75rem;
+        background: #fff;
+        overflow: visible;
+    }
+
+    .charge-shared,
+    .charge-side,
+    .charge-field {
+        min-width: 0;
+    }
+
+    .charge-group-label {
+        color: #233651;
+        font-weight: 700;
+        margin-bottom: 0.5rem;
+    }
+
+    .charge-field {
+        display: block;
+        margin-bottom: 0.65rem;
+    }
+
+    .charge-label {
+        display: block;
+        color: #52627a;
+        font-size: 0.75rem;
+        margin-bottom: 0.25rem;
+    }
+
+    .charge-price-row,
+    .charge-terms,
+    .charge-shared-bottom {
+        display: grid;
+        grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
+        align-items: start;
+        gap: 0.65rem;
+    }
+
+    .charge-fixed {
+        align-self: end;
+        padding-bottom: 0.8rem;
+        white-space: nowrap;
+    }
+
+    .charge-actions {
+        text-align: right;
+    }
+
+    .charge-add {
+        padding: 0.25rem 0.25rem 0.75rem;
+    }
+}
