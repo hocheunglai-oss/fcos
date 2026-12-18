@@ -14,7 +14,7 @@ import { assertFrozenWorkflow, githubClient, nativeWorkflowPath } from './lib/ra
 import { githubRequestDiagnostic } from './lib/rapid-release/github-request-diagnostic.mjs';
 import { verifyProformaDateDeveeGithub } from './lib/rapid-release/proforma-date-devee-owner.mjs';
 import { publishSalesforceMetadataMirror } from './lib/rapid-release/salesforce-metadata-release-mirror.mjs';
-import { readSalesforceMetadataEvidenceOwner, salesforceMetadataDecision, salesforceMetadataWorkflow, withSalesforceMetadataReleaseOwner } from
+import { readSalesforceMetadataEvidenceOwner, salesforceMetadataDecision, salesforceMetadataWorkflow, verifyRetiredSalesforceProduction, withSalesforceMetadataReleaseOwner } from
   './lib/rapid-release/salesforce-metadata-release-owner.mjs';
 import { assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, loadRoutineSalesforceMetadataCandidate, salesforceSandboxEvidenceProof, verifySalesforceMetadataReleasePlan } from
   './lib/rapid-release/salesforce-metadata-release-plan.mjs';
@@ -140,6 +140,7 @@ async function readProductionSandbox(github, scope, chain, source) {
   assertSalesforceSandboxAvailable(records, scope);
   const recovery = scope.adoptedSandbox;
   if (!recovery) return readSandbox(github, scope, chain, source);
+  if (recovery.retiredProductionRunId) await verifyRetiredSalesforceProduction(github, recovery);
   const legacyScope = { ...scope, releaseId: recovery.releaseId, manifestHash: recovery.manifestHash,
     controllerSha: recovery.controllerSha };
   const originalJournal = journalFor(github, legacyScope);
@@ -312,7 +313,7 @@ async function verifySandboxForProduction({ env, scope, cwd, source }) {
     const { candidate, plan } = source;
     const provider = cliSalesforceProvider({ cwd: candidate, policy, commandEnvironment: auth });
     const readbacks = reviewedReleaseReadbacks({ provider, plan, candidate, scope });
-    await verifyInParallel({ candidate, plan, auth, installed: true, reports: sandbox, historical: Boolean(scope.adoptedSandbox?.failedProductionRunId),
+    await verifyInParallel({ candidate, plan, auth, installed: true, reports: sandbox, historical: Boolean(scope.adoptedSandbox?.failedProductionRunId && !scope.adoptedSandbox.retiredProductionRunId),
       prepare: () => readbacks.checkMirror(sandbox.mirror.commit, sandbox.devee.deploymentJob) });
     readbacks.unchanged();
     await assertLive(scope);
@@ -407,6 +408,9 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
         await journal.append('release.prepared', { ...state, ownerDigest: await own(),
           adoptedSandboxReceiptId: scope.adoptedSandbox.sandboxReceiptId,
           adoptedSandboxManifestHash: scope.adoptedSandbox.manifestHash,
+          ...(scope.adoptedSandbox.retiredProductionRunId && {
+            retiredProductionRunId: scope.adoptedSandbox.retiredProductionRunId,
+          }),
           ...(scope.adoptedSandbox.failedProductionRunId && {
             reconciledProductionRunId: scope.adoptedSandbox.failedProductionRunId,
           }) },

@@ -10,7 +10,7 @@ import { canonical, digest, requireCondition as check, targets } from './lib/rap
 import { readActiveHandover } from './lib/rapid-release/handover-adapter.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { assertFrozenWorkflow, nativeWorkflowPath } from './lib/rapid-release/providers.mjs';
-import { salesforceMetadataDecision, salesforceMetadataWorkflow } from './lib/rapid-release/salesforce-metadata-release-owner.mjs';
+import { salesforceMetadataDecision, salesforceMetadataWorkflow, verifyRetiredSalesforceProduction } from './lib/rapid-release/salesforce-metadata-release-owner.mjs';
 import { loadRoutineSalesforceMetadataCandidate, verifySalesforceMetadataReleasePlan } from './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 
 const repositoryId = 1278654816;
@@ -190,7 +190,8 @@ async function prepare({ mode, manifest, candidate }) {
   // The hosted Production evidence step rechecks each immutable sandbox job and
   // current inventory. This command only selects evidence and submits workflow runs.
   const sourceScope = scope.adoptedSandbox ? { ...scope, ...scope.adoptedSandbox } : scope;
-  check(!sourceScope.failedProductionRunId, 'SALESFORCE_ROUTINE_SPECIALIZED_RECOVERY_REQUIRED');
+  check(!sourceScope.failedProductionRunId || sourceScope.retiredProductionRunId, 'SALESFORCE_ROUTINE_SPECIALIZED_RECOVERY_REQUIRED');
+  if (sourceScope.retiredProductionRunId) await verifyRetiredSalesforceProduction(github, sourceScope);
   const ownJournal = journal(github, scope);
   const sourceJournal = sourceScope === scope ? ownJournal : journal(github, sourceScope);
   const deadline = Date.now() + 30 * 60000;

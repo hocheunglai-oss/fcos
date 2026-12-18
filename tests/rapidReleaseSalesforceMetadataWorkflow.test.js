@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { assertFrozenWorkflow } from '../scripts/lib/rapid-release/providers.mjs';
-import { salesforceMetadataDecision, salesforceMetadataWorkflow, verifySalesforceMetadataNativeDecision } from
+import { elektraSandboxRecovery as elektra } from '../scripts/lib/rapid-release/salesforce-metadata-release-plan.mjs';
+import { assertRetiredSalesforceProduction, salesforceMetadataDecision, salesforceMetadataWorkflow, verifySalesforceMetadataNativeDecision } from
   '../scripts/lib/rapid-release/salesforce-metadata-release-owner.mjs';
 
 const sha = character => character.repeat(40);
@@ -100,4 +101,24 @@ test('sandbox owner dispatch uses the isolated protected environment without a P
     /PROTECTION_CHANGED/);
   assert.throws(() => verifySalesforceMetadataNativeDecision({ ...input, run: { ...run, actor: { id: 1, login: 'another-user' } } }),
     /NATIVE_OWNER_CHANGED/);
+});
+
+test('ELEKTRA retirement requires an unapproved attempt with no Production steps', () => {
+  const decision = salesforceMetadataDecision({ phase: 'production', manifestHash: elektra.retiredManifestHash,
+    sandboxReceiptId: elektra.sandboxReceiptId });
+  const run = { id: elektra.retiredProductionRunId, repository: { id: 1278654816, full_name: repository },
+    head_sha: elektra.originalDispatcherSha, head_branch: 'main', run_attempt: 1, event: 'workflow_dispatch',
+    status: 'completed', conclusion: 'cancelled', display_title: decision.title,
+    path: salesforceMetadataWorkflow + '@refs/heads/main', actor: operator, triggering_actor: operator };
+  const job = { name: 'production', run_id: run.id, run_attempt: 1, status: 'completed', conclusion: 'cancelled', steps: [] };
+  const input = { recovery: elektra, run, jobs: [job], reviews: [], pending: [] };
+  assert.doesNotThrow(() => assertRetiredSalesforceProduction(input));
+  for (const change of [
+    { run: { ...run, run_attempt: 2 } },
+    { run: { ...run, status: 'waiting' } },
+    { reviews: [{ state: 'approved', user: operator }] },
+    { pending: [{ environment: { id: gateId } }] },
+    { jobs: [] },
+    { jobs: [{ ...job, steps: [{ name: 'Set up job' }] }] },
+  ]) assert.throws(() => assertRetiredSalesforceProduction({ ...input, ...change }), /RETIRED_RUN_NOT_PROVEN/);
 });

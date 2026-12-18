@@ -28,6 +28,33 @@ export function salesforceMetadataDecision({ phase, manifestHash, sandboxReceipt
   };
 }
 
+export function assertRetiredSalesforceProduction({ recovery, run, jobs, reviews, pending }) {
+  const decision = salesforceMetadataDecision({ phase: 'production', manifestHash: recovery.retiredManifestHash,
+    sandboxReceiptId: recovery.sandboxReceiptId });
+  const production = jobs?.filter(job => job.name === decision.job);
+  check(run?.id === recovery.retiredProductionRunId && run.repository?.id === repositoryId
+    && run.repository.full_name === targets().repository && run.head_sha === recovery.originalDispatcherSha
+    && run.head_branch === 'main' && run.event === 'workflow_dispatch' && run.run_attempt === 1
+    && run.status === 'completed' && run.conclusion === 'cancelled' && run.display_title === decision.title
+    && nativeWorkflowPath(run) === salesforceMetadataWorkflow && owner(run.actor) && owner(run.triggering_actor)
+    && Array.isArray(reviews) && reviews.length === 0 && Array.isArray(pending) && pending.length === 0
+    && production?.length === 1 && production[0].run_id === run.id && production[0].run_attempt === 1
+    && production[0].status === 'completed' && production[0].conclusion === 'cancelled'
+    && Array.isArray(production[0].steps) && production[0].steps.length === 0,
+  'SALESFORCE_METADATA_RETIRED_RUN_NOT_PROVEN');
+}
+
+export async function verifyRetiredSalesforceProduction(github, recovery) {
+  const path = repo + '/actions/runs/' + recovery.retiredProductionRunId;
+  const [run, jobs, reviews, pending] = await Promise.all([
+    github.read(path), github.read(path + '/attempts/1/jobs?per_page=100'),
+    github.read(path + '/approvals'), github.read(path + '/pending_deployments'),
+  ]);
+  assertRetiredSalesforceProduction({ recovery, run, jobs: jobs.jobs, reviews, pending });
+  await assertFrozenWorkflow({ github, controllerSha: recovery.controllerSha, dispatcherSha: run.head_sha,
+    path: salesforceMetadataWorkflow });
+}
+
 export function verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate, reviews, runId, dispatcherSha, decision }) {
   check(run?.id === runId && run.repository?.id === repositoryId && run.repository.full_name === targets().repository
     && run.head_sha === dispatcherSha && run.head_branch === 'main' && run.run_attempt === 1

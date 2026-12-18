@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
-import { assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, invoiceOverviewSandboxRecovery as overview, salesforceSandboxEvidenceProof, verifyRoutineSalesforceMetadataScope, verifySalesforceMetadataReleasePlan } from
+import { assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, elektraSandboxRecovery as elektra, invoiceOverviewSandboxRecovery as overview, salesforceSandboxEvidenceProof, verifyRoutineSalesforceMetadataScope, verifySalesforceMetadataReleasePlan } from
   '../scripts/lib/rapid-release/salesforce-metadata-release-plan.mjs';
 
 const sha = value => value.repeat(40);
@@ -187,6 +187,29 @@ test('Invoice Overview recovery carries the exact historical package onto the cu
     { candidateSha: sha('9') },
     { priorMirror: { ...manifest.priorMirror, commit: sha('9') } },
     { adoptedSandbox: { ...manifest.adoptedSandbox, sandboxReceiptId: overview.sandboxReceiptId + 1 } },
+  ]) assert.throws(() => verifySalesforceMetadataReleasePlan(input({ ...manifest, ...change })), /RECOVERY_SOURCE_CHANGED/);
+});
+
+test('ELEKTRA adoption retains the original manifest and binds the replacement live app', () => {
+  const manifest = sample({
+    releaseId: elektra.recoveryReleaseId, candidateSha: elektra.candidateSha, liveAppSha: elektra.liveAppSha,
+    priorMirror: { pullRequest: 9, commit: '2c710c308fe0545d70c9768ad8e92afb333826d5',
+      ownedSourceSha256: 'b723168aec07af59db92aa04b161d0156d05d50f11479e8cc9aed014b3a37982' },
+    manifestPath: 'manifest/elektra-bdn.xml', reviewPath: 'manifest/elektra-bdn-review.json',
+    reviewedFingerprint: '2b3e02f18a095f0a3909887e5705f4341f08da3bf05bedecd341f39db52eaada',
+    ownedSourceSha256: 'f6109409f71300211fb69fafbcbf2fb943d4f6407ecf48c1ded0e9cd8e727a50',
+    convertedPackageSha256: '2913a8603f4e13afc16b1cd6785a3a1c02b3403ccc5263a63f859c819ddef42c',
+    adoptedSandbox: { releaseId: elektra.releaseId, controllerSha: elektra.controllerSha,
+      manifestHash: elektra.manifestHash, sandboxReceiptId: elektra.sandboxReceiptId },
+  });
+  assert.deepEqual(verifySalesforceMetadataReleasePlan(input(manifest)).adoptedSandbox, elektra);
+  for (const change of [
+    { liveAppSha: elektra.originalLiveAppSha },
+    { liveAppSha: '65878ea1e33af6fec0c59a0bcf748ccc51c6fbc3' },
+    { releaseId: 'elektra-other-release' },
+    { convertedPackageSha256: hash('8') },
+    { candidateSha: sha('9') },
+    { adoptedSandbox: { ...manifest.adoptedSandbox, sandboxReceiptId: 8656028662 } },
   ]) assert.throws(() => verifySalesforceMetadataReleasePlan(input({ ...manifest, ...change })), /RECOVERY_SOURCE_CHANGED/);
 });
 

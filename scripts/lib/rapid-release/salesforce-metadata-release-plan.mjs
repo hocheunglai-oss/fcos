@@ -31,6 +31,22 @@ export const invoiceOverviewSandboxRecovery = Object.freeze({
   originalProductionCheckSince: '2026-12-14T04:55:55Z',
 });
 
+export const elektraSandboxRecovery = Object.freeze({
+  releaseId: 'elektra-bdn-native-projection-after-outlook-third-cleanup',
+  recoveryReleaseId: 'elektra-bdn-native-projection-after-app-promotion',
+  controllerSha: '1f3291c62a5387aa0143c150c5971025797bf138',
+  candidateSha: '239f2a02c9cd1fc4af76985ee3165069dd7b2715',
+  originalLiveAppSha: '68f709ee89bb002eb5e75bc378c07d1bfb057dac',
+  liveAppSha: '59882ea38f608fe89ee5cd234f34ce631dee1e4b',
+  manifestHash: 'fa08059422c53af876c6e02131898bf86f837e45e265d9dbafcc8729ced9c109',
+  sandboxReceiptId: 8656028661,
+  sandboxRunId: 50242369441,
+  failedProductionRunId: 50243384694,
+  retiredProductionRunId: 50257711531,
+  retiredManifestHash: 'a9343288f0dce9c1d1bbd00221632721a2f36ace0f05efb76b381020d455c165',
+  originalDispatcherSha: '355fddc57032e50ae74cc0a738d0fdee495ca964',
+});
+
 export function assertOriginalSalesforceProductionAbsent(history, originalTitle) {
   const records = history?.workflow_runs;
   check(Array.isArray(records) && history.total_count === records.length
@@ -82,14 +98,23 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
           && reviewed.manifestHash === overview.manifestHash && reviewed.sandboxReceiptId === overview.sandboxReceiptId
           && activeController !== overview.controllerSha, 'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
       }
-      const originalLiveAppSha = acceptedOverview ? overview.originalLiveAppSha
+      const elektra = elektraSandboxRecovery;
+      const acceptedElektra = manifest.releaseId === elektra.recoveryReleaseId;
+      if (acceptedElektra) {
+        check(candidateSha === elektra.candidateSha && manifest.liveAppSha === elektra.liveAppSha
+          && reviewed.releaseId === elektra.releaseId && reviewed.controllerSha === elektra.controllerSha
+          && reviewed.manifestHash === elektra.manifestHash && reviewed.sandboxReceiptId === elektra.sandboxReceiptId
+          && activeController !== elektra.controllerSha, 'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
+      }
+      const originalLiveAppSha = acceptedElektra ? elektra.originalLiveAppSha
+        : acceptedOverview ? overview.originalLiveAppSha
         : acceptedInvoice ? 'aa715cdab5fedd6d9db501d2b0f00b8ca9dca393' : original.liveAppSha;
       const historical = { ...original, liveAppSha: originalLiveAppSha };
       check(releaseId(reviewed.releaseId) && reviewed.releaseId !== manifest.releaseId && isSha(reviewed.controllerSha)
         && Number.isSafeInteger(reviewed.sandboxReceiptId) && reviewed.sandboxReceiptId > 0
         && digest({ ...historical, releaseId: reviewed.releaseId, controllerSha: reviewed.controllerSha }) === reviewed.manifestHash,
       'SALESFORCE_METADATA_RELEASE_RECOVERY_SOURCE_CHANGED');
-      adoptedSandbox = { ...reviewed, ...(acceptedOverview && { sandboxRunId: overview.sandboxRunId,
+      adoptedSandbox = acceptedElektra ? elektra : { ...reviewed, ...(acceptedOverview && { sandboxRunId: overview.sandboxRunId,
         originalProductionCheckSince: overview.originalProductionCheckSince }) };
     } else {
       const anchor = proformaEmailSandboxRecovery;
