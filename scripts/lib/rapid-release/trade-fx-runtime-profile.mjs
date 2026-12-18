@@ -770,8 +770,8 @@ export const BIMCO_PREFILL_BASELINE = Object.freeze({
   schemaDigest: AI_MODEL_CATALOG_LIVE.schemaDigest,
 });
 
-function isBimcoPrefill(manifest) {
-  return routineReporterScope(manifest?.paths) === 'bimco-prefill' && isRoutineAppReporterContinuation(manifest);
+function isBimcoReview(manifest) {
+  return ['bimco-prefill', 'bimco-priority'].includes(routineReporterScope(manifest?.paths)) && isRoutineAppReporterContinuation(manifest);
 }
 
 function isVariableChargeBdnDelivery(manifest) {
@@ -782,12 +782,12 @@ function isVariableChargeBdnDelivery(manifest) {
 export function carriesTermsPilot(manifest) {
   return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
-    || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoPrefill(manifest)
+    || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
     || isVariableChargeBdnDelivery(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoPrefill(manifest)
+  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
   enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
@@ -833,6 +833,11 @@ export const OUTLOOK_AFTER_BIMCO_LIVE = Object.freeze({
   ...OUTLOOK_NATIVE_HANDOFF_LIVE,
   sha: '7541a95c7ea7d62a1bd1fd4c2eed6c5c78a8d1b3',
   deploymentId: 'dpl_7fH8G4odHehejDHr2SGorZTq4Nmc',
+});
+export const BIMCO_PRIORITY_LIVE = Object.freeze({
+  ...OUTLOOK_AFTER_BIMCO_LIVE,
+  sha: '68f709ee89bb002eb5e75bc378c07d1bfb057dac',
+  deploymentId: 'dpl_9VAEfHcEjX6pKHARkpmEDW4QmUAy',
 });
 export const OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID = 'rapid-7541a95c7ea7-outlook-native-handoff-qualification';
 const outlookAfterBimcoSource = Object.freeze({
@@ -1174,6 +1179,12 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && Object.entries(outlookNativeHandoffBaselines.get(candidate.sha)).every(([key,value]) => previous?.[key] === value)
         && candidate?.lockDigest === outlookNativeHandoffSource.lockDigest
         && selection?.modules.includes('terms_management'), 'OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID');
+    }
+    if (routineReporterScope(paths) === 'bimco-priority') {
+      enforce(candidate?.sha === '5bebe643556a098143a6b8936db17748337aa5b6'
+        && Object.entries(BIMCO_PRIORITY_LIVE).every(([key, value]) => previous?.[key] === value)
+        && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
+        && selection?.modules.includes('terms_management'), 'BIMCO_PRIORITY_BASELINE_INVALID');
     }
     if (routineReporterScope(paths) === 'bimco-prefill') {
       enforce(candidate?.sha === '7541a95c7ea7d62a1bd1fd4c2eed6c5c78a8d1b3'
