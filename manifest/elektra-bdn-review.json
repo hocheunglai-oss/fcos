@@ -2,12 +2,20 @@
   "schemaVersion": 1,
   "releaseMode": "reviewed-manifest-incremental-v1",
   "baselineMode": "read-only-owned-tree-inventory",
-  "baselineCommit": "74ec6de2de39172024b61e668c74bdfae5311233",
-  "baselineSourceTreeHash": "2207974ff93a6fdcbb11c1b924192b70a46ef43c14854dfb12f2a6ce10d2b279",
-  "baselineInventoryHash": "0d4bd5d8d07390fe80f92a3f06071457a1ba26bbe14266b031a2c9c01fd4b2fa",
-  "sourceTreeHash": "b723168aec07af59db92aa04b161d0156d05d50f11479e8cc9aed014b3a37982",
-  "manifestSha256": "4ea1b0f996db6afe2ea80ec86a086ebc3721c0c6fd413f7271e94982f771f3ce",
+  "baselineCommit": "ea50fedf1f6326dedd1858c4a99bca5d48fed954",
+  "baselineSourceTreeHash": "b723168aec07af59db92aa04b161d0156d05d50f11479e8cc9aed014b3a37982",
+  "baselineInventoryHash": "8d2704cfee137b37aaffb7b4b510f4dbdde8d66846d541c432ca5a50071f8de5",
+  "sourceTreeHash": "f6109409f71300211fb69fafbcbf2fb943d4f6407ecf48c1ded0e9cd8e727a50",
+  "manifestSha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9",
   "components": [
+    {
+      "id": "ApexClass:TestDataFactory",
+      "files": [
+        "classes/TestDataFactory.cls",
+        "classes/TestDataFactory.cls-meta.xml"
+      ],
+      "dependsOn": []
+    },
     {
       "id": "ApexClass:VariableChargeInvoiceReadinessService",
       "files": [
@@ -23,6 +31,7 @@
         "classes/VariableChargeReadinessTest.cls-meta.xml"
       ],
       "dependsOn": [
+        "ApexClass:TestDataFactory",
         "ApexClass:VariableChargeInvoiceReadinessService"
       ]
     },
@@ -33,14 +42,26 @@
         "classes/VariableChargeRestTest.cls-meta.xml"
       ],
       "dependsOn": [
+        "ApexClass:TestDataFactory",
+        "ApexClass:VariableChargeInvoiceReadinessService"
+      ]
+    },
+    {
+      "id": "ApexClass:VariableChargeTradingFxTest",
+      "files": [
+        "classes/VariableChargeTradingFxTest.cls",
+        "classes/VariableChargeTradingFxTest.cls-meta.xml"
+      ],
+      "dependsOn": [
+        "ApexClass:TestDataFactory",
         "ApexClass:VariableChargeInvoiceReadinessService"
       ]
     }
   ],
   "dependencyReview": {
     "complete": true,
-    "reviewer": "FCOS BDN timing and approval review",
-    "evidence": "The existing Salesforce BDN delivery date supplies review timing only when the STEM delivery date is blank and every active product line has a date. Both approval gates use current delivery evidence. The DEVEE validation passed 46 tests covering REST confirmation and invalidation after a corrected BDN date."
+    "reviewer": "FCOS BDN and QAT fixture recovery review",
+    "evidence": "Original protected sandbox 50229050077 installed the BDN service and tests in DEVEE and verified mirror 2c710c30. QAT check-only failed before HTTP because the shared Quote-close test setup tried to upload Seasearcher reports. The direct synthetic STEM fixture uses existing test factory helpers and bypasses triggers only during synthetic fixture insertion. DEVEE validation 0AfHF000007QNhh0AG passed all 46 tests. QAT and Production retain their pre-release review baselines."
   },
   "testPlan": {
     "level": "RunSpecifiedTests",
@@ -56,7 +77,7 @@
     "devee": {
       "orgId": "00D1m0000008kioEAA",
       "baseline": {
-        "inventoryHash": "ca03b4a3de628a520c4c16f9c90a608c819d06629f42680a0a2f5e13bdffe0d1",
+        "inventoryHash": "3bf8fb682c1c36e3d54664f8e4b01c519f1d4b75f46ae1e850af57d4f2809166",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -1583,16 +1604,16 @@
             "size": 174
           },
           "classes/VariableChargeInvoiceReadinessService.cls": {
-            "sha256": "31088094ae5c69641ed5eb224923c3d34fdd3e0358c4c93ee1de1e6209c5cb44",
-            "size": 77823
+            "sha256": "ea6a0937f61e2c57a4f8473ffc47a3c3870fee5befed0510c2c4c562c3c0743d",
+            "size": 80370
           },
           "classes/VariableChargeInvoiceReadinessService.cls-meta.xml": {
             "sha256": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
             "size": 174
           },
           "classes/VariableChargeReadinessTest.cls": {
-            "sha256": "e3bc470f8924c5706fe806598d80eb8a1610d746fd8bd70dd641e8b5b5ed56ed",
-            "size": 41844
+            "sha256": "887ea7f93f831f4408eab4e7bb34fa3a417d67fef2ad21da175a512555841037",
+            "size": 43115
           },
           "classes/VariableChargeReadinessTest.cls-meta.xml": {
             "sha256": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
@@ -1607,8 +1628,8 @@
             "size": 174
           },
           "classes/VariableChargeRestTest.cls": {
-            "sha256": "e49d07d312bbc5830ea4f6c14c001f0ba3f38f6dd3c08dee2a9b34090b62349a",
-            "size": 14788
+            "sha256": "2f31a7152f797ec3a3331e263a36465e852f2b6bae31b9a5095f787a298a33ed",
+            "size": 18930
           },
           "classes/VariableChargeRestTest.cls-meta.xml": {
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
@@ -6281,7 +6302,7 @@
         }
       },
       "final": {
-        "inventoryHash": "3bf8fb682c1c36e3d54664f8e4b01c519f1d4b75f46ae1e850af57d4f2809166",
+        "inventoryHash": "35c1bb5f3afde916c428b463fa77a0d46eb766fff458b8304275308762c400cb",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -7784,8 +7805,8 @@
             "size": 174
           },
           "classes/TestDataFactory.cls": {
-            "sha256": "37b1f8fb0bd5268d39d78abd8f4c9c0274cf5053c5893ba041dbbb444baf9e2b",
-            "size": 38080
+            "sha256": "33025c3a781599bc92379aec24f09270d9a2313b70b702bbd20bb84980806e5e",
+            "size": 39576
           },
           "classes/TestDataFactory.cls-meta.xml": {
             "sha256": "2137bde61b45c8fb2a04c559d6f8a64a4c5e9c4f90cfc3e8b5e1fcebe022bbea",
@@ -7816,8 +7837,8 @@
             "size": 174
           },
           "classes/VariableChargeReadinessTest.cls": {
-            "sha256": "887ea7f93f831f4408eab4e7bb34fa3a417d67fef2ad21da175a512555841037",
-            "size": 43115
+            "sha256": "832ec2ab10eedb292ac38c8cb22ff366d5fb2970ce8f975e3729aafc3e59e72c",
+            "size": 43112
           },
           "classes/VariableChargeReadinessTest.cls-meta.xml": {
             "sha256": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
@@ -7832,8 +7853,8 @@
             "size": 174
           },
           "classes/VariableChargeRestTest.cls": {
-            "sha256": "2f31a7152f797ec3a3331e263a36465e852f2b6bae31b9a5095f787a298a33ed",
-            "size": 18930
+            "sha256": "093442553355ef51e96003b340220aaa4a62f2cf79156fc823ac6afd683e1251",
+            "size": 18927
           },
           "classes/VariableChargeRestTest.cls-meta.xml": {
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
@@ -7848,8 +7869,8 @@
             "size": 174
           },
           "classes/VariableChargeTradingFxTest.cls": {
-            "sha256": "26664166ad552bdf6eafb747c9cfe887dbabb20104c8934bf688c397201fc4dc",
-            "size": 4082
+            "sha256": "b4f0611c7afba983a10cfe9fb7c6f03c19adbd8ffa9cb4e977f8fe60e3b44f9f",
+            "size": 4079
           },
           "classes/VariableChargeTradingFxTest.cls-meta.xml": {
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
@@ -18730,7 +18751,7 @@
         }
       },
       "final": {
-        "inventoryHash": "80704b73af300988732f4b1ebf83fd98d3eca03ac15c58ea32c35022c57478ab",
+        "inventoryHash": "1d64ecd66d44465b85987379717429a164e15407fe8b4d0e016bd458ebca2610",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -20233,8 +20254,8 @@
             "size": 174
           },
           "classes/TestDataFactory.cls": {
-            "sha256": "37b1f8fb0bd5268d39d78abd8f4c9c0274cf5053c5893ba041dbbb444baf9e2b",
-            "size": 38080
+            "sha256": "33025c3a781599bc92379aec24f09270d9a2313b70b702bbd20bb84980806e5e",
+            "size": 39576
           },
           "classes/TestDataFactory.cls-meta.xml": {
             "sha256": "2137bde61b45c8fb2a04c559d6f8a64a4c5e9c4f90cfc3e8b5e1fcebe022bbea",
@@ -20265,8 +20286,8 @@
             "size": 174
           },
           "classes/VariableChargeReadinessTest.cls": {
-            "sha256": "887ea7f93f831f4408eab4e7bb34fa3a417d67fef2ad21da175a512555841037",
-            "size": 43115
+            "sha256": "832ec2ab10eedb292ac38c8cb22ff366d5fb2970ce8f975e3729aafc3e59e72c",
+            "size": 43112
           },
           "classes/VariableChargeReadinessTest.cls-meta.xml": {
             "sha256": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
@@ -20281,8 +20302,8 @@
             "size": 174
           },
           "classes/VariableChargeRestTest.cls": {
-            "sha256": "2f31a7152f797ec3a3331e263a36465e852f2b6bae31b9a5095f787a298a33ed",
-            "size": 18930
+            "sha256": "093442553355ef51e96003b340220aaa4a62f2cf79156fc823ac6afd683e1251",
+            "size": 18927
           },
           "classes/VariableChargeRestTest.cls-meta.xml": {
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
@@ -20297,8 +20318,8 @@
             "size": 174
           },
           "classes/VariableChargeTradingFxTest.cls": {
-            "sha256": "26664166ad552bdf6eafb747c9cfe887dbabb20104c8934bf688c397201fc4dc",
-            "size": 4082
+            "sha256": "b4f0611c7afba983a10cfe9fb7c6f03c19adbd8ffa9cb4e977f8fe60e3b44f9f",
+            "size": 4079
           },
           "classes/VariableChargeTradingFxTest.cls-meta.xml": {
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
@@ -31187,7 +31208,7 @@
         }
       },
       "final": {
-        "inventoryHash": "9e926192b54a4e750e36a0d68c8dfd4a7ba79798dcac58fd414e84233ecba055",
+        "inventoryHash": "1684cba52d0c6a1fcc81d886dec9c1a250d624e9979172c2f70bc0643d399347",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -32690,8 +32711,8 @@
             "size": 174
           },
           "classes/TestDataFactory.cls": {
-            "sha256": "37b1f8fb0bd5268d39d78abd8f4c9c0274cf5053c5893ba041dbbb444baf9e2b",
-            "size": 38080
+            "sha256": "33025c3a781599bc92379aec24f09270d9a2313b70b702bbd20bb84980806e5e",
+            "size": 39576
           },
           "classes/TestDataFactory.cls-meta.xml": {
             "sha256": "2137bde61b45c8fb2a04c559d6f8a64a4c5e9c4f90cfc3e8b5e1fcebe022bbea",
@@ -32722,8 +32743,8 @@
             "size": 174
           },
           "classes/VariableChargeReadinessTest.cls": {
-            "sha256": "887ea7f93f831f4408eab4e7bb34fa3a417d67fef2ad21da175a512555841037",
-            "size": 43115
+            "sha256": "832ec2ab10eedb292ac38c8cb22ff366d5fb2970ce8f975e3729aafc3e59e72c",
+            "size": 43112
           },
           "classes/VariableChargeReadinessTest.cls-meta.xml": {
             "sha256": "a242f6e22b472afffbd726be71165de394e417355cdf1edd81b5601278ddea32",
@@ -32738,8 +32759,8 @@
             "size": 174
           },
           "classes/VariableChargeRestTest.cls": {
-            "sha256": "2f31a7152f797ec3a3331e263a36465e852f2b6bae31b9a5095f787a298a33ed",
-            "size": 18930
+            "sha256": "093442553355ef51e96003b340220aaa4a62f2cf79156fc823ac6afd683e1251",
+            "size": 18927
           },
           "classes/VariableChargeRestTest.cls-meta.xml": {
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
@@ -32754,8 +32775,8 @@
             "size": 174
           },
           "classes/VariableChargeTradingFxTest.cls": {
-            "sha256": "26664166ad552bdf6eafb747c9cfe887dbabb20104c8934bf688c397201fc4dc",
-            "size": 4082
+            "sha256": "b4f0611c7afba983a10cfe9fb7c6f03c19adbd8ffa9cb4e977f8fe60e3b44f9f",
+            "size": 4079
           },
           "classes/VariableChargeTradingFxTest.cls-meta.xml": {
             "sha256": "356db61093648679fc9b3a801e41d51c94fa51e993380eac65b0bb076a20b6b0",
@@ -37422,52 +37443,52 @@
     }
   },
   "inventoryManifests": {
-    "ca03b4a3de628a520c4c16f9c90a608c819d06629f42680a0a2f5e13bdffe0d1": {
-      "path": "manifest/elektra-bdn-inventory.xml",
-      "sha256": "b924ce9ad858b7af011badf6f50218a2061e350383d89c876c2e52b620b121c8",
-      "apex": {
-        "path": "manifest/elektra-bdn.xml",
-        "sha256": "4ea1b0f996db6afe2ea80ec86a086ebc3721c0c6fd413f7271e94982f771f3ce"
-      }
-    },
     "3bf8fb682c1c36e3d54664f8e4b01c519f1d4b75f46ae1e850af57d4f2809166": {
       "path": "manifest/elektra-bdn-inventory.xml",
-      "sha256": "b924ce9ad858b7af011badf6f50218a2061e350383d89c876c2e52b620b121c8",
+      "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
         "path": "manifest/elektra-bdn.xml",
-        "sha256": "4ea1b0f996db6afe2ea80ec86a086ebc3721c0c6fd413f7271e94982f771f3ce"
+        "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
+      }
+    },
+    "35c1bb5f3afde916c428b463fa77a0d46eb766fff458b8304275308762c400cb": {
+      "path": "manifest/elektra-bdn-inventory.xml",
+      "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
+      "apex": {
+        "path": "manifest/elektra-bdn.xml",
+        "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     },
     "3af4c5eb8020fe6fe62e4992755d56c4f1c5381eb7a53e6ead238ffcc80422f4": {
       "path": "manifest/elektra-bdn-inventory.xml",
-      "sha256": "b924ce9ad858b7af011badf6f50218a2061e350383d89c876c2e52b620b121c8",
+      "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
         "path": "manifest/elektra-bdn.xml",
-        "sha256": "4ea1b0f996db6afe2ea80ec86a086ebc3721c0c6fd413f7271e94982f771f3ce"
+        "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     },
-    "80704b73af300988732f4b1ebf83fd98d3eca03ac15c58ea32c35022c57478ab": {
+    "1d64ecd66d44465b85987379717429a164e15407fe8b4d0e016bd458ebca2610": {
       "path": "manifest/elektra-bdn-inventory.xml",
-      "sha256": "b924ce9ad858b7af011badf6f50218a2061e350383d89c876c2e52b620b121c8",
+      "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
         "path": "manifest/elektra-bdn.xml",
-        "sha256": "4ea1b0f996db6afe2ea80ec86a086ebc3721c0c6fd413f7271e94982f771f3ce"
+        "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     },
     "1913b55a5b8e1a49e741f20081c6e466138f191431c9b00c8d4941509df70c70": {
       "path": "manifest/elektra-bdn-inventory.xml",
-      "sha256": "b924ce9ad858b7af011badf6f50218a2061e350383d89c876c2e52b620b121c8",
+      "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
         "path": "manifest/elektra-bdn.xml",
-        "sha256": "4ea1b0f996db6afe2ea80ec86a086ebc3721c0c6fd413f7271e94982f771f3ce"
+        "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     },
-    "9e926192b54a4e750e36a0d68c8dfd4a7ba79798dcac58fd414e84233ecba055": {
+    "1684cba52d0c6a1fcc81d886dec9c1a250d624e9979172c2f70bc0643d399347": {
       "path": "manifest/elektra-bdn-inventory.xml",
-      "sha256": "b924ce9ad858b7af011badf6f50218a2061e350383d89c876c2e52b620b121c8",
+      "sha256": "ca64a3c7cac24cd244c89702ff1606f3fdbe73464a0bfb0d8edd791b68bc5ff1",
       "apex": {
         "path": "manifest/elektra-bdn.xml",
-        "sha256": "4ea1b0f996db6afe2ea80ec86a086ebc3721c0c6fd413f7271e94982f771f3ce"
+        "sha256": "ca118b5c57936d3c0de438076c164d226b95d9ed163ae7ccb6e82cce4bf136a9"
       }
     }
   }

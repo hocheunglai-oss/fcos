@@ -1,6 +1,6 @@
 @IsTest
 private class VariableChargeTradingFxTest {
-    @TestSetup static void fixtures() {TestDataFactory.prepareDataForNominationConfirmationFlow();}
+    @TestSetup static void fixtures() {TestDataFactory.prepareDataForVariableChargeReadiness();}
     @IsTest static void legacyProjectionRemainsByteEquivalentAndNativeEvidenceIsDirectional() {
         Id supplier=[SELECT Original_Supplier__c FROM STEM_Line_Item__c LIMIT 1].Original_Supplier__c;
         STEM_Line_Item__c row=new STEM_Line_Item__c(Original_Supplier__c=supplier,Buy_Currency__c='USD',Sell_Currency__c='USD');

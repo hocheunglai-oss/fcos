@@ -694,6 +694,33 @@ public  with sharing class TestDataFactory {
         insert marketPortfolioItems;
     }
 
+    public static void prepareDataForVariableChargeReadiness() {
+        Pricebook2 pricebook = insertPricebook('Standard Price Book', true);
+        Product2 product = insertTestProduct('DMA ISO2017 S0.1%', pricebook.Id, 'PETROLEUM', true);
+        Account buyer = createTestAccount('Test Buyer', 'BUYER', true);
+        Account supplier = createTestAccount('Test Supplier', 'SUPPLIER', true);
+        createTestPaymentTerm('2 P', 'Supplier', true);
+        createTestPaymentTerm('7', 'Buyer', true);
+        Vessel__c vessel = createTestVessel('TEST', '1234567', null, true);
+        Port__c port = createTestPort('Test port', 'CHINA', true);
+
+        // Seed the delivery records directly so test setup does not queue a Seasearcher upload.
+        Boolean previous = ContextManager.skipTriggers;
+        ContextManager.skipTriggers = true;
+        try {
+            STEM__c stem = new STEM__c(
+                Name = 'Variable Charge Readiness Test', RecordTypeId = FCBStatic.ORIGINATED_STEM_RT_ID,
+                Account__c = buyer.Id, Vessel__c = vessel.Id, Port__c = port.Id, Payment_Term__c = '7',
+                Invoice_Status__c = 'Un-Invoiced', Stem_Date__c = Date.today(),
+                Expected_Delivery_Date__c = Date.today()
+            );
+            insert stem;
+            createTestStemLineItem('DMA ISO2017 S0.1%', stem.Id, supplier.Id, product.Id, 100, 600, 500, 100, '2 P', true);
+        } finally {
+            ContextManager.skipTriggers = previous;
+        }
+    }
+
     public static void prepareDataForNominationConfirmationFlow() {
         Pricebook2 pricebook = insertPricebook('Standard Price Book', true);
         Product2 testProduct = insertTestProduct('DMA ISO2017 S0.1%', pricebook.Id, 'PETROLEUM', true);

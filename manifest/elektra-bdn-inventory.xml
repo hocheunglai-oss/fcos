@@ -180,12 +180,10 @@
         <members>StemTriggerHandlerTest</members>
         <members>SupplierInvoiceTriggerHandler</members>
         <members>SupplierInvoiceTriggerHandlerTest</members>
-        <members>TestDataFactory</members>
         <members>VFPDFGenerator</members>
         <members>VFPDFGeneratorTest</members>
         <members>VariableChargeRest</members>
         <members>VariableChargeSupplierHandler</members>
-        <members>VariableChargeTradingFxTest</members>
         <members>VesselTriggerHandler</members>
         <members>VesselTriggerHandlerTest</members>
         <members>InvoicingQueue</members>

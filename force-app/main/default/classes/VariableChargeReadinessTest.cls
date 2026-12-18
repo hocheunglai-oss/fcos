@@ -2,7 +2,7 @@
 private class VariableChargeReadinessTest {
     @TestSetup
     static void makeData() {
-        TestDataFactory.prepareDataForNominationConfirmationFlow();
+        TestDataFactory.prepareDataForVariableChargeReadiness();
     }
 
     private static Map<String, Id> prepareRequiredSupplier(Boolean manualOnly) {

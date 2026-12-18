@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Package xmlns="http://soap.sforce.com/2006/04/metadata">
     <types>
+        <members>TestDataFactory</members>
         <members>VariableChargeInvoiceReadinessService</members>
         <members>VariableChargeReadinessTest</members>
         <members>VariableChargeRestTest</members>
+        <members>VariableChargeTradingFxTest</members>
         <name>ApexClass</name>
     </types>
     <version>67.0</version>
