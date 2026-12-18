@@ -765,7 +765,7 @@ export const BIMCO_PREFILL_BASELINE = Object.freeze({
 });
 
 function isBimcoPrefill(manifest) {
-  return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'bimco-prefill';
+  return routineReporterScope(manifest?.paths) === 'bimco-prefill' && isRoutineAppReporterContinuation(manifest);
 }
 
 export function carriesTermsPilot(manifest) {

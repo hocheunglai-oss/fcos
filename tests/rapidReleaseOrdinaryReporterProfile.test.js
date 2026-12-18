@@ -146,3 +146,7 @@ test('BIMCO prefill only admits the reviewed successor and retains both pilot se
   assert.throws(() => createManifest({ ...input, previous: { ...previous, sha: 'f'.repeat(40) } }), /BIMCO_PREFILL_BASELINE_INVALID/);
   assert.throws(() => createManifest({ ...input, paths: [...input.paths, 'api/_termsManagement.js'] }));
 });
+
+test('baseline inspection runs before a candidate manifest exists', () => {
+  assert.doesNotThrow(() => assertOutlookTermsPilotDeployment(undefined, { id: 'dpl_baseline' }));
+});
