@@ -803,11 +803,13 @@ export const OUTLOOK_NATIVE_HANDOFF_LIVE = Object.freeze({
   schemaDigest: OUTLOOK_DEVEE_PILOT_LIVE.schemaDigest,
 });
 export const OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID = 'rapid-7609aed6194e-outlook-native-handoff-qualification';
-reporterHandoverAnchors.set(OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, [Object.freeze({
+const outlookNativeHandoffSource = Object.freeze({
   sha: OUTLOOK_NATIVE_HANDOFF_LIVE.sha,
   sourceDigest: '1e1946c4ed5b9d5cd5a90b7b258684b6d857cc994b763cd3b67ef203ee32b79d',
   lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23',
-}), OUTLOOK_NATIVE_HANDOFF_LIVE, 'OUTLOOK_NATIVE_HANDOFF']);
+});
+reporterHandoverAnchors.set(OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID,
+  [outlookNativeHandoffSource, OUTLOOK_NATIVE_HANDOFF_LIVE, 'OUTLOOK_NATIVE_HANDOFF']);
 
 const appReporterReleases = [AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
@@ -1123,7 +1125,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     if (routineReporterScope(paths) === 'outlook-native-handoff-fix') {
       enforce(isOutlookNativeHandoffFix({ runtimeProfile: profile, releaseId, candidate, paths })
         && Object.entries(OUTLOOK_NATIVE_HANDOFF_LIVE).every(([key,value]) => previous?.[key] === value)
-        && candidate?.lockDigest === RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest
+        && candidate?.lockDigest === outlookNativeHandoffSource.lockDigest
         && selection?.modules.includes('terms_management'), 'OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID');
     }
     if (routineReporterScope(paths) === 'buyer-invoice-overdue') {

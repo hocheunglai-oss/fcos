@@ -70,7 +70,7 @@ test('native Outlook fix binds its exact candidate and carries the live Terms pi
  const paths = reviewedRoutineReporterBlobs['outlook-native-handoff-fix'].map(([path]) => path);
  const options = {
   controllerSha:'a'.repeat(40),
-  candidate:{sha,sourceDigest:'b'.repeat(64),lockDigest:RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest},
+  candidate:{sha,sourceDigest:'b'.repeat(64),lockDigest:'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23'},
   previous:OUTLOOK_NATIVE_HANDOFF_LIVE,
   moduleInventory:[...DEFAULT_MODULE_INVENTORY,{id:'terms_management',path:'/terms-management'}],
   publicEnvironment:{VITE_SUPABASE_URL:`https://${targets().supabaseProject}.supabase.co`,VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_synthetic_qualification_only'},
@@ -82,6 +82,7 @@ test('native Outlook fix binds its exact candidate and carries the live Terms pi
  assert.equal(carriesTermsPilot(manifest), true);
  assert.equal(routineReporterScope([...paths, 'api/unrelated.js']), null);
  assert.throws(() => createManifest({...options, previous:OUTLOOK_DEVEE_PILOT_LIVE}), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);
+ assert.throws(() => createManifest({...options, candidate:{...options.candidate,lockDigest:'c'.repeat(64)}}), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);
  const otherSha = 'c'.repeat(40);
  assert.throws(() => createManifest({...options, candidate:{...options.candidate,sha:otherSha},releaseId:routineReporterReleaseId(otherSha)}), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);
  assert.throws(() => assertOutlookTermsPilotDeployment(manifest,{meta:{githubCommitSha:sha},env:['FCOS_TERMS_MODE']}), /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
