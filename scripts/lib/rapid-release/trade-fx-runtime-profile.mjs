@@ -863,6 +863,20 @@ export const OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID = 'rapid-68f709ee89bb-outlo
 reporterHandoverAnchors.set(OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
   [elektraBdnLiveSource, ELEKTRA_BDN_LIVE, 'OUTLOOK_DEVEE_BASELINE']);
 
+const variableChargePairedGmPrevious = Object.freeze({
+  ...ELEKTRA_BDN_LIVE,
+  sha: '65878ea1e33af6fec0c59a0bcf748ccc51c6fbc3',
+  deploymentId: 'dpl_CozFr1Y2md5cNF7ycNM6m9Y4RAVF',
+});
+export const VARIABLE_CHARGE_PAIRED_GM_HANDOVER_QUALIFICATION_ID = 'rapid-65878ea1e33a-variable-charge-paired-gm-qualification';
+const variableChargePairedGmHandoverSource = Object.freeze({
+  sha: variableChargePairedGmPrevious.sha,
+  sourceDigest: 'e2e885ed18a289b3d8e6922e9fb48a6314a4fbd2e93837c13cb70c20252bc36c',
+  lockDigest: elektraBdnLiveSource.lockDigest,
+});
+reporterHandoverAnchors.set(VARIABLE_CHARGE_PAIRED_GM_HANDOVER_QUALIFICATION_ID,
+  [variableChargePairedGmHandoverSource, variableChargePairedGmPrevious, 'VARIABLE_CHARGE_PAIRED_GM']);
+
 export const VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES = Object.freeze({
   adapter: 'variable-charge-paired-gm-migration',
   adapterDigest: '8888d370430c4b1be33ce49226635ef3ada8453c0348c1b35b07049096c2450d',
@@ -875,13 +889,13 @@ export const VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES = Object.freeze({
 });
 
 export const VARIABLE_CHARGE_PAIRED_GM_RELEASE = Object.freeze({
-  releaseId: 'rapid-e02323cac82a-variable-charge-paired-gm',
+  releaseId: 'rapid-4199a1d063b4-variable-charge-paired-gm',
   candidate: {
-    sha: 'e02323cac82a2fe6037147e25e6257171e2b20f6',
-    sourceDigest: 'cba35c3f0b39cbd35dee6e9bd39cd3db418795ef27c92a51b92b9addc20f698d',
+    sha: '4199a1d063b4946d9981b39fadd2e5a451d0f66e',
+    sourceDigest: '09c5581c8a812eea940c8618405ed50b5389601191b3b703a877b3d904ed7bd4',
     lockDigest: elektraBdnLiveSource.lockDigest,
   },
-  previous: ELEKTRA_BDN_LIVE,
+  previous: variableChargePairedGmPrevious,
   paths: [
     'api/_handlerPolicyRegistry.js',
     'api/_variableCharges.js',
@@ -1090,7 +1104,8 @@ export function isReleaseListControllerQualification(manifest) {
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
     OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
-    ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+    ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
+    VARIABLE_CHARGE_PAIRED_GM_HANDOVER_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
