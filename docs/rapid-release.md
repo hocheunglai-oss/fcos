@@ -190,6 +190,8 @@ For orchestration within one go-live decision, pin a prerequisite descriptor (`a
 
 ## Recovery and improvement
 
+DOLPHIN 09 run 50271533734 stopped before recording Production approval acceptance, a database prerequisite intent or a promotion intent. Its pre-migration admission used the post-migration phase. Dedicated reporter releases that require prerequisite readback now share the phase selector and schema policy. The initial check verifies the existing schema. The pre-alias check requires the exact migration receipt and verified schema. The DOLPHIN successor retains the reviewed application and migration bytes and uses a distinct release identity for the corrected controller.
+
 A Trading FX release stopped after a terminal QAT validation failure can use `tradingFxQatRecoveryReceiptId` only with an owner-recorded closure that binds the original database operation, mirror, QAT bootstrap and failed validation. The permitted source correction changes the sharing test fixture and its reviewed Salesforce source hash. The controller verifies the original Demo receipt against the original source, rereads the existing database result, and verifies original sandbox bootstrap packages, job results, permission assignments and native inventories. It validates the corrected metadata in DEVEE, publishes the complete corrected mirror, validates the corrected QAT package and continues through the usual protected Production gate. The new candidate requires its own build, staging proof and exact approval.
 
 

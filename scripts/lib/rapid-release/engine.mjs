@@ -8,7 +8,7 @@ import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBui
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
 import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
-import { carriesTermsPilot, isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { carriesTermsPilot, isTermsPilot, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, requiresDedicatedReporterPrerequisiteReadback, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -341,7 +341,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
   assertAuthorization(approval, manifest, staged);
   await provider.verifyApproval(approval, { manifest, staged });
   if (runtimeContinuation || dedicatedReporter) await requireTradeFxRuntimeAdmission({ manifest, manifestHash:digest(manifest),
-    phase:isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest) ? 'pre-prerequisites' : 'promote', staged,
+    phase: requiresDedicatedReporterPrerequisiteReadback(manifest) ? 'pre-prerequisites' : 'promote', staged,
     verify:verifyTradeFxRuntimeAdmission });
   const completeTradeFx = () => completeTradeFxCashWitness({
     manifest, approval, staged, journal, provider, verifyTradeFxCashWitness, publishReleaseLabel,
@@ -460,7 +460,7 @@ export async function promoteRelease({ manifest, journal, provider, approval, pr
       && proof.hourlyJobVerified === true && proof.flagVerified === true && proof.reporterGetVerified === true
       && proof.reporterUnauthenticatedGetDenied === true && proof.businessWrites === 0, 'STAFF_PAYMENT_PREALIAS_READINESS_UNVERIFIED');
   }
-  if (carriesTermsPilot(manifest) || isNomBWeeklyReporterContinuation(manifest) || isReleaseListReporterContinuation(manifest)) {
+  if (carriesTermsPilot(manifest) || isNomBWeeklyReporterContinuation(manifest) || requiresDedicatedReporterPrerequisiteReadback(manifest)) {
     await requireTradeFxRuntimeAdmission({ manifest, manifestHash: digest(manifest), phase: 'promote', staged,
       verify: verifyTradeFxRuntimeAdmission });
   }
