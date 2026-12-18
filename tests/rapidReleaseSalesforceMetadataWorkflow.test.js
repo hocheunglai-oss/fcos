@@ -23,6 +23,14 @@ test('harmless protected-main movement can keep the same active workflow and con
     path: salesforceMetadataWorkflow }), /DISPATCHER_WORKFLOW_CHANGED/);
 });
 
+test('Salesforce release reports the shared journal barrier without including provider details', () => {
+  const controllerSource = readFileSync(new URL('../scripts/release-salesforce-metadata.mjs', import.meta.url), 'utf8');
+  const allowlist = controllerSource.match(/const ownershipCodes = new Set\(\[([\s\S]+?)\]\);/u)?.[1];
+  assert.ok(allowlist);
+  assert.match(allowlist, /'EARLIER_RELEASE_OUTCOME_UNRESOLVED'/u);
+  assert.match(controllerSource, /ownershipCodes\.has\(owned\)/u);
+});
+
 test('Production decision binds the exact successful sandbox receipt', () => {
   const decision = salesforceMetadataDecision({ phase: 'production', manifestHash: hash('a'), sandboxReceiptId: 42 });
   const runId = 99;
