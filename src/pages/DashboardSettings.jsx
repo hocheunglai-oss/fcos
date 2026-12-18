@@ -94,7 +94,7 @@ export default function DashboardSettings() {
     koreaDesk: filters.koreaDeskMode === 'include' ? 'Korea Desk' : filters.koreaDeskMode === 'exclude' ? 'Exclude Korea Desk' : 'All',
   }), [filters.company, filters.counterparty?.name, filters.country, filters.datePreset, filters.group, filters.koreaDeskMode, filters.port]);
   const years = useMemo(() => getRecentYears(Math.max(new Date().getFullYear(), ...filters.selectedYears), 4), [filters.selectedYears]);
-  const productVolumeKpi = useMemo(() => ({ unitOfMeasure: summary?.productVolume?.unitOfMeasure || 'MT', quantity: summary?.productVolume?.quantity ?? null, breakdown: summary?.productVolume?.breakdown || [] }), [summary?.productVolume?.breakdown, summary?.productVolume?.quantity, summary?.productVolume?.unitOfMeasure]);
+  const productVolumeKpi = useMemo(() => ({ unitOfMeasure: summary?.productVolume?.unitOfMeasure || 'MT', quantity: summary?.productVolume?.quantity ?? null, packageMassMissing: summary?.productVolume?.packageMassMissing === true, breakdown: summary?.productVolume?.breakdown || [] }), [summary?.productVolume?.breakdown, summary?.productVolume?.packageMassMissing, summary?.productVolume?.quantity, summary?.productVolume?.unitOfMeasure]);
   const productVolumeUnit = productVolumeKpi.unitOfMeasure;
   const monthlyVolumeAxisUnit = productVolumeKpi.unitOfMeasure;
   const dashboardKpiSummary = useMemo(() => summary ? {

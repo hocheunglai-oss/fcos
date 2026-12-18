@@ -148,8 +148,17 @@ export function dashboardLineItemVolume(item, stemHasDelivery, {
       : null;
     const minimum = minimumSource ?? null;
     const isRange = minimum != null && maximum != null;
+    const quantity = isRange ? (minimum + maximum) / 2 : minimum;
+    const forecastPackageCount = finiteNumber(item?.QLIK_Quantity__c);
+    const forecastMass = finiteNumber(item?.QLIK_Quantity_in_MT__c);
+    // Use Salesforce's forecast mass only for the same package count this Dashboard reports.
+    if (!stemHasDelivery && item?.Unit_of_Measure__c === 'PAIL' && quantity != null
+      && forecastPackageCount != null && Math.abs(forecastPackageCount - quantity) < 1e-9
+      && forecastMass != null && Math.sign(forecastMass) === Math.sign(quantity)) {
+      return { quantity: forecastMass, unitOfMeasure: 'MT', minimum: forecastMass, maximum: forecastMass, isRange: false };
+    }
     return {
-      quantity: isRange ? (minimum + maximum) / 2 : minimum,
+      quantity,
       unitOfMeasure: packageUnit,
       minimum,
       maximum: isRange ? maximum : minimum,

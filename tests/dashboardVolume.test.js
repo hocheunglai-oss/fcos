@@ -45,6 +45,25 @@ test('pail tonnage applies only to the delivered quantity with the exact Salesfo
   }
 });
 
+test('expected pails use the Salesforce forecast mass when the quantity and unit match', () => {
+  const options = { lineItemUomField: 'Unit_of_Measure__c' };
+  const item = { Unit_of_Measure__c: 'PAIL', Quantity__c: 5, Quantity_in_MT__c: 0,
+    QLIK_Quantity__c: 5, QLIK_Quantity_in_MT__c: 0.10 };
+  assert.equal(dashboardMetricTonQuantity(dashboardLineItemVolume(item, false, options)), 0.10);
+  assert.equal(dashboardMetricTonQuantity(dashboardLineItemVolume(item, true, options)), null);
+
+  const range = { ...item, Quantity__c: 4, Quantity_Max__c: 6, Is_Quantity_Range__c: true };
+  assert.equal(dashboardMetricTonQuantity(dashboardLineItemVolume(range, false, options)), 0.10);
+  for (const unverified of [
+    { ...item, Unit_of_Measure__c: 'PAILS' },
+    { ...item, QLIK_Quantity_in_MT__c: null },
+    { ...item, QLIK_Quantity_in_MT__c: 0 },
+    { ...item, QLIK_Quantity__c: 12, QLIK_Quantity_in_MT__c: 0.24 },
+  ]) {
+    assert.equal(dashboardMetricTonQuantity(dashboardLineItemVolume(unverified, false, options)), null);
+  }
+});
+
 test('metric ton aggregation preserves known zero and propagates missing mass', () => {
   assert.equal(addDashboardMetricTonQuantity(0, 0), 0);
   assert.equal(addDashboardMetricTonQuantity(0, dashboardMetricTonQuantity({ unitOfMeasure: 'MT', quantity: 3 })), 3);
