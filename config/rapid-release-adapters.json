@@ -169,6 +169,15 @@
       "salesforce": false,
       "database": true,
       "databaseWrite": true
+    },
+    {
+      "id": "variable-charge-paired-gm-migration",
+      "status": "qualified",
+      "sourceDigest": "8888d370430c4b1be33ce49226635ef3ada8453c0348c1b35b07049096c2450d",
+      "path": "scripts/lib/rapid-release/variable-charge-paired-gm-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
     }
   ]
 }
