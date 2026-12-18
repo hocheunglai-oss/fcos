@@ -842,6 +842,10 @@ const outlookAfterBimcoSource = Object.freeze({
 });
 reporterHandoverAnchors.set(OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
   [outlookAfterBimcoSource, OUTLOOK_AFTER_BIMCO_LIVE, 'OUTLOOK_AFTER_BIMCO']);
+export const ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID = 'rapid-7541a95c7ea7-elektra-bdn-controller-qualification';
+reporterHandoverAnchors.set(ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID,
+  [outlookAfterBimcoSource, OUTLOOK_AFTER_BIMCO_LIVE, 'ELEKTRA_BDN']);
+
 const outlookNativeHandoffBaselines = new Map([
   ['a778db43dc2ea60677f052e9844d6e51d8308c90', OUTLOOK_NATIVE_HANDOFF_LIVE],
   ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
@@ -1031,7 +1035,8 @@ export function isReleaseListReporterContinuation(manifest) {
 export function isReleaseListControllerQualification(manifest) {
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
-    OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+    OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
+    ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID

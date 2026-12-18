@@ -9,6 +9,7 @@ import {
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, tradeFxRuntimeProfileArgs,
   assertOutlookTermsPilotDeployment, carriesTermsPilot, OUTLOOK_DEVEE_PILOT_LIVE,
+  ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
@@ -163,4 +164,17 @@ test('Variable Charges BDN scope retains the Terms pilot and both affected smoke
     /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
   assert.throws(() => createManifest({ ...input, moduleInventory: DEFAULT_MODULE_INVENTORY }), /VARIABLE_CHARGE_BDN_SMOKE_SCOPE_INVALID/);
   assert.throws(() => createManifest({ ...input, paths: [...paths, 'api/_decisionDashboard.js'] }), /ROUTINE_APP_REPORTER_SCOPE_INVALID/);
+});
+
+test('ELEKTRA controller qualification uses the unmodified live application and cannot promote', async () => {
+  const current = OUTLOOK_AFTER_BIMCO_LIVE;
+  const input = { controllerSha, candidate: { sha: current.sha,
+    sourceDigest: 'd8c2ca0ed1b521806c8e60055d64f52319b209361e4a056b89ca2b7ce2b2e217',
+    lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23' },
+    previous: current, publicEnvironment, paths: [], releaseId: ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID };
+  const manifest = createManifest(input);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /QUALIFICATION_ONLY/);
+  assert.throws(() => createManifest({ ...input, paths: ['api/_variableCharges.js'] }),
+    /ELEKTRA_BDN_CONTROLLER_QUALIFICATION_SCOPE_INVALID/);
 });
