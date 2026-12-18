@@ -184,7 +184,7 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
     && /^[a-z][a-z0-9-]{3,64}$/.test(prerequisites.adapter || '') && isDigest(prerequisites.adapterDigest)
     && prerequisites.plan && Object.getPrototypeOf(prerequisites.plan) === Object.prototype, 'PREREQUISITE_DESCRIPTOR_INVALID');
   // A terms component path selects smoke coverage even if the route is missing.
-  if (routineReporterScope(paths) === 'bimco-prefill') {
+  if (['bimco-prefill', 'bimco-priority'].includes(routineReporterScope(paths))) {
     requireCondition(modules.some(m => m.id === 'terms_management' && m.path === '/terms-management'),
       'BIMCO_PREFILL_REGISTRY_INVALID');
   }
