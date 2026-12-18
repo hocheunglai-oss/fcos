@@ -86,6 +86,9 @@ export function qualityAndBuild({ manifest, candidateDirectory, controllerDirect
     checks.push({ label, elapsedMs: Date.now() - begin, passed: true });
   };
   command('dependencies', 'npm', ['ci', '--include=dev', '--no-audit', '--no-fund']);
+  if (manifest.paths.some(path => path === 'src/lib/pageMethodologies.js' || path === 'src/content/page-methodologies.json')) {
+    command('methodology_assets', 'node', ['--test', '--test-name-pattern=on-demand methodology assets', 'tests/appWorkflowRecovery.test.js']);
+  }
   command('controls', 'npm', ['run', 'verify:controls']);
   command('lint', 'npm', ['run', 'lint']); command('typecheck', 'npm', ['run', 'typecheck']);
   // Reviewed per-module test selection; absent mapping broadens rather than dropping coverage.
