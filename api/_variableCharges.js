@@ -266,12 +266,15 @@ export function variableChargeActionability(liveCase, today = hongKongToday()) {
   const hasProductLineItems = liveCase?.hasProductLineItems === true
     || (Array.isArray(liveCase?.allLineItems) && liveCase.allLineItems.length > 0);
   if (hasProductLineItems) {
-    const basisDate = isoDate(stem.Delivery_Date__c);
+    const deliveryDate = isoDate(stem.Delivery_Date__c);
+    const bdnDates = deliveryDate ? [] : (liveCase.allLineItems || []).map((row) => isoDate(row.BDN_Delivery_Date__c));
+    const bdnDate = bdnDates.length && bdnDates.every(Boolean) ? bdnDates.sort().at(-1) : null;
+    const basisDate = deliveryDate || bdnDate;
     const actionableOn = basisDate ? addUtcDays(basisDate, 1) : null;
     return {
       hasProductLineItems: true,
       deliveryRequired: true,
-      actionBasis: 'delivery_date',
+      actionBasis: bdnDate ? 'bdn_delivery_date' : 'delivery_date',
       actionBasisDate: basisDate,
       actionableOn,
       ready: Boolean(actionableOn && today >= actionableOn),
@@ -298,7 +301,13 @@ function assertLiveActionable(liveCase) {
   const actionability = variableChargeActionability(liveCase);
   if (actionability.ready) return actionability;
   if (actionability.deliveryRequired) {
-    throw httpError('Product-bearing Variable Charges become actionable only after the Salesforce Delivery Date.', 409, 'DELIVERY_NOT_COMPLETE');
+    throw httpError(
+      actionability.actionableOn
+        ? `Variable Charges review opens on ${actionability.actionableOn}, one calendar day after delivery.`
+        : 'Record the Salesforce Delivery Date or a BDN Delivery Date on each active product line to open Variable Charges review.',
+      409,
+      'DELIVERY_NOT_COMPLETE',
+    );
   }
   throw httpError(
     actionability.actionableOn
@@ -453,11 +462,21 @@ function statutoryFingerprintActive(liveCase, supplierId = null) {
       || (isLightDuesRow(row) && row.Light_Dues_Calculation_Version__c)));
 }
 
+function bdnDeliveryFingerprint(liveCase) {
+  if (isoDate(liveCase.stem.Delivery_Date__c)) return {};
+  const dates = (liveCase.allLineItems || [])
+    .filter((row) => isoDate(row.BDN_Delivery_Date__c))
+    .map((row) => [row.Id, row.BDN_Delivery_Date__c])
+    .sort(([leftId], [rightId]) => leftId.localeCompare(rightId));
+  return dates.length ? { bdnDeliveryDates: dates } : {};
+}
+
 function liveFingerprint(liveCase) {
   return sha256({
     stemId: liveCase.stem.Id,
     ...(statutoryFingerprintActive(liveCase) ? { vesselNrt: liveCase.stem.Vessel__r?.NRT__c ?? null } : {}),
     deliveryDate: liveCase.stem.Delivery_Date__c || null,
+    ...bdnDeliveryFingerprint(liveCase),
     schedule: Object.fromEntries(VARIABLE_CHARGE_SCHEDULE_FIELDS.map((field) => [field, liveCase.stem[field] || null])),
     productLinePresence: (liveCase.allLineItems || []).map((row) => row.Id).sort(),
     stemFinancials: {
@@ -491,6 +510,7 @@ function supplierLiveFingerprint(liveCase, supplierId) {
     ...(statutoryFingerprintActive(liveCase, supplierId) ? { vesselNrt: liveCase.stem.Vessel__r?.NRT__c ?? null } : {}),
     readiness: {
       deliveryDate: liveCase.stem.Delivery_Date__c || null,
+      ...bdnDeliveryFingerprint(liveCase),
       schedule: Object.fromEntries(VARIABLE_CHARGE_SCHEDULE_FIELDS.map((field) => [field, liveCase.stem[field] || null])),
       productLinePresence: (liveCase.allLineItems || []).map((row) => row.Id).sort(),
     },
@@ -541,6 +561,7 @@ function buyerChargeLiveFingerprint(liveCase, supplierId) {
     ...(statutoryFingerprintActive(liveCase, supplierId) ? { vesselNrt: liveCase.stem.Vessel__r?.NRT__c ?? null } : {}),
     readiness: {
       deliveryDate: liveCase.stem.Delivery_Date__c || null,
+      ...bdnDeliveryFingerprint(liveCase),
       schedule: Object.fromEntries(VARIABLE_CHARGE_SCHEDULE_FIELDS.map((field) => [field, liveCase.stem[field] || null])),
       productLinePresence: (liveCase.allLineItems || []).map((row) => row.Id).sort(),
     },
@@ -802,7 +823,7 @@ async function loadLiveCases({ client, stemIds = null, stemAccessCondition = nul
   if (stemIds && requested.length !== stemIds.length) throw httpError('A valid Salesforce STEM is required.', 400, 'INVALID_STEM_ID');
   const { currencySupport, invoiceFxFields, lineFxFields, extraFxFields } = await loadVariableChargeSourceSchema();
   const [allLineItems, allExtraCosts] = await Promise.all([
-    queryAll(`SELECT Id, STEM__c, Original_Supplier__c, Product__c, Product__r.Name, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_Max__c, Unit_of_Measure__c, Unit_Sell_At__c, Unit_Buy_At__c, Total_Cost__c, Total_Price__c${optionalBuyerInvoiceCurrencyField(currencySupport, 'STEM_Line_Item__c')}${lineFxFields}, Commission_Cost__c, Payment_Term__c, Buyer_Invoice__c, Supplier_Invoice__c, Cancelled__c, LastModifiedDate FROM STEM_Line_Item__c WHERE Cancelled__c = false AND STEM__r.CreatedDate >= ${VARIABLE_CHARGE_STEM_CREATED_FROM}${candidateWhere(requested)}`),
+    queryAll(`SELECT Id, STEM__c, Original_Supplier__c, Product__c, Product__r.Name, Quantity__c, Quantity_Delivered_Per_BDN__c, BDN_Delivery_Date__c, Quantity_Max__c, Unit_of_Measure__c, Unit_Sell_At__c, Unit_Buy_At__c, Total_Cost__c, Total_Price__c${optionalBuyerInvoiceCurrencyField(currencySupport, 'STEM_Line_Item__c')}${lineFxFields}, Commission_Cost__c, Payment_Term__c, Buyer_Invoice__c, Supplier_Invoice__c, Cancelled__c, LastModifiedDate FROM STEM_Line_Item__c WHERE Cancelled__c = false AND STEM__r.CreatedDate >= ${VARIABLE_CHARGE_STEM_CREATED_FROM}${candidateWhere(requested)}`),
     queryAll(`SELECT Id, STEM__c, STEM_Line_Item__c, Supplier__c, Supplier_Invoice__c, Product2Id__c, Product2Id__r.Name, Product2Id__r.IsActive, Description__c, RecordTypeId, RecordType.Name, Fixed__c, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_Range_Max__c, Unit_of_Measure__c, Unit_Cost__c, Unit_Price__c, Lumpsum_Cost__c, Lumpsum_Price__c, Line_Total_Buy__c, Line_Total__c${optionalBuyerInvoiceCurrencyField(currencySupport, 'STEM_Extra_Cost__c')}${extraFxFields}, Payment_Term__c, Buyer_Invoice__c, Cancelled__c, Supplier_Cost_Input_Currency__c, Supplier_Cost_Input_Value__c, Supplier_Cost_USD_HKD_Rate__c, Supplier_Cost_FX_Settings_Revision__c, Anchorage_Arrival__c, Anchorage_Departure__c, Anchorage_Location__c, Anchorage_Dues_Allocation_HKD__c, Anchorage_NRT_Snapshot__c, Anchorage_USD_HKD_Rate__c, Anchorage_FX_Settings_Revision__c, Anchorage_Calculation_Version__c, Anchorage_Buyer_Default_USD__c, Anchorage_Buyer_Rate_USD__c, Anchorage_Buyer_Calc_Version__c, Light_Dues_Entry_Date__c, Light_Dues_Category__c, Light_Dues_NRT_Snapshot__c, Light_Dues_Rate_HKD__c, Light_Dues_Amount_HKD__c, Light_Dues_USD_HKD_Rate__c, Light_Dues_FX_Settings_Revision__c, Light_Dues_Calculation_Version__c, Hong_Kong_Bundle_Key__c, Hong_Kong_Bundle_Managed__c, Hong_Kong_Bundle_Sequence__c, Hong_Kong_Bundle_Source__c, Port_Clearance_Rate_HKD__c, Port_Clearance_Calculation_Version__c, LastModifiedDate FROM STEM_Extra_Cost__c WHERE Cancelled__c = false AND STEM__r.CreatedDate >= ${VARIABLE_CHARGE_STEM_CREATED_FROM}${candidateWhere(requested)}`),
   ]);
   const supplierStages = await queryAll(`SELECT Id, STEM__c, Supplier__c, Manual_Review_Required__c, Supplier_Status__c, Verified_At__c, Verified_By_Email__c, Reviewed_Source_Fingerprint__c, Revision__c, Buyer_Charge_Status__c, Buyer_Charge_Reviewed_Source_Fingerprint__c, Buyer_Charge_Confirmed_At__c, Buyer_Charge_Confirmed_By_Email__c, Buyer_Charge_Revision__c, LastModifiedDate FROM STEM_Variable_Charge_Supplier__c WHERE STEM__r.CreatedDate >= ${VARIABLE_CHARGE_STEM_CREATED_FROM}${candidateWhere(requested)}`);
@@ -1224,6 +1245,8 @@ function financialSummary(live) {
 }
 
 function plainLanguageWorkflow(caseRow) {
+  const reviewTimingAction = caseRow.actionableOn ? `Available from ${caseRow.actionableOn}`
+    : caseRow.deliveryRequired ? 'Record the Delivery Date or BDN Delivery Dates' : 'Add the required schedule information';
   const requirements = caseRow.supplierRequirements || [];
   if (caseRow.pairedWorkflowEnabled !== true) {
     const pendingSuppliers = requirements.filter((row) => row.status !== 'Verified');
@@ -1244,7 +1267,7 @@ function plainLanguageWorkflow(caseRow) {
       : buyerStep || postInvoice ? caseRow.assignedBuyerTrader?.name || 'Needs assignment'
         : status === 'ready_for_invoice' ? 'Invoice team' : 'Completed';
     const nextAction = postInvoice ? 'Invoice already issued—action required'
-      : awaiting ? (caseRow.actionableOn ? `Available from ${caseRow.actionableOn}` : 'Add the required schedule information')
+      : awaiting ? reviewTimingAction
         : supplierStep ? (isMyTask ? `Confirm ${currentSupplier?.supplierName || 'supplier'} costs` : `Waiting for ${responsiblePerson}`)
           : buyerStep ? (isMyTask ? 'Approve buyer charges' : `Waiting for ${responsiblePerson}`)
             : status === 'ready_for_invoice' ? 'Ready for invoice creation' : status === 'completed' ? 'Completed' : 'Waiting';
@@ -1291,7 +1314,7 @@ function plainLanguageWorkflow(caseRow) {
   let nextAction = 'Waiting';
   if (simplifiedQueue === 'completed') nextAction = supplierStep || buyerStep ? 'Closed; paired reviews incomplete' : 'Completed';
   else if (postInvoice) nextAction = 'Invoice already issued—action required';
-  else if (awaiting) nextAction = caseRow.actionableOn ? `Available from ${caseRow.actionableOn}` : 'Add the required schedule information';
+  else if (awaiting) nextAction = reviewTimingAction;
   else if (myCost && myBuyerCharge && myCost.supplierId === myBuyerCharge.supplierId) nextAction = `Confirm both sides for ${myCost.supplierName}`;
   else if (myCost) nextAction = `Confirm ${myCost.supplierName} costs`;
   else if (myBuyerCharge) nextAction = `Confirm ${myBuyerCharge.supplierName} buyer charges`;
@@ -1512,7 +1535,8 @@ async function serializeCases(client, liveCases, profile) {
   const gm = await activeGeneralManager(client, profile?.id);
   const cases = [];
   for (const live of liveCases) {
-    const dueDate = live.hasProductLineItems && live.stem.Delivery_Date__c ? await dueDateForDelivery(live.stem.Delivery_Date__c) : null;
+    const timing = variableChargeActionability(live);
+    const dueDate = timing.deliveryRequired ? await dueDateForDelivery(timing.actionBasisDate) : null;
     cases.push(serializeCase(live, storedMap.get(live.stem.Id), profile, gm, dueDate, sides.filter((row) => row.stem_id === live.stem.Id), profiles));
   }
   return { cases, gm, pairedWorkflowEnabled: pairedWorkflowEnabled() };
@@ -3645,7 +3669,8 @@ export async function syncVariableCharges(context, { stemIds = null } = {}) {
   const storedMap = new Map(existing.map((row) => [row.stem_id, row]));
   const results = [];
   for (const entry of live) {
-    const dueDate = entry.hasProductLineItems && entry.stem.Delivery_Date__c ? await dueDateForDelivery(entry.stem.Delivery_Date__c) : null;
+    const timing = variableChargeActionability(entry);
+    const dueDate = timing.deliveryRequired ? await dueDateForDelivery(timing.actionBasisDate) : null;
     const payload = syncPayload(entry, storedMap.get(entry.stem.Id), dueDate);
     if (context.profile?.id) {
       payload.actorUserId = context.profile.id;
