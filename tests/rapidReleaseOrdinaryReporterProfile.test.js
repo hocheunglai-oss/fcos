@@ -152,8 +152,8 @@ test('baseline inspection runs before a candidate manifest exists', () => {
 });
 
 test('BIMCO priority only admits the reviewed successor and retains both pilot settings', async () => {
-  const { OUTLOOK_AFTER_BIMCO_LIVE: previous } = await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
-  const sha = '406de644e1206e1e2e4b3da260c22d02f89664cc';
+  const { BIMCO_PRIORITY_LIVE: previous } = await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const sha = '5bebe643556a098143a6b8936db17748337aa5b6';
   const input = { ...base, previous, candidate: { ...candidate, sha, lockDigest: AI_MODEL_CATALOG_RELEASE.candidate.lockDigest },
     releaseId: routineReporterReleaseId(sha), moduleInventory: [...DEFAULT_MODULE_INVENTORY, { id: 'terms_management', path: '/terms-management' }],
     paths: reviewedRoutineReporterBlobs['bimco-priority'].map(([path]) => path) };

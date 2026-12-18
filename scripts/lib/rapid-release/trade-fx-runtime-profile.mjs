@@ -827,6 +827,11 @@ export const OUTLOOK_AFTER_BIMCO_LIVE = Object.freeze({
   sha: '7541a95c7ea7d62a1bd1fd4c2eed6c5c78a8d1b3',
   deploymentId: 'dpl_7fH8G4odHehejDHr2SGorZTq4Nmc',
 });
+export const BIMCO_PRIORITY_LIVE = Object.freeze({
+  ...OUTLOOK_AFTER_BIMCO_LIVE,
+  sha: '68f709ee89bb002eb5e75bc378c07d1bfb057dac',
+  deploymentId: 'dpl_9VAEfHcEjX6pKHARkpmEDW4QmUAy',
+});
 export const OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID = 'rapid-7541a95c7ea7-outlook-native-handoff-qualification';
 const outlookAfterBimcoSource = Object.freeze({
   sha: OUTLOOK_AFTER_BIMCO_LIVE.sha,
@@ -1158,8 +1163,8 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && selection?.modules.includes('terms_management'), 'OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID');
     }
     if (routineReporterScope(paths) === 'bimco-priority') {
-      enforce(candidate?.sha === '406de644e1206e1e2e4b3da260c22d02f89664cc'
-        && Object.entries(OUTLOOK_AFTER_BIMCO_LIVE).every(([key, value]) => previous?.[key] === value)
+      enforce(candidate?.sha === '5bebe643556a098143a6b8936db17748337aa5b6'
+        && Object.entries(BIMCO_PRIORITY_LIVE).every(([key, value]) => previous?.[key] === value)
         && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
         && selection?.modules.includes('terms_management'), 'BIMCO_PRIORITY_BASELINE_INVALID');
     }
