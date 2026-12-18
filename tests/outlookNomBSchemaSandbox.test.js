@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  NOM_B_BRIDGE_CANDIDATE, NOM_B_BRIDGE_COMPONENTS,
+  NOM_B_BRIDGE_CANDIDATE, NOM_B_BRIDGE_SOURCE_TREE, NOM_B_BRIDGE_COMPONENTS, NOM_B_BRIDGE_SCHEMA_COMPONENTS,
 } from '../scripts/lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
 import { runNomBSchemaSandbox } from '../scripts/lib/rapid-release/outlook-nom-b-schema-sandbox.mjs';
 
@@ -10,14 +10,14 @@ const blocked = { message: 'NOM_B_SCHEMA_SANDBOX_BOUNDARY_REFUSED' };
 
 function fixture() {
   const expected = { candidateSha: NOM_B_BRIDGE_CANDIDATE, controllerSha: 'a'.repeat(40),
-    reviewedFingerprint: hash('1'), sourceTreeHash: hash('2'), convertedPackageSha256: hash('3'),
+    reviewedFingerprint: hash('1'), sourceTreeHash: NOM_B_BRIDGE_SOURCE_TREE, bridgeSourceSha: NOM_B_BRIDGE_CANDIDATE, convertedPackageSha256: hash('3'),
     bootstrapSha256: hash('4'), convertedBootstrapSha256: hash('5') };
   const reviewed = {
     fingerprint: expected.reviewedFingerprint, manifest: [...NOM_B_BRIDGE_COMPONENTS],
     binding: { sourceTreeHash: expected.sourceTreeHash, bootstrapSha256: expected.bootstrapSha256,
       permissionSets: [], testPlan: { level: 'RunLocalTests' } },
     finalInventory: { sourceTreeHash: expected.sourceTreeHash },
-    review: { bootstrap: { components: NOM_B_BRIDGE_COMPONENTS.filter(name => name.startsWith('CustomObject:')), permissionSets: [] } },
+    review: { bootstrap: { components: [...NOM_B_BRIDGE_SCHEMA_COMPONENTS], permissionSets: [] } },
   };
   const calls = [];
   function packageResult(stage, digest) {
