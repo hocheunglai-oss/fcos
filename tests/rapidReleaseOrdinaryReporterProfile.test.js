@@ -9,7 +9,7 @@ import {
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, tradeFxRuntimeProfileArgs,
   assertOutlookTermsPilotDeployment, carriesTermsPilot, OUTLOOK_DEVEE_PILOT_LIVE,
-  ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_LIVE,
+  ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, ELEKTRA_BDN_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
@@ -167,9 +167,9 @@ test('Variable Charges BDN scope retains the Terms pilot and both affected smoke
 });
 
 test('ELEKTRA controller qualification uses the unmodified live application and cannot promote', async () => {
-  const current = OUTLOOK_AFTER_BIMCO_LIVE;
+  const current = ELEKTRA_BDN_LIVE;
   const input = { controllerSha, candidate: { sha: current.sha,
-    sourceDigest: 'd8c2ca0ed1b521806c8e60055d64f52319b209361e4a056b89ca2b7ce2b2e217',
+    sourceDigest: '1f81ffa39147f12b2b7218682affb650708e3ab8e2615977689349f1b17e37dd',
     lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23' },
     previous: current, publicEnvironment, paths: [], releaseId: ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID };
   const manifest = createManifest(input);

@@ -842,9 +842,15 @@ const outlookAfterBimcoSource = Object.freeze({
 });
 reporterHandoverAnchors.set(OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
   [outlookAfterBimcoSource, OUTLOOK_AFTER_BIMCO_LIVE, 'OUTLOOK_AFTER_BIMCO']);
-export const ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID = 'rapid-7541a95c7ea7-elektra-bdn-controller-qualification';
+export const ELEKTRA_BDN_LIVE = Object.freeze({
+  ...OUTLOOK_AFTER_BIMCO_LIVE,
+  sha: '68f709ee89bb002eb5e75bc378c07d1bfb057dac',
+  deploymentId: 'dpl_9VAEfHcEjX6pKHARkpmEDW4QmUAy',
+});
+export const ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID = 'rapid-68f709ee89bb-elektra-bdn-controller-qualification';
 reporterHandoverAnchors.set(ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID,
-  [outlookAfterBimcoSource, OUTLOOK_AFTER_BIMCO_LIVE, 'ELEKTRA_BDN']);
+  [{ ...outlookAfterBimcoSource, sha: ELEKTRA_BDN_LIVE.sha,
+    sourceDigest: '1f81ffa39147f12b2b7218682affb650708e3ab8e2615977689349f1b17e37dd' }, ELEKTRA_BDN_LIVE, 'ELEKTRA_BDN']);
 
 const outlookNativeHandoffBaselines = new Map([
   ['a778db43dc2ea60677f052e9844d6e51d8308c90', OUTLOOK_NATIVE_HANDOFF_LIVE],
