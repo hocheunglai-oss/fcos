@@ -847,10 +847,16 @@ export const ELEKTRA_BDN_LIVE = Object.freeze({
   sha: '68f709ee89bb002eb5e75bc378c07d1bfb057dac',
   deploymentId: 'dpl_9VAEfHcEjX6pKHARkpmEDW4QmUAy',
 });
+const elektraBdnLiveSource = Object.freeze({
+  ...outlookAfterBimcoSource, sha: ELEKTRA_BDN_LIVE.sha,
+  sourceDigest: '1f81ffa39147f12b2b7218682affb650708e3ab8e2615977689349f1b17e37dd',
+});
 export const ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID = 'rapid-68f709ee89bb-elektra-bdn-controller-qualification';
 reporterHandoverAnchors.set(ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID,
-  [{ ...outlookAfterBimcoSource, sha: ELEKTRA_BDN_LIVE.sha,
-    sourceDigest: '1f81ffa39147f12b2b7218682affb650708e3ab8e2615977689349f1b17e37dd' }, ELEKTRA_BDN_LIVE, 'ELEKTRA_BDN']);
+  [elektraBdnLiveSource, ELEKTRA_BDN_LIVE, 'ELEKTRA_BDN']);
+export const OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID = 'rapid-68f709ee89bb-outlook-devee-baseline-qualification';
+reporterHandoverAnchors.set(OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
+  [elektraBdnLiveSource, ELEKTRA_BDN_LIVE, 'OUTLOOK_DEVEE_BASELINE']);
 
 const outlookNativeHandoffBaselines = new Map([
   ['a778db43dc2ea60677f052e9844d6e51d8308c90', OUTLOOK_NATIVE_HANDOFF_LIVE],
@@ -1042,7 +1048,7 @@ export function isReleaseListControllerQualification(manifest) {
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
     OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
-    ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+    ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
