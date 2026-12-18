@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assertOutlookDeveePilotCaseCleanup, verifyOutlookDeveePilotCredentials,
-  verifyOutlookDeveePilotDecision } from '../scripts/lib/rapid-release/outlook-devee-pilot-owner.mjs';
+  verifyOutlookDeveePilotDecision, verifyOutlookDeveePilotLiveBaseline } from '../scripts/lib/rapid-release/outlook-devee-pilot-owner.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { fcosConnectionIdentifier } from '../config/fcosConnections.js';
 
@@ -89,4 +89,32 @@ test('Outlook sandbox owner verifies the exact frozen workflow instead of refusi
   assert.equal(proof.path, path);
   await assert.rejects(assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path: '.github/workflows/unknown.yml' }),
     /FROZEN_WORKFLOW_IDENTITY_REQUIRED/);
+});
+
+test('fresh DEVEE fixture phases require their exact live baseline and disabled Production filing', async () => {
+  function responses({ commit = sha, status = 503, code = 'NOMINATION_FILING_NOT_ACTIVATED' } = {}) {
+    return async (url, options) => {
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.cache, 'no-store');
+      if (url.endsWith('/app-version.json')) return Response.json({ commit });
+      assert.match(url, /\/api\/outlook\/nomination-filing$/u);
+      return Response.json({ code }, { status });
+    };
+  }
+  for (const phase of ['activate', 'install', 'grant-test-data', 'arm']) {
+    await verifyOutlookDeveePilotLiveBaseline({ phase, candidateSha: sha, fetchImpl: responses() });
+    await assert.rejects(verifyOutlookDeveePilotLiveBaseline({ phase, candidateSha: sha,
+      fetchImpl: responses({ commit: 'f'.repeat(40) }) }), /OUTLOOK_DEVEE_PILOT_LIVE_BASELINE_CHANGED/u);
+    await assert.rejects(verifyOutlookDeveePilotLiveBaseline({ phase, candidateSha: sha,
+      fetchImpl: responses({ status: 401 }) }), /OUTLOOK_DEVEE_PILOT_PRODUCTION_FILING_NOT_CONFIRMED_OFF/u);
+    await assert.rejects(verifyOutlookDeveePilotLiveBaseline({ phase, candidateSha: sha,
+      fetchImpl: responses({ code: 'UNRELATED_ERROR' }) }), /OUTLOOK_DEVEE_PILOT_PRODUCTION_FILING_NOT_CONFIRMED_OFF/u);
+  }
+});
+
+test('an already admitted DEVEE fixture remains removable during a Production outage or release', async () => {
+  for (const phase of ['disarm', 'cleanup', 'restore']) {
+    await verifyOutlookDeveePilotLiveBaseline({ phase, candidateSha: sha,
+      fetchImpl: () => assert.fail('cleanup cannot depend on the live app') });
+  }
 });

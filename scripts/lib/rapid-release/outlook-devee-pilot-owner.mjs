@@ -14,6 +14,22 @@ const phases = ['activate', 'install', 'grant-test-data', 'arm', 'disarm', 'clea
 const repo = '/repos/' + targets().repository;
 const owner = user => user?.id === ownerId && user.login === targets().account;
 
+export async function verifyOutlookDeveePilotLiveBaseline({ phase, candidateSha, fetchImpl = fetch }) {
+  check(phases.includes(phase) && isSha(candidateSha), 'OUTLOOK_DEVEE_PILOT_PLAN_INVALID');
+  // An existing fixture must remain removable even after Production changes.
+  if (['disarm', 'cleanup', 'restore'].includes(phase)) return;
+  const origin = targets().origin;
+  const options = { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) };
+  const [version, filing] = await Promise.all([
+    fetchImpl(origin + '/app-version.json', options),
+    fetchImpl(origin + '/api/outlook/nomination-filing', options),
+  ]);
+  check(version.ok && (await version.json()).commit === candidateSha,
+    'OUTLOOK_DEVEE_PILOT_LIVE_BASELINE_CHANGED');
+  check(filing.status === 503 && (await filing.json()).code === 'NOMINATION_FILING_NOT_ACTIVATED',
+    'OUTLOOK_DEVEE_PILOT_PRODUCTION_FILING_NOT_CONFIRMED_OFF');
+}
+
 export async function lockOutlookDeveePilot(db) {
   const { rows } = await db.query('select pg_try_advisory_xact_lock(hashtext($1), hashtext($2)) as acquired',
     ['fcos-outlook-devee-pilot-v1', fcosSalesforceEnvironment('devee').orgId]);

@@ -1,12 +1,12 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
-import { digest, isDigest, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
+import { digest, isDigest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { DeploymentJournal } from './lib/rapid-release/journal.mjs';
 import { githubClient } from './lib/rapid-release/providers.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { verifyProformaDateDeveeGithub } from './lib/rapid-release/proforma-date-devee-owner.mjs';
-import { assertOutlookDeveePilotCaseCleanup, withOutlookDeveePilotOwner } from './lib/rapid-release/outlook-devee-pilot-owner.mjs';
+import { assertOutlookDeveePilotCaseCleanup, verifyOutlookDeveePilotLiveBaseline, withOutlookDeveePilotOwner } from './lib/rapid-release/outlook-devee-pilot-owner.mjs';
 import { readOutlookPilotPlan } from './lib/rapid-release/outlook-devee-pilot-package.mjs';
 import { createOutlookPilotNative } from './lib/rapid-release/outlook-devee-pilot-native.mjs';
 import { outlookDeveeFixtureJournalId, runOutlookDeveeFixturePhase } from './lib/rapid-release/outlook-devee-pilot-lifecycle.mjs';
@@ -14,7 +14,6 @@ import { outlookDeveeTransactionPlan } from './lib/rapid-release/outlook-devee-p
 import { armOutlookDeveePilotScope, cleanupOutlookDeveePilotScope } from './lib/rapid-release/outlook-devee-pilot-enrollment.mjs';
 import { runOutlookDeveePilotAccessPhase } from './lib/rapid-release/outlook-devee-pilot-access.mjs';
 
-const liveSha = '5add24401aa36a144452a3df217db0864ca150ce';
 const ownerId = 265701760;
 const botId = 41898282;
 const env = process.env;
@@ -38,10 +37,9 @@ const cohort = ['FCOS OUTLOOK PILOT BODY', 'FCOS OUTLOOK PILOT PDF'];
 const files = ['FCOS-DEVEE-synthetic-body-NOM-B.pdf', 'FCOS-DEVEE-synthetic-NOM-B.pdf'];
 const requiredReceipt = (value, raw) => Number.isSafeInteger(value) && value > 0 && String(value) === raw;
 
-async function fixtureReceipt(github) {
-  const receipt = await github.read(api + '/deployments/' + fixtureReceiptId);
+function verifyFixtureReceipt(receipt, candidateSha = receipt.sha) {
   const p = receipt.payload;
-  check(receipt.id === fixtureReceiptId && receipt.sha === liveSha && receipt.ref === liveSha
+  check(receipt.id === fixtureReceiptId && isSha(candidateSha) && receipt.sha === candidateSha && receipt.ref === candidateSha
     && receipt.environment === 'fcos-outlook-devee-pilot-fixture-v1'
     && receipt.creator?.id === ownerId && receipt.creator.login === targets().account
     && exactKeys(p, ['planHash', 'orgId', 'pilotId', 'seatId', 'pilotWasActive', 'expiresAt', 'cleanupPrepared'])
@@ -52,6 +50,11 @@ async function fixtureReceipt(github) {
   return p;
 }
 
+async function fixtureReceipt(github) {
+  const receipt = await github.read(api + '/deployments/' + fixtureReceiptId);
+  return verifyFixtureReceipt(receipt, github.candidateSha);
+}
+
 function assertFixtureWindow(fixture) {
   const now = Date.now();
   check(fixture.expiresAt > now && fixture.expiresAt <= now + 900000, 'OUTLOOK_DEVEE_FIXTURE_WINDOW_INVALID');
@@ -60,7 +63,7 @@ function assertFixtureWindow(fixture) {
 async function mailboxReadinessReceipt(github, fixture) {
   const receipt = await github.read(api + '/deployments/' + mailboxReadinessReceiptId);
   const data = receipt.payload;
-  check(receipt.id === mailboxReadinessReceiptId && receipt.sha === liveSha && receipt.ref === liveSha
+  check(receipt.id === mailboxReadinessReceiptId && receipt.sha === github.candidateSha && receipt.ref === github.candidateSha
     && receipt.environment === 'fcos-outlook-devee-pilot-mailbox-v1'
     && receipt.creator?.id === ownerId && receipt.creator.login === targets().account
     && exactKeys(data, ['planHash', 'orgId', 'fixtureReceiptId', 'pilotId', 'expiresAt', 'evidenceDigest'])
@@ -88,7 +91,7 @@ async function readiness(github, native, published) {
 async function transactionReceipt(github, fixture) {
   const receipt = await github.read(api + '/deployments/' + transactionReceiptId);
   const data = receipt.payload;
-  check(receipt.id === transactionReceiptId && receipt.sha === liveSha && receipt.ref === liveSha
+  check(receipt.id === transactionReceiptId && receipt.sha === github.candidateSha && receipt.ref === github.candidateSha
     && receipt.environment === 'fcos-outlook-devee-rollback-case-v1'
     && receipt.creator?.id === ownerId && receipt.creator.login === targets().account
     && exactKeys(data, ['fixtureReceiptId', 'casePlan'])
@@ -105,7 +108,7 @@ async function transactionReceipt(github, fixture) {
 async function cleanupReceipt(github) {
   const receipt = await github.read(api + '/deployments/' + cleanupReceiptId);
   const data = receipt.payload;
-  check(receipt.id === cleanupReceiptId && receipt.sha === liveSha && receipt.ref === liveSha
+  check(receipt.id === cleanupReceiptId && receipt.sha === github.candidateSha && receipt.ref === github.candidateSha
     && receipt.environment === 'fcos-outlook-devee-pilot-cleanup-v1'
     && receipt.creator?.id === ownerId && receipt.creator.login === targets().account
     && exactKeys(data, ['planHash', 'orgId', 'fixtureReceiptId', 'receiptKeys'])
@@ -182,10 +185,15 @@ async function main() {
     && (scopePhase ? requiredReceipt(transactionReceiptId, env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT)
       : !env.FCOS_OUTLOOK_DEVEE_TRANSACTION_RECEIPT),
   'OUTLOOK_DEVEE_EXACT_PLAN_REQUIRED');
+  const githubOptions = { token: env.GITHUB_TOKEN, actions: true };
+  const reader = githubClient(githubOptions);
+  await verifyProformaDateDeveeGithub(reader, { actions: true });
+  const receipt = await reader.read(api + '/deployments/' + fixtureReceiptId);
+  const fixture = verifyFixtureReceipt(receipt);
+  const candidateSha = receipt.sha;
+  await verifyOutlookDeveePilotLiveBaseline({ phase, candidateSha });
   if (process.argv[2] === '--preflight') {
-    const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: liveSha, actions: true });
-    await verifyProformaDateDeveeGithub(github, { actions: true });
-    const fixture = await fixtureReceipt(github);
+    const github = githubClient({ ...githubOptions, candidateSha });
     const mailboxReadiness = needsMailboxReadiness ? await mailboxReadinessReceipt(github, fixture) : null;
     if (phase === 'restore') await cleanupReceipt(github);
     if (scopePhase) await transactionReceipt(github, fixture);
@@ -194,9 +202,10 @@ async function main() {
     return;
   }
   check(process.argv.length === 2, 'OUTLOOK_DEVEE_BAD_COMMAND');
-  await withOutlookDeveePilotOwner({ env, cwd, phase, planHash: plan.hash, candidateSha: liveSha, execute: async owner => {
+  await withOutlookDeveePilotOwner({ env, cwd, phase, planHash: plan.hash, candidateSha, execute: async owner => {
     const { github, runId, controllerSha, handoverId, assertOwner } = owner;
-    const fixture = await fixtureReceipt(github);
+    const current = await fixtureReceipt(github);
+    check(digest(current) === digest(fixture), 'OUTLOOK_DEVEE_FIXTURE_RECEIPT_CHANGED');
     const mailboxReadiness = needsMailboxReadiness ? await mailboxReadinessReceipt(github, fixture) : null;
     const journal = journalFor(github);
     const rows = await readJournalState(github, journal, fixture, mailboxReadiness);
