@@ -5,7 +5,7 @@ import { verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordin
 import { reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { createManifest, selectChecks, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
-import { OUTLOOK_DEVEE_PILOT_LIVE, RELEASE_LIST_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, inheritsStemFixedReporter } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { OUTLOOK_DEVEE_PILOT_LIVE, RELEASE_LIST_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, OUTLOOK_NATIVE_HANDOFF_LIVE, carriesTermsPilot, assertOutlookTermsPilotDeployment, inheritsStemFixedReporter } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const old = '5add24401aa36a144452a3df217db0864ca150ce', first = 'a1ceddf6c6449d7bfad04d6e4585f471493aeeba';
 const sha = '7609aed6194e06cd1d8513f5fb37d21e14233587';
@@ -62,4 +62,28 @@ test('allows only new directories that contain reviewed added Outlook blobs',asy
  const replaced=fixture();
  replaced.data.before.tree.push(file('outlook','9'.repeat(40)));
  await assert.rejects(verifyOrdinaryReporterSource(replaced),/ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+
+
+test('native Outlook fix binds its exact candidate and carries the live Terms pilot', () => {
+ const sha = 'a778db43dc2ea60677f052e9844d6e51d8308c90';
+ const paths = reviewedRoutineReporterBlobs['outlook-native-handoff-fix'].map(([path]) => path);
+ const options = {
+  controllerSha:'a'.repeat(40),
+  candidate:{sha,sourceDigest:'b'.repeat(64),lockDigest:RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest},
+  previous:OUTLOOK_NATIVE_HANDOFF_LIVE,
+  moduleInventory:[...DEFAULT_MODULE_INVENTORY,{id:'terms_management',path:'/terms-management'}],
+  publicEnvironment:{VITE_SUPABASE_URL:`https://${targets().supabaseProject}.supabase.co`,VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_synthetic_qualification_only'},
+  paths,releaseId:routineReporterReleaseId(sha),runtimeProfile:TRADE_FX_DEDICATED_REPORTER_PROFILE,
+  reportingActorHash:STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash,
+  reporterConfigDigest:STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest,
+ };
+ const manifest = createManifest(options);
+ assert.equal(carriesTermsPilot(manifest), true);
+ assert.equal(routineReporterScope([...paths, 'api/unrelated.js']), null);
+ assert.throws(() => createManifest({...options, previous:OUTLOOK_DEVEE_PILOT_LIVE}), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);
+ const otherSha = 'c'.repeat(40);
+ assert.throws(() => createManifest({...options, candidate:{...options.candidate,sha:otherSha},releaseId:routineReporterReleaseId(otherSha)}), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);
+ assert.throws(() => assertOutlookTermsPilotDeployment(manifest,{meta:{githubCommitSha:sha},env:['FCOS_TERMS_MODE']}), /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
+ assert.doesNotThrow(() => assertOutlookTermsPilotDeployment(manifest,{meta:{githubCommitSha:sha},env:['FCOS_TERMS_MODE','FCOS_TERMS_MANAGER_SHA256']}));
 });

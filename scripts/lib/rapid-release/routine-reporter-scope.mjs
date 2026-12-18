@@ -25,6 +25,12 @@ export const dashboardGpAxisPaths = Object.freeze([
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'outlook-native-handoff-fix': [
+    ['src/outlook/hostedSources.js', 'b0dc17ccaaf1ce4e58a4ac6bda106e736a581f5f', 'f6ff30314ddfe119b8d348c2ab0b05cff7f5d8c3'],
+    ['src/outlookFiling/handoff.js', '7ea3b3f00f63ba5cdb2e032a2421cb098622c892', 'cf337e75a9cd13c360831896d4ffb2976d07d867'],
+    ['tests/outlookHostedHandoff.test.js', 'fe44afd824d4f36693fe647466741acd9565af33', '6a51e8c697d56d18cceb0a2fa331b7adc1f0d7d6'],
+    ['tests/outlookHostedSources.test.js', 'c4eea73b69ed1b7205dbcee5870bab8ad25bd0ab', '4ab56e2a1a343f48515a06027bd4367d6bb713d4'],
+  ],
   'outlook-hosted-nom-b': [
     ['vercel.json', 'a89285987cfecde6013012b23fcf6970e9930d6d', '6157a2219047e4516d465e8d51f9a28783b909f4'],
     ['docs/outlook-hosted-nom-b.md', null, '19bf1129c69cb9810a25473a1c6a6bc6c1d779bc'],

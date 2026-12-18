@@ -757,14 +757,20 @@ function isOutlookTermsRecovery(manifest) {
     && routineReporterScope(manifest.paths) === 'outlook-hosted-nom-b';
 }
 
+function isOutlookNativeHandoffFix(manifest) {
+  return manifest?.candidate?.sha === 'a778db43dc2ea60677f052e9844d6e51d8308c90'
+    && isRoutineAppReporterContinuation(manifest)
+    && routineReporterScope(manifest.paths) === 'outlook-native-handoff-fix';
+}
+
 export function carriesTermsPilot(manifest) {
   return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
-    || isOutlookTermsRecovery(manifest);
+    || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if (!isOutlookTermsRecovery(manifest) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
+  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
   enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
     'OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH');
@@ -789,6 +795,19 @@ reporterHandoverAnchors.set(OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID, [Object.freeze
   sourceDigest: 'be5211c8f60aa40766eb8e7137e4a72657e8df24152b6cded14b4130774a9396',
   lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23',
 }), OUTLOOK_DEVEE_PILOT_LIVE, 'OUTLOOK_DEVEE_PILOT']);
+
+export const OUTLOOK_NATIVE_HANDOFF_LIVE = Object.freeze({
+  sha: '7609aed6194e06cd1d8513f5fb37d21e14233587',
+  deploymentId: 'dpl_72TWpro2VeM8KP5wrwC5dLUpv4Fr',
+  configurationDigest: OUTLOOK_DEVEE_PILOT_LIVE.configurationDigest,
+  schemaDigest: OUTLOOK_DEVEE_PILOT_LIVE.schemaDigest,
+});
+export const OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID = 'rapid-7609aed6194e-outlook-native-handoff-qualification';
+reporterHandoverAnchors.set(OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, [Object.freeze({
+  sha: OUTLOOK_NATIVE_HANDOFF_LIVE.sha,
+  sourceDigest: '1e1946c4ed5b9d5cd5a90b7b258684b6d857cc994b763cd3b67ef203ee32b79d',
+  lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23',
+}), OUTLOOK_NATIVE_HANDOFF_LIVE, 'OUTLOOK_NATIVE_HANDOFF']);
 
 const appReporterReleases = [AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
@@ -973,7 +992,8 @@ export function isReleaseListReporterContinuation(manifest) {
 
 export function isReleaseListControllerQualification(manifest) {
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
-    AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+    AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
+    OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
@@ -1099,6 +1119,12 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       enforce(routineReporterScope(paths) === 'outlook-hosted-nom-b'
         && Object.entries(OUTLOOK_DEVEE_PILOT_LIVE).every(([key,value]) => previous?.[key] === value)
         && selection?.modules.includes('terms_management'), 'OUTLOOK_TERMS_PILOT_BASELINE_INVALID');
+    }
+    if (routineReporterScope(paths) === 'outlook-native-handoff-fix') {
+      enforce(isOutlookNativeHandoffFix({ runtimeProfile: profile, releaseId, candidate, paths })
+        && Object.entries(OUTLOOK_NATIVE_HANDOFF_LIVE).every(([key,value]) => previous?.[key] === value)
+        && candidate?.lockDigest === RELEASE_LIST_REPORTER_RELEASE.candidate.lockDigest
+        && selection?.modules.includes('terms_management'), 'OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID');
     }
     if (routineReporterScope(paths) === 'buyer-invoice-overdue') {
       enforce(Object.entries(AI_MODEL_CATALOG_LIVE).every(([key, value]) => previous?.[key] === value)
