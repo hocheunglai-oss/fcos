@@ -38,5 +38,10 @@ export default function handler(req, res) {
     res.statusCode = 503; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store');
     return res.end(JSON.stringify({ code: 'NOMINATION_FILING_NOT_ACTIVATED', error: 'Nomination filing awaits approved setup and DEVEE verification.' }));
   }
+  if (req?.method === 'GET' && process.env.FCOS_NOMINATION_FILING_ENVIRONMENT === 'production') {
+    const { tenantId, applicationId, scope } = outlookPilotBinding();
+    res.statusCode = 200; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store');
+    return res.end(JSON.stringify({ enabled: true, mailboxAuth: { tenantId, clientId: applicationId, scope } }));
+  }
   return authenticated(req, res);
 }

@@ -16,7 +16,8 @@ function Review() {
   const [message,setMessage]=useState('');
   const [busy,setBusy]=useState(false);
   const [locked,setLocked]=useState(false);
-  const [request]=useState(()=>createFilingConnection({auth:supabase?.auth}));
+  const mailboxToken=useRef(null);
+  const [request]=useState(()=>createFilingConnection({auth:supabase?.auth,mailboxToken:()=>mailboxToken.current}));
   const operation=useRef(null);
   const inFlight=useRef(false);
   const selectedRecord=destinations.find(destination=>destination.key===selected);
@@ -37,7 +38,8 @@ function Review() {
         void receive(event).then(value=>{
           if (!value || !active) return;
           clearInterval(readyTimer);
-          setFile(value);
+          mailboxToken.current=value.mailboxToken;
+          setFile(value.file);
           send('received');
         }).catch(error=>{
           clearInterval(readyTimer);

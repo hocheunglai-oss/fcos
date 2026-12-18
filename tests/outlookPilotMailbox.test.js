@@ -84,3 +84,16 @@ test('Production with a flag but no mailbox binding still returns disabled befor
   assert.equal(res.statusCode, 503);
   assert.equal(res.body.code, 'NOMINATION_FILING_NOT_ACTIVATED');
 });
+
+test('only an enabled, fully bound Production configuration exposes public auth settings', t => {
+  const keys=['FCOS_ENABLE_NOMINATION_FILING','FCOS_NOMINATION_FILING_ENVIRONMENT',...Object.keys(env)];
+  const previous=new Map(keys.map(name=>[name,process.env[name]]));
+  t.after(()=>{for(const [name,value] of previous) value===undefined ? delete process.env[name] : process.env[name]=value;});
+  Object.assign(process.env,env,{FCOS_ENABLE_NOMINATION_FILING:'true',FCOS_NOMINATION_FILING_ENVIRONMENT:'production'});
+  const res={setHeader(){},end(body){this.body=JSON.parse(body);}};
+  nominationFilingHandler({method:'GET'},res);
+  assert.equal(res.statusCode,200);
+  assert.deepEqual(res.body,{enabled:true,mailboxAuth:{tenantId:binding.tenantId,clientId:binding.applicationId,scope:binding.scope}});
+  assert.equal(JSON.stringify(res.body).includes(binding.mailboxId),false);
+  assert.equal(JSON.stringify(res.body).includes(binding.fcosUserId),false);
+});

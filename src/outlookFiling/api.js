@@ -19,6 +19,7 @@ function failure(code) {
 export async function readFilingAvailability(fetcher=fetch) {
   const res=await fetcher(endpoint,{credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
   const value=await res.json();
+  if (res.ok && value.enabled === true && value.mailboxAuth) return value;
   // The existing server rejects unauthenticated requests when the route is enabled.
   if (res.status===401 && value.code==='FCOS_SIGN_IN_REQUIRED') return true;
   if ((res.status===503 && value.code==='NOMINATION_FILING_NOT_ACTIVATED') ||
@@ -26,7 +27,7 @@ export async function readFilingAvailability(fetcher=fetch) {
   throw failure(value.code);
 }
 
-export function createFilingConnection({auth,fetcher=fetch}={}) {
+export function createFilingConnection({auth,fetcher=fetch,mailboxToken=()=>null}={}) {
   let account;
   return async (action,payload={})=>{
     if (!supported.has(action)) throw new Error('Unsupported FCOS filing action.');
@@ -36,6 +37,8 @@ export function createFilingConnection({auth,fetcher=fetch}={}) {
     if (account && account!==credentials.user.id) throw new Error('The FCOS account changed. Open a fresh review from Outlook.');
     account=credentials.user.id;
     const headers={'content-type':'application/json',authorization:'Bearer '+credentials.access_token};
+    const token=mailboxToken();
+    if (token) headers['x-fcos-outlook-mailbox-token']=token;
     if (credentials.provider_token) headers['x-fcos-fcuno-provider-token']=credentials.provider_token;
     const res=await fetcher(endpoint,{
       method:'POST',headers,body:JSON.stringify({...payload,action}),credentials:'omit',cache:'no-store',redirect:'error',
