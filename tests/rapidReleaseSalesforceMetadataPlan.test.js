@@ -38,6 +38,16 @@ test('refuses a candidate-selected controller, a changed manifest, executable in
     /MIRROR_REQUIRED/);
 });
 
+test('sandbox diagnostic requires an explicit immutable true flag and cannot adopt a deployment', () => {
+  const base = sample();
+  const probe = sample({ sandboxPreflightOnly: true });
+  assert.equal(verifySalesforceMetadataReleasePlan(input(probe)).sandboxPreflightOnly, true);
+  assert.equal(verifySalesforceMetadataReleasePlan(input(base)).sandboxPreflightOnly, undefined);
+  assert.throws(() => verifySalesforceMetadataReleasePlan(input(sample({ sandboxPreflightOnly: false }))), /PLAN_CHANGED/);
+  assert.throws(() => verifySalesforceMetadataReleasePlan(input({ ...probe, adoptedSandbox: {} })), /PLAN_CHANGED/);
+  assert.throws(() => verifySalesforceMetadataReleasePlan({ ...input(probe), manifestHash: digest(base) }), /PLAN_CHANGED/);
+});
+
 test('reuses an original sandbox only for the identical reviewed package and source', () => {
   const original = sample({ controllerSha: sha('7') });
   const adoptedSandbox = { releaseId: original.releaseId, controllerSha: original.controllerSha,

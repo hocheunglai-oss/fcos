@@ -54,6 +54,8 @@ function readInputs(env, cwd) {
     activeController: anchored ? manifest.controllerSha : activeController, candidateSha });
   check(!binding.adoptedSandbox || (phase === 'production' && sandboxReceiptId === binding.adoptedSandbox.sandboxReceiptId),
     'SALESFORCE_METADATA_RELEASE_RECOVERY_PHASE_CHANGED');
+  check(!binding.sandboxPreflightOnly || (phase === 'sandbox' && sandboxReceiptId === null),
+    'SALESFORCE_METADATA_SANDBOX_PREFLIGHT_SCOPE_REQUIRED');
   const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
   return { ...binding, phase, sandboxReceiptId, decision, ...(anchored && activeController !== binding.controllerSha ? { executorControllerSha: activeController } : {}) };
 }
@@ -330,6 +332,10 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   await assertLive(scope);
   const chain = await journal.read();
   await reviewStageChain(journal, chain, scope);
+  if (scope.sandboxPreflightOnly) {
+    check(chain.length === 0, 'SALESFORCE_METADATA_SANDBOX_PREFLIGHT_ALREADY_JOURNALED');
+    console.error('SALESFORCE_METADATA_SANDBOX_PREFLIGHT_OWNER_VERIFIED');
+  }
   if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
   const sandbox = scope.phase === 'production' ? await readProductionSandbox(github, scope, chain, source) : null;
   if (sandbox) check(env.FCOS_METADATA_SANDBOX_EVIDENCE === salesforceSandboxEvidenceProof({ scope, sandbox, ownership }),
@@ -339,6 +345,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   try {
     const auth = authenticateHostedSalesforce({ directory, cwd, env: { ...env, HOME: directory },
       sandboxOnly: scope.phase === 'sandbox' });
+    if (scope.sandboxPreflightOnly) console.error('SALESFORCE_METADATA_SANDBOX_PREFLIGHT_JWT_VERIFIED');
     const provider = cliSalesforceProvider({ cwd: candidate, policy, commandEnvironment: auth });
     const { unchanged, inventory, mirrorRoot, proofResolver, checkMirror } = reviewedReleaseReadbacks({ provider, plan, candidate, scope });
     const own = async () => {
@@ -433,10 +440,18 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
     if (chain.length === 0) {
       const current = await verifyInParallel({ candidate, plan, auth, installed: false, prepare() {
         preparePackage();
+        if (scope.sandboxPreflightOnly) console.error('SALESFORCE_METADATA_SANDBOX_PREFLIGHT_PACKAGE_VERIFIED');
         return nativeMirror();
       } });
       check(current.head === scope.priorMirror.commit && current.isDraft && current.state === 'OPEN',
         'SALESFORCE_METADATA_RELEASE_MIRROR_BASELINE_CHANGED');
+      if (scope.sandboxPreflightOnly) {
+        unchanged();
+        await assertLive(scope);
+        await own();
+        return { state: 'salesforce_sandbox_preflight_verified', runId, candidateSha: scope.candidateSha,
+          manifestHash: scope.manifestHash, mirrorHead: current.head, providerWrites: 0 };
+      }
       await journal.append('release.prepared', { ...state, mirrorBranch: current.branch, ownerDigest: await own() },
         { expectedPreviousHash: null });
     }
@@ -489,6 +504,7 @@ async function main(args, env, cwd) {
   const record = await withSalesforceMetadataReleaseOwner({ cwd, env, phase: scope.phase, manifestHash: scope.manifestHash,
     candidateSha: scope.candidateSha, sandboxReceiptId: scope.sandboxReceiptId,
     execute: ownership => executeRelease({ env, scope, cwd, source, ownership }) });
+  if (scope.sandboxPreflightOnly) return record;
   return { receiptId: record.id, state: record.payload.data.state };
 }
 

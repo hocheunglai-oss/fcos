@@ -51,8 +51,10 @@ const supportedComponents = /^(?:ApexClass|ApexPage|FlexiPage|Layout|LightningCo
 // by the protected handover reader, never selected by the candidate checkout.
 export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, activeController, candidateSha }) {
   const adopting = Object.hasOwn(manifest || {}, 'adoptedSandbox');
-  const keys = adopting ? [...manifestKeys, 'adoptedSandbox'] : manifestKeys;
-  check(exactKeys(manifest, keys) && manifest.kind === salesforceMetadataManifestKind
+  const probing = Object.hasOwn(manifest || {}, 'sandboxPreflightOnly');
+  const keys = [...manifestKeys, ...(adopting ? ['adoptedSandbox'] : []), ...(probing ? ['sandboxPreflightOnly'] : [])];
+  check(exactKeys(manifest, keys) && (!probing || (manifest.sandboxPreflightOnly === true && !adopting))
+    && manifest.kind === salesforceMetadataManifestKind
     && releaseId(manifest.releaseId) && isSha(activeController) && manifest.controllerSha === activeController
     && isSha(candidateSha) && manifest.candidateSha === candidateSha && isSha(manifest.liveAppSha)
     && isDigest(manifestHash) && digest(manifest) === manifestHash
@@ -105,7 +107,7 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
     liveAppSha: manifest.liveAppSha, manifestPath: manifest.manifestPath, reviewPath: manifest.reviewPath,
     reviewedFingerprint: manifest.reviewedFingerprint, ownedSourceSha256: manifest.ownedSourceSha256,
     convertedPackageSha256: manifest.convertedPackageSha256,
-    priorMirror: { ...mirror }, ...(adoptedSandbox && { adoptedSandbox }) };
+    priorMirror: { ...mirror }, ...(adoptedSandbox && { adoptedSandbox }), ...(probing && { sandboxPreflightOnly: true }) };
 }
 
 export function salesforceSandboxEvidenceProof({ scope, sandbox, ownership }) {
