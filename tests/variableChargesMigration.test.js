@@ -194,3 +194,11 @@ test('post-write recovery audit exposes only a redacted workflow boolean', async
   assert.match(sql, /grant execute on function public\.variable_charge_assert_event_metadata\(jsonb\) to service_role/);
   assert.doesNotMatch(sql, /amount|price|noteText|overrideReason/i);
 });
+
+test('paired GM events accept only a redacted binding scoped to the paired review event', async () => {
+  const sql = await readFile(new URL('../supabase/migrations/20261218080000_variable_charge_paired_gm_review.sql', import.meta.url), 'utf8');
+  assert.match(sql, /check \(\(event_type = 'gm_review_both_started'\) = \(metadata \? 'pairedReviewBinding'\)\)/);
+  assert.match(sql, /pairedReviewBinding'\) !~ '\^\[0-9a-f\]\{64\}\$'/);
+  assert.match(sql, /event\.metadata->>'pairedReviewBinding' = v_paired_review_binding/);
+  assert.doesNotMatch(sql, /event\.metadata->(?:>|)'(?:reason|revisions)'/);
+});

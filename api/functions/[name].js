@@ -139,7 +139,7 @@ import {
   getShipAgentChargeDetail,
   getVariableChargeDetail, getVariableChargeSettings,
   assignVariableChargeSides,
-  confirmVariableChargeSides,
+  confirmVariableChargeSides, startVariableChargeGmReviewBoth,
   reopenVariableChargeSides,
   confirmVariableChargeBuyer,
   listShipAgentCharges,
@@ -149,7 +149,7 @@ import {
   resolveShipAgentPostInvoiceChange,
   resolveVariableChargePostInvoiceChange,
   saveAndConfirmShipAgentCharges,
-  saveVariableChargeAnchorage, saveVariableChargeLightDues, saveVariableChargeSettings, saveVariableChargeVesselNrt,
+  saveVariableChargeAnchorage, saveVariableChargeStatutory, saveVariableChargeLightDues, saveVariableChargeSettings, saveVariableChargeVesselNrt,
   shipAgentChargeOptions,
   variableChargeOptions,
   syncShipAgentCharges,
@@ -1448,13 +1448,14 @@ const HANDLER_MODULE_ACCESS = {
   shipAgentChargesSync: ['buyer_invoices', 'incoming_payments'],
   variableChargesList: ['buyer_invoices', 'incoming_payments'],
   variableChargesDetail: ['buyer_invoices', 'incoming_payments'],
-  variableChargesAnchorageSave: ['buyer_invoices', 'incoming_payments'], variableChargesVesselNrtSave: ['buyer_invoices', 'incoming_payments'], variableChargesLightDuesSave: ['buyer_invoices', 'incoming_payments'], variableChargesSettingsGet: ['buyer_invoices', 'incoming_payments'], variableChargesSettingsSave: ['buyer_invoices', 'incoming_payments'],
+  variableChargesStatutorySave: ['buyer_invoices', 'incoming_payments'], variableChargesAnchorageSave: ['buyer_invoices', 'incoming_payments'], variableChargesVesselNrtSave: ['buyer_invoices', 'incoming_payments'], variableChargesLightDuesSave: ['buyer_invoices', 'incoming_payments'], variableChargesSettingsGet: ['buyer_invoices', 'incoming_payments'], variableChargesSettingsSave: ['buyer_invoices', 'incoming_payments'],
   ...TRADE_FX_FUNCTION_MODULES,
   variableChargesOptions: ['buyer_invoices', 'incoming_payments'],
   variableChargesSupplierVerify: ['buyer_invoices', 'incoming_payments'],
   variableChargesBuyerConfirm: ['buyer_invoices', 'incoming_payments'],
   variableChargesSideAssign: ['buyer_invoices', 'incoming_payments'],
   variableChargesSideConfirm: ['buyer_invoices', 'incoming_payments'],
+  variableChargesGmReviewBoth: ['buyer_invoices', 'incoming_payments'],
   variableChargesSideReopen: ['buyer_invoices', 'incoming_payments'],
   variableChargesGmOverride: ['buyer_invoices', 'incoming_payments'],
   variableChargesPostInvoiceResolve: ['buyer_invoices', 'incoming_payments'],
@@ -4800,6 +4801,7 @@ async function variableChargesList(body, req, accessContext = null) { return lis
 
 async function variableChargesDetail(body, req, accessContext = null) { const context = await shipAgentChargesContext(req, accessContext); await requireShipAgentStemAccess(body, context); return getVariableChargeDetail(body, context); }
 
+async function variableChargesStatutorySave(body, req, accessContext = null) { const context = await shipAgentChargesContext(req, accessContext); await requireShipAgentStemAccess(body, context); return saveVariableChargeStatutory(body, context); }
 async function variableChargesAnchorageSave(body, req, accessContext = null) { const context = await shipAgentChargesContext(req, accessContext); await requireShipAgentStemAccess(body, context); return saveVariableChargeAnchorage(body, context); }
 
 async function variableChargesVesselNrtSave(body, req, accessContext = null) { const context = await shipAgentChargesContext(req, accessContext); await requireShipAgentStemAccess(body, context); return saveVariableChargeVesselNrt(body, context); }
@@ -4830,6 +4832,13 @@ async function variableChargesSideAssign(body, req, accessContext = null) {
   await requireShipAgentStemAccess(body, context);
   if (!isSalesforceId(String(body?.supplierId || '').trim())) throw appError('A valid exact Supplier Account is required.', 400);
   return assignVariableChargeSides(body, context);
+}
+
+async function variableChargesGmReviewBoth(body, req, accessContext = null) {
+  const context = await shipAgentChargesContext(req, accessContext);
+  await requireShipAgentStemAccess(body, context);
+  if (!isSalesforceId(String(body?.supplierId || '').trim())) throw appError('A valid exact Supplier Account is required.', 400);
+  return startVariableChargeGmReviewBoth(body, context);
 }
 
 async function variableChargesSideConfirm(body, req, accessContext = null) {
@@ -19337,13 +19346,13 @@ const handlers = {
   shipAgentChargesSync,
   variableChargesList,
   variableChargesDetail,
-  variableChargesAnchorageSave, variableChargesVesselNrtSave, variableChargesLightDuesSave, variableChargesSettingsGet, variableChargesSettingsSave,
+  variableChargesStatutorySave, variableChargesAnchorageSave, variableChargesVesselNrtSave, variableChargesLightDuesSave, variableChargesSettingsGet, variableChargesSettingsSave,
   ...createTradeFxFunctionHandlers({ requireCapability, requireActiveUser, isInterofficeAccess, appError }),
   variableChargesOptions,
   variableChargesSupplierVerify,
   variableChargesBuyerConfirm,
   variableChargesSideAssign,
-  variableChargesSideConfirm,
+  variableChargesSideConfirm, variableChargesGmReviewBoth,
   variableChargesSideReopen,
   variableChargesGmOverride,
   variableChargesPostInvoiceResolve,

@@ -69,6 +69,24 @@ test('Anchorage Dues uses explicit buyer decisions', () => {
   );
 });
 
+test('DOLPHIN fixed Anchorage Dues with blank lump sums takes a zero fixed buyer charge', () => {
+  const row = {
+    Id: 'a042x0000000001AAA', Supplier__c: '0012x0000000001AAA',
+    Product2Id__r: { Name: 'ANCHORAGE DUES' }, Fixed__c: true, Quantity__c: 1,
+    Lumpsum_Cost__c: null, Lumpsum_Price__c: null, Anchorage_Buyer_Default_USD__c: 0,
+    LastModifiedDate: '2026-12-05T01:00:00.000+0000',
+  };
+  const { extraCostUpdates } = variableChargeInternals.applyAnchorageBuyerDefaults(
+    { extraCostUpdates: [] }, [row],
+    [{ sourceId: row.Id, buyerChargeDecision: 'include' }],
+    { hongKongDelivery: true },
+  );
+  assert.deepEqual(extraCostUpdates, [{
+    extraCostId: row.Id, expectedLastModifiedDate: row.LastModifiedDate,
+    pricingType: 'fixed', buyerPrice: 0,
+  }]);
+});
+
 test('server applies the independent buyer default and writes zero when Anchorage Dues is excluded', () => {
   const row = {
     Id: 'a042x0000000001AAA', Supplier__c: '0012x0000000001AAA',
@@ -422,4 +440,16 @@ test('Variable Charges exposes separate supplier statutory and buyer NRT-hour an
   for (const field of ['Anchorage_Buyer_Default_USD__c', 'Anchorage_Buyer_Rate_USD__c', 'Anchorage_Buyer_Calc_Version__c']) {
     assert.match(integrationPermission, new RegExp(`STEM_Extra_Cost__c\\.${field}`));
   }
+});
+
+test('paired GM audit binds the optional reason and each leg revision to the exact review', () => {
+  const binding = variableChargeInternals.pairedGmReviewBinding;
+  const reviewId = '4a2099d3-a47d-4fdc-9266-07383be91cab';
+  const revisions = { cost: 6, buyer_charge: 9 };
+  const approved = binding(reviewId, revisions, '');
+  assert.match(approved, /^[a-f0-9]{64}$/);
+  assert.equal(binding(reviewId, { buyer_charge: 9, cost: 6 }, ''), approved);
+  assert.notEqual(binding(reviewId, { ...revisions, cost: 7 }, ''), approved);
+  assert.notEqual(binding(reviewId, { ...revisions, buyer_charge: 10 }, ''), approved);
+  assert.notEqual(binding(reviewId, revisions, '經理審核: OK'), approved);
 });

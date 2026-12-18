@@ -52,11 +52,16 @@ if (dolphin) {
     { id: lightDuesId, supplierId, productName: 'LIGHT DUES', fixed: true, fixedCost: 0, fixedPrice: 0, buyerChargeDecision: 'exclude' },
   );
 }
-window.variableChargeFixture = { requests: [] };
+window.variableChargeFixture = { requests: [], statutorySaves: [], gmReviews: [] };
 appClient.functions.invoke = async (name, body) => {
   if (name === 'variableChargesList') return { data: { cases: [caseRow], capabilities: caseRow.capabilities } };
   if (name === 'variableChargesDetail') return { data: detail };
-  if (dolphin && name === 'variableChargesLightDuesSave') {
+  if (name === 'variableChargesGmReviewBoth') {
+    window.variableChargeFixture.gmReviews.push(structuredClone(body));
+    return { data: { gmReviewId: 'synthetic-paired-review' } };
+  }
+  if (dolphin && ['variableChargesStatutorySave', 'variableChargesLightDuesSave'].includes(name)) {
+    window.variableChargeFixture.statutorySaves.push({ name, ...structuredClone(body) });
     const row = detail.lightDues.rows[0];
     row.savedCalculationVersion = 'synthetic-saved';
     row.appliedEntryDate = row.entryDate;
