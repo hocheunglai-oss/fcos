@@ -150,3 +150,23 @@ test('BIMCO prefill only admits the reviewed successor and retains both pilot se
 test('baseline inspection runs before a candidate manifest exists', () => {
   assert.doesNotThrow(() => assertOutlookTermsPilotDeployment(undefined, { id: 'dpl_baseline' }));
 });
+
+test('BIMCO priority only admits the reviewed successor and retains both pilot settings', async () => {
+  const { OUTLOOK_AFTER_BIMCO_LIVE: previous } = await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const sha = '406de644e1206e1e2e4b3da260c22d02f89664cc';
+  const input = { ...base, previous, candidate: { ...candidate, sha, lockDigest: AI_MODEL_CATALOG_RELEASE.candidate.lockDigest },
+    releaseId: routineReporterReleaseId(sha), moduleInventory: [...DEFAULT_MODULE_INVENTORY, { id: 'terms_management', path: '/terms-management' }],
+    paths: reviewedRoutineReporterBlobs['bimco-priority'].map(([path]) => path) };
+  const manifest = createManifest(input);
+  const args = tradeFxRuntimeProfileArgs(manifest, validateManifest(manifest));
+  assert.throws(() => createManifest({ ...input, candidate: { ...input.candidate, sha: 'a'.repeat(40) } }));
+  assert(carriesTermsPilot(manifest));
+  assert(args.includes('FCOS_TERMS_MODE=pilot'));
+  assert(args.some(arg => /^FCOS_TERMS_MANAGER_SHA256=[a-f0-9]{64}$/.test(arg)));
+  assert.equal(manifest.selection.database, false);
+  assert.equal(manifest.selection.salesforce, false);
+  assert.throws(() => assertOutlookTermsPilotDeployment(manifest, { id: previous.deploymentId, env: ['FCOS_TERMS_MODE'] }));
+  assert.throws(() => createManifest({ ...input, moduleInventory: DEFAULT_MODULE_INVENTORY }), /BIMCO_PREFILL_REGISTRY_INVALID/);
+  assert.throws(() => createManifest({ ...input, previous: { ...previous, sha: 'f'.repeat(40) } }), /BIMCO_PRIORITY_BASELINE_INVALID/);
+  assert.throws(() => createManifest({ ...input, paths: [...input.paths, 'api/_termsWorkflow.js'] }));
+});

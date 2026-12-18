@@ -770,18 +770,18 @@ export const BIMCO_PREFILL_BASELINE = Object.freeze({
   schemaDigest: AI_MODEL_CATALOG_LIVE.schemaDigest,
 });
 
-function isBimcoPrefill(manifest) {
-  return routineReporterScope(manifest?.paths) === 'bimco-prefill' && isRoutineAppReporterContinuation(manifest);
+function isBimcoReview(manifest) {
+  return ['bimco-prefill', 'bimco-priority'].includes(routineReporterScope(manifest?.paths)) && isRoutineAppReporterContinuation(manifest);
 }
 
 export function carriesTermsPilot(manifest) {
   return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
-    || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoPrefill(manifest);
+    || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoPrefill(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
+  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
   enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
     'OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH');
@@ -1156,6 +1156,12 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && Object.entries(outlookNativeHandoffBaselines.get(candidate.sha)).every(([key,value]) => previous?.[key] === value)
         && candidate?.lockDigest === outlookNativeHandoffSource.lockDigest
         && selection?.modules.includes('terms_management'), 'OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID');
+    }
+    if (routineReporterScope(paths) === 'bimco-priority') {
+      enforce(candidate?.sha === '406de644e1206e1e2e4b3da260c22d02f89664cc'
+        && Object.entries(OUTLOOK_AFTER_BIMCO_LIVE).every(([key, value]) => previous?.[key] === value)
+        && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
+        && selection?.modules.includes('terms_management'), 'BIMCO_PRIORITY_BASELINE_INVALID');
     }
     if (routineReporterScope(paths) === 'bimco-prefill') {
       enforce(candidate?.sha === '7541a95c7ea7d62a1bd1fd4c2eed6c5c78a8d1b3'
