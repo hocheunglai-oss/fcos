@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createManifest, validateManifest, targets } from '../scripts/lib/rapid-release/contract.mjs';
+import { createManifest, digest, validateManifest, targets } from '../scripts/lib/rapid-release/contract.mjs';
+import { phaseResult, promoteRelease } from '../scripts/lib/rapid-release/engine.mjs';
+import { MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
 import {
   assertTradeFxRuntimeContinuity, dedicatedReporterSchemaDigest, inheritsStemFixedReporter,
   isOrdinaryAppReporterContinuation, ordinaryAppReporterPaths, ordinaryAppReporterReleaseId,
@@ -28,13 +30,15 @@ const base = {
   reportingActorHash, reporterConfigDigest,
 };
 
+const pairedChargesOptions = {
+  ...base, ...VARIABLE_CHARGE_PAIRED_GM_RELEASE,
+  prerequisites: VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES,
+  moduleInventory: [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+    { id: 'terms_management', path: '/terms-management' }],
+};
+
 test('paired Variable Charges requires the exact migration and carries live reporting and Terms into staging', () => {
-  const options = {
-    ...base, ...VARIABLE_CHARGE_PAIRED_GM_RELEASE,
-    prerequisites: VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES,
-    moduleInventory: [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
-      { id: 'terms_management', path: '/terms-management' }],
-  };
+  const options = pairedChargesOptions;
   const manifest = createManifest(options);
   const manifestHash = validateManifest(manifest);
   assert.equal(manifest.selection.database, true);
@@ -48,6 +52,71 @@ test('paired Variable Charges requires the exact migration and carries live repo
     /VARIABLE_CHARGE_PAIRED_GM_REPORTER_SCOPE_INVALID/);
   assert.throws(() => createManifest({ ...options, previous: { ...options.previous, deploymentId: 'dpl_other' } }),
     /VARIABLE_CHARGE_PAIRED_GM_REPORTER_SCOPE_INVALID/);
+});
+
+test('paired Variable Charges verifies the current schema before migration and the migrated schema before promotion', async () => {
+  const manifest = createManifest(pairedChargesOptions);
+  const manifestHash = digest(manifest);
+  const baseline = manifest.previous.schemaDigest;
+  const migrated = baseline === 'd'.repeat(64) ? 'e'.repeat(64) : 'd'.repeat(64);
+  const staged = { id: 'dpl_paired', state: 'READY', target: 'production', sha: manifest.candidate.sha,
+    buildId: manifest.build.buildId, artifactDigest: 'f'.repeat(64), ...tradeFxRuntimeProfileBinding(manifest) };
+  const proof = {
+    passed: true, deploymentId: staged.id, buildId: staged.buildId, normalRole: true, login: true,
+    restrictedAccess: true, businessWrites: 0, modules: manifest.selection.modules,
+    monthlyOffice: { downloadVerified: true, tabsVerified: true, monthlyRowsVerified: true,
+      hongKongCutoffVerified: true, outlinesVerified: true },
+    staffPaymentBinding: { deploymentId: staged.id, manifestHash, httpStatus: 401 },
+    normalRoleEvidence: {
+      reads: [
+        { module: 'cashflow_forecast', path: '/api/functions/cashflowForecast', authenticated: true, status: 200, dataVerified: true },
+        { module: 'terms_management', path: '/api/functions/termsReviewList', authenticated: true, status: 200, dataVerified: true },
+      ],
+      desktopChecks: [{ module: 'terms_management', route: '/terms-management', rendered: true,
+        businessSurface: true, dataSource: '/api/functions/termsReviewList' }],
+    },
+    tradeFxStagedDenials: {
+      callback: { status: 404, code: 'SALESFORCE_COMPANY_FX_UNAVAILABLE' },
+      cashReport: { status: 403, code: 'FCOS_DEPLOYMENT_READ_ONLY' },
+    },
+  };
+  const approval = { manifestHash, candidateSha: staged.sha, buildId: staged.buildId, deploymentId: staged.id,
+    previousDeploymentId: manifest.previous.deploymentId, environment: 'fcos-production-release',
+    reviewer: targets().account, nativeReviewVerified: true, runId: 123, approvedAt: new Date().toISOString() };
+
+  for (const schemaDigest of [baseline, migrated]) {
+    const journal = new MemoryJournal();
+    await journal.append('build.passed', { schemaVersion: 1, candidateSha: staged.sha, buildId: staged.buildId,
+      sourceDigest: manifest.candidate.sourceDigest, lockDigest: manifest.candidate.lockDigest,
+      controllerSha: manifest.controllerSha, node: manifest.build.node, qualityPassed: true,
+      performancePassed: true, artifactDigest: staged.artifactDigest });
+    await journal.append('stage.result', { result: staged });
+    await journal.append('smoke.passed', proof);
+    const phases = [];
+    const aliasBoundary = new Error('Reached promotion boundary');
+    const releasing = promoteRelease({ manifest, journal, approval, smoke: async () => proof,
+      provider: { ready: async () => staged, verifyApproval: async () => {},
+        currentProduction: async () => ({ id: manifest.previous.deploymentId }),
+        assertOwnership: async ({ phase }) => { if (phase === 'promote') throw aliasBoundary; } },
+      prerequisites: async () => {
+        phases.push('migration');
+        return { manifestHash, passed: true, backwardCompatible: true,
+          database: { readbackVerified: true, destructiveRollback: false, schemaDigest } };
+      },
+      verifyTradeFxRuntimeAdmission: async (request) => {
+        phases.push(request.phase);
+        const observed = dedicatedReporterSchemaDigest(manifest, request.phase, manifestHash,
+          phaseResult(await journal.read(), 'prerequisites'));
+        assert.equal(observed, request.phase === 'pre-prerequisites' ? baseline : migrated);
+        return { ...tradeFxRuntimeProfileBinding(manifest), phase: request.phase, manifestHash,
+          profile: manifest.runtimeProfile, candidateSha: staged.sha, buildId: staged.buildId,
+          previousDeploymentId: manifest.previous.deploymentId, observedAt: new Date().toISOString(), businessWrites: 0 };
+      },
+    });
+    await assert.rejects(releasing, schemaDigest === baseline ? /RELEASE_LIST_REPORTER_SCHEMA_READBACK_REQUIRED/ : aliasBoundary);
+    assert.deepEqual(phases, ['pre-prerequisites', 'migration', 'promote']);
+    assert.equal(phaseResult(await journal.read(), 'promote'), undefined);
+  }
 });
 
 test('Buyer Invoice overdue scope preserves the exact AI baseline and Terms pilot', async () => {

@@ -881,6 +881,10 @@ export const VARIABLE_CHARGE_PAIRED_GM_AUDIT_QUALIFICATION_ID = 'rapid-65878ea1e
 reporterHandoverAnchors.set(VARIABLE_CHARGE_PAIRED_GM_AUDIT_QUALIFICATION_ID,
   [variableChargePairedGmHandoverSource, variableChargePairedGmPrevious, 'VARIABLE_CHARGE_PAIRED_GM_AUDIT']);
 
+export const VARIABLE_CHARGE_PAIRED_GM_SCHEMA_ORDER_QUALIFICATION_ID = 'rapid-65878ea1e33a-variable-charge-gm-schema-order-qualification';
+reporterHandoverAnchors.set(VARIABLE_CHARGE_PAIRED_GM_SCHEMA_ORDER_QUALIFICATION_ID,
+  [variableChargePairedGmHandoverSource, variableChargePairedGmPrevious, 'VARIABLE_CHARGE_PAIRED_GM_SCHEMA_ORDER']);
+
 export const VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES = Object.freeze({
   adapter: 'variable-charge-paired-gm-migration',
   adapterDigest: 'aae2c71fb2fef6fcab30e550cdd4d2200c59f76623b9926b4220e24df2852e56',
@@ -892,8 +896,9 @@ export const VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES = Object.freeze({
   },
 });
 
+const variableChargePairedGmOriginalReleaseId = 'rapid-59882ea38f60-variable-charge-paired-gm';
 export const VARIABLE_CHARGE_PAIRED_GM_RELEASE = Object.freeze({
-  releaseId: 'rapid-59882ea38f60-variable-charge-paired-gm',
+  releaseId: variableChargePairedGmOriginalReleaseId + '-schema-order',
   candidate: {
     sha: '59882ea38f608fe89ee5cd234f34ce631dee1e4b',
     sourceDigest: '7c4075aa2684f347ea08bccdf509dd5e4a0b6605f6f9168e43a002f4c274c753',
@@ -1022,6 +1027,7 @@ export const dashboardObservationRecoveryReleaseId = DASHBOARD_REPORTER_RELEASE.
 
 function matchesReporterReleaseId(pin, releaseId) {
   return pin.releaseId === releaseId
+    || pin === VARIABLE_CHARGE_PAIRED_GM_RELEASE && releaseId === variableChargePairedGmOriginalReleaseId
     || pin === MONTHLY_OFFICE_REPORTER_RELEASE && releaseId === monthlyOfficeWorkbookRecoveryReleaseId
     || pin === DASHBOARD_REPORTER_RELEASE && releaseId === dashboardObservationRecoveryReleaseId;
 }
@@ -1110,7 +1116,8 @@ export function isReleaseListControllerQualification(manifest) {
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
     OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
     ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
-    VARIABLE_CHARGE_PAIRED_GM_HANDOVER_QUALIFICATION_ID, VARIABLE_CHARGE_PAIRED_GM_AUDIT_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+    VARIABLE_CHARGE_PAIRED_GM_HANDOVER_QUALIFICATION_ID, VARIABLE_CHARGE_PAIRED_GM_AUDIT_QUALIFICATION_ID,
+    VARIABLE_CHARGE_PAIRED_GM_SCHEMA_ORDER_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
@@ -1137,11 +1144,15 @@ export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
     || isBacklogAppReporterContinuation(manifest) || isFixedExtraCostContinuation(manifest) || requiresWeeklyOutcomeSmoke(manifest);
 }
 
-export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
-  const baseline = manifest.previous.schemaDigest;
-  const releaseList = isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest)
+export function requiresDedicatedReporterPrerequisiteReadback(manifest) {
+  return isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest)
     || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest)
     || isVariableChargePairedGmContinuation(manifest);
+}
+
+export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
+  const baseline = manifest.previous.schemaDigest;
+  const releaseList = requiresDedicatedReporterPrerequisiteReadback(manifest);
   if ((!releaseList && !isNomBWeeklyReporterContinuation(manifest)) || phase === 'stage') return baseline;
   if (prerequisite === undefined && (releaseList ? phase === 'pre-prerequisites' : phase === 'promote')) return baseline;
   const { database } = prerequisite?.result ?? {};
