@@ -20,8 +20,8 @@ test('handoff keeps the exact reviewed PDF and accepts only the pinned dialog or
   assert.equal(await receive(event({type:'start',meta})),null);
   let accepted;
   for (let index=0; index<parts.length; index++) accepted=await receive(event({type:'file-part',part:parts[index],index}));
-  assert.equal(accepted.sha256,meta.sha256);
-  assert.equal(accepted.base64,parts.join(''));
+  assert.equal(accepted.file.sha256,meta.sha256);
+  assert.equal(accepted.file.base64,parts.join(''));
   assert.equal(await receive(event({type:'start',meta})),null);
 });
 
@@ -49,4 +49,16 @@ test('oversized PDFs and reordered chunks are rejected', async()=>{
   const receive=createHandoffReceiver(origin,attempt);
   await receive(event({type:'start',meta}));
   await assert.rejects(receive(event({type:'file-part',part:parts[1],index:1})),/not be received/);
+});
+
+test('mailbox proof travels only in the matching attempt and is delivered with verified PDF',async()=>{
+  const {meta,parts}=encodeHandoff(selected());
+  const receive=createHandoffReceiver(origin,attempt);
+  await receive(event({type:'start',meta,mailboxToken:'wrong.token.value',attempt:'d'.repeat(48)}));
+  await receive(event({type:'start',meta,mailboxToken:'a.b.c'}));
+  let accepted;
+  for (let index=0;index<parts.length;index++) accepted=await receive(event({type:'file-part',part:parts[index],index}));
+  assert.equal(accepted.mailboxToken,'a.b.c');
+  const invalid=createHandoffReceiver(origin,attempt);
+  await assert.rejects(invalid(event({type:'start',meta,mailboxToken:'not a token'})),/invalid/);
 });
