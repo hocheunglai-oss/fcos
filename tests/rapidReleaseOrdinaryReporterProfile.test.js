@@ -10,6 +10,7 @@ import {
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, tradeFxRuntimeProfileArgs,
   assertOutlookTermsPilotDeployment, carriesTermsPilot, OUTLOOK_DEVEE_PILOT_LIVE,
   ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, ELEKTRA_BDN_LIVE, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
+  VARIABLE_CHARGE_PAIRED_GM_RELEASE, VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
@@ -26,6 +27,28 @@ const base = {
   releaseId: ordinaryAppReporterReleaseId(candidate.sha), runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE,
   reportingActorHash, reporterConfigDigest,
 };
+
+test('paired Variable Charges requires the exact migration and carries live reporting and Terms into staging', () => {
+  const options = {
+    ...base, ...VARIABLE_CHARGE_PAIRED_GM_RELEASE,
+    prerequisites: VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES,
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+      { id: 'terms_management', path: '/terms-management' }],
+  };
+  const manifest = createManifest(options);
+  const manifestHash = validateManifest(manifest);
+  assert.equal(manifest.selection.database, true);
+  assert.equal(manifest.selection.salesforce, false);
+  assert.equal(requiresMonthlyOfficeWorkbookSmoke(manifest), true);
+  assert.ok(tradeFxRuntimeProfileArgs(manifest, manifestHash).includes('FCOS_TERMS_MODE=pilot'));
+  assert.equal(dedicatedReporterSchemaDigest(manifest, 'stage', manifestHash), manifest.previous.schemaDigest);
+  assert.throws(() => dedicatedReporterSchemaDigest(manifest, 'reporting-readiness', manifestHash),
+    /REPORTER_SCHEMA_READBACK_REQUIRED/);
+  assert.throws(() => createManifest({ ...options, prerequisites: null }),
+    /VARIABLE_CHARGE_PAIRED_GM_REPORTER_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...options, previous: { ...options.previous, deploymentId: 'dpl_other' } }),
+    /VARIABLE_CHARGE_PAIRED_GM_REPORTER_SCOPE_INVALID/);
+});
 
 test('Buyer Invoice overdue scope preserves the exact AI baseline and Terms pilot', async () => {
   const selected = { ...base, candidate: { ...candidate, lockDigest: AI_MODEL_CATALOG_RELEASE.candidate.lockDigest },
