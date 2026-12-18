@@ -205,6 +205,7 @@ test('ELEKTRA adoption retains the original manifest and binds the replacement l
   assert.deepEqual(verifySalesforceMetadataReleasePlan(input(manifest)).adoptedSandbox, elektra);
   for (const change of [
     { liveAppSha: elektra.originalLiveAppSha },
+    { liveAppSha: '65878ea1e33af6fec0c59a0bcf748ccc51c6fbc3' },
     { releaseId: 'elektra-other-release' },
     { convertedPackageSha256: hash('8') },
     { candidateSha: sha('9') },

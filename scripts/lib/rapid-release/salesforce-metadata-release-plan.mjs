@@ -37,7 +37,7 @@ export const elektraSandboxRecovery = Object.freeze({
   controllerSha: '1f3291c62a5387aa0143c150c5971025797bf138',
   candidateSha: '239f2a02c9cd1fc4af76985ee3165069dd7b2715',
   originalLiveAppSha: '68f709ee89bb002eb5e75bc378c07d1bfb057dac',
-  liveAppSha: '65878ea1e33af6fec0c59a0bcf748ccc51c6fbc3',
+  liveAppSha: '59882ea38f608fe89ee5cd234f34ce631dee1e4b',
   manifestHash: 'fa08059422c53af876c6e02131898bf86f837e45e265d9dbafcc8729ced9c109',
   sandboxReceiptId: 8656028661,
   sandboxRunId: 50242369441,
