@@ -5,7 +5,7 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
-import { matchesRoutineRelease, updatesRecoveryId, routineReporterScope } from './routine-reporter-scope.mjs';
+import { matchesRoutineRelease, outlookTermsRecoveryId, updatesRecoveryId, routineReporterScope } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
 export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
@@ -752,9 +752,22 @@ export function isBuyerInvoiceOverdueContinuation(manifest) {
   return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'buyer-invoice-overdue';
 }
 
+function isOutlookTermsRecovery(manifest) {
+  return manifest?.releaseId === outlookTermsRecoveryId && isRoutineAppReporterContinuation(manifest)
+    && routineReporterScope(manifest.paths) === 'outlook-hosted-nom-b';
+}
+
 export function carriesTermsPilot(manifest) {
   return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
-    || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest);
+    || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
+    || isOutlookTermsRecovery(manifest);
+}
+
+export function assertOutlookTermsPilotDeployment(manifest, deployment) {
+  if (!isOutlookTermsRecovery(manifest) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
+    && deployment.id !== manifest.previous.deploymentId)) return;
+  enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
+    'OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH');
 }
 
 reporterHandoverAnchors.set(AI_MODEL_CATALOG_QUALIFICATION_ID,
@@ -1080,8 +1093,13 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     'NOM_B_WEEKLY_ACTIVATION_SCOPE_INVALID');
     return;
   }
-  if (releaseId === updatesRecoveryId || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
+  if ([updatesRecoveryId, outlookTermsRecoveryId].includes(releaseId) || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
+    if (releaseId === outlookTermsRecoveryId) {
+      enforce(routineReporterScope(paths) === 'outlook-hosted-nom-b'
+        && Object.entries(OUTLOOK_DEVEE_PILOT_LIVE).every(([key,value]) => previous?.[key] === value)
+        && selection?.modules.includes('terms_management'), 'OUTLOOK_TERMS_PILOT_BASELINE_INVALID');
+    }
     if (routineReporterScope(paths) === 'buyer-invoice-overdue') {
       enforce(Object.entries(AI_MODEL_CATALOG_LIVE).every(([key, value]) => previous?.[key] === value)
         && candidate?.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
