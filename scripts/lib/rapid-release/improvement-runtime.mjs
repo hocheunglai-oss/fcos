@@ -56,6 +56,7 @@ const ownedCodes = Object.freeze({
   PROVIDER_ACKNOWLEDGEMENT_MISSING: 'write_uncertain', DEPLOYMENT_ACK_UNCERTAIN: 'write_uncertain', JOURNAL_WRITE_UNCERTAIN: 'write_uncertain',
   PRIOR_OPERATION_FAILED: 'known_job_failed', EXACT_PRODUCTION_AUTHORIZATION_REQUIRED: 'authorization_required',
   FRESH_NATIVE_APPROVAL_REQUIRED: 'authorization_required', NATIVE_PRODUCTION_REVIEW_REQUIRED: 'authorization_required', GOVERNED_CI_CREDENTIALS_MISSING: 'credential_entry_required',
+  RELEASE_LIST_REPORTER_SCHEMA_READBACK_REQUIRED: 'stale_evidence',
   SALESFORCE_PRODUCTION_PROTECTED_CUSTOM_SETTING: 'source_mismatch',
   TRADING_FX_SALES_SUPPORT_DENY_UNVERIFIED: 'test_failure',
   TRADING_FX_FINAL_NATIVE_INVENTORY_CHANGED: 'source_mismatch',
