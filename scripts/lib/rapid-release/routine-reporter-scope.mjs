@@ -38,6 +38,13 @@ export const reviewedRoutineReporterBlobs = Object.freeze({
     ['tests/outlookHostedHandoff.test.js', 'fe44afd824d4f36693fe647466741acd9565af33', '6a51e8c697d56d18cceb0a2fa331b7adc1f0d7d6'],
     ['tests/outlookHostedSources.test.js', 'c4eea73b69ed1b7205dbcee5870bab8ad25bd0ab', '4ab56e2a1a343f48515a06027bd4367d6bb713d4'],
   ],
+  'bimco-priority': [
+    ['api/_termsManagement.js', '37d139dc3de3f05a749727cfdb768918cd4bd3d7', 'd4d2403d763eb502b1351d519208942ee3b53b99'],
+    ['src/components/terms/PositionQueue.jsx', null, 'f8ae4fd4e8821ec865bc622c9a83d63e59777614'],
+    ['src/components/terms/TermsTools.jsx', '4ce61de5f53ae7b50f26099fbe84f26c2515de53', '7946d069c079490e05767982fc904a1509a01cd5'],
+    ['src/components/terms/positionPriority.js', null, 'da048a1b64906281d33b962edfa0c48b459132cd'],
+    ['tests/termsPositionPriority.test.js', null, 'edf284b63f9f61d689e567d8a1f2a952662cf686'],
+  ],
   'bimco-prefill': [
     ['src/components/terms/TermsTools.jsx', '1564aeb58258e7e59b2d75a23d000ec963a99438', '4ce61de5f53ae7b50f26099fbe84f26c2515de53'],
     ['src/components/terms/positionDraft.js', null, '6af41a83b1a15cbe7645811ab8d76ac6d728da4b'],
