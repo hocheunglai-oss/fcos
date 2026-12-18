@@ -13,6 +13,29 @@ test('only ordinary safe PDF attachments are selectable',()=>{
  const {a} = setup(); const convert = x => ({id:x.id,name:x.name,mime:x.contentType,size:x.size,kind:x.attachmentType,inline:x.isInline});
  assert.equal(availablePdfs([convert(a),convert({...a,id:'cloud',attachmentType:'cloud'}),convert({...a,id:'inline',isInline:true}),convert({...a,id:'bad',name:'../x.pdf'})]).length,1);
 });
+test('selected PDF can be reviewed when Outlook reports a different size', async () => {
+ const {office,a}=setup(); a.size=882;
+ const selected=await readCurrent(office);
+ const prepared=await prepareSource(office,selected,{kind:'attachment',id:'a'});
+ assert.deepEqual(prepared.bytes,bytes);
+ assert.equal((await revalidateSource(office,selected,prepared)).file.size,bytes.length);
+ await assert.rejects(prepareSource(office,selected,{kind:'attachment',id:'other'}),/no longer available/);
+});
+test('invalid PDF bytes and excessive actual size fail despite selectable metadata', async () => {
+ const {office,item}=setup();
+ const selected=await readCurrent(office);
+ const source={kind:'attachment',id:'a'};
+ const respond=content=>item.getAttachmentContentAsync=(_id,cb)=>cb({status:'succeeded',value:{format:'base64',content}});
+ respond('!!!!');
+ await assert.rejects(prepareSource(office,selected,source),/Invalid Outlook attachment content/);
+ respond(Buffer.from('not a PDF').toString('base64'));
+ await assert.rejects(prepareSource(office,selected,source),/not a PDF/);
+ // 512 KiB + 1 has the same encoded length as 512 KiB.
+ respond(Buffer.from('%PDF-'+'0'.repeat(512*1024-4)).toString('base64'));
+ await assert.rejects(prepareSource(office,selected,source),/exceeds/);
+ respond(Buffer.alloc(512*1024+4).toString('base64'));
+ await assert.rejects(prepareSource(office,selected,source),/exceeds/);
+});
 test('attachment is re-read and changed content is rejected',async()=>{
  const {office,item} = setup(); const selected=await readCurrent(office); const prepared=await prepareSource(office,selected,{kind:'attachment',id:'a'});
  item.getAttachmentContentAsync=(_id,cb)=>cb({status:'succeeded',value:{format:'base64',content:Buffer.from('%PDF-else').toString('base64')}});
