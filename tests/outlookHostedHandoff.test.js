@@ -25,9 +25,15 @@ test('handoff keeps the exact reviewed PDF and accepts only the pinned dialog or
   assert.equal(await receive(event({type:'start',meta})),null);
 });
 
-test('dialog link accepts a nonce alone and PDF bytes must match after transfer', async()=>{
+test('dialog link tolerates only Office host metadata and PDF bytes must match after transfer', async()=>{
   assert.equal(dialogAttempt(origin+'/outlook/nom-b-review.html?attempt='+attempt, origin),attempt);
-  assert.throws(()=>dialogAttempt(origin+'/outlook/nom-b-review.html?attempt='+attempt+'&file=anything',origin));
+  const url = origin+'/outlook/nom-b-review.html?attempt='+attempt;
+  assert.equal(dialogAttempt(url+'&_host_Info=Outlook',origin), attempt);
+  assert.equal(dialogAttempt(url+'&_host_info=Outlook',origin), attempt);
+  assert.throws(()=>dialogAttempt(url+'&_host_Info=Outlook&_host_info=duplicate',origin));
+  assert.throws(()=>dialogAttempt(url+'&attempt='+attempt,origin));
+  assert.throws(()=>dialogAttempt(url+'&file=anything',origin));
+  assert.throws(()=>dialogAttempt(url+'#fragment',origin));
   assert.throws(()=>dialogAttempt('https://external.example/outlook/nom-b-review.html?attempt='+attempt,origin));
   const {meta,parts}=encodeHandoff(selected());
   const receive=createHandoffReceiver(origin,attempt);

@@ -43,8 +43,18 @@ async function attachmentBytes(office, email, source) {
   const item = current(office); if (item.itemId !== email.id) throw new Error('The email changed.');
   const value = await readResult(cb => item.getAttachmentContentAsync(a.id, cb));
   if (current(office).itemId !== email.id || value.format !== 'base64') throw new Error('The email changed or the attachment format is unsupported.');
-  let bytes; try { bytes = Uint8Array.from(atob(value.content), c => c.charCodeAt(0)); } catch { throw new Error('Invalid Outlook attachment content.'); }
-  if (bytes.length !== a.size || new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('The PDF does not match Outlook attachment metadata.');
+  if (typeof value.content !== 'string') throw new Error('Invalid Outlook attachment content.');
+  if (value.content.length > Math.ceil(MAX / 3) * 4) throw new Error('PDF exceeds the local preview limit.');
+  let decoded;
+  try {
+    decoded = atob(value.content);
+  } catch {
+    throw new Error('Invalid Outlook attachment content.');
+  }
+  if (decoded.length > MAX) throw new Error('PDF exceeds the local preview limit.');
+  // Validate the bytes returned for the selected Outlook attachment.
+  if (decoded.length < 6 || !decoded.startsWith('%PDF-')) throw new Error('The Outlook attachment is not a PDF.');
+  const bytes = Uint8Array.from(decoded, character => character.charCodeAt(0));
   return { bytes, name: a.name };
 }
 export async function prepareSource(office, selected, source) {
