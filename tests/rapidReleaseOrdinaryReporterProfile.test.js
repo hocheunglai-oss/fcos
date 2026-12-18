@@ -9,6 +9,7 @@ import {
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, tradeFxRuntimeProfileArgs,
   assertOutlookTermsPilotDeployment, carriesTermsPilot, OUTLOOK_DEVEE_PILOT_LIVE,
+  ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, ELEKTRA_BDN_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
@@ -169,4 +170,30 @@ test('BIMCO priority only admits the reviewed successor and retains both pilot s
   assert.throws(() => createManifest({ ...input, moduleInventory: DEFAULT_MODULE_INVENTORY }), /BIMCO_PREFILL_REGISTRY_INVALID/);
   assert.throws(() => createManifest({ ...input, previous: { ...previous, sha: 'f'.repeat(40) } }), /BIMCO_PRIORITY_BASELINE_INVALID/);
   assert.throws(() => createManifest({ ...input, paths: [...input.paths, 'api/_termsWorkflow.js'] }));
+});
+test('Variable Charges BDN scope retains the Terms pilot and both affected smoke surfaces', () => {
+  const paths = reviewedRoutineReporterBlobs['variable-charge-bdn-delivery'].map(([path]) => path);
+  const input = { ...base, paths, releaseId: routineReporterReleaseId(candidate.sha),
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY, { id: 'terms_management', path: '/terms-management' }] };
+  const manifest = createManifest(input);
+  assert.equal(carriesTermsPilot(manifest), true);
+  assert.ok(manifest.selection.modules.includes('buyer_invoices'));
+  assert.ok(tradeFxRuntimeProfileArgs(manifest, validateManifest(manifest)).includes('FCOS_TERMS_MODE=pilot'));
+  assert.throws(() => assertOutlookTermsPilotDeployment(manifest, { id: manifest.previous.deploymentId, env: [] }),
+    /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
+  assert.throws(() => createManifest({ ...input, moduleInventory: DEFAULT_MODULE_INVENTORY }), /VARIABLE_CHARGE_BDN_SMOKE_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...input, paths: [...paths, 'api/_decisionDashboard.js'] }), /ROUTINE_APP_REPORTER_SCOPE_INVALID/);
+});
+
+test('ELEKTRA controller qualification uses the unmodified live application and cannot promote', async () => {
+  const current = ELEKTRA_BDN_LIVE;
+  const input = { controllerSha, candidate: { sha: current.sha,
+    sourceDigest: '1f81ffa39147f12b2b7218682affb650708e3ab8e2615977689349f1b17e37dd',
+    lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23' },
+    previous: current, publicEnvironment, paths: [], releaseId: ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID };
+  const manifest = createManifest(input);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /QUALIFICATION_ONLY/);
+  assert.throws(() => createManifest({ ...input, paths: ['api/_variableCharges.js'] }),
+    /ELEKTRA_BDN_CONTROLLER_QUALIFICATION_SCOPE_INVALID/);
 });

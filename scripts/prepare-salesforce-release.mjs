@@ -185,6 +185,8 @@ async function prepare({ mode, manifest, candidate }) {
   const scope = verifySalesforceMetadataReleasePlan({ manifest, manifestHash, activeController: active?.controllerSha,
     candidateSha: manifest.candidateSha });
   loadRoutineSalesforceMetadataCandidate({ cwd: candidate, binding: scope });
+  check(!scope.sandboxPreflightOnly, 'SALESFORCE_ROUTINE_SANDBOX_PREFLIGHT_REQUIRES_EXPLICIT_NATIVE_DISPATCH');
+
   // The hosted Production evidence step rechecks each immutable sandbox job and
   // current inventory. This command only selects evidence and submits workflow runs.
   const sourceScope = scope.adoptedSandbox ? { ...scope, ...scope.adoptedSandbox } : scope;
