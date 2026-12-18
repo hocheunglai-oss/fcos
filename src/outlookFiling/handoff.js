@@ -9,11 +9,15 @@ export const validAttempt = value => typeof value === 'string' && /^[a-f0-9]{48}
 export function dialogAttempt(url, origin) {
   const parsed = new URL(url);
   const entries = [...parsed.searchParams.entries()];
+  // Office may append _host_info to the dialog URL. Its value is not used.
+  const applicationEntries = entries.filter(([name]) => name.toLowerCase() !== '_host_info');
+  const [entry] = applicationEntries;
   if (parsed.origin !== origin || parsed.pathname !== reviewPath || parsed.hash ||
-      entries.length !== 1 || entries[0][0] !== 'attempt' || !validAttempt(entries[0][1])) {
+      entries.length - applicationEntries.length > 1 || applicationEntries.length !== 1 ||
+      entry[0] !== 'attempt' || !validAttempt(entry[1])) {
     throw new Error('Open the FCOS review from the Outlook add-in.');
   }
-  return entries[0][1];
+  return entry[1];
 }
 
 function envelope(event, origin, attempt) {
