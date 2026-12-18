@@ -11,6 +11,7 @@ import { digest, git, isDigest, isSha, requireCondition as check, targets } from
 import { isMayshenOriginal, assertMayshenOriginalRun } from './lib/rapid-release/mayshen-original-journal.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { assertFrozenWorkflow, githubClient, nativeWorkflowPath } from './lib/rapid-release/providers.mjs';
+import { githubRequestDiagnostic } from './lib/rapid-release/github-request-diagnostic.mjs';
 import { verifyProformaDateDeveeGithub } from './lib/rapid-release/proforma-date-devee-owner.mjs';
 import { publishSalesforceMetadataMirror } from './lib/rapid-release/salesforce-metadata-release-mirror.mjs';
 import { readSalesforceMetadataEvidenceOwner, salesforceMetadataDecision, salesforceMetadataWorkflow, withSalesforceMetadataReleaseOwner } from
@@ -411,11 +412,20 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
         mirror: sandbox.mirror, production, ownerDigest: await own() });
     }
     const nativeMirror = async () => {
-      preflightSharedMirrorPublication();
+      try {
+        preflightSharedMirrorPublication();
+      } catch {
+        check(false, 'SALESFORCE_METADATA_MIRROR_PREFLIGHT_REFUSED');
+      }
       const mirrorEnv = { PATH: env.PATH, HOME: directory, GH_HOST: 'github.com', GH_TOKEN: env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN };
-      const pr = JSON.parse(execFileSync('gh', ['pr', 'view', String(scope.priorMirror.pullRequest), '--repo',
-        publication.repository, '--json', 'number,headRefName,headRefOid,state,isDraft,headRepository,headRepositoryOwner'],
-      { cwd, env: mirrorEnv, encoding: 'utf8', timeout: 20_000, stdio: ['ignore', 'pipe', 'pipe'] }));
+      let pr;
+      try {
+        pr = JSON.parse(execFileSync('gh', ['pr', 'view', String(scope.priorMirror.pullRequest), '--repo',
+          publication.repository, '--json', 'number,headRefName,headRefOid,state,isDraft,headRepository,headRepositoryOwner'],
+        { cwd, env: mirrorEnv, encoding: 'utf8', timeout: 20_000, stdio: ['ignore', 'pipe', 'pipe'] }));
+      } catch {
+        check(false, 'SALESFORCE_METADATA_MIRROR_DRAFT_READ_REFUSED');
+      }
       check(pr.headRepository?.nameWithOwner === publication.repository
         && pr.headRepositoryOwner?.login === publication.repository.split('/')[0], 'SALESFORCE_METADATA_RELEASE_MIRROR_TARGET_CHANGED');
       return { pullRequest: pr.number, branch: pr.headRefName, head: pr.headRefOid, state: pr.state, isDraft: pr.isDraft };
@@ -490,7 +500,21 @@ if (!isMainThread) {
     parentPort.postMessage({ code: error.code });
   }
 } else main(process.argv.slice(2), process.env, process.cwd()).then(result => console.log(JSON.stringify(result))).catch(error => {
-  console.error(/^(?:SALESFORCE|MIRROR|JOURNAL|PROFORMA_PDF|HANDOVER)_[A-Z0-9_]+$/u.test(error.code || '')
-    ? error.code : 'SALESFORCE_METADATA_RELEASE_REFUSED');
+  const ownershipCodes = new Set([
+    'CURRENT_PERMANENT_HANDOVER_RECEIPT_REQUIRED',
+    'PERMANENT_HANDOVER_ATTESTATION_REQUIRED',
+    'PINNED_READONLY_DATABASE_CONNECTION_REFUSED',
+    'PINNED_READONLY_DATABASE_IDENTITY_REQUIRED',
+    'PINNED_READONLY_DATABASE_CA_REQUIRED',
+    'PINNED_READONLY_DATABASE_URL_REQUIRED',
+    'RAPID_STAGING_HANDOVER_OVERLAP',
+    'NATIVE_COMPATIBILITY_CONNECTION_REQUIRED',
+  ]);
+  const owned = error.code || error.message;
+  const github = githubRequestDiagnostic(error);
+  const code = ownershipCodes.has(owned)
+    || /^(?:SALESFORCE|MIRROR|JOURNAL|PROFORMA_PDF|HANDOVER)_[A-Z0-9_]+$/u.test(error.code || '')
+    || github ? owned : 'SALESFORCE_METADATA_RELEASE_REFUSED';
+  console.error(JSON.stringify({ state: 'checkpoint_preserved', code, ...(github ? { github } : {}) }));
   process.exitCode = 1;
 });
