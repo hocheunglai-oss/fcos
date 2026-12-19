@@ -11,6 +11,7 @@ import { runNomBSchemaSandbox } from './outlook-nom-b-schema-sandbox.mjs';
 import { authenticateHostedSalesforce } from './salesforce-hosted-auth.mjs';
 import { publishSalesforceMetadataMirror } from './salesforce-metadata-release-mirror.mjs';
 import { nomBSchemaPackageEvidence } from './salesforce-metadata-release-plan.mjs';
+import { assertNomBBootstrapJournal, reconcileNomBBootstrap } from './outlook-nom-b-schema-recovery.mjs';
 
 const policy = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
 const { publication } = policy;
@@ -25,10 +26,13 @@ async function assertFilingDisabled(scope, assertLive) {
 }
 
 
-export async function executeNomBSchemaSandboxHosted({ env, scope, cwd, source, ownership, journal, assertLive }) {
+export async function executeNomBSchemaSandboxHosted({ env, scope, cwd, source, ownership, journal, assertLive, originalBootstrap }) {
   const { plan, candidate } = source;
+  const chainAtEntry = await journal.read();
   check(scope.phase === 'sandbox' && scope.nomBSchemaSandbox && !scope.sandboxReceiptId
-    && ownership.controllerSha === scope.controllerSha && !(await journal.read()).length,
+    && ownership.controllerSha === (scope.executorControllerSha ?? scope.controllerSha)
+    && (originalBootstrap ? scope.nomBRecovery && scope.executorControllerSha
+      && originalBootstrap.id === assertNomBBootstrapJournal(scope, chainAtEntry).id : chainAtEntry.length === 0),
   'SALESFORCE_NOM_B_SCHEMA_ORIGINAL_RUN_REQUIRED');
 
   const directory = mkdtempSync(join(env.RUNNER_TEMP, 'fcos-nom-b-schema-'));
@@ -70,9 +74,15 @@ export async function executeNomBSchemaSandboxHosted({ env, scope, cwd, source, 
       assertPublicationCurrent: unchanged, expectedHead: { pullRequest: locator.pullRequest, commit: locator.parent } });
 
     const state = { candidateSha: scope.candidateSha, controllerSha: scope.controllerSha, fingerprint: scope.reviewedFingerprint,
-      runId: ownership.runId, dispatcherSha: ownership.dispatcherSha, environment: scope.decision.environment };
-    const prepared = await journal.append('release.prepared', { ...state, mirrorBranch: locator.branch, ownerDigest: await own() },
-      { expectedPreviousHash: null });
+      runId: ownership.runId, dispatcherSha: ownership.dispatcherSha, environment: scope.decision.environment,
+      ...(originalBootstrap && { executorControllerSha: scope.executorControllerSha, originalBootstrapReceiptId: originalBootstrap.id }) };
+    const prepared = originalBootstrap ? chainAtEntry[0] : await journal.append('release.prepared',
+      { ...state, mirrorBranch: locator.branch, ownerDigest: await own() }, { expectedPreviousHash: null });
+    if (originalBootstrap) {
+      check(prepared.payload.data.mirrorBranch === locator.branch, 'SALESFORCE_NOM_B_SCHEMA_MIRROR_BASELINE_CHANGED');
+      await journal.append('salesforce.nom_b_bootstrap_adopted', { ...state, ownerDigest: await own() },
+        { expectedPreviousHash: originalBootstrap.payload.recordHash });
+    }
     local = openSalesforcePromotionJournal({ directory: join(directory, 'reviewed-journal'), binding: plan.binding });
     let published;
 
@@ -100,9 +110,17 @@ export async function executeNomBSchemaSandboxHosted({ env, scope, cwd, source, 
       ...nomBSchemaPackageEvidence(scope), reviewed: plan, journal: local,
       provider: {
         ...provider, mirror,
-        prepareBootstrap: (environment, reviewed) => {
+        ...(originalBootstrap && { reconcile: (environment, jobId, context) =>
+          reconcileNomBBootstrap({ provider, scope, environment, jobId, context }) }),
+        async prepareBootstrap(environment, reviewed) {
           if (environment.key === 'qat') assertSharedMirrorHead({ pullRequest: locator.pullRequest, commit: published?.commit });
-          return prepareBootstrap.call(provider, environment, reviewed);
+          const prepared = await prepareBootstrap.call(provider, environment, reviewed);
+          if (!originalBootstrap || environment.key !== 'devee') return prepared;
+          // The reviewed engine may reconvert for its digest check. The
+          // successor must never submit this completed DEVEE bootstrap again.
+          return { ...prepared, submit() {
+            check(false, 'SALESFORCE_NOM_B_DEVEE_BOOTSTRAP_ALREADY_SUBMITTED');
+          } };
         },
         prepareValidation: (environment, reviewed) => {
           if (environment.key === 'qat') assertSharedMirrorHead({ pullRequest: locator.pullRequest, commit: published?.commit });

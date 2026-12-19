@@ -934,6 +934,10 @@ export const NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID = 'rapid-59882ea38f60-nom-
 reporterHandoverAnchors.set(NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID,
   [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'NOM_B_SCHEMA']);
 
+export const NOM_B_SCHEMA_RECOVERY_QUALIFICATION_ID = 'rapid-59882ea38f60-nom-b-schema-recovery-qualification';
+reporterHandoverAnchors.set(NOM_B_SCHEMA_RECOVERY_QUALIFICATION_ID,
+  [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'NOM_B_SCHEMA_RECOVERY']);
+
 export function isVariableChargePairedGmContinuation(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, VARIABLE_CHARGE_PAIRED_GM_RELEASE));
 }
