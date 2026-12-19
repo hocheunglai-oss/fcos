@@ -521,7 +521,8 @@ export function requiresWorkNotificationsSmoke(manifest) {
 }
 
 export function requiresDashboardGpAxisSmoke(manifest) {
-  return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'dashboard-gp-axis';
+  return isRoutineAppReporterContinuation(manifest)
+    && ['dashboard-gp-axis', 'dashboard-december-reconciliation'].includes(routineReporterScope(manifest.paths));
 }
 
 export const weeklyActivationPaths = Object.freeze([
