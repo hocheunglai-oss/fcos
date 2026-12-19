@@ -62,6 +62,15 @@ export function equivalentStaffPaymentBootstrapField(fingerprint, name, source, 
   return fingerprint === staffPaymentBootstrapFingerprint && !!pin
     && salesforcePromotionHash(source) === pin[0] && salesforcePromotionHash(native) === pin[1];
 }
+
+export function equivalentNomBPilotScopeObject(fingerprint, name, source, native) {
+  // DEVEE bootstrap 0AfHF000007QZz00AG returned the reviewed private-sharing
+  // object with seven additional explicit defaults. Admit only that exact export.
+  return fingerprint === 'bd42a7935056db45acf70baa380f2c2d124e947d58e13acd55432f94669ee7bf'
+    && name === 'objects/FCOS_NomB_Pilot_Scope__c/FCOS_NomB_Pilot_Scope__c.object-meta.xml'
+    && salesforcePromotionHash(source) === '363df3f905c95d6ffe1d5e759bec4ca99345dde8a9933fee442eacc0f8edcd8a'
+    && salesforcePromotionHash(native) === 'eed590bfbab7c5b261ffe63e50c3e382cb75e6ecb9201e093d9c1b6dd2b9d187';
+}
 const invoiceTestClass = 'FcosNativeInvoiceControllerTest';
 const disabledInvoiceTestAccess = '    <classAccesses>\n        <apexClass>FcosNativeInvoiceControllerTest</apexClass>\n        <enabled>false</enabled>\n    </classAccesses>\n';
 
@@ -424,7 +433,8 @@ function verifyNativeMetadataProjection({ root, inlineRoot, inlineLayoutPaths, p
     }
     if (objectDefaults) {
       const defaults = objectDefaults.map(flag => [flag, NATIVE_CUSTOM_OBJECT_DEFAULTS[flag]]);
-      if (equivalentNativeSerialization(local, observed, 'CustomObject', defaults)) continue;
+      if (equivalentNativeSerialization(local, observed, 'CustomObject', defaults)
+        || equivalentNomBPilotScopeObject(plan.fingerprint, name, source, native)) continue;
       throw new Error(`Native CustomObject serialization differs from the exact reviewed source: ${name}`);
     }
     if (local === observed) continue;
