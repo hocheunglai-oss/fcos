@@ -61,6 +61,16 @@ export async function verifyDashboardGpAxisDesktop({ page, origin }) {
         requireCondition(await cell.count() === 1 && await cell.locator('xpath=following-sibling::*[1]').innerText() === value, 'SMOKE_GP_TOOLTIP_INVALID');
         if (prior) requireCondition(await cell.locator('xpath=following-sibling::*[2]').innerText() === priorValue, 'SMOKE_GP_TOOLTIP_INVALID');
       }
+      const volume = async (quantity, packageMassMissing) => {
+        if (packageMassMissing) return 'Package tonnage unavailable';
+        return finite(quantity) ? `${await format(quantity)} MT` : 'Unavailable';
+      };
+      const volumeCell = tooltip.getByText('Volume', { exact: true });
+      requireCondition(await volumeCell.count() === 1
+        && await volumeCell.locator('xpath=following-sibling::*[1]').innerText() === await volume(row.currentVolume, row.currentPackageMassMissing),
+      'SMOKE_DASHBOARD_VOLUME_INVALID');
+      if (prior) requireCondition(await volumeCell.locator('xpath=following-sibling::*[2]').innerText()
+        === await volume(row.priorVolume, row.priorPackageMassMissing), 'SMOKE_DASHBOARD_VOLUME_INVALID');
       hoverCount++;
     }
   }

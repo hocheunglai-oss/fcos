@@ -25,6 +25,14 @@ export const dashboardGpAxisPaths = Object.freeze([
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'dashboard-december-reconciliation': [
+    ['api/_dashboardVolume.js', '76c7e1c87a16d5b71ec8394a6eecfc186e2a20be', '07d9ab0aa68519ecdcd35257b6946c2baeb8a099'],
+    ['api/_decisionDashboard.js', 'a3e2457a95d0a4299627fcd0ce66cfd1cb4e2040', 'a4d7bf2360d2624a30649e5f691e3bffd7ddba21'],
+    ['api/functions/[name].js', '62b9570d7876736d53d3bc3ca67319e8fcd91a44', 'c0d1d4e5a2cde99ab6d48cd287bfd992b44e4770'],
+    ['src/pages/DashboardSettings.jsx', '2c9751a8020c3f694051c177601c026373bd9670', '3e9f8a68ca9f071f009fa9b0718031c3cf16d554'],
+    ['tests/dashboardVolume.test.js', '92e345e855e0e326beef1400e3b936317647c720', '9fe38caaba52fd893fe1df37e9eb094a6b8628a2'],
+    ['tests/decisionDashboard.test.js', '5712c44c15f15711fa02bb5733b0f4db24eb1ec8', '1dbbf12c002da9a5dc09bc6d0ed5170007728cf5'],
+  ],
   'variable-charge-bdn-delivery': [
     ['api/_variableCharges.js', '5c877cbb3c2092423edfb639521c05d4fcd5f021', 'dcf74104da9adcf2f74f7c5cbb289e8ea8a924cd'],
     ['src/components/payments/VariableCharges.jsx', '1408d67b662b0e4fb8bad3e5e0ba2e81a330feba', '10b9a5e484fff3d3e5abbf2fad0cd994c37fd6c0'],
