@@ -13,6 +13,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation,
+  ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
@@ -89,6 +90,14 @@ const aiCatalogAnchor = Object.freeze({
   promotion: 8599917832, live: 8600060835, completed: 8600061127, runId: 49795807406,
   schemaDigest: AI_MODEL_CATALOG_LIVE.schemaDigest,
   completionHash: '845c46da4a901cae0ff1f2a26d9a4accae4ae2a9621387fe716a7e644adb5638',
+});
+const pairedChargeAnchor = Object.freeze({
+  releaseId: VARIABLE_CHARGE_PAIRED_GM_RELEASE.releaseId,
+  manifestHash: 'b26f7a461cccac3434147ae289cc8a7e759729d8277aab0a58889763fc86ca50',
+  prepared: 8660906654, approval: 8661111858, migration: 8661141510, postMigrationSmoke: 8661239703,
+  promotion: 8661259474, live: 8661384590, completed: 8661384921, runId: 50280599137,
+  schemaDigest: ELEKTRA_POST_DOLPHIN_LIVE.schemaDigest,
+  completionHash: 'd1a84d51c70f7ac03b5f0635833b31cd5c2d6365e39d534dc4651e5b777b203a',
 });
 const fixedExtraCostAnchor = Object.freeze({
   releaseId: FIXED_EXTRA_COST_RELEASE.releaseId,
@@ -320,7 +329,8 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const requiresEmailRouter = isAiModelCatalogContinuation(successor);
     const requiresAiCatalog = isBuyerInvoiceOverdueContinuation(successor);
     const crossesBacklogLock = isBacklogAppReporterContinuation(successor);
-    const migrationAnchor = requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
+    const requiresPairedCharge = isRoutineAppReporterContinuation(successor) && sha === ELEKTRA_POST_DOLPHIN_LIVE.sha;
+    const migrationAnchor = requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
       : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
     requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
       && (atAnchor || depth < maximumOrdinaryPredecessors), error);
@@ -355,7 +365,11 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       continue;
     }
     requireCondition(original.previous.configurationDigest === configurationDigest,error);
-    if (requiresAiCatalog) {
+    if (requiresPairedCharge) {
+      requireCondition(isVariableChargePairedGmContinuation(original) && original.releaseId === pairedChargeAnchor.releaseId
+        && Object.entries(ELEKTRA_POST_DOLPHIN_LIVE).every(([key, value]) => successor.previous[key] === value), error);
+    }
+    else if (requiresAiCatalog) {
       requireCondition(isAiModelCatalogContinuation(original)
         && Object.entries(AI_MODEL_CATALOG_LIVE).every(([key, value]) => successor.previous[key] === value), error);
     }
@@ -480,7 +494,7 @@ async function verifyOrdinaryReporterJournal({ github, chain, original, pin, dep
         evidenceDigest: recovered.evidenceDigest, verified: true, intentRecorded: true }]), error);
     return recovered;
   }
-  if (migrationAnchor === automationAnchor || migrationAnchor === emailRouterAnchor || migrationAnchor === aiCatalogAnchor) {
+  if ([automationAnchor, emailRouterAnchor, aiCatalogAnchor, pairedChargeAnchor].includes(migrationAnchor)) {
     const intent = event('prerequisites.intent');
     const submitting = event('prerequisites.database_submitting');
     const operationId = `${releaseId}-prerequisites`;
