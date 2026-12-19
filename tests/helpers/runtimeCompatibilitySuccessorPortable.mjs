@@ -144,9 +144,9 @@ for (const row of controlsV8.sources) {
 const currentQualityWorkflow = Object.freeze({
   path: '.github/workflows/quality.yml',
   retainedSource: 'installation-controls-v1.json',
-  currentOid: 'd92c992b51d947f273b9db0ed170fa86b52229b8',
-  currentSha256: '7c1a93dc13f3a92abee07c94e418e2f523c3c721b65b12cbd05879e49d98cb51',
-  currentByteLength: 16815,
+  currentOid: '005a887a803142875ec78108a75d1101485f0274',
+  currentSha256: '94d61befad55748785b8ee841afde4d53bb97e21441a9a6fcb7976e6631b377c',
+  currentByteLength: 16823,
 });
 export const currentInstallationControlPins = new Map(
   [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow, ...controlsV7.sources, ...controlsV8.sources]
