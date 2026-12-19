@@ -64,7 +64,8 @@ test('requires the independently compared paths in the manifest', async () => {
 });
 
 import { createHash } from 'node:crypto';
-import { dashboardExpectedProfitPaths, dashboardGpAxisPaths, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths, workNotificationSidebarPath } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { dashboardExpectedProfitPaths, dashboardGpAxisPaths, reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths, workNotificationSidebarPath } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { requiresDashboardGpAxisSmoke, TRADE_FX_DEDICATED_REPORTER_PROFILE } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 function v1Fixture() {
   const f = fixture();
@@ -221,6 +222,20 @@ function reviewedBlobFixture(pins) {
   f.data.compare.files = pins.map(([filename, before]) => ({ filename, status: before ? 'modified' : 'added' }));
   return f;
 }
+
+test('December Dashboard admits the exact six files and requires Dashboard desktop smoke', async () => {
+  const scope = 'dashboard-december-reconciliation';
+  const f = reviewedBlobFixture(reviewedRoutineReporterBlobs[scope]);
+  f.manifest.runtimeProfile = TRADE_FX_DEDICATED_REPORTER_PROFILE;
+  assert.equal(f.manifest.paths.length, 6);
+  assert.equal(routineReporterScope(f.manifest.paths), scope);
+  assert.ok(requiresDashboardGpAxisSmoke(f.manifest));
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  assert.equal(routineReporterScope(f.manifest.paths.slice(1)), null);
+  assert.equal(routineReporterScope([...f.manifest.paths, 'vercel.json']), null);
+  f.data.newTree.tree.find(row => row.path === 'api/functions/[name].js').sha = '9'.repeat(40);
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
 
 test('Email Router requires the exact workspace and a genuinely new regression test', async () => {
   const pins = [
