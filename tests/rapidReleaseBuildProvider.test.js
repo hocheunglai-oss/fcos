@@ -303,6 +303,53 @@ test('fresh-run recovery binds the original archive, deployment and retained che
   await assert.rejects(planReleaseRecovery(f.args), /ORIGINAL_APPROVED_EXECUTION_REQUIRED/);
 });
 
+test('recovery requires fresh proof of the one protected-main handover fence', async () => {
+  const { planReleaseRecovery } = await import('../scripts/lib/rapid-release/recovery.mjs');
+  const f = recoveryFixture();
+  Object.assign(f.run, { status: 'completed', conclusion: 'failure' });
+  const github = f.args.github;
+  const originalRead = github.read;
+  const fence = 'cb50c7e1e0faea9239b511fcc37307228afa438c';
+  const dispatcher = 'd58824f6b0a817fc93e94ed8e0b586e391eae487';
+  const oldRun = { ...f.run, id: 47900090452, run_attempt: 1, status: 'queued', head_sha: dispatcher,
+    path: '.github/workflows/fcos-rapid-handover.yml' };
+  const observations = {
+    jobs: { total_count: 0, jobs: [] }, pending: [], approvals: [],
+    artifacts: { total_count: 0, artifacts: [] },
+    workflow: { type: 'file', sha: 'eca1b01b028525f34bec6687e790f4efa6161a2b' },
+    lineage: { status: 'ahead', merge_base_commit: { sha: fence } },
+    protection: { enforce_admins: { enabled: true }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false } },
+  };
+  github.read = async path => {
+    if (path.includes('/fcos-rapid-handover.yml/runs?event=')) return { workflow_runs: [oldRun] };
+    if (path.endsWith('/runs/47900090452')) return oldRun;
+    if (path.includes('/runs/47900090452/attempts/1/jobs')) return observations.jobs;
+    if (path.includes('/runs/47900090452/pending_deployments')) return observations.pending;
+    if (path.includes('/runs/47900090452/approvals')) return observations.approvals;
+    if (path.includes('/runs/47900090452/artifacts')) return observations.artifacts;
+    if (path.includes(`/contents/${oldRun.path}?ref=${dispatcher}`)) return observations.workflow;
+    if (path.includes(`/compare/${fence}...${f.m.controllerSha}`)) return observations.lineage;
+    if (path.endsWith('/branches/main/protection')) return observations.protection;
+    return originalRead(path);
+  };
+  assert.equal((await planReleaseRecovery(f.args)).deploymentId, f.staged.id);
+  for (const [key, value] of Object.entries({
+    jobs: { total_count: 1, jobs: [{}] }, pending: [{}], approvals: [{}], artifacts: { total_count: 1, artifacts: [{}] },
+    workflow: { type: 'file', sha: '1'.repeat(40) }, lineage: { status: 'diverged', merge_base_commit: { sha: fence } },
+    protection: { ...observations.protection, allow_force_pushes: { enabled: true } },
+  })) {
+    const saved = observations[key];
+    observations[key] = value;
+    await assert.rejects(planReleaseRecovery(f.args), /COMPETING_RELEASE_RUN/);
+    observations[key] = saved;
+  }
+  oldRun.run_attempt = 2;
+  await assert.rejects(planReleaseRecovery(f.args), /COMPETING_RELEASE_RUN/);
+  oldRun.run_attempt = 1;
+  f.activeRuns.push({ status: 'queued' });
+  await assert.rejects(planReleaseRecovery(f.args), /COMPETING_RELEASE_RUN/);
+});
+
 test('rapid release and successor workflows install the exact provider CLI pin', async () => {
   for (const [path, count] of [['release', 3], ['handover', 1], ['handover-recovery', 1]]) {
     const workflow = readFileSync(new URL('../.github/workflows/fcos-rapid-' + path + '.yml', import.meta.url), 'utf8');
