@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { assertSmokeProof, stageRelease } from '../scripts/lib/rapid-release/engine.mjs';
 import { MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
+import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { closeWeeklyConfigurationTransition } from '../scripts/lib/rapid-release/nom-b-weekly-activation/configuration-lineage.mjs';
 import { deriveWeeklyIntents } from '../scripts/lib/rapid-release/nom-b-weekly-activation/operation-journal.mjs';
 import {
@@ -13,10 +14,11 @@ import {
   RELEASE_LIST_REPORTER_RELEASE, ROUTINE_SPEED_LIVE,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, weeklyActivationPaths, weeklyActivationReleaseId,
+  assertOutlookTermsPilotDeployment, carriesTermsPilot, tradeFxRuntimeProfileArgs,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 import {
-  dashboardExpectedProfitPaths, decemberDashboardRecoveryCandidate, decemberDashboardRecoveryId,
+  dashboardExpectedProfitPaths, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryCandidate, decemberDashboardRecoveryId,
   reviewedRoutineReporterBlobs, routineReporterReleaseId,
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
@@ -283,6 +285,32 @@ test('December Dashboard recovery binds the same candidate to the installed post
   const absentMigration = githubHistory(new Map([[ELEKTRA_POST_DOLPHIN_LIVE.sha, []]]));
   await assert.rejects(readStemFixedReporterPredecessor({ github: absentMigration, manifest }), refused);
   assert.deepEqual(absentMigration.reads, [ELEKTRA_POST_DOLPHIN_LIVE.sha]);
+});
+
+test('December Dashboard preserves the installed T&C pilot and refuses a stage missing either setting', () => {
+  const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(module => module.id !== 'terms_management'),
+    { id: 'terms_management', path: '/terms-management' }];
+  const paths = reviewedRoutineReporterBlobs['dashboard-december-reconciliation'].map(([path]) => path);
+  const candidate = { ...VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, sha: decemberDashboardRecoveryCandidate };
+  const overrides = { candidate, paths, moduleInventory, releaseId: decemberDashboardPilotRecoveryId };
+  const manifest = routineCandidate(1, ELEKTRA_POST_DOLPHIN_LIVE, overrides);
+  assert.equal(carriesTermsPilot(manifest), true);
+  const args = tradeFxRuntimeProfileArgs(manifest, digest(manifest));
+  assert.ok(args.includes('FCOS_TERMS_MODE=pilot'));
+  assert.ok(args.some(arg => /^FCOS_TERMS_MANAGER_SHA256=[a-f0-9]{64}$/u.test(arg)));
+  const stage = { id: 'dpl_December', meta: { githubCommitSha: candidate.sha } };
+  const previous = { id: manifest.previous.deploymentId };
+  const keys = ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'];
+  for (const deployment of [stage, previous]) {
+    assert.doesNotThrow(() => assertOutlookTermsPilotDeployment(manifest, { ...deployment, env: keys }));
+    for (const key of keys) assert.throws(() => assertOutlookTermsPilotDeployment(manifest, { ...deployment, env: [key] }),
+      /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/u);
+  }
+  const oldAttempt = routineCandidate(1, ELEKTRA_POST_DOLPHIN_LIVE, { ...overrides, releaseId: decemberDashboardRecoveryId });
+  assert.equal(carriesTermsPilot(oldAttempt), false);
+  assert.throws(() => routineCandidate(1, ELEKTRA_POST_DOLPHIN_LIVE,
+    { ...overrides, moduleInventory: moduleInventory.filter(module => module.id !== 'terms_management') }),
+  /DECEMBER_DASHBOARD_RECOVERY_BASELINE_INVALID/u);
 });
 
 test('routine lineage follows a complete v1 predecessor but rejects lock or schema mismatch before walking older releases', async () => {
