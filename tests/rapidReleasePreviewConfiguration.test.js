@@ -48,3 +48,45 @@ test('invalid branch refuses before invoking any CLI command', async () => {
   for (const value of ['', 'main', 'codex/../main', 'codex/a?decrypt=true', 'codex/a/', 'codex/a//b', 'codex/a.lock', 'codex/a.', 'codex/a/.b']) await assert.rejects(provider.previewConfiguration(value), /PREVIEW_CONFIGURATION_BRANCH_REQUIRED/);
   assert.equal(calls.length, 0);
 });
+
+test('NOM B native Preview discovery is scoped, complete and rejects mismatched targets', async () => {
+  const operationId = 'nom-b-outlook-preview-2d5721678314-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const meta = { fcosNomBPreviewOperationId: operationId, fcosNomBPreviewPlanHash: 'digest', unreviewed: 'private' };
+  const calls = [];
+  let list = { deployments: [{ uid: 'dpl_Preview', meta }], pagination: { next: null } };
+  let target = null;
+  const provider = vercelProvider({ env: { VERCEL_TOKEN: 'fixture' }, execute(binary, args) {
+    assert.equal(binary, 'vercel');
+    calls.push(args);
+    if (args[0] === '--version') return '68.2.0';
+    if (args[0] === 'whoami') return pins.vercelAccount;
+    const url = new URL(args[1], 'https://api.vercel.com');
+    assert.equal(args[args.indexOf('--method') + 1], 'GET');
+    assert.equal(url.searchParams.get('teamId'), pins.teamId);
+    if (url.pathname === `/v9/projects/${pins.projectId}`) {
+      return JSON.stringify({ id: pins.projectId, accountId: pins.teamId, autoAssignCustomDomains: false });
+    }
+    if (url.pathname === '/v6/deployments') {
+      assert.equal(url.searchParams.get('projectId'), pins.projectId);
+      assert.equal(url.searchParams.get('includeIncomplete'), 'true');
+      assert.equal(url.searchParams.get('meta-fcosNomBPreviewOperationId'), operationId);
+      return JSON.stringify(list);
+    }
+    assert.equal(url.pathname, '/v13/deployments/dpl_Preview');
+    return JSON.stringify({ id: 'dpl_Preview', projectId: pins.projectId, ownerId: pins.teamId, target,
+      readyState: 'BUILDING', url: 'fcos-test.vercel.app', meta, env: { value: 'private' } });
+  } });
+  await assert.rejects(provider.discoverOutlookNomBPreview('main'), /PREVIEW_OPERATION_ID_INVALID/);
+  assert.equal(calls.length, 0);
+  const [deployment] = await provider.discoverOutlookNomBPreview(operationId);
+  assert.equal(deployment.id, 'dpl_Preview');
+  assert.equal(deployment.meta.fcosNomBPreviewOperationId, operationId);
+  assert.equal(deployment.meta.unreviewed, undefined);
+  assert.equal(deployment.env, undefined);
+  target = 'production';
+  await assert.rejects(provider.discoverOutlookNomBPreview(operationId), /PREVIEW_TARGET_MISMATCH/);
+  list = { deployments: [], pagination: { next: 12 } };
+  await assert.rejects(provider.discoverOutlookNomBPreview(operationId), /NATIVE_DISCOVERY_INCOMPLETE/);
+  list.pagination.next = null;
+  assert.deepEqual(await provider.discoverOutlookNomBPreview(operationId), []);
+});
