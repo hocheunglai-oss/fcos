@@ -18,7 +18,8 @@ import { vercelProvider } from '../scripts/lib/rapid-release/providers.mjs';
 import {
   collectTradeFxStagedDenials, requireTradeFxStageDenials, verifyTradeFxCanonicalActivation, requireTradeFxRuntimeAdmission, TRADE_FX_RUNTIME_PROFILE, tradeFxRuntimeProfileArgs,
   tradeFxRuntimeProfileBinding, TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE,
-  requireSignedTradeFxLiveReadiness, assertTradeFxRuntimeContinuity,
+  requireSignedTradeFxLiveReadiness, assertTradeFxRuntimeContinuity, validateTradeFxRuntimeProfile,
+  ELEKTRA_POST_DOLPHIN_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const sha='8fc6311930ecab74dd700fe11055a808901cdf7c';
@@ -802,4 +803,25 @@ test('release preparation rejects the retired runtime profile while historical m
   await assert.rejects(rapidReleaseMain(['prepare', '--candidate', 'unopened-candidate', '--baseline', 'unopened-baseline',
     '--public-environment', 'unopened-public-environment', '--output', 'unwritten-output',
     '--runtime-profile', TRADE_FX_RUNTIME_PROFILE]), { code: 'TRADE_FX_NEW_RELEASE_PROFILE_UNSUPPORTED' });
+});
+
+
+test('NOM B qualifies its controller on the exact observed Dashboard deployment and unchanged runtime', () => {
+  const manifest = {
+    releaseId: 'rapid-47f50b5dcf25-nom-b-schema-recovery-qualification',
+    candidate: {
+      sha: '47f50b5dcf25c3678558314e8ae63c22012d593e',
+      sourceDigest: '7248e4150715327c1c1f95daccd5282adab1189392bebe123b1597ac2d767715',
+      lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23',
+    },
+    previous: { ...ELEKTRA_POST_DOLPHIN_LIVE, sha: '47f50b5dcf25c3678558314e8ae63c22012d593e',
+      deploymentId: 'dpl_4xXdrg9CyFUenqDYGzrJPdDHbmuS' },
+    paths: [], prerequisites: null, selection: { salesforce: false, database: false, broad: false },
+  };
+  const assertScope = value => validateTradeFxRuntimeProfile(undefined, value);
+  const refused = /NOM_B_AFTER_DASHBOARD_SCHEMA_RECOVERY_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u;
+  assert.doesNotThrow(() => assertScope(manifest));
+  assert.throws(() => assertScope({ ...manifest, previous: ELEKTRA_POST_DOLPHIN_LIVE }), refused);
+  assert.throws(() => assertScope({ ...manifest, previous: { ...manifest.previous, configurationDigest: '0'.repeat(64) } }), refused);
+  assert.throws(() => assertScope({ ...manifest, prerequisites: {} }), refused);
 });
