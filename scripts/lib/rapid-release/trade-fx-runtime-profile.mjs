@@ -946,6 +946,18 @@ export const NOM_B_SCHEMA_RECOVERY_QUALIFICATION_ID = 'rapid-59882ea38f60-nom-b-
 reporterHandoverAnchors.set(NOM_B_SCHEMA_RECOVERY_QUALIFICATION_ID,
   [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'NOM_B_SCHEMA_RECOVERY']);
 
+const nomBAfterDashboardSource = Object.freeze({
+  sha: '47f50b5dcf25c3678558314e8ae63c22012d593e',
+  sourceDigest: '7248e4150715327c1c1f95daccd5282adab1189392bebe123b1597ac2d767715',
+  lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23',
+});
+reporterHandoverAnchors.set('rapid-47f50b5dcf25-nom-b-schema-recovery-qualification',
+  [nomBAfterDashboardSource, Object.freeze({
+    ...ELEKTRA_POST_DOLPHIN_LIVE,
+    sha: nomBAfterDashboardSource.sha,
+    deploymentId: 'dpl_4xXdrg9CyFUenqDYGzrJPdDHbmuS',
+  }), 'NOM_B_AFTER_DASHBOARD_SCHEMA_RECOVERY']);
+
 export const DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-59882ea38f60-dashboard-december-controller-qualification';
 reporterHandoverAnchors.set(DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID,
   [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'DECEMBER_DASHBOARD']);
