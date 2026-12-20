@@ -3,7 +3,7 @@ import { assertReviewedJobReport, reviewedJobExpectations } from '../salesforce-
 import { digest, requireCondition as check, targets } from './contract.mjs';
 import { pendingOperations } from './journal.mjs';
 import { assertFrozenWorkflow, nativeWorkflowPath } from './providers.mjs';
-import { NOM_B_REPAIRED_SCHEMA } from './outlook-nom-b-schema-sandbox-plan.mjs';
+import { NOM_B_REPAIRED_SCHEMA, isNomBRepairedSchemaCandidate } from './outlook-nom-b-schema-sandbox-plan.mjs';
 
 const original = Object.freeze({
   runId: 50371317778,
@@ -121,7 +121,7 @@ export async function verifyNomBRecoveryPredecessor({ github, scope, chain, work
 export async function reconcileNomBBootstrap({ provider, scope, environment, jobId, context, predecessor, now = () => new Date() }) {
   const devee = fcosSalesforceEnvironment('devee');
   const { plan, operation, packageSha256, submittedAt, validationJobId } = context;
-  const repaired = scope.candidateSha === NOM_B_REPAIRED_SCHEMA.candidateSha
+  const repaired = isNomBRepairedSchemaCandidate(scope.candidateSha)
     && scope.nomBSchemaSandbox?.bridgeSourceSha === NOM_B_REPAIRED_SCHEMA.candidateSha
     && scope.phase === 'sandbox' && scope.sandboxReceiptId === null
     && scope.reviewedFingerprint === NOM_B_REPAIRED_SCHEMA.reviewedFingerprint

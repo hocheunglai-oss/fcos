@@ -27,6 +27,7 @@ export const NOM_B_BRIDGE_COMPONENTS = Object.freeze([
 export const NOM_B_BRIDGE_SCHEMA_COMPONENTS = Object.freeze(NOM_B_BRIDGE_COMPONENTS.filter(item => /^Custom(?:Object|Field):/u.test(item)));
 export const NOM_B_REPAIRED_SCHEMA = Object.freeze({
   candidateSha: '1d1c546dd39dfab7e0784ddc2de980c78d8676f1',
+  reviewRefCandidateSha: '520ec399c895b80c80927b48815b2e53dcd9b06f',
   sourceTreeHash: 'abe7f1de87eec38fb7471ea29deb95c0d2ae1156f22d00113eb96e6001405e66',
   reviewedFingerprint: 'd2fcfc29098ba7a0489fdbdbd6b6199a8f3343c9010f09a36bb781d9aa86b631',
   convertedPackageSha256: '57ac107f667f890cf806eb3404307ae93895d58c10c3625cf4e20a894b166186',
@@ -41,6 +42,10 @@ export const NOM_B_REPAIRED_SCHEMA = Object.freeze({
     'FcosTradePaymentIntegrationTest', 'OverviewReminderTest',
   ].map(name => 'ApexClass:' + name)),
 });
+export function isNomBRepairedSchemaCandidate(sha) {
+  return sha === NOM_B_REPAIRED_SCHEMA.candidateSha || sha === NOM_B_REPAIRED_SCHEMA.reviewRefCandidateSha;
+}
+
 const isHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
 const isSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/u.test(value);
 const sameSet = (actual, expected) => Array.isArray(actual) && actual.length === expected.length
@@ -58,7 +63,8 @@ export function verifyNomBSchemaSandboxPlan({ admission, reviewed, expected, tar
   requireScope(admission?.phase === 'sandbox' && isSha(admission.candidateSha)
     && admission.candidateSha === expected?.candidateSha && isSha(expected?.controllerSha)
     && (recovered
-      ? ['candidateSha', 'sourceTreeHash', 'reviewedFingerprint', 'convertedPackageSha256', 'bootstrapSha256', 'convertedBootstrapSha256']
+      ? isNomBRepairedSchemaCandidate(expected.candidateSha)
+        && ['sourceTreeHash', 'reviewedFingerprint', 'convertedPackageSha256', 'bootstrapSha256', 'convertedBootstrapSha256']
         .every(key => expected[key] === NOM_B_REPAIRED_SCHEMA[key])
       : expected.bridgeSourceSha === NOM_B_BRIDGE_CANDIDATE && expected.sourceTreeHash === NOM_B_BRIDGE_SOURCE_TREE)
     && admission.controllerSha === expected.controllerSha
