@@ -220,16 +220,26 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
         discover,
         async verifyAbsent(operationId) { return (await discover(operationId)).length === 0; },
         async submit(args) {
-          requireCondition(!submitted && Array.isArray(args) && JSON.stringify(args) === JSON.stringify(allowed)
-            && Date.now() < Date.parse(plan.expiresAt), refused);
-          const project = await identity();
-          requireCondition(project.ssoProtection?.deploymentType === plan.protection, refused);
-          const live = await provider.currentProduction();
-          requireCondition(live.id === plan.live.id && live.sha === plan.live.sha, refused);
-          requireCondition((await discover(plan.operationId)).length === 0, refused);
+          try {
+            requireCondition(!submitted && Array.isArray(args) && JSON.stringify(args) === JSON.stringify(allowed)
+              && Date.now() < Date.parse(plan.expiresAt), refused);
+            const project = await identity();
+            requireCondition(project.ssoProtection?.deploymentType === plan.protection, refused);
+            const live = await provider.currentProduction();
+            requireCondition(live.id === plan.live.id && live.sha === plan.live.sha, refused);
+            requireCondition((await discover(plan.operationId)).length === 0, refused);
+          } catch {
+            throw new Error('NOM_B_PREVIEW_NATIVE_PRECHECK_REFUSED');
+          }
           // Consume before submission: an uncertain result must only be read back.
           submitted = true;
-          try { run(allowed); } catch { throw new Error('NOM_B_PREVIEW_NATIVE_SUBMIT_OUTCOME_UNKNOWN'); }
+          try {
+            run(allowed);
+          } catch (error) {
+            if (error?.code === 'ETIMEDOUT') throw new Error('NOM_B_PREVIEW_NATIVE_CLI_TIMEOUT');
+            if (Number.isInteger(error?.status)) throw new Error('NOM_B_PREVIEW_NATIVE_CLI_EXITED');
+            throw new Error('NOM_B_PREVIEW_NATIVE_SUBMIT_OUTCOME_UNKNOWN');
+          }
         },
       };
     },
