@@ -163,8 +163,10 @@ export const updatesRecoveryCandidate = '4a288be0f78cbdcb8365542bc6380ef915a743b
 export const updatesRecoveryId = routineReporterReleaseId(updatesRecoveryCandidate) + '-label-recovery';
 export const decemberDashboardRecoveryCandidate = '47f50b5dcf25c3678558314e8ae63c22012d593e';
 export const decemberDashboardRecoveryId = routineReporterReleaseId(decemberDashboardRecoveryCandidate) + '-lineage-recovery';
+export const decemberDashboardPilotRecoveryId = routineReporterReleaseId(decemberDashboardRecoveryCandidate) + '-terms-continuity';
 export function matchesRoutineRelease(sha, releaseId) {
   return releaseId === routineReporterReleaseId(sha)
     || (sha === updatesRecoveryCandidate && releaseId === updatesRecoveryId)
-    || (sha === decemberDashboardRecoveryCandidate && releaseId === decemberDashboardRecoveryId);
+    || (sha === decemberDashboardRecoveryCandidate
+      && [decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId));
 }

@@ -80,6 +80,8 @@ const ownedCodes = Object.freeze({
   DEVEE_DESKTOP_NATIVE_RECEIPT_DUPLICATE: 'stale_evidence',
   DEVEE_DESKTOP_EVIDENCE_INVALID: 'test_failure', DEVEE_DESKTOP_CHECKPOINT_ACK_UNCERTAIN: 'write_uncertain',
   NORMAL_ROLE_COVERAGE_MISSING: 'credential_entry_required', PHASE_PERFORMANCE_BUDGET_EXCEEDED: 'slow_phase',
+  NORMAL_ROLE_MODULE_COVERAGE_MISSING: 'test_failure',
+  NORMAL_ROLE_PREFERENCES_REQUIRE_INITIALIZATION: 'test_failure',
 });
 const steps = new Set(['controls', 'lint', 'typecheck', 'product_tests', 'affected_tests', 'build', 'performance',
   'authenticated_smoke', 'restricted_access', 'quality', 'stage', 'smoke', 'prerequisites', 'promote', 'live', 'rollback']);
