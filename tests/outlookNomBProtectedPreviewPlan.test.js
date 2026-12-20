@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { load } from 'js-yaml';
 import { readOutlookNomBPreviewRuntime } from '../scripts/lib/rapid-release/outlook-nom-b-preview-runtime.mjs';
 import { artifactDigest } from '../scripts/lib/rapid-release/build.mjs';
 import { executeOutlookNomBPreviewUpload, prepareOutlookNomBPreviewUpload, readOutlookNomBPreviewOperation } from '../scripts/lib/rapid-release/outlook-nom-b-preview-upload.mjs';
@@ -12,6 +13,15 @@ import { prepareOutlookNomBPreview, verifyOutlookNomBPreviewReadback } from '../
 const now = Date.parse('2026-12-20T03:00:00.000Z');
 const id = digit => digit.repeat(8) + '-' + digit.repeat(4) + '-' + digit.repeat(4) + '-' + digit.repeat(4) + '-' + digit.repeat(12);
 const refused = /OUTLOOK_NOM_B_PROTECTED_PREVIEW_REFUSED/u;
+
+test('credential-free Preview preflight installs locked controller dependencies before starting the CLI', () => {
+  const workflow = load(readFileSync(new URL('../.github/workflows/fcos-outlook-nom-b-preview.yml', import.meta.url), 'utf8'));
+  const { steps } = workflow.jobs.preflight;
+  const install = steps.findIndex(step => step.run === 'npm ci --include=dev --ignore-scripts --no-audit --no-fund'
+    && step['working-directory'] === 'controller');
+  const verify = steps.findIndex(step => step.run === 'node controller/scripts/rapid-release-outlook-nom-b-preview.mjs preflight');
+  assert.ok(install >= 0 && verify > install);
+});
 
 function inputs() {
   const pins = targets();
