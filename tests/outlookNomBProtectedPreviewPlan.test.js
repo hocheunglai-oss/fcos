@@ -163,6 +163,7 @@ test('a lost upload acknowledgement resolves the original native operation witho
   const { request, target } = artifactFixture(t);
   const { plan, planHash, metadata } = prepareOutlookNomBPreviewUpload(request);
   const records = [];
+  const diagnostics = [];
   let submissions = 0;
   let visible = false;
   const deployment = { id: 'dpl_Preview', projectId: target.projectId, ownerId: target.teamId, target: null,
@@ -170,15 +171,20 @@ test('a lost upload acknowledgement resolves the original native operation witho
   const deps = {
     plan, reviewedPlanHash: planHash, readUploadInputs: async () => request,
     withOwner: async (_plan, work) => work(async () => 'a'.repeat(64)), now: () => now, wait: async () => {},
+    reportSubmissionFailure: code => diagnostics.push(code),
     journal: { read: async () => records, async append(event, data, { expectedPreviousHash }) {
       assert.equal(expectedPreviousHash, records.at(-1)?.payload.recordHash ?? null);
       const record = { payload: { event, data, recordHash: digest({ event, data }) } };
       records.push(record);
       return record;
     } },
-    provider: { async verifyAbsent() { return true; }, async submit() { submissions += 1; throw Error('transport'); },
+    provider: { async verifyAbsent() { return true; }, async submit() {
+      submissions += 1;
+      throw new Error('NOM_B_PREVIEW_NATIVE_CLI_EXITED', { cause: new Error('private provider stderr') });
+    },
       async discover() { return visible ? [deployment] : []; } },
   };
+  await assert.rejects(executeOutlookNomBPreviewUpload({ ...deps, reconcileOnly: true }), /UPLOAD_REFUSED/);
   await assert.rejects(executeOutlookNomBPreviewUpload(deps), /OUTCOME_UNKNOWN/);
   await assert.rejects(executeOutlookNomBPreviewUpload(deps), /OUTCOME_UNKNOWN/);
   assert.equal(submissions, 1);
@@ -187,6 +193,7 @@ test('a lost upload acknowledgement resolves the original native operation witho
   assert.equal(resolved.payload.data.deploymentId, deployment.id);
   assert.equal(await executeOutlookNomBPreviewUpload(deps), resolved);
   assert.equal(submissions, 1);
+  assert.deepEqual(diagnostics, ['NOM_B_PREVIEW_NATIVE_CLI_EXITED']);
 });
 
 
