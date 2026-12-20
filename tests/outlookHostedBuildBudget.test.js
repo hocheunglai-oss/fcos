@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { checkOutlookAssets } from '../scripts/lib/outlook-build-budget.mjs';
 
@@ -29,5 +33,25 @@ test('the Outlook initial HTML entries cannot statically import PDF assets',asyn
   assert.doesNotThrow(()=>checkOutlookGraph(manifest));
   for (const dependency of [preview,generator]) {
     assert.throws(()=>checkOutlookGraph({...manifest,[pane]:item('pane',{imports:[dependency]})}),/before source preview/);
+  }
+});
+
+test('the generated protected Outlook add-in exposes the Message Read button on its own origin', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcos-outlook-manifest-'));
+  const file = join(dir, 'pilot.xml');
+  const origin = 'https://fcos-reviewed-example.vercel.app';
+  const render = (url) => spawnSync(process.execPath, ['scripts/render-outlook-nom-b-manifest.mjs', url, file]);
+  try {
+    assert.notEqual(render('https://fcos.fcuno.com').status, 0);
+    assert.equal(render(origin).status, 0);
+    const xml = readFileSync(file, 'utf8');
+    assert.match(xml, /<Version>1\.0\.0\.1<\/Version>/u);
+    assert.match(xml, /<ExtensionPoint xsi:type="MessageReadCommandSurface">/u);
+    assert.match(xml, /<Action xsi:type="ShowTaskpane"><SourceLocation resid="NomB\.Pane"\/>/u);
+    assert.match(xml, /<Permissions>ReadItem<\/Permissions>/u);
+    assert.ok(xml.includes(`<bt:Url id="NomB.Pane" DefaultValue="${origin}/outlook/nom-b.html"/>`));
+    assert.notEqual(render(origin).status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
