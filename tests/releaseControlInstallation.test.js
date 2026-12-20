@@ -19,12 +19,16 @@ test('control installation retains frozen quality history and retires the legacy
   assert.equal(releaseHash(originalConsumer), 'fbe438b2b5362c068f7db5922ff53a23f8783c2a9a958aa373d1ec4d22058e95');
   const currentSteps = load(current).jobs['code-and-database'].steps;
   const selectPort = currentSteps.find(step => step.name === 'Select a runner-local port for the disposable database');
+  const startSupabase = currentSteps.find(step => step.id === 'start-supabase');
   const verifyMigrations = currentSteps.find(step => step.name === 'Verify migrations on the disposable database');
   assert.match(selectPort.run, /listener\.bind\(\("0\.0\.0\.0", 0\)\)/);
   assert.match(selectPort.run, /SUPABASE_DB_PORT=\{listener\.getsockname/);
+  const startWithoutMail = 'supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor,mailpit';
+  assert.equal(startSupabase.run, startWithoutMail);
   assert.match(verifyMigrations.run, /docker inspect .*supabase_db_fcos.*SUPABASE_DB_PORT/);
   assert.match(verifyMigrations.run, /127\.0\.0\.1:\$\{SUPABASE_DB_PORT\}\/postgres" FCOS_REQUIRE_LIVE_MIGRATION_CHECK=1 npm run verify:migrations/);
   const retainedPort = current
+    .replace(startWithoutMail, startWithoutMail.replace(/,mailpit$/u, ''))
     .replace(/      - name: Select a runner-local port for the disposable database\n[\s\S]*?(?=      - id: start-supabase)/, '')
     .replace(/      - name: Verify migrations on the disposable database\n[\s\S]*?(?=      - name: Stop temporary Supabase services)/,
       '      - run: FCOS_MIGRATION_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres FCOS_REQUIRE_LIVE_MIGRATION_CHECK=1 npm run verify:migrations\n');

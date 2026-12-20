@@ -12,10 +12,13 @@ import {
   FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE, ordinaryAppReporterPaths, ordinaryAppReporterReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, ROUTINE_SPEED_LIVE,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
-  weeklyActivationPaths, weeklyActivationReleaseId,
+  ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, weeklyActivationPaths, weeklyActivationReleaseId,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
-import { dashboardExpectedProfitPaths, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import {
+  dashboardExpectedProfitPaths, decemberDashboardRecoveryCandidate, decemberDashboardRecoveryId,
+  reviewedRoutineReporterBlobs, routineReporterReleaseId,
+} from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
 const { repository, account, supabaseProject } = targets();
 const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
@@ -264,6 +267,22 @@ test('routine reporter admits the current schema and lock without changing histo
     { paths: [...routinePaths, routinePaths[0]] },
     { reporterConfigDigest: 'e'.repeat(64) },
   ]) assert.throws(() => routineCandidate(1, currentPnl, overrides), /ROUTINE_APP_REPORTER_SCOPE_INVALID/u);
+});
+
+test('December Dashboard recovery binds the same candidate to the installed post-migration baseline', async () => {
+  const paths = reviewedRoutineReporterBlobs['dashboard-december-reconciliation'].map(([path]) => path);
+  const candidate = { ...VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, sha: decemberDashboardRecoveryCandidate };
+  const overrides = { candidate, paths, releaseId: decemberDashboardRecoveryId };
+  const manifest = routineCandidate(1, ELEKTRA_POST_DOLPHIN_LIVE, overrides);
+  assert.equal(manifest.selection.database, false);
+  assert.equal(manifest.selection.salesforce, false);
+  assert.throws(() => routineCandidate(1, { ...ELEKTRA_POST_DOLPHIN_LIVE,
+    schemaDigest: VARIABLE_CHARGE_PAIRED_GM_RELEASE.previous.schemaDigest }, overrides), /DECEMBER_DASHBOARD_RECOVERY_BASELINE_INVALID/u);
+  assert.throws(() => routineCandidate(1, ELEKTRA_POST_DOLPHIN_LIVE, { ...overrides,
+    candidate: { ...candidate, sha: 'a'.repeat(40) } }), /DECEMBER_DASHBOARD_RECOVERY_BASELINE_INVALID|ROUTINE_APP_REPORTER_SCOPE_INVALID/u);
+  const absentMigration = githubHistory(new Map([[ELEKTRA_POST_DOLPHIN_LIVE.sha, []]]));
+  await assert.rejects(readStemFixedReporterPredecessor({ github: absentMigration, manifest }), refused);
+  assert.deepEqual(absentMigration.reads, [ELEKTRA_POST_DOLPHIN_LIVE.sha]);
 });
 
 test('routine lineage follows a complete v1 predecessor but rejects lock or schema mismatch before walking older releases', async () => {

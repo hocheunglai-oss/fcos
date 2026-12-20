@@ -5,7 +5,7 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
-import { matchesRoutineRelease, outlookTermsRecoveryId, updatesRecoveryId, routineReporterScope } from './routine-reporter-scope.mjs';
+import { decemberDashboardRecoveryId, matchesRoutineRelease, outlookTermsRecoveryId, updatesRecoveryId, routineReporterScope } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
 export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
@@ -942,6 +942,9 @@ reporterHandoverAnchors.set(NOM_B_SCHEMA_RECOVERY_QUALIFICATION_ID,
 export const DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-59882ea38f60-dashboard-december-controller-qualification';
 reporterHandoverAnchors.set(DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID,
   [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'DECEMBER_DASHBOARD']);
+export const DECEMBER_DASHBOARD_LINEAGE_QUALIFICATION_ID = 'rapid-59882ea38f60-dashboard-december-lineage-qualification';
+reporterHandoverAnchors.set(DECEMBER_DASHBOARD_LINEAGE_QUALIFICATION_ID,
+  [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'DECEMBER_DASHBOARD_LINEAGE']);
 
 export function isVariableChargePairedGmContinuation(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, VARIABLE_CHARGE_PAIRED_GM_RELEASE));
@@ -1141,7 +1144,8 @@ export function isReleaseListControllerQualification(manifest) {
     ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
     VARIABLE_CHARGE_PAIRED_GM_HANDOVER_QUALIFICATION_ID, VARIABLE_CHARGE_PAIRED_GM_AUDIT_QUALIFICATION_ID,
     VARIABLE_CHARGE_PAIRED_GM_SCHEMA_ORDER_QUALIFICATION_ID, ELEKTRA_POST_DOLPHIN_QUALIFICATION_ID,
-    NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID, DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+    NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID, DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID,
+    DECEMBER_DASHBOARD_LINEAGE_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
@@ -1266,8 +1270,14 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     'NOM_B_WEEKLY_ACTIVATION_SCOPE_INVALID');
     return;
   }
-  if ([updatesRecoveryId, outlookTermsRecoveryId].includes(releaseId) || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
+  if ([updatesRecoveryId, outlookTermsRecoveryId, decemberDashboardRecoveryId].includes(releaseId)
+    || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
+    if (releaseId === decemberDashboardRecoveryId) {
+      enforce(routineReporterScope(paths) === 'dashboard-december-reconciliation'
+        && Object.entries(ELEKTRA_POST_DOLPHIN_LIVE).every(([key, value]) => previous?.[key] === value)
+        && candidate?.lockDigest === VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate.lockDigest, 'DECEMBER_DASHBOARD_RECOVERY_BASELINE_INVALID');
+    }
     if (releaseId === outlookTermsRecoveryId) {
       enforce(routineReporterScope(paths) === 'outlook-hosted-nom-b'
         && Object.entries(OUTLOOK_DEVEE_PILOT_LIVE).every(([key,value]) => previous?.[key] === value)
