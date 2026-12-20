@@ -3,7 +3,7 @@ import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforceP
 import { safeProjectFile } from '../salesforce-reviewed-release.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check } from './contract.mjs';
 import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
-import { NOM_B_BRIDGE_CANDIDATE, verifyNomBSchemaSandboxPlan } from './outlook-nom-b-schema-sandbox-plan.mjs';
+import { NOM_B_BRIDGE_CANDIDATE, NOM_B_REPAIRED_SCHEMA, isNomBRepairedSchemaCandidate, verifyNomBSchemaSandboxPlan } from './outlook-nom-b-schema-sandbox-plan.mjs';
 
 export const salesforceMetadataManifestKind = 'fcos-salesforce-metadata-release/v1';
 const manifestKeys = ['kind', 'releaseId', 'candidateSha', 'controllerSha', 'liveAppSha', 'priorMirror',
@@ -81,10 +81,25 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
     && isDigest(manifest.reviewedFingerprint) && isDigest(manifest.ownedSourceSha256) && isDigest(manifest.convertedPackageSha256)
     && metadataPath(manifest.manifestPath, '.xml') && metadataPath(manifest.reviewPath, '.json'),
   'SALESFORCE_METADATA_RELEASE_PLAN_CHANGED');
-  if (nomBSchema) check(!adopting && !probing && manifest.nomBSchemaSandbox?.bridgeSourceSha === NOM_B_BRIDGE_CANDIDATE
-    && manifest.manifestPath === 'manifest/outlook-nom-b-pilot-bridge.xml'
-    && exactKeys(manifest.nomBSchemaSandbox, ['bridgeSourceSha', 'bootstrapManifestSha256', 'convertedBootstrapSha256'])
-    && ['bootstrapManifestSha256', 'convertedBootstrapSha256'].every(key => isDigest(manifest.nomBSchemaSandbox[key])), 'SALESFORCE_NOM_B_SCHEMA_PLAN_REFUSED');
+  if (nomBSchema) {
+    const schema = manifest.nomBSchemaSandbox;
+    const repaired = schema?.bridgeSourceSha === NOM_B_REPAIRED_SCHEMA.candidateSha;
+    check(!adopting && !probing
+      && exactKeys(schema, ['bridgeSourceSha', 'bootstrapManifestSha256', 'convertedBootstrapSha256'])
+      && ['bootstrapManifestSha256', 'convertedBootstrapSha256'].every(key => isDigest(schema[key]))
+      && (repaired
+        ? isNomBRepairedSchemaCandidate(manifest.candidateSha)
+          && ['manifestPath', 'reviewPath', 'reviewedFingerprint', 'convertedPackageSha256']
+          .every(key => manifest[key] === NOM_B_REPAIRED_SCHEMA[key])
+          && manifest.ownedSourceSha256 === NOM_B_REPAIRED_SCHEMA.sourceTreeHash
+          && schema.bootstrapManifestSha256 === NOM_B_REPAIRED_SCHEMA.bootstrapSha256
+          && schema.convertedBootstrapSha256 === NOM_B_REPAIRED_SCHEMA.convertedBootstrapSha256
+          && manifest.releaseId === 'nom-b-pilot-schema-fixture-recovery-dec20'
+          && manifest.priorMirror?.pullRequest === 9
+          && manifest.priorMirror.commit === '33784360eb00d57795fcf99c28c6daced8a30bf4'
+        : schema.bridgeSourceSha === NOM_B_BRIDGE_CANDIDATE && manifest.manifestPath === 'manifest/outlook-nom-b-pilot-bridge.xml'),
+    'SALESFORCE_NOM_B_SCHEMA_PLAN_REFUSED');
+  }
   const mirror = manifest.priorMirror;
   check(exactKeys(mirror, mirrorKeys) && Number.isSafeInteger(mirror.pullRequest) && mirror.pullRequest > 0
     && isSha(mirror.commit) && isDigest(mirror.ownedSourceSha256), 'SALESFORCE_METADATA_RELEASE_MIRROR_REQUIRED');
@@ -198,11 +213,13 @@ export function loadRoutineSalesforceMetadataCandidate({ cwd, binding }) {
   if (referencePaths.length) tracked(referencePaths);
   const plan = loadReviewedSalesforcePlan({ cwd, manifestPath: binding.manifestPath, reviewPath: binding.reviewPath });
   if (binding.nomBSchemaSandbox) {
+    const pinnedSource = binding.nomBSchemaSandbox.bridgeSourceSha;
+    const pinnedPaths = pinnedSource === NOM_B_REPAIRED_SCHEMA.candidateSha ? [binding.reviewPath, ...referencePaths] : [];
     check(plan.binding.baselineSourceTreeHash === binding.priorMirror.ownedSourceSha256
       && review.bootstrap?.manifestPath === 'manifest/outlook-nom-b-pilot-schema-bootstrap.xml'
-      && git(cwd, ['merge-base', NOM_B_BRIDGE_CANDIDATE, 'HEAD']) === NOM_B_BRIDGE_CANDIDATE
-      && !git(cwd, ['diff', '--name-only', NOM_B_BRIDGE_CANDIDATE, 'HEAD', '--', 'force-app/main/default',
-        binding.manifestPath, review.bootstrap.manifestPath]),
+      && git(cwd, ['merge-base', pinnedSource, 'HEAD']) === pinnedSource
+      && !git(cwd, ['diff', '--name-only', pinnedSource, '--', 'force-app/main/default',
+        binding.manifestPath, review.bootstrap.manifestPath, ...pinnedPaths]),
     'SALESFORCE_NOM_B_SCHEMA_BASELINE_REFUSED');
     const evidence = nomBSchemaPackageEvidence(binding);
     const sandbox = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce').environments[0];
