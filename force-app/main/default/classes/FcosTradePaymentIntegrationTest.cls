@@ -29,7 +29,7 @@ private class FcosTradePaymentIntegrationTest {
             assignments.add(new PermissionSetAssignment(AssigneeId=actor.Id,PermissionSetId=permission.Id));
         insert assignments;
         System.runAs(actor) {
-            TestDataFactory.prepareDataForNominationConfirmationFlow();
+            FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
             STEM_Line_Item__c line=[SELECT Id,STEM__c,STEM__r.Port__c,STEM__r.Account__c FROM STEM_Line_Item__c WHERE Cancelled__c=false LIMIT 1];
             ContextManager.skipTriggers=true;
             try {

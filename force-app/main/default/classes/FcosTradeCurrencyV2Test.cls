@@ -44,7 +44,7 @@ private class FcosTradeCurrencyV2Test {
         System.runAs(actor) {
             settings(false, false);
             Test.startTest();
-            TestDataFactory.prepareDataForNominationConfirmationFlow();
+            FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
             Test.stopTest();
             Id recordId = anchor().Id;
             FcosTradeCurrencyService.Review pending = FcosTradeCurrencyService.review(recordId, 'Sell', null);

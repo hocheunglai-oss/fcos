@@ -12,7 +12,7 @@ private class FcosTradeCurrencySharingTest {
         assignTradingPermissions(new Set<Id>{owner.Id, viewer.Id});
 
         System.runAs(owner) {
-            TestDataFactory.prepareDataForNominationConfirmationFlow();
+            FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
             STEM_Line_Item__c line = [
                 SELECT Id, STEM__c, STEM__r.Account__c, STEM__r.Port__c
                 FROM STEM_Line_Item__c

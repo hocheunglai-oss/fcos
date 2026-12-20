@@ -50,7 +50,7 @@ private class FcosTradeCashValuationV2Test {
             setting.Valuation_V2_Entry_Enabled__c = true;
             upsert setting;
             Test.startTest();
-            TestDataFactory.prepareDataForNominationConfirmationFlow();
+            FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
             Id sourceId = fixtureLine().Id;
             STEM_Line_Item__c source = [SELECT STEM__c, Original_Supplier__c, Product__c, Payment_Term__c
                 FROM STEM_Line_Item__c WHERE Id = :sourceId WITH SYSTEM_MODE];

@@ -28,7 +28,7 @@ private class FcosTradeDocumentValuationV2Test {
             configured.Valuation_V2_Entry_Enabled__c = true;
             upsert configured;
             Test.startTest();
-            TestDataFactory.prepareDataForNominationConfirmationFlow();
+            FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
             Test.stopTest();
         }
     }

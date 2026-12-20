@@ -27,12 +27,13 @@ public class FcosBuyerInvoiceForeignV2Fixtures {
         Port__c port = TestDataFactory.createTestPort('Test port', 'CHINA', true);
         Broker_Enquiry__c broker = TestDataFactory.createTestBrokerEnquiry(null, enquiry.Id, true, false);
         broker.Buyer__c = enquiry.AccountId;
-        insert broker;
+        // Seed synthetic relationships before exercising the restricted actor.
+        Database.insert(broker, true, AccessLevel.SYSTEM_MODE);
         Quote offer = [SELECT Id, Status FROM Quote WHERE OpportunityId = :enquiry.Id LIMIT 1];
         QuoteLineItem line = TestDataFactory.createTestQuoteLineItem(offer.Id, port.Id, product.Id, 100, 600,
             supplier.Id, Date.today(), pricebook.Id, supplierTerm.Id, buyerTerm.Id, true, true);
         Special_Term__c specialTerm = TestDataFactory.createTestSpecialTerm('Test special term 1', 'Test text 1', false);
-        insert specialTerm;
+        Database.insert(specialTerm, true, AccessLevel.SYSTEM_MODE);
         TestDataFactory.createTestEnquirySpecialTerm(enquiry.Id, specialTerm.Id, 'Test reason1', new List<String>{line.Id}, true);
 
         Boolean originalLocker = ContextManager.avoidLockerRecursion;

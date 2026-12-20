@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>FcosBuyerInvoiceForeignV2Fixtures</members>
+        <members>FcosTradeCashValuationV2Test</members>
+        <members>FcosTradeCurrencyServiceTest</members>
+        <members>FcosTradeCurrencySharingTest</members>
+        <members>FcosTradeCurrencyV2Test</members>
+        <members>FcosTradeDocumentLineSharingTest</members>
+        <members>FcosTradeDocumentValuationV2Test</members>
+        <members>FcosTradePaymentIntegrationTest</members>
+        <members>OverviewReminderTest</members>
+        <name>ApexClass</name>
+    </types>
+    <version>67.0</version>
+</Package>

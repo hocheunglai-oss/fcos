@@ -12,7 +12,7 @@ private class FcosTradeDocumentLineSharingTest {
         assignPermissions(new Set<Id>{owner.Id, viewer.Id});
 
         System.runAs(owner) {
-            TestDataFactory.prepareDataForNominationConfirmationFlow();
+            FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
             STEM_Line_Item__c line = [
                 SELECT Id, STEM__c, STEM__r.Port__c
                 FROM STEM_Line_Item__c

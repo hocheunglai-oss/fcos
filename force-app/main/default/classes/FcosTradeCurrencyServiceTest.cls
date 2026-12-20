@@ -16,7 +16,7 @@ private class FcosTradeCurrencyServiceTest {
             System.runAs(actor) {
                 // Use the established complete enquiry/offer/STEM fixture, including its nominations.
                 System.assert(Limits.getQueries()<15,'The currency fixture must begin with a fresh query budget.');
-                TestDataFactory.prepareDataForNominationConfirmationFlow();
+                FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
                 Set<Id> ports=new Set<Id>();for(STEM__c stem:[SELECT Port__c FROM STEM__c]) ports.add(stem.Port__c);
                 List<Port__c> hongKongPorts=new List<Port__c>();for(Id port:ports) hongKongPorts.add(new Port__c(Id=port,Name='Hong Kong',Port_Area__c='Hong Kong',Country__c='HONG KONG'));
                 ContextManager.skipTriggers=true;
