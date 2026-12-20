@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { prepareOutlookNomBPreview, verifyOutlookNomBPreviewReadback } from '../scripts/lib/rapid-release/outlook-nom-b-preview-plan.mjs';
+import { executeOutlookNomBPreviewUpload } from '../scripts/lib/rapid-release/outlook-nom-b-preview-upload.mjs';
 import { executeOutlookNomBPreviewLifecycle } from '../scripts/lib/rapid-release/outlook-nom-b-preview-lifecycle.mjs';
 
 const time = Date.parse('2026-12-20T03:00:00.000Z');
@@ -67,8 +68,11 @@ test('fails closed on approval, live, project and deployment mismatches', async 
 });
 
 test('rechecks live immediately before runtime and preserves the resolved operation on failure', async () => {
-  const f = fixture(); let count = 0, runtime = 0;
-  f.deps.readLive = async () => ++count <= 2 ? f.live : { ...f.live, id: 'dpl_Changed' };
+  const f = fixture(); let runtime = 0;
+  f.deps.readDeployment = async () => {
+    f.live.id = 'dpl_Changed';
+    return f.deployment;
+  };
   f.deps.readRuntime = async () => { runtime++; };
   await assert.rejects(executeOutlookNomBPreviewLifecycle(f.deps), /LIFECYCLE_REFUSED/);
   assert.equal(runtime, 0); assert.equal(f.records.length, 2);
@@ -83,4 +87,20 @@ test('timeout and unknown outcome do not submit a replacement', async () => {
   const g = fixture(); g.deps.provider.discover = async () => [];
   await assert.rejects(executeOutlookNomBPreviewLifecycle(g.deps), /OUTCOME_UNKNOWN/);
   assert.equal(g.records.length, 1); assert.deepEqual(g.stats(), { submissions: 0, inputReads: 0 });
+});
+
+
+test('reconciliation closes an expired intent without live reads or a replacement upload', async () => {
+  const f = fixture();
+  const recovered = await executeOutlookNomBPreviewUpload({
+    ...f.deps, now: () => Date.parse(f.deps.plan.expiresAt) + 1000, reconcileOnly: true, wait: async () => {},
+  });
+  assert.equal(recovered.payload.data.deploymentId, f.deployment.id);
+  assert.deepEqual(f.stats(), { submissions: 0, inputReads: 0 });
+  assert.equal(f.records.length, 2);
+
+  const g = fixture();
+  g.records.length = 0;
+  await assert.rejects(executeOutlookNomBPreviewUpload({ ...g.deps, reconcileOnly: true }), /UPLOAD_REFUSED/);
+  assert.deepEqual(g.stats(), { submissions: 0, inputReads: 0 });
 });

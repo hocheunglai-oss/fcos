@@ -20,6 +20,17 @@ export async function readOutlookNomBPreviewRuntime({
     check(body.length <= 32_768, refused);
     return JSON.parse(body);
   }
+  const publicUrl = new URL('/app-version.json', origin);
+  const unauthenticated = await fetchImpl(publicUrl, {
+    method: 'GET', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(15_000),
+    headers: { accept: 'application/json' },
+  });
+  const destination = URL.parse(unauthenticated.headers.get('location') || '', origin);
+  const requiresSignIn = [302, 303, 307, 308].includes(unauthenticated.status)
+    && destination?.origin === 'https://vercel.com'
+    && ['/login', '/sso-api'].includes(destination.pathname);
+  check(unauthenticated.url === publicUrl.href
+    && ([401, 403].includes(unauthenticated.status) || requiresSignIn), refused);
   const [version, filing, identity] = await Promise.all([
     probe('/app-version.json', 200),
     probe('/api/outlook/nomination-filing', 503),

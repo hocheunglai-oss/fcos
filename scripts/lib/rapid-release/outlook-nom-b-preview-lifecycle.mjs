@@ -27,13 +27,12 @@ export async function executeOutlookNomBPreviewLifecycle({
       && Number.isFinite(now()) && now() < Date.parse(plan.expiresAt), refused);
     return { live, project };
   }
-  await current();
   const result = await executeOutlookNomBPreviewUpload({
-    plan, reviewedPlanHash, readUploadInputs, journal, provider, now,
-    withOwner: (ownedPlan, work) => withOwner(ownedPlan, async assertOwner => {
+    plan, reviewedPlanHash, withOwner, journal, provider, now, wait: sleep,
+    readUploadInputs: async () => {
       await current();
-      return work(assertOwner);
-    }),
+      return readUploadInputs();
+    },
   });
   const deploymentId = result?.payload?.data?.deploymentId;
   check(/^dpl_[a-zA-Z0-9]+$/u.test(deploymentId || '')

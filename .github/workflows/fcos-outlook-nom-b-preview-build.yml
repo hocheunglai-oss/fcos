@@ -20,6 +20,7 @@ permissions:
   contents: read
   pull-requests: read
   checks: read
+  deployments: read
 
 jobs:
   preview-build:
@@ -31,10 +32,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Verify reviewed source and live baseline
+        id: admit
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ inputs.candidate_sha }}
           BASELINE: ${{ inputs.baseline_sha }}
+          HANDOVER: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
         shell: bash
         run: |
           set -euo pipefail
@@ -43,6 +47,17 @@ jobs:
             e0535c3e65b4b6782183257640affa06160edced/47f50b5dcf25c3678558314e8ae63c22012d593e) pr=509 ;;
             *) exit 1 ;;
           esac
+          [[ "$ENABLED" == true && "$HANDOVER" =~ ^[1-9][0-9]*$ ]]
+          controller="$(gh api "repos/$GITHUB_REPOSITORY/deployments/$HANDOVER" |
+            jq -er --arg repo "$GITHUB_REPOSITORY" --arg owner "$GITHUB_REPOSITORY_OWNER" '
+              select(.creator.login==$owner and .payload.kind=="fcos_rapid_release_handover" and
+                .payload.attestationContract=="fcos-owner-recorded-handover/v1" and
+                .payload.repository==$repo and .payload.nativeReview.state=="approved" and
+                .payload.plan.controllerSha==.payload.controllerSha) | .payload.controllerSha')"
+          [[ "$controller" =~ ^[a-f0-9]{40}$ ]]
+          path=".github/workflows/fcos-outlook-nom-b-preview-build.yml"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$controller" --jq .sha)" = "$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$GITHUB_SHA" --jq .sha)"
+          printf 'controller=%s\n' "$controller" >> "$GITHUB_OUTPUT"
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)" = "$CANDIDATE"
           test "$(curl -fsS --max-time 12 -H 'Cache-Control: no-cache' https://fcos.fcuno.com/app-version.json | jq -er .commit)" = "$BASELINE"
           gh api "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE/check-runs?per_page=100" |
@@ -54,7 +69,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           path: trusted
-          ref: ${{ github.sha }}
+          ref: ${{ steps.admit.outputs.controller }}
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -70,6 +85,7 @@ jobs:
       - run: npm install --global vercel@68.2.0 --ignore-scripts --no-audit --no-fund
       - name: Build, test and verify immutable Preview output
         env:
+          NOM_B_PREVIEW_TRUSTED_SHA: ${{ steps.admit.outputs.controller }}
           NOM_B_PREVIEW_CANDIDATE_DIRECTORY: ${{ github.workspace }}/candidate
           NOM_B_PREVIEW_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           NOM_B_PREVIEW_BASELINE_SHA: ${{ inputs.baseline_sha }}

@@ -2,9 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactDigest, assertBuildArtifact, credentialFreeBuildEnvironment } from './lib/rapid-release/build.mjs';
-import { digest, git, publicBuildEnvironment, requireCondition as check, sourceSnapshot, targets } from './lib/rapid-release/contract.mjs';
+import { digest, git, isSha, publicBuildEnvironment, requireCondition as check, sourceSnapshot, targets } from './lib/rapid-release/contract.mjs';
 import { isOutlookNomBPreviewBaseline } from './lib/rapid-release/outlook-nom-b-preview-plan.mjs';
 import { RAPID_VERCEL_CLI_VERSION } from './lib/rapid-release/providers.mjs';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
@@ -31,6 +31,10 @@ export function previewBuildInputs({ candidateDirectory, candidateSha, baselineS
 }
 
 function main(environment) {
+  const controllerSha = environment.NOM_B_PREVIEW_TRUSTED_SHA;
+  const controllerDirectory = fileURLToPath(new URL('../', import.meta.url));
+  check(isSha(controllerSha) && git(controllerDirectory, ['rev-parse', 'HEAD']) === controllerSha
+    && !git(controllerDirectory, ['status', '--porcelain', '--untracked-files=no']), 'PREVIEW_BUILD_CONTROLLER_REFUSED');
   const cwd = resolve(environment.NOM_B_PREVIEW_CANDIDATE_DIRECTORY);
   const manifest = previewBuildInputs({ candidateDirectory: cwd, candidateSha: environment.NOM_B_PREVIEW_CANDIDATE_SHA,
     baselineSha: environment.NOM_B_PREVIEW_BASELINE_SHA, variables: JSON.parse(environment.NOM_B_PREVIEW_PUBLIC_ENVIRONMENT) });
@@ -59,7 +63,7 @@ function main(environment) {
   const audit = JSON.parse(readFileSync(join(output, 'builds.json'), 'utf8'));
   check(audit.target === 'preview' && audit.cliVersion === RAPID_VERCEL_CLI_VERSION && !Object.hasOwn(audit, 'error')
     && sourceSnapshot(cwd).sourceDigest === manifest.candidate.sourceDigest, 'PREVIEW_BUILD_NATIVE_PROOF_REFUSED');
-  const receipt = { target: 'preview', candidateSha: manifest.candidate.sha, sourceDigest: manifest.candidate.sourceDigest,
+  const receipt = { target: 'preview', controllerSha, candidateSha: manifest.candidate.sha, sourceDigest: manifest.candidate.sourceDigest,
     lockDigest: manifest.candidate.lockDigest, buildId: manifest.build.buildId, artifactDigest: artifactDigest(output),
     qualityPassed: true, performancePassed: true, vercelCli: RAPID_VERCEL_CLI_VERSION, node: process.version,
     elapsedMs: Date.now() - start };

@@ -159,7 +159,7 @@ test('a lost upload acknowledgement resolves the original native operation witho
     readyState: 'READY', meta: metadata };
   const deps = {
     plan, reviewedPlanHash: planHash, readUploadInputs: async () => request,
-    withOwner: async (_plan, work) => work(async () => 'a'.repeat(64)), now: () => now,
+    withOwner: async (_plan, work) => work(async () => 'a'.repeat(64)), now: () => now, wait: async () => {},
     journal: { read: async () => records, async append(event, data, { expectedPreviousHash }) {
       assert.equal(expectedPreviousHash, records.at(-1)?.payload.recordHash ?? null);
       const record = { payload: { event, data, recordHash: digest({ event, data }) } };
@@ -191,6 +191,11 @@ test('hosted Preview readback uses the exact protected origin and refuses an ena
   const deps = { ...proof, automationAccess: 'fixture-only', now: () => now, async fetchImpl(target, options) {
     requested.push(target.pathname);
     assert.equal(target.origin, 'https://' + url);
+    if (options.redirect === 'manual') {
+      assert.equal(target.pathname, '/app-version.json');
+      assert.deepEqual(options.headers, { accept: 'application/json' });
+      return { status: 401, url: target.href, headers: new Headers() };
+    }
     assert.equal(options.redirect, 'error');
     assert.equal(options.headers['x-vercel-protection-bypass'], 'fixture-only');
     const [status, body] = bodies[target.pathname];
@@ -201,8 +206,14 @@ test('hosted Preview readback uses the exact protected origin and refuses an ena
   assert.deepEqual(requested, []);
   const result = await readOutlookNomBPreviewRuntime(deps);
   assert.equal(result.mailboxAuthorizationPending, true);
-  assert.equal(requested.length, 3);
+  assert.equal(requested.length, 4);
   assert.equal(JSON.stringify(result).includes('fixture-only'), false);
+  await assert.rejects(readOutlookNomBPreviewRuntime({
+    ...deps,
+    async fetchImpl(url) {
+      return { status: 200, url: url.href, headers: new Headers() };
+    },
+  }), /RUNTIME_REFUSED/);
   bodies['/api/outlook/nomination-filing'] = [200, { ok: true }];
   await assert.rejects(readOutlookNomBPreviewRuntime(deps), /PREVIEW_RUNTIME_REFUSED/);
 });

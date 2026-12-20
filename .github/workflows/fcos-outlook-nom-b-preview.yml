@@ -1,8 +1,14 @@
 name: FCOS Outlook NOM B protected Preview
-run-name: FCOS NOM B protected Preview ${{ inputs.request_hash }}
+run-name: FCOS NOM B protected Preview ${{ inputs.mode }} ${{ inputs.request_hash }}
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Upload the reviewed Preview or reconcile the original upload by readback
+        required: true
+        type: choice
+        options: [preview, reconcile]
+        default: preview
       request_hash:
         description: SHA-256 of the reviewed Preview request
         required: true
@@ -74,6 +80,7 @@ jobs:
         with:
           node-version: 24.18.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.mode == 'preview'
         with:
           name: nom-b-preview-build-${{ steps.admit.outputs.build_run }}
           run-id: ${{ steps.admit.outputs.build_run }}
@@ -82,6 +89,7 @@ jobs:
       - name: Verify exact request, enrollment receipt and build
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          FCOS_NOM_B_PREVIEW_MODE: ${{ inputs.mode }}
           FCOS_NOM_B_PREVIEW_REQUEST: ${{ inputs.request_json }}
           FCOS_NOM_B_PREVIEW_REQUEST_HASH: ${{ inputs.request_hash }}
           FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
@@ -114,6 +122,7 @@ jobs:
         working-directory: controller
       - run: npm install --global vercel@68.2.0 --ignore-scripts --no-audit --no-fund
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.mode == 'preview'
         with:
           name: nom-b-preview-build-${{ needs.preflight.outputs.build_run }}
           run-id: ${{ needs.preflight.outputs.build_run }}
@@ -127,13 +136,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.FCOS_RAPID_VERCEL_STAGE_TOKEN || secrets.FCOS_HOSTED_VERCEL_TOKEN }}
+          FCOS_NOM_B_PREVIEW_MODE: ${{ inputs.mode }}
           FCOS_NOM_B_PREVIEW_REQUEST: ${{ inputs.request_json }}
           FCOS_NOM_B_PREVIEW_REQUEST_HASH: ${{ inputs.request_hash }}
           FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
           FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
           FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
           FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/rapid-database-ca.pem
-          FCOS_E2E_VERCEL_BYPASS: ${{ secrets.FCOS_E2E_VERCEL_BYPASS }}
+          FCOS_E2E_VERCEL_BYPASS: ${{ inputs.mode == 'preview' && secrets.FCOS_E2E_VERCEL_BYPASS || '' }}
         run: node controller/scripts/rapid-release-outlook-nom-b-preview.mjs preview
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

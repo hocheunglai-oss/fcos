@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { assertBuildArtifact } from './build.mjs';
@@ -52,6 +53,7 @@ export function readOutlookNomBPreviewOperation({ upload, deployments }) {
 // provider. Losing the upload acknowledgement leaves a readback-only operation.
 export async function executeOutlookNomBPreviewUpload({
   plan, reviewedPlanHash, readUploadInputs, withOwner, journal, provider, now = Date.now,
+  reconcileOnly = false, wait = delay,
 }) {
   const planHash = digest(plan);
   const operationId = plan.operationId;
@@ -76,6 +78,7 @@ export async function executeOutlookNomBPreviewUpload({
 
     let intentRecord = intent;
     if (!intentRecord) {
+      check(!reconcileOnly, refused);
       const upload = prepareOutlookNomBPreviewUpload({ ...await readUploadInputs(), reviewedPlanHash });
       // Before submission the provider must explicitly attest absence under
       // this owner. After intent, even an empty inventory is inconclusive.
@@ -87,9 +90,14 @@ export async function executeOutlookNomBPreviewUpload({
       check(isDigest(intentRecord?.payload?.recordHash) && await assertOwner() === ownerDigest
         && now() < Date.parse(plan.expiresAt), refused);
       try { await provider.submit(upload.args); }
-      catch { throw new Error('OUTLOOK_NOM_B_PREVIEW_OUTCOME_UNKNOWN'); }
+      catch { /* Read back only the exact operation after a lost acknowledgement. */ }
     }
-    const found = await discover();
+    let found = await discover();
+    for (const interval of [1000, 3000, 5000]) {
+      if (found.outcome !== 'unknown') break;
+      await wait(interval);
+      found = await discover();
+    }
     check(found.outcome === 'found', 'OUTLOOK_NOM_B_PREVIEW_OUTCOME_UNKNOWN');
     const ownerDigest = await assertOwner();
     check(isDigest(ownerDigest) && isDigest(intentRecord?.payload?.recordHash), refused);
