@@ -20,7 +20,8 @@ import { assertNomBSchemaSandboxPhase, assertOriginalSalesforceProductionAbsent,
   './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { executeNomBSchemaSandboxHosted } from './lib/rapid-release/outlook-nom-b-schema-sandbox-hosted.mjs';
-import { isOriginalNomBSchemaRelease, verifyOriginalNomBSchemaRun } from './lib/rapid-release/outlook-nom-b-schema-recovery.mjs';
+import { isOriginalNomBSchemaRelease, nomBRecoveryPredecessor, verifyNomBRecoveryPredecessor, verifyOriginalNomBSchemaRun } from './lib/rapid-release/outlook-nom-b-schema-recovery.mjs';
+import { NOM_B_REPAIRED_SCHEMA } from './lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
 import { matchesHistoricalRoutineSalesforceReport, normalizeRoutineSalesforceReport } from
   './lib/rapid-release/salesforce-native-report-proof.mjs';
 
@@ -87,6 +88,17 @@ async function assertLive(scope) {
 
 const journalFor = (github, scope) => new DeploymentJournal({ github, releaseId: scope.releaseId,
   manifestHash: scope.manifestHash, actorIds: [botId], otherReleaseActorIds: [265701760, botId] });
+
+const repairedNomBSchema = scope => scope.nomBSchemaSandbox?.bridgeSourceSha === NOM_B_REPAIRED_SCHEMA.candidateSha;
+
+async function readNomBRecoveryPredecessor(github) {
+  const original = nomBRecoveryPredecessor.originalScope;
+  const originalGithub = { candidateSha: original.candidateSha, read: github.read, pages: github.pages };
+  const scope = { ...original, phase: 'sandbox', sandboxReceiptId: null,
+    nomBSchemaSandbox: { convertedBootstrapSha256: original.packageSha256 } };
+  const chain = await journalFor(originalGithub, scope).read();
+  return verifyNomBRecoveryPredecessor({ github: originalGithub, scope, chain, workflow: salesforceMetadataWorkflow });
+}
 
 async function readSandbox(github, scope, chain, source) {
   const record = chain.find(row => row.id === scope.sandboxReceiptId);
@@ -339,12 +351,13 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   await assertLive(scope);
   const chain = await journal.read();
   if (scope.nomBSchemaSandbox) {
+    const predecessor = repairedNomBSchema(scope) ? await readNomBRecoveryPredecessor(github) : null;
     const originalBootstrap = scope.nomBRecovery
       ? await verifyOriginalNomBSchemaRun({ github, scope, chain, workflow: salesforceMetadataWorkflow })
       : null;
     check(originalBootstrap || chain.length === 0, 'SALESFORCE_NOM_B_SCHEMA_ORIGINAL_RUN_REQUIRED');
     await journal.assertNoUnresolvedOtherRelease();
-    return executeNomBSchemaSandboxHosted({ env, scope, cwd, source, ownership, journal, assertLive, originalBootstrap });
+    return executeNomBSchemaSandboxHosted({ env, scope, cwd, source, ownership, journal, assertLive, originalBootstrap, predecessor });
   }
   await reviewStageChain(journal, chain, scope);
   if (scope.sandboxPreflightOnly) {
@@ -515,6 +528,10 @@ async function main(args, env, cwd) {
     const chain = await journal.read();
     if (scope.nomBRecovery) {
       await verifyOriginalNomBSchemaRun({ github, scope, chain, workflow: salesforceMetadataWorkflow });
+      await journal.assertNoUnresolvedOtherRelease();
+    } else if (repairedNomBSchema(scope)) {
+      check(chain.length === 0, 'SALESFORCE_NOM_B_SCHEMA_ORIGINAL_RUN_REQUIRED');
+      await readNomBRecoveryPredecessor(github);
       await journal.assertNoUnresolvedOtherRelease();
     } else {
       await reviewStageChain(journal, chain, scope);

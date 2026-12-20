@@ -25,6 +25,22 @@ export const NOM_B_BRIDGE_COMPONENTS = Object.freeze([
   'PermissionSet:FCOS_Nomination_Filing',
 ]);
 export const NOM_B_BRIDGE_SCHEMA_COMPONENTS = Object.freeze(NOM_B_BRIDGE_COMPONENTS.filter(item => /^Custom(?:Object|Field):/u.test(item)));
+export const NOM_B_REPAIRED_SCHEMA = Object.freeze({
+  candidateSha: '1d1c546dd39dfab7e0784ddc2de980c78d8676f1',
+  sourceTreeHash: 'abe7f1de87eec38fb7471ea29deb95c0d2ae1156f22d00113eb96e6001405e66',
+  reviewedFingerprint: 'd2fcfc29098ba7a0489fdbdbd6b6199a8f3343c9010f09a36bb781d9aa86b631',
+  convertedPackageSha256: '57ac107f667f890cf806eb3404307ae93895d58c10c3625cf4e20a894b166186',
+  bootstrapSha256: 'ad87478e1d924432cf569c321874fd1b38cc9f697ac2aa911dc5f53845a5e83b',
+  convertedBootstrapSha256: '16d769a97195bd1304bb05dd8740d7a440285e03e1c26516df7ce7b630958250',
+  manifestPath: 'manifest/outlook-nom-b-pilot-recovery-bridge.xml',
+  reviewPath: 'manifest/outlook-nom-b-pilot-recovery-review.json',
+  testComponents: Object.freeze([
+    'FcosBuyerInvoiceForeignV2Fixtures', 'FcosTradeCashValuationV2Test',
+    'FcosTradeCurrencyServiceTest', 'FcosTradeCurrencySharingTest', 'FcosTradeCurrencyV2Test',
+    'FcosTradeDocumentLineSharingTest', 'FcosTradeDocumentValuationV2Test',
+    'FcosTradePaymentIntegrationTest', 'OverviewReminderTest',
+  ].map(name => 'ApexClass:' + name)),
+});
 const isHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
 const isSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/u.test(value);
 const sameSet = (actual, expected) => Array.isArray(actual) && actual.length === expected.length
@@ -37,9 +53,14 @@ const requireScope = condition => { if (!condition) throw new Error('NOM_B_SCHEM
 export function verifyNomBSchemaSandboxPlan({ admission, reviewed, expected, target, actualPackageSha256 }) {
   const salesforce = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
   const environment = salesforce?.environments.find(item => item.key === target?.key);
+  const recovered = expected?.bridgeSourceSha === NOM_B_REPAIRED_SCHEMA.candidateSha;
+  const expectedComponents = recovered ? [...NOM_B_BRIDGE_COMPONENTS, ...NOM_B_REPAIRED_SCHEMA.testComponents] : NOM_B_BRIDGE_COMPONENTS;
   requireScope(admission?.phase === 'sandbox' && isSha(admission.candidateSha)
     && admission.candidateSha === expected?.candidateSha && isSha(expected?.controllerSha)
-    && expected.bridgeSourceSha === NOM_B_BRIDGE_CANDIDATE && expected.sourceTreeHash === NOM_B_BRIDGE_SOURCE_TREE
+    && (recovered
+      ? ['candidateSha', 'sourceTreeHash', 'reviewedFingerprint', 'convertedPackageSha256', 'bootstrapSha256', 'convertedBootstrapSha256']
+        .every(key => expected[key] === NOM_B_REPAIRED_SCHEMA[key])
+      : expected.bridgeSourceSha === NOM_B_BRIDGE_CANDIDATE && expected.sourceTreeHash === NOM_B_BRIDGE_SOURCE_TREE)
     && admission.controllerSha === expected.controllerSha
     && ['devee', 'qat'].includes(target?.key) && environment?.isSandbox === true
     && target.orgId === environment.orgId && target.isSandbox === true);
@@ -51,7 +72,7 @@ export function verifyNomBSchemaSandboxPlan({ admission, reviewed, expected, tar
     && reviewed.binding?.sourceTreeHash === expected.sourceTreeHash
     && reviewed.finalInventory?.sourceTreeHash === expected.sourceTreeHash
     && reviewed.binding?.bootstrapSha256 === expected.bootstrapSha256
-    && sameSet(reviewed.manifest, NOM_B_BRIDGE_COMPONENTS)
+    && sameSet(reviewed.manifest, expectedComponents)
     && sameSet(reviewed.review?.bootstrap?.components, NOM_B_BRIDGE_SCHEMA_COMPONENTS)
     && Array.isArray(reviewed.binding?.permissionSets) && reviewed.binding.permissionSets.length === 0
     && Array.isArray(reviewed.review.bootstrap.permissionSets) && reviewed.review.bootstrap.permissionSets.length === 0

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
-import { NOM_B_BRIDGE_CANDIDATE, NOM_B_BRIDGE_SOURCE_TREE, NOM_B_BRIDGE_COMPONENTS, NOM_B_BRIDGE_SCHEMA_COMPONENTS, verifyNomBSchemaSandboxPlan } from '../scripts/lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
+import { NOM_B_BRIDGE_CANDIDATE, NOM_B_BRIDGE_SOURCE_TREE, NOM_B_BRIDGE_COMPONENTS, NOM_B_BRIDGE_SCHEMA_COMPONENTS, NOM_B_REPAIRED_SCHEMA, verifyNomBSchemaSandboxPlan } from '../scripts/lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
 
 const hash = character => character.repeat(64);
 function fixture() {
@@ -44,6 +44,30 @@ test('rejects any source, package, candidate or controller evidence mismatch', (
     x => { x.reviewed.finalInventory.sourceTreeHash = hash('a'); }, x => { x.actualPackageSha256 = hash('a'); },
     x => { x.reviewed.binding.bootstrapSha256 = hash('a'); }, x => { x.expected.sourceTreeHash = 'bad'; },
   ]) { const input = fixture(); mutate(input); assert.throws(() => verifyNomBSchemaSandboxPlan(input)); }
+});
+
+test('the repaired candidate admits only the pinned 27 members and unchanged bootstrap', () => {
+  const input = fixture();
+  const reviewed = NOM_B_REPAIRED_SCHEMA;
+  Object.assign(input.expected, reviewed, { bridgeSourceSha: reviewed.candidateSha });
+  Object.assign(input.admission, input.expected);
+  input.actualPackageSha256 = reviewed.convertedPackageSha256;
+  input.reviewed.fingerprint = reviewed.reviewedFingerprint;
+  input.reviewed.binding.sourceTreeHash = reviewed.sourceTreeHash;
+  input.reviewed.binding.bootstrapSha256 = reviewed.bootstrapSha256;
+  input.reviewed.finalInventory.sourceTreeHash = reviewed.sourceTreeHash;
+  input.reviewed.manifest.push(...reviewed.testComponents);
+  assert.equal(verifyNomBSchemaSandboxPlan(input).candidateSha, reviewed.candidateSha);
+  for (const alter of [
+    value => value.reviewed.manifest.pop(),
+    value => value.reviewed.manifest.push('ApexClass:MovementCompanyQueueable'),
+    value => { value.expected.convertedBootstrapSha256 = hash('0'); },
+    value => { value.admission.production = true; },
+  ]) {
+    const changed = structuredClone(input);
+    alter(changed);
+    assert.throws(() => verifyNomBSchemaSandboxPlan(changed), /NOM_B_SCHEMA_SANDBOX_ADMISSION_REJECTED/);
+  }
 });
 
 test('protected plan admits reviewed source only and cannot enter the Production phase', async () => {
