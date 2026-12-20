@@ -67,7 +67,7 @@ export function prepareOutlookNomBPreview({
   };
 }
 
-export function verifyOutlookNomBPreviewReadback({ plan, deployment, live, project, runtime, now = Date.now() }) {
+export function verifyOutlookNomBPreviewDeployment({ plan, deployment, live, project, now = Date.now() }) {
   const manifestHash = digest(plan);
   const pins = targets();
   check(plan?.kind === 'fcos-outlook-nom-b-protected-preview/v1' && plan.target === 'preview'
@@ -90,8 +90,14 @@ export function verifyOutlookNomBPreviewReadback({ plan, deployment, live, proje
     && deployment.meta?.githubCommitSha === plan.candidate.sha
     && live?.id === plan.live.id && live.sha === plan.live.sha, refused);
   const origin = canonicalFcosE2eCandidateUrl('https://' + deployment.url);
-  check(origin === 'https://' + deployment.url && origin !== pins.origin
-    && runtime?.commit === plan.candidate.sha && runtime.sourceDigest === plan.candidate.sourceDigest
+  check(origin === 'https://' + deployment.url && origin !== pins.origin, refused);
+  return { origin, manifestHash };
+}
+
+export function verifyOutlookNomBPreviewReadback({ plan, deployment, live, project, runtime, now = Date.now() }) {
+  const { origin, manifestHash } = verifyOutlookNomBPreviewDeployment({ plan, deployment, live, project, now });
+  check(runtime?.commit === plan.candidate.sha && runtime.sourceDigest === plan.candidate.sourceDigest
+    && runtime.buildId === plan.build.id
     && runtime.filingStatus === 'NOMINATION_FILING_NOT_ACTIVATED'
     && runtime.mailboxAuth?.tenantId === plan.environment.FCOS_OUTLOOK_PILOT_TENANT_ID
     && runtime.mailboxAuth?.clientId === plan.environment.FCOS_NOM_B_PREVIEW_IDENTITY_APP_ID

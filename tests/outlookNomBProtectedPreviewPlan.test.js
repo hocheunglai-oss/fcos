@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readOutlookNomBPreviewRuntime } from '../scripts/lib/rapid-release/outlook-nom-b-preview-runtime.mjs';
 import { artifactDigest } from '../scripts/lib/rapid-release/build.mjs';
 import { executeOutlookNomBPreviewUpload, prepareOutlookNomBPreviewUpload, readOutlookNomBPreviewOperation } from '../scripts/lib/rapid-release/outlook-nom-b-preview-upload.mjs';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
@@ -59,7 +60,7 @@ test('generates a short-lived deployment-only plan that disables filing and uses
   }
 });
 
-test('binds Outlook redirects to an immutable read-only Preview with a matching artifact', () => {
+function runtimeProof() {
   const input = inputs(), plan = prepareOutlookNomBPreview(input), pins = targets();
   const url = 'fcos-abcdef123-' + pins.team + '.vercel.app';
   const proof = { plan, live: input.live, project: input.project, now, deployment: {
@@ -67,9 +68,14 @@ test('binds Outlook redirects to an immutable read-only Preview with a matching 
     ownerId: pins.teamId, meta: { fcosNomBPreviewOperationId: plan.operationId,
       fcosNomBPreviewPlanHash: digest(plan), fcosNomBPreviewBuildId: plan.build.id,
       fcosNomBPreviewArtifactDigest: plan.build.artifactDigest, githubCommitSha: plan.candidate.sha },
-  }, runtime: { commit: plan.candidate.sha, sourceDigest: plan.candidate.sourceDigest,
+  }, runtime: { commit: plan.candidate.sha, sourceDigest: plan.candidate.sourceDigest, buildId: plan.build.id,
     filingStatus: 'NOMINATION_FILING_NOT_ACTIVATED',
     mailboxAuth: { tenantId: id('c'), clientId: id('d'), scope: 'NomB.PreviewIdentity' } } };
+  return { proof, url };
+}
+
+test('binds Outlook redirects to an immutable read-only Preview with a matching artifact', () => {
+  const { proof, url } = runtimeProof();
   const verified = verifyOutlookNomBPreviewReadback(proof);
   assert.equal(verified.outlookBrokerRedirect, 'brk-multihub://' + url);
   assert.equal(verified.outlookSpaRedirect, 'https://' + url + '/outlook/nom-b.html');
@@ -171,4 +177,32 @@ test('a lost upload acknowledgement resolves the original native operation witho
   assert.equal(resolved.payload.data.deploymentId, deployment.id);
   assert.equal(await executeOutlookNomBPreviewUpload(deps), resolved);
   assert.equal(submissions, 1);
+});
+
+
+test('hosted Preview readback uses the exact protected origin and refuses an enabled filing route', async () => {
+  const { proof, url } = runtimeProof();
+  const requested = [];
+  const bodies = {
+    '/app-version.json': [200, proof.runtime],
+    '/api/outlook/nomination-filing': [503, { code: proof.runtime.filingStatus }],
+    '/api/outlook/nom-b-preview-identity': [200, { mailboxAuth: proof.runtime.mailboxAuth }],
+  };
+  const deps = { ...proof, automationAccess: 'fixture-only', now: () => now, async fetchImpl(target, options) {
+    requested.push(target.pathname);
+    assert.equal(target.origin, 'https://' + url);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers['x-vercel-protection-bypass'], 'fixture-only');
+    const [status, body] = bodies[target.pathname];
+    return { status, url: target.href, headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify(body) };
+  } };
+  await assert.rejects(readOutlookNomBPreviewRuntime({ ...deps, deployment: { ...proof.deployment, target: 'production' } }), refused);
+  assert.deepEqual(requested, []);
+  const result = await readOutlookNomBPreviewRuntime(deps);
+  assert.equal(result.mailboxAuthorizationPending, true);
+  assert.equal(requested.length, 3);
+  assert.equal(JSON.stringify(result).includes('fixture-only'), false);
+  bodies['/api/outlook/nomination-filing'] = [200, { ok: true }];
+  await assert.rejects(readOutlookNomBPreviewRuntime(deps), /PREVIEW_RUNTIME_REFUSED/);
 });
