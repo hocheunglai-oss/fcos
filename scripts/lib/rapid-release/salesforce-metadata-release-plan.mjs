@@ -3,7 +3,7 @@ import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforceP
 import { safeProjectFile } from '../salesforce-reviewed-release.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check } from './contract.mjs';
 import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
-import { NOM_B_BRIDGE_CANDIDATE, NOM_B_REPAIRED_SCHEMA, verifyNomBSchemaSandboxPlan } from './outlook-nom-b-schema-sandbox-plan.mjs';
+import { NOM_B_BRIDGE_CANDIDATE, NOM_B_REPAIRED_SCHEMA, isNomBRepairedSchemaCandidate, verifyNomBSchemaSandboxPlan } from './outlook-nom-b-schema-sandbox-plan.mjs';
 
 export const salesforceMetadataManifestKind = 'fcos-salesforce-metadata-release/v1';
 const manifestKeys = ['kind', 'releaseId', 'candidateSha', 'controllerSha', 'liveAppSha', 'priorMirror',
@@ -88,7 +88,8 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
       && exactKeys(schema, ['bridgeSourceSha', 'bootstrapManifestSha256', 'convertedBootstrapSha256'])
       && ['bootstrapManifestSha256', 'convertedBootstrapSha256'].every(key => isDigest(schema[key]))
       && (repaired
-        ? ['candidateSha', 'manifestPath', 'reviewPath', 'reviewedFingerprint', 'convertedPackageSha256']
+        ? isNomBRepairedSchemaCandidate(manifest.candidateSha)
+          && ['manifestPath', 'reviewPath', 'reviewedFingerprint', 'convertedPackageSha256']
           .every(key => manifest[key] === NOM_B_REPAIRED_SCHEMA[key])
           && manifest.ownedSourceSha256 === NOM_B_REPAIRED_SCHEMA.sourceTreeHash
           && schema.bootstrapManifestSha256 === NOM_B_REPAIRED_SCHEMA.bootstrapSha256

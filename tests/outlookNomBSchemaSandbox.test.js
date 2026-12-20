@@ -8,6 +8,10 @@ import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { assertNomBBootstrapJournal, reconcileNomBBootstrap, verifyNomBRecoveryPredecessor } from '../scripts/lib/rapid-release/outlook-nom-b-schema-recovery.mjs';
 import { executeNomBSchemaSandboxHosted } from '../scripts/lib/rapid-release/outlook-nom-b-schema-sandbox-hosted.mjs';
 import { hasDeniedNomBRecoveryProfileWitness, reconstructNomBRecoveryProfile } from '../scripts/deploy-salesforce-reviewed-manifest.mjs';
+import { digest } from '../scripts/lib/rapid-release/contract.mjs';
+import {
+  assertNomBSchemaSandboxPhase, salesforceMetadataManifestKind, verifySalesforceMetadataReleasePlan,
+} from '../scripts/lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { salesforcePromotionHash } from '../scripts/lib/salesforce-promotion-journal.mjs';
 
 const hash = value => value.repeat(64);
@@ -204,4 +208,27 @@ test('the sandbox engine adopts a durable DEVEE bootstrap before considering a p
   assert.equal(scope.journal.state.stages.devee.bootstrap.jobId, originalJob.id);
   assert.equal(scope.journal.state.stages.devee.bootstrap.status, 'Succeeded');
   assert.ok(!scope.calls.some(([operation]) => ['write', 'ownership'].includes(operation)));
+});
+
+
+test('the exact review-ref successor keeps the original sandbox package and cannot authorize Production', () => {
+  const pinned = NOM_B_REPAIRED_SCHEMA;
+  const manifest = {
+    kind: salesforceMetadataManifestKind, releaseId: 'nom-b-pilot-schema-fixture-recovery-dec20',
+    candidateSha: pinned.reviewRefCandidateSha, controllerSha: 'a'.repeat(40), liveAppSha: 'b'.repeat(40),
+    priorMirror: { pullRequest: 9, commit: '33784360eb00d57795fcf99c28c6daced8a30bf4', ownedSourceSha256: hash('1') },
+    manifestPath: pinned.manifestPath, reviewPath: pinned.reviewPath, reviewedFingerprint: pinned.reviewedFingerprint,
+    convertedPackageSha256: pinned.convertedPackageSha256, ownedSourceSha256: pinned.sourceTreeHash,
+    nomBSchemaSandbox: { bridgeSourceSha: pinned.candidateSha, bootstrapManifestSha256: pinned.bootstrapSha256,
+      convertedBootstrapSha256: pinned.convertedBootstrapSha256 },
+  };
+  const verify = value => verifySalesforceMetadataReleasePlan({ manifest: value, manifestHash: digest(value),
+    activeController: manifest.controllerSha, candidateSha: value.candidateSha });
+  const binding = verify(manifest);
+  assert.equal(binding.candidateSha, pinned.reviewRefCandidateSha);
+  assert.equal(binding.nomBSchemaSandbox.bridgeSourceSha, pinned.candidateSha);
+  assert.doesNotThrow(() => assertNomBSchemaSandboxPhase(binding, 'sandbox', null));
+  assert.throws(() => assertNomBSchemaSandboxPhase(binding, 'production', 1), /SANDBOX_PHASE_REQUIRED/);
+  assert.throws(() => verify({ ...manifest, candidateSha: 'd'.repeat(40) }), /SCHEMA_PLAN_REFUSED/);
+  assert.throws(() => verify({ ...manifest, convertedPackageSha256: hash('e') }), /SCHEMA_PLAN_REFUSED/);
 });
