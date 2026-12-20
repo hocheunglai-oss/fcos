@@ -11,7 +11,8 @@ import { runNomBSchemaSandbox } from './outlook-nom-b-schema-sandbox.mjs';
 import { authenticateHostedSalesforce } from './salesforce-hosted-auth.mjs';
 import { publishSalesforceMetadataMirror } from './salesforce-metadata-release-mirror.mjs';
 import { nomBSchemaPackageEvidence } from './salesforce-metadata-release-plan.mjs';
-import { assertNomBBootstrapJournal, reconcileNomBBootstrap } from './outlook-nom-b-schema-recovery.mjs';
+import { assertNomBBootstrapJournal, nomBRecoveryPredecessor, reconcileNomBBootstrap } from './outlook-nom-b-schema-recovery.mjs';
+import { NOM_B_REPAIRED_SCHEMA } from './outlook-nom-b-schema-sandbox-plan.mjs';
 
 const policy = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
 const { publication } = policy;
@@ -26,14 +27,17 @@ async function assertFilingDisabled(scope, assertLive) {
 }
 
 
-export async function executeNomBSchemaSandboxHosted({ env, scope, cwd, source, ownership, journal, assertLive, originalBootstrap }) {
+export async function executeNomBSchemaSandboxHosted({ env, scope, cwd, source, ownership, journal, assertLive, originalBootstrap, predecessor }) {
   const { plan, candidate } = source;
   const chainAtEntry = await journal.read();
+  const repaired = scope.nomBSchemaSandbox?.bridgeSourceSha === NOM_B_REPAIRED_SCHEMA.candidateSha;
   check(scope.phase === 'sandbox' && scope.nomBSchemaSandbox && !scope.sandboxReceiptId
     && ownership.controllerSha === (scope.executorControllerSha ?? scope.controllerSha)
+    && (repaired ? predecessor?.failedValidation?.id === nomBRecoveryPredecessor.resolved && !originalBootstrap : !predecessor)
     && (originalBootstrap ? scope.nomBRecovery && scope.executorControllerSha
       && originalBootstrap.id === assertNomBBootstrapJournal(scope, chainAtEntry).id : chainAtEntry.length === 0),
   'SALESFORCE_NOM_B_SCHEMA_ORIGINAL_RUN_REQUIRED');
+  const reuseDeveeBootstrap = Boolean(originalBootstrap || predecessor);
 
   const directory = mkdtempSync(join(env.RUNNER_TEMP, 'fcos-nom-b-schema-'));
   let local;
@@ -83,6 +87,28 @@ export async function executeNomBSchemaSandboxHosted({ env, scope, cwd, source, 
       await journal.append('salesforce.nom_b_bootstrap_adopted', { ...state, ownerDigest: await own() },
         { expectedPreviousHash: originalBootstrap.payload.recordHash });
     }
+    if (predecessor) {
+      const devee = fcosSalesforceEnvironment('devee');
+      const original = nomBRecoveryPredecessor.originalScope;
+      await own();
+      await provider.verifyIdentity(devee);
+      const failed = await provider.report(devee, nomBRecoveryPredecessor.failedValidation);
+      check(failed?.id === nomBRecoveryPredecessor.failedValidation && failed.done === true
+        && failed.status === 'Failed' && failed.checkOnly === true && failed.rollbackOnError === true,
+      'SALESFORCE_NOM_B_SCHEMA_ORIGINAL_VALIDATION_UNRESOLVED');
+      const context = { plan, operation: 'bootstrap', packageSha256: original.packageSha256,
+        submittedAt: original.submittedAt, validationJobId: null };
+      const proof = await reconcileNomBBootstrap({ provider, scope, environment: devee, jobId: original.jobId,
+        context, predecessor });
+      await journal.append('salesforce.nom_b_bootstrap_adopted', { ...state, ownerDigest: await own(),
+        originalBootstrapReceiptId: predecessor.bootstrap.id, priorAdoptionReceiptId: predecessor.adoption.id,
+        predecessorValidationReceiptId: predecessor.failedValidation.id, bootstrapEvidenceSha256: proof.evidenceSha256 },
+      { expectedPreviousHash: prepared.payload.recordHash });
+      await own();
+      await journal.checkpoint({ fingerprint: plan.fingerprint, stage: 'devee', operation: 'bootstrap',
+        record: { ...proof, status: 'Succeeded', completedAt: original.completedAt,
+          submittedAt: original.submittedAt, validationJobId: null, packageSha256: original.packageSha256 } });
+    }
     local = openSalesforcePromotionJournal({ directory: join(directory, 'reviewed-journal'), binding: plan.binding });
     let published;
 
@@ -110,12 +136,12 @@ export async function executeNomBSchemaSandboxHosted({ env, scope, cwd, source, 
       ...nomBSchemaPackageEvidence(scope), reviewed: plan, journal: local,
       provider: {
         ...provider, mirror,
-        ...(originalBootstrap && { reconcile: (environment, jobId, context) =>
-          reconcileNomBBootstrap({ provider, scope, environment, jobId, context }) }),
+        ...(reuseDeveeBootstrap && { reconcile: (environment, jobId, context) =>
+          reconcileNomBBootstrap({ provider, scope, environment, jobId, context, predecessor }) }),
         async prepareBootstrap(environment, reviewed) {
           if (environment.key === 'qat') assertSharedMirrorHead({ pullRequest: locator.pullRequest, commit: published?.commit });
           const prepared = await prepareBootstrap.call(provider, environment, reviewed);
-          if (!originalBootstrap || environment.key !== 'devee') return prepared;
+          if (!reuseDeveeBootstrap || environment.key !== 'devee') return prepared;
           // The reviewed engine may reconvert for its digest check. The
           // successor must never submit this completed DEVEE bootstrap again.
           return { ...prepared, submit() {
