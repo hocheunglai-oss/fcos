@@ -5,7 +5,7 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
-import { decemberDashboardRecoveryId, matchesRoutineRelease, outlookTermsRecoveryId, updatesRecoveryId, routineReporterScope } from './routine-reporter-scope.mjs';
+import { decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookTermsRecoveryId, updatesRecoveryId, routineReporterScope } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
 export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
@@ -780,16 +780,23 @@ function isVariableChargeBdnDelivery(manifest) {
     && isRoutineAppReporterContinuation(manifest);
 }
 
+function isDecemberDashboardPilotRecovery(manifest) {
+  return manifest?.releaseId === decemberDashboardPilotRecoveryId && isRoutineAppReporterContinuation(manifest)
+    && routineReporterScope(manifest.paths) === 'dashboard-december-reconciliation';
+}
+
 export function carriesTermsPilot(manifest) {
   return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
     || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
-    || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest);
+    || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest)
+    || isDecemberDashboardPilotRecovery(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
   if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
-    && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
+    && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest)
+    && !isDecemberDashboardPilotRecovery(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
   enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
     'OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH');
@@ -945,6 +952,9 @@ reporterHandoverAnchors.set(DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID,
 export const DECEMBER_DASHBOARD_LINEAGE_QUALIFICATION_ID = 'rapid-59882ea38f60-dashboard-december-lineage-qualification';
 reporterHandoverAnchors.set(DECEMBER_DASHBOARD_LINEAGE_QUALIFICATION_ID,
   [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'DECEMBER_DASHBOARD_LINEAGE']);
+export const DECEMBER_DASHBOARD_PILOT_QUALIFICATION_ID = 'rapid-59882ea38f60-dashboard-december-terms-continuity-qualification';
+reporterHandoverAnchors.set(DECEMBER_DASHBOARD_PILOT_QUALIFICATION_ID,
+  [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'DECEMBER_DASHBOARD_TERMS_CONTINUITY']);
 
 export function isVariableChargePairedGmContinuation(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, VARIABLE_CHARGE_PAIRED_GM_RELEASE));
@@ -1145,7 +1155,7 @@ export function isReleaseListControllerQualification(manifest) {
     VARIABLE_CHARGE_PAIRED_GM_HANDOVER_QUALIFICATION_ID, VARIABLE_CHARGE_PAIRED_GM_AUDIT_QUALIFICATION_ID,
     VARIABLE_CHARGE_PAIRED_GM_SCHEMA_ORDER_QUALIFICATION_ID, ELEKTRA_POST_DOLPHIN_QUALIFICATION_ID,
     NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID, DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID,
-    DECEMBER_DASHBOARD_LINEAGE_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+    DECEMBER_DASHBOARD_LINEAGE_QUALIFICATION_ID, DECEMBER_DASHBOARD_PILOT_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   return manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
@@ -1270,13 +1280,15 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     'NOM_B_WEEKLY_ACTIVATION_SCOPE_INVALID');
     return;
   }
-  if ([updatesRecoveryId, outlookTermsRecoveryId, decemberDashboardRecoveryId].includes(releaseId)
+  if ([updatesRecoveryId, outlookTermsRecoveryId, decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId)
     || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
-    if (releaseId === decemberDashboardRecoveryId) {
+    if ([decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId)) {
       enforce(routineReporterScope(paths) === 'dashboard-december-reconciliation'
         && Object.entries(ELEKTRA_POST_DOLPHIN_LIVE).every(([key, value]) => previous?.[key] === value)
-        && candidate?.lockDigest === VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate.lockDigest, 'DECEMBER_DASHBOARD_RECOVERY_BASELINE_INVALID');
+        && candidate?.lockDigest === VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate.lockDigest
+        && (releaseId !== decemberDashboardPilotRecoveryId || selection?.modules.includes('terms_management')),
+      'DECEMBER_DASHBOARD_RECOVERY_BASELINE_INVALID');
     }
     if (releaseId === outlookTermsRecoveryId) {
       enforce(routineReporterScope(paths) === 'outlook-hosted-nom-b'

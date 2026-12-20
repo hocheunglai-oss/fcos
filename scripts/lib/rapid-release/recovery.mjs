@@ -6,8 +6,51 @@ import { pendingOperations } from './journal.mjs';
 import { isStemProductionSuccessor, readStemProductionRecovery, stemProductionOriginal } from './stem-production-resumption.mjs';
 
 const workflowPath = '.github/workflows/fcos-rapid-release.yml';
+const handoverPath = '.github/workflows/fcos-rapid-handover.yml';
 const environmentName = 'fcos-production-release';
 const base = () => `/repos/${targets().repository}`;
+const fencedHandover = Object.freeze({
+  id: 47900090452,
+  attempt: 1,
+  dispatcher: 'd58824f6b0a817fc93e94ed8e0b586e391eae487',
+  workflow: 'eca1b01b028525f34bec6687e790f4efa6161a2b',
+  fence: 'cb50c7e1e0faea9239b511fcc37307228afa438c',
+});
+
+async function requireClearRecoveryQueue({ github, native }) {
+  const [release, handover] = await Promise.all(['fcos-rapid-release.yml', 'fcos-rapid-handover.yml'].map(name =>
+    github.read(`${base()}/actions/workflows/${name}/runs?event=workflow_dispatch&per_page=100`)));
+  const error = 'COMPETING_RELEASE_RUN';
+  requireCondition(release.workflow_runs.every(run => run.status === 'completed'), error);
+  const queued = handover.workflow_runs.filter(run => run.status !== 'completed');
+  if (!queued.length) return;
+  // The approved protected-main fence in docs/rapid-release.md applies to one immutable run.
+  const pin = fencedHandover;
+  const exact = run => run?.id === pin.id && run.run_attempt === pin.attempt && run.status === 'queued'
+    && run.head_sha === pin.dispatcher && run.head_branch === native.branch && run.event === 'workflow_dispatch'
+    && nativeWorkflowPath(run) === handoverPath && run.repository?.id === native.run.repository?.id && run.actor?.id === native.ownerId;
+  requireCondition(queued.length === 1 && exact(queued[0]) && native.dispatcherSha !== pin.dispatcher, error);
+  const runPath = `${base()}/actions/runs/${pin.id}`;
+  const [run, jobs, pending, approvals, artifacts, workflow, lineage, branch, protection, environment] = await Promise.all([
+    github.read(runPath), github.read(`${runPath}/attempts/${pin.attempt}/jobs?per_page=100`),
+    github.read(`${runPath}/pending_deployments`), github.read(`${runPath}/approvals`),
+    github.read(`${runPath}/artifacts?per_page=100`),
+    github.read(`${base()}/contents/${handoverPath}?ref=${pin.dispatcher}`),
+    github.read(`${base()}/compare/${pin.fence}...${native.dispatcherSha}?per_page=1`),
+    github.read(`${base()}/branches/${encodeURIComponent(native.branch)}`),
+    github.read(`${base()}/branches/${encodeURIComponent(native.branch)}/protection`),
+    github.read(`${base()}/environments/${environmentName}`),
+  ]);
+  requireCondition(exact(run) && jobs.total_count === 0 && jobs.jobs?.length === 0
+    && Array.isArray(pending) && pending.length === 0 && Array.isArray(approvals) && approvals.length === 0
+    && artifacts.total_count === 0 && artifacts.artifacts?.length === 0
+    && workflow.type === 'file' && workflow.sha === pin.workflow && ['ahead', 'identical'].includes(lineage.status)
+    && lineage.merge_base_commit?.sha === pin.fence && branch.protected && branch.commit?.sha === native.dispatcherSha
+    && protection.enforce_admins?.enabled === true && protection.allow_force_pushes?.enabled === false
+    && protection.allow_deletions?.enabled === false && environment.name === environmentName && environment.can_admins_bypass === false
+    && environment.protection_rules?.some(rule => rule.type === 'required_reviewers'
+      && rule.reviewers?.some(entry => entry.reviewer?.id === native.ownerId)), error);
+}
 
 export async function readRecoveryRun({ github, manifest, runId }) {
   requireCondition(Number.isSafeInteger(runId) && runId > 0, 'RECOVERY_RUN_ID_REQUIRED');
@@ -133,9 +176,7 @@ export async function planReleaseRecovery({ github, manifest, journal, provider,
     if (stagedCheck.mode === 'pre_bootstrap') assertPreBootstrapProof(stagedCheck, manifest, staged);
     else assertSmokeProof(stagedCheck, manifest, staged);
   }
-  const active = await Promise.all(['fcos-rapid-release.yml','fcos-rapid-handover.yml'].map(name =>
-    github.read(`${base()}/actions/workflows/${name}/runs?event=workflow_dispatch&per_page=100`)));
-  requireCondition(active.every(page => page.workflow_runs.every(run => run.status === 'completed')), 'COMPETING_RELEASE_RUN');
+  await requireClearRecoveryQueue({ github, native });
   await journal.assertNoUnresolvedOtherRelease();
   return { state: 'fresh_attempt_one_required', previousRunId: runId, originalBuildRunId: buildRunId,
     candidateSha: manifest.candidate.sha, manifestHash: native.manifestHash, dispatcherSha: native.dispatcherSha,
