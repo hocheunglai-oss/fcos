@@ -52,6 +52,8 @@ public class InvoiceControllerTest {
                 fields.add(new FieldPermissions(ParentId = reads.Id, SobjectType = objectName,
                     Field = objectName + '.Cancelled__c', PermissionsRead = true, PermissionsEdit = false));
             }
+            fields.add(new FieldPermissions(ParentId = reads.Id, SobjectType = 'STEM_Line_Item__c',
+                Field = 'STEM_Line_Item__c.BDN_Delivery_Date__c', PermissionsRead = true, PermissionsEdit = false));
             insert objects;
             insert fields;
             insert new PermissionSetAssignment(AssigneeId = accounts.Id, PermissionSetId = reads.Id);
@@ -59,6 +61,9 @@ public class InvoiceControllerTest {
         Test.startTest();
         System.runAs(accounts) {
             System.assertEquals(accounts.Id, UserInfo.getUserId());
+            System.assert(STEM_Extra_Cost__c.Cancelled__c.getDescribe().isAccessible());
+            System.assert(STEM_Line_Item__c.Cancelled__c.getDescribe().isAccessible());
+            System.assert(STEM_Line_Item__c.BDN_Delivery_Date__c.getDescribe().isAccessible());
             VariableChargeInvoiceReadinessService.Readiness readiness = InvoiceController.getBuyerInvoiceTabReadiness(String.valueOf(stemId));
             System.assertEquals(false, readiness.ready, readiness.reason);
             System.assertEquals(true, readiness.pendingBuyerApproval, readiness.reason);
