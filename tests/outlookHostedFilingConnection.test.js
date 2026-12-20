@@ -41,3 +41,15 @@ test('filing receipts must identify the reviewed bytes and locked destination',(
   assert.equal(isVerifiedReceipt({...receipt,slot:'Others'},file,destination),false);
   assert.equal(isVerifiedReceipt({...receipt,sha256:'c'.repeat(64)},file,destination),false);
 });
+
+test('production public config and in-memory mailbox proof use the same-origin filing route',async()=>{
+  const config={tenantId:'60cd7946-7dbf-4e94-8da4-537f72d1f833',clientId:'935cafef-5d3d-4dd8-83db-7f929818a5dc',scope:'NomB.Pilot'};
+  assert.deepEqual(await readFilingAvailability(async()=>Response.json({enabled:true,mailboxAuth:config})),{enabled:true,mailboxAuth:config});
+  const request=createFilingConnection({auth:{getSession:async()=>({data:{session:{user:{id:'pilot'},access_token:'fcos'}}})},mailboxToken:()=>'a.b.c',fetcher:async(url,init)=>{
+    assert.equal(url,'/api/outlook/nomination-filing');
+    assert.equal(init.headers['x-fcos-outlook-mailbox-token'],'a.b.c');
+    assert.equal(init.body.includes('a.b.c'),false);
+    return Response.json([]);
+  }});
+  await request('destinations');
+});

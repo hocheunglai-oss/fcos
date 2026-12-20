@@ -1,4 +1,5 @@
 const endpoint='/api/outlook/nomination-filing';
+const previewIdentityEndpoint='/api/outlook/nom-b-preview-identity';
 const supported=new Set(['destinations','proposal','confirm','upload','reconcile']);
 const messages={
   NOMINATION_FILING_NOT_ACTIVATED:'NOM B filing is disabled in this environment.',
@@ -19,6 +20,7 @@ function failure(code) {
 export async function readFilingAvailability(fetcher=fetch) {
   const res=await fetcher(endpoint,{credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
   const value=await res.json();
+  if (res.ok && value.enabled === true && value.mailboxAuth) return value;
   // The existing server rejects unauthenticated requests when the route is enabled.
   if (res.status===401 && value.code==='FCOS_SIGN_IN_REQUIRED') return true;
   if ((res.status===503 && value.code==='NOMINATION_FILING_NOT_ACTIVATED') ||
@@ -26,7 +28,31 @@ export async function readFilingAvailability(fetcher=fetch) {
   throw failure(value.code);
 }
 
-export function createFilingConnection({auth,fetcher=fetch}={}) {
+export async function readPreviewIdentityAvailability(fetcher=fetch, hostname=globalThis.location?.hostname) {
+  if (!/^[a-z0-9-]+\.vercel\.app$/u.test(hostname || '')) return null;
+  const res=await fetcher(previewIdentityEndpoint,{credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+  if (res.status===404) return null;
+  if (!res.ok) throw new Error('FCOS could not check Outlook pilot verification availability.');
+  const {mailboxAuth}=await res.json();
+  if (mailboxAuth?.scope!=='NomB.PreviewIdentity') throw new Error('FCOS could not check Outlook pilot verification availability.');
+  return mailboxAuth;
+}
+
+export async function verifyPreviewMailbox({auth,mailboxToken,fetcher=fetch}) {
+  const session=await auth?.getSession();
+  if (session?.error || !session?.data?.session?.access_token) throw failure('FCOS_SIGN_IN_REQUIRED');
+  if (!mailboxToken) throw new Error('Open a fresh review from the dedicated Outlook pilot mailbox.');
+  const headers={
+    authorization:'Bearer '+session.data.session.access_token,
+    'x-fcos-outlook-mailbox-token':mailboxToken,
+  };
+  const res=await fetcher(previewIdentityEndpoint,{
+    method:'POST',headers,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),
+  });
+  if (!res.ok || (await res.json()).ok!==true) throw new Error('FCOS could not verify the dedicated Outlook pilot sign-in.');
+}
+
+export function createFilingConnection({auth,fetcher=fetch,mailboxToken=()=>null}={}) {
   let account;
   return async (action,payload={})=>{
     if (!supported.has(action)) throw new Error('Unsupported FCOS filing action.');
@@ -36,6 +62,8 @@ export function createFilingConnection({auth,fetcher=fetch}={}) {
     if (account && account!==credentials.user.id) throw new Error('The FCOS account changed. Open a fresh review from Outlook.');
     account=credentials.user.id;
     const headers={'content-type':'application/json',authorization:'Bearer '+credentials.access_token};
+    const token=mailboxToken();
+    if (token) headers['x-fcos-outlook-mailbox-token']=token;
     if (credentials.provider_token) headers['x-fcos-fcuno-provider-token']=credentials.provider_token;
     const res=await fetcher(endpoint,{
       method:'POST',headers,body:JSON.stringify({...payload,action}),credentials:'omit',cache:'no-store',redirect:'error',
