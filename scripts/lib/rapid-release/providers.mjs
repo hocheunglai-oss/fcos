@@ -8,6 +8,7 @@ import { DeploymentJournal } from './journal.mjs';
 import { assertAuthorization, digest, isSha, requireCondition, targets } from './contract.mjs';
 import { hasTradingFxSigningLocator, verifyTradingFxReleaseSigningConfig } from './trading-fx-signing-config.mjs';
 import { requiresDeveeDesktopCheckpoint } from './salesforce-devee-desktop-checkpoint.mjs';
+import { isOutlookNomBPreviewOperationId } from './outlook-nom-b-preview-plan.mjs';
 import { GitHubRequestRefused } from './github-request-diagnostic.mjs';
 
 export const RAPID_VERCEL_CLI_VERSION = '68.2.0';
@@ -174,6 +175,28 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       requireCondition(deployment.id === id && deployment.projectId === pins.projectId && deployment.ownerId === pins.teamId
         && deployment.target === null, 'BOOTSTRAP_PREVIEW_TARGET_MISMATCH');
       return deployment;
+    },
+    async discoverOutlookNomBPreview(operationId) {
+      requireCondition(isOutlookNomBPreviewOperationId(operationId), 'NOM_B_PREVIEW_OPERATION_ID_INVALID');
+      await identity();
+      const query = new URLSearchParams({ projectId: pins.projectId, includeIncomplete: 'true', limit: '100',
+        'meta-fcosNomBPreviewOperationId': operationId });
+      const result = get('/v6/deployments?' + query);
+      requireCondition(Array.isArray(result.deployments) && result.pagination?.next === null
+        && result.deployments.length <= 1, 'NOM_B_PREVIEW_NATIVE_DISCOVERY_INCOMPLETE');
+      if (!result.deployments.length) return [];
+      const [item] = result.deployments;
+      requireCondition(item.meta?.fcosNomBPreviewOperationId === operationId, 'NOM_B_PREVIEW_NATIVE_OPERATION_CHANGED');
+      const deployment = await provider.previewDeployment(item.uid || item.id);
+      const { id, target, projectId, ownerId, readyState, url, meta } = deployment;
+      requireCondition(meta?.fcosNomBPreviewOperationId === operationId, 'NOM_B_PREVIEW_NATIVE_OPERATION_CHANGED');
+      return [{ id, target, projectId, ownerId, readyState, url, meta: {
+        fcosNomBPreviewOperationId: meta.fcosNomBPreviewOperationId,
+        fcosNomBPreviewPlanHash: meta.fcosNomBPreviewPlanHash,
+        fcosNomBPreviewBuildId: meta.fcosNomBPreviewBuildId,
+        fcosNomBPreviewArtifactDigest: meta.fcosNomBPreviewArtifactDigest,
+        githubCommitSha: meta.githubCommitSha,
+      } }];
     },
     async nativeConfiguration() {
       const project = await identity();

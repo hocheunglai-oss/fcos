@@ -7,6 +7,12 @@ const releasePairs = new Map([
   ['e0535c3e65b4b6782183257640affa06160edced', '47f50b5dcf25c3678558314e8ae63c22012d593e'],
 ]);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+const operationIdPattern = /^nom-b-outlook-preview-[a-f0-9]{12}-([a-f0-9-]{36})$/u;
+export function isOutlookNomBPreviewOperationId(value) {
+  const suffix = typeof value === 'string' ? value.match(operationIdPattern)?.[1] : undefined;
+  return uuid.test(suffix ?? '');
+}
+
 const deploymentId = /^dpl_[a-zA-Z0-9]+$/u;
 const refused = 'OUTLOOK_NOM_B_PROTECTED_PREVIEW_REFUSED';
 const mailbox = 'fcos-outlook-pilot@cosulich.com.hk';
@@ -30,9 +36,8 @@ export function prepareOutlookNomBPreview({
   const at = Date.parse(expiresAt);
   check(Number.isFinite(now) && Number.isFinite(at) && new Date(at).toISOString() === expiresAt
     && at > now && at - now <= 24 * 60 * 60 * 1000
-    && /^nom-b-outlook-preview-[a-f0-9]{12}-[a-f0-9-]{36}$/u.test(operationId || '')
-    && operationId.startsWith('nom-b-outlook-preview-' + candidate.sha.slice(0, 12) + '-')
-    && uuid.test(operationId.slice(-36)), refused);
+    && isOutlookNomBPreviewOperationId(operationId)
+    && operationId.startsWith('nom-b-outlook-preview-' + candidate.sha.slice(0, 12) + '-'), refused);
   const { tenantId, applicationId, productionApplicationId, mailboxId, fcosUserId } = enrollment ?? {};
   check([tenantId, applicationId, mailboxId, fcosUserId].every(id => uuid.test(id || ''))
     && (productionApplicationId === null || uuid.test(productionApplicationId || ''))
