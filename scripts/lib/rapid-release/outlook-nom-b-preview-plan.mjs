@@ -70,6 +70,25 @@ export function prepareOutlookNomBPreview({
   };
 }
 
+export function previewMetadata(plan, planHash) {
+  return {
+    githubCommitSha: plan.candidate.sha,
+    fcosNomBPreviewOperationId: plan.operationId,
+    fcosNomBPreviewPlanHash: planHash,
+    fcosNomBPreviewBuildId: plan.build.id,
+    fcosNomBPreviewArtifactDigest: plan.build.artifactDigest,
+  };
+}
+
+export function previewUploadArgs(plan, planHash, directory) {
+  const metadata = previewMetadata(plan, planHash);
+  return [
+    'deploy', '--prebuilt', '--environment', 'preview', '--skip-domain', '--no-wait', '--yes', '--cwd', directory,
+    ...Object.entries(metadata).flatMap(([key, value]) => ['--meta', `${key}=${value}`]),
+    ...Object.keys(plan.environment).sort().flatMap(key => ['--env', `${key}=${plan.environment[key]}`]),
+  ];
+}
+
 export function verifyOutlookNomBPreviewDeployment({ plan, deployment, live, project, now = Date.now() }) {
   const manifestHash = digest(plan);
   const pins = targets();

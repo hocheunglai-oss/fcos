@@ -3,7 +3,7 @@ import { isAbsolute, join } from 'node:path';
 import { assertBuildArtifact } from './build.mjs';
 import { digest, isDigest, requireCondition as check, targets } from './contract.mjs';
 import { RAPID_VERCEL_CLI_VERSION } from './providers.mjs';
-import { prepareOutlookNomBPreview } from './outlook-nom-b-preview-plan.mjs';
+import { prepareOutlookNomBPreview, previewMetadata, previewUploadArgs } from './outlook-nom-b-preview-plan.mjs';
 
 const refused = 'OUTLOOK_NOM_B_PREVIEW_UPLOAD_REFUSED';
 
@@ -26,11 +26,7 @@ export function prepareOutlookNomBPreviewUpload({ inputs, outputDirectory, build
     && !Object.hasOwn(nativeBuild, 'error'), refused);
 
   const metadata = previewMetadata(plan, planHash);
-  const args = [
-    'deploy', '--prebuilt', '--environment', 'preview', '--skip-domain', '--no-wait', '--yes', '--cwd', outputDirectory,
-    ...Object.entries(metadata).flatMap(([key, value]) => ['--meta', `${key}=${value}`]),
-    ...Object.entries(plan.environment).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-  ];
+  const args = previewUploadArgs(plan, planHash, outputDirectory);
   return { plan, planHash, metadata, args };
 }
 
@@ -51,16 +47,6 @@ export function readOutlookNomBPreviewOperation({ upload, deployments }) {
   return { outcome: 'found', id: deployment.id, state: deployment.readyState };
 }
 
-
-function previewMetadata(plan, planHash) {
-  return {
-    githubCommitSha: plan.candidate.sha,
-    fcosNomBPreviewOperationId: plan.operationId,
-    fcosNomBPreviewPlanHash: planHash,
-    fcosNomBPreviewBuildId: plan.build.id,
-    fcosNomBPreviewArtifactDigest: plan.build.artifactDigest,
-  };
-}
 
 // The protected caller supplies an exclusive owner and the authenticated native
 // provider. Losing the upload acknowledgement leaves a readback-only operation.

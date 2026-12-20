@@ -1,21 +1,21 @@
 import { execFileSync } from 'node:child_process';
 import { assertOutlookTermsPilotDeployment, assertTradeFxRuntimeDeployment, tradeFxRuntimeProfileArgs } from './trade-fx-runtime-profile.mjs';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { handoverDigest } from './handover.mjs';
 import { nativeCompatibilityReader, assertNativeHandoverState } from './compatibility.mjs';
 import { DeploymentJournal } from './journal.mjs';
 import { assertAuthorization, digest, isSha, requireCondition, targets } from './contract.mjs';
 import { hasTradingFxSigningLocator, verifyTradingFxReleaseSigningConfig } from './trading-fx-signing-config.mjs';
 import { requiresDeveeDesktopCheckpoint } from './salesforce-devee-desktop-checkpoint.mjs';
-import { isOutlookNomBPreviewOperationId } from './outlook-nom-b-preview-plan.mjs';
+import { isOutlookNomBPreviewOperationId, previewUploadArgs } from './outlook-nom-b-preview-plan.mjs';
 import { GitHubRequestRefused } from './github-request-diagnostic.mjs';
 
 export const RAPID_VERCEL_CLI_VERSION = '68.2.0';
 
 export const nativeWorkflowPath = run => String(run?.path || '').split('@')[0];
 export async function assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path = '.github/workflows/fcos-rapid-release.yml' }) {
-  requireCondition(isSha(controllerSha) && isSha(dispatcherSha) && ['.github/workflows/fcos-rapid-release.yml','.github/workflows/fcos-rapid-handover.yml','.github/workflows/fcos-rapid-trading-fx-signing-setup.yml', '.github/workflows/fcos-rapid-nom-b-weekly-activation.yml', '.github/workflows/fcos-rapid-dashboard-audit-closeout.yml', '.github/workflows/fcos-salesforce-metadata-release.yml', '.github/workflows/fcos-outlook-devee-pilot.yml'].includes(path), 'FROZEN_WORKFLOW_IDENTITY_REQUIRED');
+  requireCondition(isSha(controllerSha) && isSha(dispatcherSha) && ['.github/workflows/fcos-rapid-release.yml','.github/workflows/fcos-rapid-handover.yml','.github/workflows/fcos-rapid-trading-fx-signing-setup.yml', '.github/workflows/fcos-rapid-nom-b-weekly-activation.yml', '.github/workflows/fcos-rapid-dashboard-audit-closeout.yml', '.github/workflows/fcos-salesforce-metadata-release.yml', '.github/workflows/fcos-outlook-devee-pilot.yml', '.github/workflows/fcos-outlook-nom-b-preview.yml'].includes(path), 'FROZEN_WORKFLOW_IDENTITY_REQUIRED');
   const lookup = async ref => github.read(`/repos/${targets().repository}/contents/${path}?ref=${ref}`);
   const [frozen,current] = controllerSha === dispatcherSha ? await lookup(controllerSha).then(value => [value,value]) : await Promise.all([lookup(controllerSha),lookup(dispatcherSha)]);
   requireCondition(frozen.type === 'file' && current.type === 'file' && isSha(frozen.sha) && frozen.sha === current.sha, 'DISPATCHER_WORKFLOW_CHANGED');
@@ -197,6 +197,41 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
         fcosNomBPreviewArtifactDigest: meta.fcosNomBPreviewArtifactDigest,
         githubCommitSha: meta.githubCommitSha,
       } }];
+    },
+    // The protected caller validates the plan, artifact and source-bound owner.
+    // This adapter admits only the exact prebuilt Preview invocation for that plan.
+    outlookNomBPreview({ plan: input, reviewedPlanHash, outputDirectory: directory }) {
+      const plan = structuredClone(input);
+      const refused = 'NOM_B_PREVIEW_NATIVE_SUBMIT_REFUSED';
+      requireCondition(plan?.kind === 'fcos-outlook-nom-b-protected-preview/v1' && plan.target === 'preview'
+        && plan.project?.id === pins.projectId && plan.project.accountId === pins.teamId
+        && plan.protection === 'all_except_custom_domains' && isOutlookNomBPreviewOperationId(plan.operationId)
+        && isSha(plan.candidate?.sha) && /^dpl_[A-Za-z0-9]+$/.test(plan.live?.id || '') && isSha(plan.live?.sha)
+        && /^[a-f0-9]{64}$/.test(plan.build?.id || '') && /^[a-f0-9]{64}$/.test(plan.build?.artifactDigest || '')
+        && digest(plan) === reviewedPlanHash && typeof directory === 'string' && isAbsolute(directory)
+        && plan.environment?.FCOS_ENABLE_NOMINATION_FILING === 'false', refused);
+      const allowed = previewUploadArgs(plan, reviewedPlanHash, directory);
+      let submitted = false;
+      const discover = async operationId => {
+        requireCondition(operationId === plan.operationId, refused);
+        return provider.discoverOutlookNomBPreview(operationId);
+      };
+      return {
+        discover,
+        async verifyAbsent(operationId) { return (await discover(operationId)).length === 0; },
+        async submit(args) {
+          requireCondition(!submitted && Array.isArray(args) && JSON.stringify(args) === JSON.stringify(allowed)
+            && Date.now() < Date.parse(plan.expiresAt), refused);
+          const project = await identity();
+          requireCondition(project.ssoProtection?.deploymentType === plan.protection, refused);
+          const live = await provider.currentProduction();
+          requireCondition(live.id === plan.live.id && live.sha === plan.live.sha, refused);
+          requireCondition((await discover(plan.operationId)).length === 0, refused);
+          // Consume before submission: an uncertain result must only be read back.
+          submitted = true;
+          try { run(allowed); } catch { throw new Error('NOM_B_PREVIEW_NATIVE_SUBMIT_OUTCOME_UNKNOWN'); }
+        },
+      };
     },
     async nativeConfiguration() {
       const project = await identity();
