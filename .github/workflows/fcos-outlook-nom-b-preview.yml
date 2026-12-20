@@ -79,6 +79,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24.18.0
+      - name: Install locked controller dependencies
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+        working-directory: controller
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         if: inputs.mode == 'preview'
         with:
