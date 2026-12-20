@@ -20,6 +20,7 @@ import { assertNomBSchemaSandboxPhase, assertOriginalSalesforceProductionAbsent,
   './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { executeNomBSchemaSandboxHosted } from './lib/rapid-release/outlook-nom-b-schema-sandbox-hosted.mjs';
+import { isOriginalNomBSchemaRelease, verifyOriginalNomBSchemaRun } from './lib/rapid-release/outlook-nom-b-schema-recovery.mjs';
 import { matchesHistoricalRoutineSalesforceReport, normalizeRoutineSalesforceReport } from
   './lib/rapid-release/salesforce-native-report-proof.mjs';
 
@@ -46,7 +47,9 @@ function readInputs(env, cwd) {
     && (receipt === '' || receipt === undefined || String(sandboxReceiptId) === receipt), 'SALESFORCE_METADATA_RELEASE_INPUTS_REQUIRED');
   const manifest = JSON.parse(raw);
   const activeController = git(cwd, ['rev-parse', 'HEAD']);
-  const anchored = isMayshenOriginal({ ...manifest, manifestHash, candidateSha });
+  const original = { ...manifest, manifestHash, candidateSha };
+  const nomBRecovery = isOriginalNomBSchemaRelease(original) && activeController !== manifest.controllerSha;
+  const anchored = isMayshenOriginal(original) || nomBRecovery;
   if (anchored && activeController !== manifest.controllerSha) {
     // Only a descendant of the frozen original may recover its journal.
     execFileSync('git', ['merge-base', '--is-ancestor', manifest.controllerSha, activeController], { cwd, stdio: 'ignore' });
@@ -59,7 +62,8 @@ function readInputs(env, cwd) {
     'SALESFORCE_METADATA_SANDBOX_PREFLIGHT_SCOPE_REQUIRED');
   assertNomBSchemaSandboxPhase(binding, phase, sandboxReceiptId);
   const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
-  return { ...binding, phase, sandboxReceiptId, decision, ...(anchored && activeController !== binding.controllerSha ? { executorControllerSha: activeController } : {}) };
+  return { ...binding, phase, sandboxReceiptId, decision, ...(nomBRecovery && { nomBRecovery }),
+    ...(anchored && activeController !== binding.controllerSha ? { executorControllerSha: activeController } : {}) };
 }
 
 function setupCandidate({ cwd, scope }) {
@@ -335,9 +339,12 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   await assertLive(scope);
   const chain = await journal.read();
   if (scope.nomBSchemaSandbox) {
-    check(chain.length === 0, 'SALESFORCE_NOM_B_SCHEMA_ORIGINAL_RUN_REQUIRED');
+    const originalBootstrap = scope.nomBRecovery
+      ? await verifyOriginalNomBSchemaRun({ github, scope, chain, workflow: salesforceMetadataWorkflow })
+      : null;
+    check(originalBootstrap || chain.length === 0, 'SALESFORCE_NOM_B_SCHEMA_ORIGINAL_RUN_REQUIRED');
     await journal.assertNoUnresolvedOtherRelease();
-    return executeNomBSchemaSandboxHosted({ env, scope, cwd, source, ownership, journal, assertLive });
+    return executeNomBSchemaSandboxHosted({ env, scope, cwd, source, ownership, journal, assertLive, originalBootstrap });
   }
   await reviewStageChain(journal, chain, scope);
   if (scope.sandboxPreflightOnly) {
@@ -506,8 +513,13 @@ async function main(args, env, cwd) {
     await assertLive(scope);
     const journal = journalFor(github, scope);
     const chain = await journal.read();
-    await reviewStageChain(journal, chain, scope);
-    if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
+    if (scope.nomBRecovery) {
+      await verifyOriginalNomBSchemaRun({ github, scope, chain, workflow: salesforceMetadataWorkflow });
+      await journal.assertNoUnresolvedOtherRelease();
+    } else {
+      await reviewStageChain(journal, chain, scope);
+      if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
+    }
     if (scope.phase === 'production') await readProductionSandbox(github, scope, chain, source);
     return { phase: scope.phase, manifestHash: scope.manifestHash, candidateSha: scope.candidateSha, decision: scope.decision };
   }
