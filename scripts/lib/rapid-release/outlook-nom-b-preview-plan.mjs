@@ -6,6 +6,10 @@ const releasePairs = new Map([
   ['2d57216783149cb0368d624e2ef4db954bdd994d', '59882ea38f608fe89ee5cd234f34ce631dee1e4b'],
   ['e0535c3e65b4b6782183257640affa06160edced', '47f50b5dcf25c3678558314e8ae63c22012d593e'],
 ]);
+export function isOutlookNomBPreviewBaseline(candidateSha, baselineSha) {
+  return releasePairs.has(candidateSha) && releasePairs.get(candidateSha) === baselineSha;
+}
+
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const operationIdPattern = /^nom-b-outlook-preview-[a-f0-9]{12}-([a-f0-9-]{36})$/u;
 export function isOutlookNomBPreviewOperationId(value) {
@@ -25,8 +29,7 @@ export function prepareOutlookNomBPreview({
   candidate, build, live, project, enrollment, expiresAt, operationId, now = Date.now(),
 }) {
   const pins = targets();
-  const baselineSha = releasePairs.get(candidate?.sha);
-  check(baselineSha && live?.sha === baselineSha && deploymentId.test(live.id)
+  check(isOutlookNomBPreviewBaseline(candidate?.sha, live?.sha) && deploymentId.test(live.id)
     && isDigest(candidate.sourceDigest) && isDigest(candidate.lockDigest), refused);
   check(build?.target === 'preview' && build.candidateSha === candidate.sha
     && build.sourceDigest === candidate.sourceDigest && build.lockDigest === candidate.lockDigest
@@ -75,7 +78,7 @@ export function verifyOutlookNomBPreviewDeployment({ plan, deployment, live, pro
     && project?.id === pins.projectId && project.accountId === pins.teamId
     && project.autoAssignCustomDomains === false && project.ssoProtection?.deploymentType === plan.protection
     && plan.protection === 'all_except_custom_domains'
-    && releasePairs.get(plan.candidate?.sha) === plan.live?.sha
+    && isOutlookNomBPreviewBaseline(plan.candidate?.sha, plan.live?.sha)
     && isDigest(plan.build?.id) && isDigest(plan.build.artifactDigest)
     && plan.environment?.SUPABASE_URL === `https://${pins.supabaseProject}.supabase.co`
     && plan.environment.FCOS_ENABLE_NOMINATION_FILING === 'false'

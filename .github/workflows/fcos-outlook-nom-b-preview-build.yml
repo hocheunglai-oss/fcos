@@ -1,0 +1,88 @@
+name: FCOS NOM B credential-free Preview build
+run-name: FCOS NOM B Preview build ${{ inputs.candidate_sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact reviewed NOM B application commit
+        required: true
+        type: string
+      baseline_sha:
+        description: Exact live FCOS baseline
+        required: true
+        type: string
+      public_environment:
+        description: Reviewed public FCOS browser build configuration JSON
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+
+jobs:
+  preview-build:
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' && github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Verify reviewed source and live baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate_sha }}
+          BASELINE: ${{ inputs.baseline_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$CANDIDATE/$BASELINE" in
+            2d57216783149cb0368d624e2ef4db954bdd994d/59882ea38f608fe89ee5cd234f34ce631dee1e4b) pr=500 ;;
+            e0535c3e65b4b6782183257640affa06160edced/47f50b5dcf25c3678558314e8ae63c22012d593e) pr=509 ;;
+            *) exit 1 ;;
+          esac
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)" = "$CANDIDATE"
+          test "$(curl -fsS --max-time 12 -H 'Cache-Control: no-cache' https://fcos.fcuno.com/app-version.json | jq -er .commit)" = "$BASELINE"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE/check-runs?per_page=100" |
+            jq -e --arg sha "$CANDIDATE" '
+              .check_runs as $runs |
+              ["code-and-database","dependency-review"] |
+              all(.[]; . as $name | any($runs[]; .name==$name and .head_sha==$sha and .conclusion=="success"
+                and .app.slug=="github-actions"))' >/dev/null
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: trusted
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: candidate
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: trusted
+      - run: npm install --global vercel@68.2.0 --ignore-scripts --no-audit --no-fund
+      - name: Build, test and verify immutable Preview output
+        env:
+          NOM_B_PREVIEW_CANDIDATE_DIRECTORY: ${{ github.workspace }}/candidate
+          NOM_B_PREVIEW_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          NOM_B_PREVIEW_BASELINE_SHA: ${{ inputs.baseline_sha }}
+          NOM_B_PREVIEW_PUBLIC_ENVIRONMENT: ${{ inputs.public_environment }}
+          NOM_B_PREVIEW_BUILD_RECEIPT: ${{ github.workspace }}/preview-build-receipt.json
+        run: node trusted/scripts/build-outlook-nom-b-preview.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nom-b-preview-build-${{ github.run_id }}
+          path: |
+            preview-build-receipt.json
+            candidate/.vercel/project.json
+            candidate/.vercel/output
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
