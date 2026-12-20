@@ -1,4 +1,5 @@
 const endpoint='/api/outlook/nomination-filing';
+const previewIdentityEndpoint='/api/outlook/nom-b-preview-identity';
 const supported=new Set(['destinations','proposal','confirm','upload','reconcile']);
 const messages={
   NOMINATION_FILING_NOT_ACTIVATED:'NOM B filing is disabled in this environment.',
@@ -25,6 +26,30 @@ export async function readFilingAvailability(fetcher=fetch) {
   if ((res.status===503 && value.code==='NOMINATION_FILING_NOT_ACTIVATED') ||
       (res.status===403 && ['FCOS_DEPLOYMENT_READ_ONLY','FCOS_CI_READ_ONLY'].includes(value.code))) return false;
   throw failure(value.code);
+}
+
+export async function readPreviewIdentityAvailability(fetcher=fetch, hostname=globalThis.location?.hostname) {
+  if (!/^[a-z0-9-]+\.vercel\.app$/u.test(hostname || '')) return null;
+  const res=await fetcher(previewIdentityEndpoint,{credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+  if (res.status===404) return null;
+  if (!res.ok) throw new Error('FCOS could not check Outlook pilot verification availability.');
+  const {mailboxAuth}=await res.json();
+  if (mailboxAuth?.scope!=='NomB.PreviewIdentity') throw new Error('FCOS could not check Outlook pilot verification availability.');
+  return mailboxAuth;
+}
+
+export async function verifyPreviewMailbox({auth,mailboxToken,fetcher=fetch}) {
+  const session=await auth?.getSession();
+  if (session?.error || !session?.data?.session?.access_token) throw failure('FCOS_SIGN_IN_REQUIRED');
+  if (!mailboxToken) throw new Error('Open a fresh review from the dedicated Outlook pilot mailbox.');
+  const headers={
+    authorization:'Bearer '+session.data.session.access_token,
+    'x-fcos-outlook-mailbox-token':mailboxToken,
+  };
+  const res=await fetcher(previewIdentityEndpoint,{
+    method:'POST',headers,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),
+  });
+  if (!res.ok || (await res.json()).ok!==true) throw new Error('FCOS could not verify the dedicated Outlook pilot sign-in.');
 }
 
 export function createFilingConnection({auth,fetcher=fetch,mailboxToken=()=>null}={}) {

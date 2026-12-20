@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createHandoffReceiver,dialogAttempt } from './handoff.js';
-import { createFilingConnection,destinationIdentity,filingIdentity,isVerifiedReceipt,readFilingAvailability } from './api.js';
+import { createFilingConnection,destinationIdentity,filingIdentity,isVerifiedReceipt,readFilingAvailability,readPreviewIdentityAvailability,verifyPreviewMailbox } from './api.js';
 import { supabase } from '../lib/supabaseClient.js';
 import './outlook.css';
 
 function Review() {
   const [file,setFile]=useState(null);
   const [enabled,setEnabled]=useState(null);
+  const [previewIdentity,setPreviewIdentity]=useState(false);
   const [destinations,setDestinations]=useState([]);
   const [selected,setSelected]=useState('');
   const [proposal,setProposal]=useState(null);
@@ -56,7 +57,14 @@ function Review() {
       });
     }
     void initialize().catch(error=>{if(active)setMessage(error.message);});
-    void readFilingAvailability().then(value=>{if(active)setEnabled(value);}).catch(error=>{if(active)setMessage(error.message);});
+    void readFilingAvailability().then(async value=>{
+      if (!active) return;
+      setEnabled(value);
+      if (value===false) {
+        const verification=await readPreviewIdentityAvailability();
+        if (active) setPreviewIdentity(Boolean(verification));
+      }
+    }).catch(error=>{if(active)setMessage(error.message);});
     return ()=>{active=false;clearInterval(readyTimer);};
   },[]);
 
@@ -133,6 +141,15 @@ function Review() {
     {file && <p><strong>{file.name}</strong> · {file.kind==='body'?'Email body':'PDF attachment'}</p>}
     {!file && !message && <p role="status">Waiting for the reviewed PDF from Outlook.</p>}
     {enabled===false && <p role="status">NOM B filing is disabled in this environment.</p>}
+    {enabled===false && previewIdentity && file &&
+      <section aria-label="Outlook pilot identity">
+        <a href="/login" target="_blank" rel="noopener noreferrer">Sign in to FCOS</a>
+        <button type="button" disabled={busy} onClick={()=>void execute(async()=>{
+          setStatus('');
+          await verifyPreviewMailbox({auth:supabase?.auth,mailboxToken:mailboxToken.current});
+          setStatus('Verified the dedicated Outlook pilot sign-in.');
+        })}>Verify Outlook pilot sign-in</button>
+      </section>}
     {enabled && file && !locked &&
       <section aria-label="Salesforce destination">
         <a href="/login" target="_blank" rel="noopener noreferrer">Sign in to FCOS</a>

@@ -3,7 +3,7 @@ import { loadEffectiveGroupAccess } from './_accessGroups.js';
 import { requireDeploymentMutationAllowed, withDeploymentRequestSafety } from './_deploymentReadOnly.js';
 import { createClient } from '@supabase/supabase-js';
 import { serverSupabaseConfig } from './_supabaseConfig.js';
-import { enforceFcunoFederatedAccess } from './_fcunoIdentityFederation.js';
+import { enforceFcunoFederatedAccess, fcunoFederationConfig } from './_fcunoIdentityFederation.js';
 import { requireReadOnlyCiOperation, isReadOnlyCiProfile, ciModuleAccess } from './_readOnlyCiAccess.js';
 import { reportSystemError, shouldNotifySystemError } from './_systemErrorNotifications.js';
 import {
@@ -53,7 +53,10 @@ function bearerToken(req) {
   return String(header).match(/^Bearer\s+(.+)$/i)?.[1] || null;
 }
 
-async function requireActiveUser(req) {
+export async function requireActiveUser(req, { existingFederatedSessionOnly = false } = {}) {
+  if (existingFederatedSessionOnly && !fcunoFederationConfig().federationEnabled) {
+    throw endpointError('Federated sign-in required.', 403, 'FCOS_FEDERATION_REQUIRED');
+  }
   const token = bearerToken(req);
   if (!token) throw endpointError('Sign-in required.', 401, 'FCOS_SIGN_IN_REQUIRED');
   const client = serviceClient();
@@ -72,7 +75,8 @@ async function requireActiveUser(req) {
     authUser: auth.user,
     profile: storedProfile,
     accessToken: token,
-    providerAccessToken: req.headers?.['x-fcos-fcuno-provider-token'] || null,
+    providerAccessToken: existingFederatedSessionOnly ? null : req.headers?.['x-fcos-fcuno-provider-token'] || null,
+    existingFederatedSessionOnly,
   });
   if (!profile) throw endpointError('User is not registered.', 403, 'FCOS_USER_UNREGISTERED');
   if (!profile.active) throw endpointError('User is inactive.', 403, 'FCOS_USER_INACTIVE');

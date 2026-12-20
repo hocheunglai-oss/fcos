@@ -2,7 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import HostedNomBReview from '../outlook/HostedNomBReview.jsx';
 import { openFcosReview } from './handoff.js';
-import { readFilingAvailability } from './api.js';
+import { readFilingAvailability, readPreviewIdentityAvailability } from './api.js';
 import { acquirePilotMailboxToken } from './mailboxToken.js';
 import './outlook.css';
 
@@ -16,7 +16,8 @@ async function start() {
   if (host.host!==window.Office.HostType.Outlook) throw new Error('Open this add-in from Outlook.');
   const review=async file=>{
     const availability=await readFilingAvailability();
-    const token=availability?.mailboxAuth ? await acquirePilotMailboxToken(availability.mailboxAuth) : null;
+    const auth=availability===false ? await readPreviewIdentityAvailability() : availability?.mailboxAuth;
+    const token=auth ? await acquirePilotMailboxToken(auth) : null;
     return openFcosReview(file,window.Office,window.location.origin,token);
   };
   root.render(<main>
