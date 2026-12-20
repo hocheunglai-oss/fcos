@@ -449,11 +449,13 @@ async function provisionZeroPermissionProfile(client, authUser, link) {
 
 /** Enforce FCUNO link ownership for every authenticated FCOS server boundary. */
 /**
- * @param {{client?: any, authUser?: any, profile?: any, accessToken?: string | null, providerAccessToken?: string | null, env?: NodeJS.ProcessEnv, now?: number, jwks?: any}} options
+ * @param {{client?: any, authUser?: any, profile?: any, accessToken?: string | null, providerAccessToken?: string | null, env?: NodeJS.ProcessEnv, now?: number, jwks?: any, existingFederatedSessionOnly?: boolean}} options
  */
-export async function enforceFcunoFederatedAccess({ client, authUser, profile = null, accessToken = null, providerAccessToken = null, env = process.env, now = Date.now(), jwks = null } = {}) {
+export async function enforceFcunoFederatedAccess({ client, authUser, profile = null, accessToken = null, providerAccessToken = null, env = process.env, now = Date.now(), jwks = null, existingFederatedSessionOnly = false } = {}) {
   const config = fcunoFederationConfig(env);
+  if (existingFederatedSessionOnly && !isDeploymentReadOnly(env)) throw reauthenticationRequired();
   if (!config.federationEnabled) {
+    if (existingFederatedSessionOnly) throw reauthenticationRequired();
     denyCiWithoutFederation(authUser, profile);
     return profile;
   }
@@ -461,19 +463,20 @@ export async function enforceFcunoFederatedAccess({ client, authUser, profile = 
   const subject = linkedFcunoSubject(authUser);
   if (!subject) {
     denyCiWithoutFederation(authUser, profile);
-    if (profile && legacyAccessAllowed(profile, config) && verifiedSessionClaims(accessToken, authUser, now).legacyPassword) return profile;
+    if (!existingFederatedSessionOnly && profile && legacyAccessAllowed(profile, config) && verifiedSessionClaims(accessToken, authUser, now).legacyPassword) return profile;
     throw fcunoFederationError('FCUNO-linked sign-in is required for FCOS.', 403, 'FCUNO_IDENTITY_LINK_REQUIRED');
   }
   const session = verifiedSessionClaims(accessToken, authUser, now);
   if (!session.federated) {
     denyCiWithoutFederation(authUser, profile);
-    if (profile && session.legacyPassword && legacyAccessAllowed(profile, config)) return profile;
+    if (!existingFederatedSessionOnly && profile && session.legacyPassword && legacyAccessAllowed(profile, config)) return profile;
     throw reauthenticationRequired();
   }
   const link = await identityLink(client, config.issuer, subject);
   if (!link || (link.auth_user_id && link.auth_user_id !== authUser.id)) {
     throw fcunoFederationError('This FCUNO identity is not linked to the FCOS account.', 403, 'FCUNO_IDENTITY_LINK_REQUIRED');
   }
+  if (existingFederatedSessionOnly && (!profile || link.auth_user_id !== authUser.id)) throw reauthenticationRequired();
   // Subject is immutable account linkage; the stored session proof separately
   // establishes fresh FCUNO authentication for this exact Supabase session.
   link.subject = subject;
@@ -486,7 +489,7 @@ export async function enforceFcunoFederatedAccess({ client, authUser, profile = 
   if (isDeploymentReadOnly(env) && (!link.auth_user_id || !profile)) {
     requireDeploymentMutationAllowed(true, env);
   }
-  await requireFederatedSession({ client, authUser, link, session, providerAccessToken, config, now, jwks });
+  await requireFederatedSession({ client, authUser, link, session, providerAccessToken: existingFederatedSessionOnly ? null : providerAccessToken, config, now, jwks });
   if (!link.auth_user_id) {
     requireDeploymentMutationAllowed(true, env);
     const { data: claimed, error } = await client.from('fcos_external_identity_links')
