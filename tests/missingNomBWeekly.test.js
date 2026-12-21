@@ -80,7 +80,7 @@ test('weekly reporting attributes confirmed trader names without extending filin
 });
 
 test('a named confirmation counts under the Salesforce trader without scoring an unverified FCOS identity', () => {
-  const nomination = { Buyer_Supplier_Trader__c:'Ken Ito', BT_ST_Email_Address__c:'shared@example.invalid',
+  const nomination = { Buyer_Supplier_Trader__c:'Ken Ito', BT_ST_Email_Address__c:'bunker@cosulich.com.hk',
     Deprecated__c:false, RecordType:{DeveloperName:'Buyer'} };
   const original = {status:'UNRESOLVED_TRADER'};
   const named = weeklyNomBReportAssignment({nomination,assignment:original},[]);
@@ -98,6 +98,27 @@ test('a named confirmation counts under the Salesforce trader without scoring an
   ]);
   assert.deepEqual(report.traders.map(t=>[t.name,t.missing,t.due]),[['Ken Ito',1,0],['Unassigned',1,0]]);
   assert.equal(report.unverified,2);
+});
+
+test('Ken Ito weekly attribution requires one active profile at his directory-confirmed login', () => {
+  const nomination = { Buyer_Supplier_Trader__c:'Ken Ito', BT_ST_Email_Address__c:'bunker@cosulich.com.hk',
+    Deprecated__c:false, RecordType:{DeveloperName:'Buyer'} };
+  const fact = { nomination, assignment:{status:'UNRESOLVED_TRADER'} };
+  const ken = { id:'ken', email:'ken@cosulich.com.hk', full_name:'ITO KEN', active:true };
+  const shared = { id:'bunker', email:nomination.BT_ST_Email_Address__c, full_name:'Ken Ito', active:true };
+  const assignment = weeklyNomBReportAssignment(fact, [shared,ken]);
+  assert.deepEqual(assignment, { status:'resolved', profile:{ ...ken, full_name:'Ken Ito' } });
+  for (const directory of [[shared], [shared,{...ken,active:false}], [ken,{...ken,id:'duplicate'}]]) {
+    const unresolved = weeklyNomBReportAssignment(fact,directory);
+    assert.equal(unresolved.profile,undefined);
+    assert.equal(unresolved.reportedTrader.full_name,'Ken Ito');
+  }
+  const report = buildNomBWeeklySnapshot({
+    week, asOf, roster:[], prior:[], reminders:[],
+    facts:[{ stem:{ Id:'ken-missing', CreatedDate:'2026-11-02T02:00:00.000Z' }, nomination, assignment, documents:[] }],
+  });
+  assert.equal(report.cases[0].reason,'Nom B not filed');
+  assert.deepEqual(report.cases[0].trader,{ traderId:ken.id, name:'Ken Ito' });
 });
 
 test('November cohort, red subset, reassignment and accepted sends reconcile to the email', () => {
