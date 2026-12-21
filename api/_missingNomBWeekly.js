@@ -28,6 +28,7 @@ const reportTraders = [
   { name: 'Mayshen Yu', login: 'mayshen@cosulich.com.hk', aliases: ['my','mayshen yu'] },
   { name: 'Long Vu', login: 'long@cosulich.com.hk', aliases: ['lv','vu huu long','long vu'] },
   { name: 'Hainam Nguyen', login: 'nam@cosulich.com.hk', aliases: ['nn','nguyen hai nam','hainam nguyen'] },
+  { name: 'Ken Ito', login: 'ken@cosulich.com.hk', aliases: ['ken ito'] },
 ];
 
 function reportDisplayProfile(profile) {
