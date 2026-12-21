@@ -1026,7 +1026,10 @@ export const PENDING_TRADER_RELEASE = Object.freeze({
 
 export const NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-sandbox-controller-qualification';
 export const NOM_B_CURRENT_PILOT_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-current-pilot-controller-qualification';
-const nomBCurrentBaselineQualifications = [NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID, NOM_B_CURRENT_PILOT_QUALIFICATION_ID];
+export const NOM_B_SALESFORCE_PRODUCTION_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-salesforce-production-controller-qualification';
+const nomBCurrentBaselineQualifications = [
+  NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID, NOM_B_CURRENT_PILOT_QUALIFICATION_ID, NOM_B_SALESFORCE_PRODUCTION_QUALIFICATION_ID,
+];
 export const isNomBCurrentBaselineQualification = releaseId => nomBCurrentBaselineQualifications.includes(releaseId);
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
   ...PENDING_TRADER_LIVE,

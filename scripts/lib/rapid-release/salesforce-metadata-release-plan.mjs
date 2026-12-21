@@ -4,6 +4,8 @@ import { safeProjectFile } from '../salesforce-reviewed-release.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check } from './contract.mjs';
 import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
 import { NOM_B_BRIDGE_CANDIDATE, NOM_B_REPAIRED_SCHEMA, NOM_B_QAT_CONTINUATION, isNomBRepairedSchemaCandidate, verifyNomBSchemaSandboxPlan } from './outlook-nom-b-schema-sandbox-plan.mjs';
+import { nomBProductionEvidence } from './outlook-nom-b-production-evidence.mjs';
+import { nomBOutlookProof } from './outlook-nom-b-production-pilot-proof.mjs';
 
 export const salesforceMetadataManifestKind = 'fcos-salesforce-metadata-release/v1';
 const manifestKeys = ['kind', 'releaseId', 'candidateSha', 'controllerSha', 'liveAppSha', 'priorMirror',
@@ -72,8 +74,10 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
   const probing = Object.hasOwn(manifest || {}, 'sandboxPreflightOnly');
   const nomBSchema = Object.hasOwn(manifest || {}, 'nomBSchemaSandbox');
   const continuation = Object.hasOwn(manifest || {}, 'nomBQatContinuation');
+  const nomBProduction = Object.hasOwn(manifest || {}, 'nomBProduction');
   const keys = [...manifestKeys, ...(adopting ? ['adoptedSandbox'] : []), ...(probing ? ['sandboxPreflightOnly'] : []),
-    ...(nomBSchema ? ['nomBSchemaSandbox'] : []), ...(continuation ? ['nomBQatContinuation'] : [])];
+    ...(nomBSchema ? ['nomBSchemaSandbox'] : []), ...(continuation ? ['nomBQatContinuation'] : []),
+    ...(nomBProduction ? ['nomBProduction'] : [])];
   check(exactKeys(manifest, keys) && (!probing || (manifest.sandboxPreflightOnly === true && !adopting))
     && manifest.kind === salesforceMetadataManifestKind
     && releaseId(manifest.releaseId) && isSha(activeController) && manifest.controllerSha === activeController
@@ -84,6 +88,17 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
   'SALESFORCE_METADATA_RELEASE_PLAN_CHANGED');
   check(!continuation || (nomBSchema && exactKeys(manifest.nomBQatContinuation, ['originalRun', 'originalClosure', 'qatDiagnostic'])
     && ['originalRun', 'originalClosure', 'qatDiagnostic'].every(key => manifest.nomBQatContinuation[key] === NOM_B_QAT_CONTINUATION[key])), 'SALESFORCE_NOM_B_CONTINUATION_REFUSED');
+  if (nomBProduction) {
+    const pins = nomBProductionEvidence;
+    const { nomBProduction: proof, ...sandbox } = manifest;
+    check(nomBSchema && continuation && !adopting && !probing
+      && manifest.releaseId === pins.releaseId && activeController !== pins.controllerSha
+      && exactKeys(proof, ['sandboxReceiptId', 'outlookReceiptId', 'outlookPayloadHash'])
+      && proof.sandboxReceiptId === pins.sandboxReceiptId
+      && proof.outlookReceiptId === nomBOutlookProof.receiptId && proof.outlookPayloadHash === nomBOutlookProof.payloadHash
+      && digest({ ...sandbox, releaseId: pins.sourceSandboxReleaseId, controllerSha: pins.controllerSha }) === pins.sandboxManifestHash,
+    'SALESFORCE_NOM_B_PRODUCTION_PLAN_REFUSED');
+  }
   if (nomBSchema) {
     const schema = manifest.nomBSchemaSandbox;
     const repaired = schema?.bridgeSourceSha === NOM_B_REPAIRED_SCHEMA.candidateSha;
@@ -103,7 +118,7 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
           && ['manifestPath', 'reviewPath'].every(key => manifest[key] === NOM_B_REPAIRED_SCHEMA[key])
           && schema.bootstrapManifestSha256 === NOM_B_REPAIRED_SCHEMA.bootstrapSha256
           && schema.convertedBootstrapSha256 === NOM_B_REPAIRED_SCHEMA.convertedBootstrapSha256
-          && manifest.releaseId === (continuation ? 'nom-b-qat-invoice-fixture-continuation-dec21' : 'nom-b-pilot-schema-fixture-recovery-dec20')
+          && (nomBProduction || manifest.releaseId === (continuation ? 'nom-b-qat-invoice-fixture-continuation-dec21' : 'nom-b-pilot-schema-fixture-recovery-dec20'))
           && manifest.priorMirror?.pullRequest === 9
           && manifest.priorMirror.commit === (continuation ? '21466e6ce8ee823026f93fc0f8d26c1caf8647a7' : '33784360eb00d57795fcf99c28c6daced8a30bf4')
           && (!continuation || manifest.priorMirror.ownedSourceSha256 === NOM_B_REPAIRED_SCHEMA.sourceTreeHash)
@@ -167,7 +182,8 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
     convertedPackageSha256: manifest.convertedPackageSha256,
     priorMirror: { ...mirror }, ...(adoptedSandbox && { adoptedSandbox }), ...(probing && { sandboxPreflightOnly: true }),
     ...(nomBSchema && { nomBSchemaSandbox: { ...manifest.nomBSchemaSandbox } }),
-    ...(continuation && { nomBQatContinuation: { ...manifest.nomBQatContinuation } }) };
+    ...(continuation && { nomBQatContinuation: { ...manifest.nomBQatContinuation } }),
+    ...(nomBProduction && { nomBProduction: { ...manifest.nomBProduction } }) };
 }
 
 export function salesforceSandboxEvidenceProof({ scope, sandbox, ownership }) {
@@ -251,6 +267,11 @@ export function loadRoutineSalesforceMetadataCandidate({ cwd, binding }) {
 }
 
 export function assertNomBSchemaSandboxPhase(binding, phase, sandboxReceiptId) {
+  if (binding.nomBProduction) {
+    check(phase === 'production' && sandboxReceiptId === binding.nomBProduction.sandboxReceiptId,
+      'SALESFORCE_NOM_B_PRODUCTION_PHASE_REQUIRED');
+    return;
+  }
   check(!binding.nomBSchemaSandbox || (phase === 'sandbox' && sandboxReceiptId === null),
     'SALESFORCE_NOM_B_SCHEMA_SANDBOX_PHASE_REQUIRED');
 }
