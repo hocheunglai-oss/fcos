@@ -19,7 +19,7 @@ import { readSalesforceMetadataEvidenceOwner, salesforceMetadataDecision, salesf
 import { assertNomBSchemaSandboxPhase, assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, loadRoutineSalesforceMetadataCandidate, salesforceSandboxEvidenceProof, verifySalesforceMetadataReleasePlan } from
   './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
-import { executeNomBQatContinuation, readNomBQatOriginal } from './lib/rapid-release/outlook-nom-b-qat-continuation-hosted.mjs';
+import { admitNomBQatContinuationCheckpoint, executeNomBQatContinuation, readNomBQatOriginal } from './lib/rapid-release/outlook-nom-b-qat-continuation-hosted.mjs';
 import { executeNomBSchemaSandboxHosted } from './lib/rapid-release/outlook-nom-b-schema-sandbox-hosted.mjs';
 import { isOriginalNomBSchemaRelease, nomBRecoveryPredecessor, verifyNomBRecoveryPredecessor, verifyOriginalNomBSchemaRun } from './lib/rapid-release/outlook-nom-b-schema-recovery.mjs';
 import { NOM_B_REPAIRED_SCHEMA } from './lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
@@ -535,7 +535,7 @@ async function main(args, env, cwd) {
       await verifyOriginalNomBSchemaRun({ github, scope, chain, workflow: salesforceMetadataWorkflow });
       await journal.assertNoUnresolvedOtherRelease();
     } else if (scope.nomBQatContinuation) {
-      check(chain.length === 0, 'SALESFORCE_NOM_B_CONTINUATION_FRESH_SANDBOX_REQUIRED');
+      await admitNomBQatContinuationCheckpoint({ chain, scope, github, runId: Number(env.GITHUB_RUN_ID) });
       await readNomBQatOriginal(github);
       await journal.assertNoUnresolvedOtherRelease();
     } else if (repairedNomBSchema(scope)) {
