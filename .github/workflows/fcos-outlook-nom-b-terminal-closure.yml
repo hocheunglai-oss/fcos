@@ -1,0 +1,51 @@
+name: FCOS NOM B original Preview closure
+run-name: Close FCOS NOM B original Preview upload 50634343934
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: fcos-production-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  close-original-preview:
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' && github.repository_id == '1278654816'
+      && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+      && github.actor == 'hocheunglai-oss' && github.triggering_actor == 'hocheunglai-oss'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: fcos-production-release
+    concurrency:
+      group: fcos-unaliased-staging
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      - run: npm install --global vercel@68.2.0 --ignore-scripts --no-audit --no-fund
+      - name: Prepare pinned database certificate
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+        run: node --input-type=module -e 'import fs from "node:fs"; fs.writeFileSync(process.env.RUNNER_TEMP+"/nom-b-closure-ca.pem",process.env.FCOS_CA,{flag:"wx",mode:0o600})'
+      - name: Verify and close the original Preview intent
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.FCOS_RELEASE_VERCEL_TOKEN }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/nom-b-closure-ca.pem
+        run: node scripts/rapid-release-outlook-nom-b-terminal-closure.mjs

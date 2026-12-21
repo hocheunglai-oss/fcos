@@ -133,7 +133,8 @@ function artifactFixture(t) {
 test('the native upload request carries only the verified Preview artifact and recovers by exact metadata', t => {
   const { input, request, target, output, version, nativeReceipt, nativeBuild } = artifactFixture(t);
   const upload = prepareOutlookNomBPreviewUpload(request);
-  assert.deepEqual(upload.args.slice(0, 5), ['deploy', '--prebuilt', '--environment', 'preview', '--skip-domain']);
+  assert.deepEqual(upload.args.slice(0, 5), ['deploy', '--prebuilt', '--environment', 'preview', '--no-wait']);
+  assert.ok(!upload.args.includes('--skip-domain'));
   assert.ok(upload.args.includes('FCOS_ENABLE_NOMINATION_FILING=false'));
   assert.ok(!upload.args.some(arg => arg.startsWith('SUPABASE_SERVICE_ROLE_KEY=') || arg.startsWith('SUPABASE_SECRET_KEY=')));
   assert.ok(!upload.args.includes('--prod'));
