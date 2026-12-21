@@ -4,15 +4,16 @@ const encodedLimit = Math.ceil(LIMIT / 3) * 4;
 const digest = /^[a-f0-9]{64}$/;
 
 export const reviewPath = '/outlook/nom-b-review.html';
+export const startupReviewPath = '/outlook/nom-b-startup-review.html';
 export const validAttempt = value => typeof value === 'string' && /^[a-f0-9]{48}$/.test(value);
 
-export function dialogAttempt(url, origin) {
+export function dialogAttempt(url, origin, path = reviewPath) {
   const parsed = new URL(url);
   const entries = [...parsed.searchParams.entries()];
   // Office may append _host_info to the dialog URL. Its value is not used.
   const applicationEntries = entries.filter(([name]) => name.toLowerCase() !== '_host_info');
   const [entry] = applicationEntries;
-  if (parsed.origin !== origin || parsed.pathname !== reviewPath || parsed.hash ||
+  if (parsed.origin !== origin || parsed.pathname !== path || parsed.hash ||
       entries.length - applicationEntries.length > 1 || applicationEntries.length !== 1 ||
       entry[0] !== 'attempt' || !validAttempt(entry[1])) {
     throw new Error('Open the FCOS review from the Outlook add-in.');
@@ -97,8 +98,9 @@ export function createHandoffReceiver(origin, attempt) {
   };
 }
 
-export function openFcosReview(file, office = window.Office, origin = window.location.origin, mailboxToken = null) {
-  const url = new URL(reviewPath, origin);
+export function openFcosReview(file, office = window.Office, origin = window.location.origin, mailboxToken = null, path = reviewPath) {
+  if (![reviewPath, startupReviewPath].includes(path)) return Promise.reject(new Error('Invalid Outlook review route.'));
+  const url = new URL(path, origin);
   if (url.protocol !== 'https:' || !office?.context.requirements.isSetSupported('DialogApi','1.2') ||
       !office.context.requirements.isSetSupported('DialogOrigin','1.1')) {
     return Promise.reject(new Error('This Outlook client does not support the secure FCOS review window.'));

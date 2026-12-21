@@ -34,7 +34,11 @@ export async function requireOutlookPilotMailbox({ context, req, binding, key, n
   if (!binding || context?.profile?.id !== binding.fcosUserId
     || context?.authUser?.id !== binding.fcosUserId || context?.profile?.email?.toLowerCase() !== pilotEmail) throw denied();
 
-  const token = req?.headers?.[headerName];
+  await verifyOutlookPilotToken({ token: req?.headers?.[headerName], binding, key, now });
+}
+
+export async function verifyOutlookPilotToken({ token, binding, key, now = Date.now() }) {
+  if (!binding) throw denied();
   if (typeof token !== 'string' || token.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/u.test(token)) throw denied();
 
   try {
@@ -51,6 +55,7 @@ export async function requireOutlookPilotMailbox({ context, req, binding, key, n
       || payload.idtyp === 'app' || typeof payload.scp !== 'string' || !payload.scp.split(' ').includes(binding.scope)
       || !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp)
       || payload.iat * 1000 > now || payload.exp <= payload.iat) throw denied();
+    return payload.exp * 1000;
   } catch {
     throw denied();
   }

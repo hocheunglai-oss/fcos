@@ -8,7 +8,7 @@ class PreviewError extends React.Component {
   render() { return this.state.failed ? <p role="alert">The PDF preview could not be loaded. Try again.</p> : this.props.children; }
 }
 
-export function HostedNomBReview({ filing, office = globalThis.Office }) {
+export function HostedNomBReview({ filing, office = globalThis.Office, assertCanRead }) {
   const [selected, setSelected] = useState(null), [source, setSource] = useState(null), [prepared, setPrepared] = useState(null);
   const [rendered, setRendered] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const generation = useRef(0);
@@ -22,21 +22,21 @@ export function HostedNomBReview({ filing, office = globalThis.Office }) {
   }, [office, clear]);
   const read = async () => {
     clear(); setSelected(null); setSource(null); const token = generation.current; setBusy(true);
-    try { const next = await readCurrent(office); if (token === generation.current) setSelected(next); }
+    try { assertCanRead?.(); const next = await readCurrent(office); if (token === generation.current) setSelected(next); }
     catch (e) { if (token === generation.current) setError(e.message); }
     finally { if (token === generation.current) setBusy(false); }
   };
   const preview = async () => {
     if (!source || !selected) return;
     clear(); const token = generation.current; setBusy(true);
-    try { const next = await prepareSource(office, selected, source); if (token === generation.current) setPrepared(next); }
+    try { assertCanRead?.(); const next = await prepareSource(office, selected, source); if (token === generation.current) setPrepared(next); }
     catch (e) { if (token === generation.current) setError(e.message); }
     finally { if (token === generation.current) setBusy(false); }
   };
   const proceed = async () => {
     if (!prepared || !rendered || !filing?.review || busy) return;
     const token = generation.current; setBusy(true);
-    try { const fresh = await revalidateSource(office, selected, prepared); if (token === generation.current) await filing.review(fresh); }
+    try { assertCanRead?.(); const fresh = await revalidateSource(office, selected, prepared); if (token === generation.current) await filing.review(fresh); }
     catch (e) { if (token === generation.current) { setPrepared(null); setRendered(false); setError(e.message); } }
     finally { if (token === generation.current) setBusy(false); }
   };
