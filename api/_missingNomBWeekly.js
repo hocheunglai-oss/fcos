@@ -20,6 +20,7 @@ const DELIVERIES = 'missing_nom_b_weekly_deliveries';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const lowerEmail = v => String(v || '').trim().toLowerCase();
 
 const normalizeTrader = value => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -38,7 +39,7 @@ function reportDisplayProfile(profile) {
 
 // A confirmed display identity can attribute a Buyer Confirmation in the
 // report. Filing permissions and email recipients use their existing resolver.
-export function weeklyNomBReportAssignment(fact, directory) {
+export function weeklyNomBReportAssignment(fact, directory, pendingTraders = []) {
   const original = fact.assignment;
   if (original?.profile) return { ...original, profile: reportDisplayProfile(original.profile) };
   if (!activeNomBConfirmation(fact.nomination)) return original;
@@ -46,9 +47,20 @@ export function weeklyNomBReportAssignment(fact, directory) {
   if (!sourceName) return original;
   const label = normalizeTrader(sourceName);
   const display = reportTraders.find(trader => trader.aliases.includes(label));
-  if (display) {
-    const matches = directory.filter(profile => profile.active === true && lowerEmail(profile.email) === display.login);
-    if (matches.length === 1) return { status: 'resolved', profile: reportDisplayProfile(matches[0]) };
+  const email = display?.login || lowerEmail(fact.nomination.BT_ST_Email_Address__c);
+  const matches = directory.filter(profile => profile.active === true && lowerEmail(profile.email) === email);
+  if (display && matches.length === 1) return { status: 'resolved', profile: reportDisplayProfile(matches[0]) };
+  if (!matches.length && EMAIL.test(email)) {
+    const pending = pendingTraders.filter(person => lowerEmail(person.email) === email
+      && (display || normalizeTrader(person.full_name) === label));
+    if (pending.length === 1 && UUID.test(pending[0].id)) {
+      // A pending grant confirms who owns the case, without creating a profile
+      // for filing, deadline scoring, or the email-delivery roster.
+      return {
+        ...original,
+        pendingTrader: { id: 'pending-fcuno:' + pending[0].id, full_name: display?.name || sourceName },
+      };
+    }
   }
   // Keep confirmed ownership visible without treating a name or shared mailbox
   // as a verified FCOS account, or using it to verify deadline ownership.
@@ -135,7 +147,7 @@ export function buildNomBWeeklySnapshot({ week, asOf, facts, reminders, roster, 
     if (windowed(r.sent_at, from, to)) count(owner, 'remindersWeek');
   }
   for (const f of eligible) {
-    const stem = f.stem, owner = trader(f.assignment?.profile || f.assignment?.reportedTrader);
+    const stem = f.stem, owner = trader(f.assignment?.profile || f.assignment?.pendingTrader || f.assignment?.reportedTrader);
     const deadline = nomBWeeklyDeadline(stem.CreatedDate);
     if (f.waived) continue;
     const delivered = nomBDate(stem.Delivery_Date__c);
@@ -150,6 +162,7 @@ export function buildNomBWeeklySnapshot({ week, asOf, facts, reminders, roster, 
       let reason = f.assignment?.status || 'UNRESOLVED_TRADER';
       if (f.assignment?.profile) reason = 'Nom B not filed';
       if (f.assignment?.reportedTrader) reason = 'FCOS login unverified';
+      if (f.assignment?.pendingTrader) reason = 'Nom B not filed (Trader activation pending)';
       cases.push({
         stemId: stem.Id, reference: stem.RefCode__c || stem.Name,
         trader: { traderId:owner.traderId, name:owner.name }, buyer: f.nomination?.Account__r?.Name || stem.Account__r?.Name,
@@ -324,11 +337,21 @@ async function addDirectFilings({ facts, byStem, byUploadStem, org, client, gate
   }
 }
 
+async function pendingWeeklyTraders(client) {
+  const { data, error } = await client.rpc('fcos_pending_trader_reporting_identities');
+  // On pre-migration deployments the weekly job continues without pending
+  // attribution. Any other database failure must surface instead of publishing.
+  if (error?.code === 'PGRST202') return [];
+  if (error) throw error;
+  if (!Array.isArray(data)) throw fail('NOM_B_WEEKLY_PENDING_TRADERS_INVALID', 'Could not verify pending Trader assignments.');
+  return data;
+}
+
 async function collectWeekly({ client, gateway, org, week, asOf, directory, members }) {
   const stems = await gateway.query(`SELECT Id, CreatedDate FROM STEM__c WHERE CreatedDate >= ${START} AND CreatedDate < ${asOf} ORDER BY Id`);
   const stemIds = stems.map(s => s.Id);
   const groups = groupIds(stemIds);
-  const [facts, nominations, uploads, prior, reminders, scan] = await Promise.all([
+  const [facts, nominations, uploads, prior, reminders, scan, pendingTraders] = await Promise.all([
     gateway.facts(stemIds, client),
     (async () => {
       const rows = [];
@@ -339,6 +362,7 @@ async function collectWeekly({ client, gateway, org, week, asOf, directory, memb
     allRows(() => client.from(SNAPSHOTS).select('week,totals:snapshot->totals').lt('week',week).order('week')),
     allRows(() => client.from('missing_nom_b_reminders').select('id,stem_id,recipient_user_id,status,sent_at').eq('source_org_id',org).eq('status','Sent').gte('sent_at',START).lt('sent_at',asOf).order('id')),
     unwrap(client.from('missing_nom_b_scan_state').select('completed_through').eq('source_org_id',org).maybeSingle()),
+    pendingWeeklyTraders(client),
   ]);
   if (facts.length !== stems.length || new Set(facts.map(f => f.stem.Id)).size !== stems.length) throw fail('NOM_B_WEEKLY_PARTIAL_STEMS', 'The source STEM list changed while compiling the snapshot.');
   const created = new Map(stems.map(row => [row.Id,row.CreatedDate]));
@@ -361,7 +385,7 @@ async function collectWeekly({ client, gateway, org, week, asOf, directory, memb
   const versions = new Map(data.map(row => [row.Id,row]));
   for (const f of facts) {
     f.filedAt = matchFiling(f,byUploadStem.get(f.stem.Id) || [],versions);
-    f.assignment = weeklyNomBReportAssignment(f,directory);
+    f.assignment = weeklyNomBReportAssignment(f,directory,pendingTraders);
     f.deadlineOwner = deadlineAssignment(f,byStem.get(f.stem.Id) || []);
     f.waived = waivers.has(f.stem.Id) && !f.documents.length;
   }

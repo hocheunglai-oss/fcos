@@ -23,7 +23,7 @@ function consumeVerifiedFcunoSessionInsert(url, method, headers, body) {
 
 // Reviewed SQL read functions, required by access evaluation, Dashboard usage, and notifications.
 // Unknown RPCs remain denied even when invoked with GET or Prefer: tx=rollback.
-export const READ_ONLY_SUPABASE_RPCS = Object.freeze(['fcos_effective_access', 'dashboard_ai_usage_summary', 'load_work_notification_snapshot']);
+export const READ_ONLY_SUPABASE_RPCS = Object.freeze(['fcos_effective_access', 'dashboard_ai_usage_summary', 'load_work_notification_snapshot', 'fcos_pending_trader_admin_identities']);
 
 export function requireDeploymentSupabaseRequestAllowed(input, init = {}) {
   if (!isDeploymentReadOnly()) return;

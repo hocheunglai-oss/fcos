@@ -121,6 +121,33 @@ test('Ken Ito weekly attribution requires one active profile at his directory-co
   assert.deepEqual(report.cases[0].trader,{ traderId:ken.id, name:'Ken Ito' });
 });
 
+test('28 December attributes open cases to an approved pending Trader without a profile', () => {
+  const nomination = {
+    Buyer_Supplier_Trader__c: 'Ken Ito', BT_ST_Email_Address__c: 'bunker@cosulich.com.hk',
+    Deprecated__c: false, RecordType: { DeveloperName: 'Buyer' },
+  };
+  const pending = { id: 'ec850cea-c2ab-4d32-8d48-a68f42695723', email: 'ken@cosulich.com.hk', full_name: 'KI' };
+  const original = { status: 'UNRESOLVED_TRADER' };
+  const source = { nomination, assignment: original };
+  const assignment = weeklyNomBReportAssignment(source, [], [pending]);
+  const report = buildNomBWeeklySnapshot({
+    week: '2026-12-28', asOf: '2026-12-28T03:00:00.000Z',
+    roster: [], prior: [], reminders: [],
+    facts: [fact('ken-open','2026-12-22T00:00:00.000Z',{ nomination,assignment,deadlineOwner:null })],
+  });
+  assert.equal(assignment.profile, undefined);
+  assert.deepEqual(report.cases[0].trader, { traderId: 'pending-fcuno:' + pending.id, name: 'Ken Ito' });
+  assert.equal(report.cases[0].reason, 'Nom B not filed (Trader activation pending)');
+  assert.equal(report.traders[0].due, 0);
+  assert.equal(report.traders[0].remindersTotal, 0);
+  for (const grants of [[], [pending,pending], [{ ...pending, email: nomination.BT_ST_Email_Address__c }]]) {
+    assert.equal(weeklyNomBReportAssignment(source, [], grants).pendingTrader, undefined);
+  }
+  const profile = { id: 'live-ken', email: pending.email, active: true };
+  assert.equal(weeklyNomBReportAssignment(source, [profile], [pending]).profile.id, profile.id);
+  assert.equal(weeklyNomBReportAssignment(source, [profile,{...profile,id:'collision'}], [pending]).pendingTrader, undefined);
+});
+
 test('November cohort, red subset, reassignment and accepted sends reconcile to the email', () => {
   const report = snapshot(), [a,b] = report.traders;
   assert.deepEqual([report.totals.missing,report.totals.overdue,report.totals.overdueDelivered,report.totals.filed],[2,2,1,1]);
@@ -164,6 +191,7 @@ function deliveryFixture({ transportFailure = false } = {}) {
       return q;
     },
     async rpc(name,p) {
+      if (name === 'fcos_pending_trader_reporting_identities') return {data:[]};
       if (name.endsWith('_publish')) {
         if (row) return {data:false};
         row = { week:p.p_week, snapshot:p.p_snapshot };
@@ -325,6 +353,53 @@ test('weekly collector requires an exact verified filing, stable owner and activ
   assert.deepEqual(report.cases.map(c => c.stemId), [stems[5].Id]);
   assert.equal((await runLiveFixture(client, deps)).status, 'complete');
   assert.equal(sent.length, 1);
+});
+
+test('28 December collector uses the pending directory for Ken without adding him to deliveries', async () => {
+  const { client, deps, sent, deliveries } = deliveryFixture();
+  const created = '2026-12-21T03:00:00.000Z';
+  const stem = { Id:'a0H000000000000001', CreatedDate:created };
+  const nomination = {
+    Id:'a0N000000000000001', STEM__c:stem.Id, CreatedDate:created, SystemModstamp:created,
+    Buyer_Supplier_Trader__c:'Ken Ito', BT_ST_Email_Address__c:'bunker@cosulich.com.hk',
+    Deprecated__c:false, RecordType:{DeveloperName:'Buyer'},
+  };
+  const pending = { id:'ec850cea-c2ab-4d32-8d48-a68f42695723', email:'ken@cosulich.com.hk', full_name:'KI' };
+  const from = client.from.bind(client);
+  client.from = table => {
+    const query = from(table);
+    query.gte = query.lt = () => query;
+    query.range = async () => ({ data:[] });
+    if (table === 'missing_nom_b_scan_state') query.maybeSingle = async () => ({ data:null });
+    if (table === 'dashboard_nom_b_policies') query.eq = async () => ({ data:[] });
+    return query;
+  };
+  const rpc = client.rpc.bind(client);
+  client.rpc = (name, args) => name === 'fcos_pending_trader_reporting_identities'
+    ? Promise.resolve({ data:[pending] }) : rpc(name,args);
+  delete deps.collect;
+  delete deps.rosterFor;
+  deps.now = () => new Date('2026-12-28T03:00:15.000Z');
+  deps.gateway.query = async query => {
+    if (query.includes('GROUP BY Buyer_Supplier_Trader__c')) return [
+      {Buyer_Supplier_Trader__c:roster[0].name}, {Buyer_Supplier_Trader__c:'Ken Ito'},
+    ];
+    if (query.includes('FROM User ')) return [{Name:roster[0].name,Email:roster[0].email,IsActive:true}];
+    if (query.includes('FROM STEM__c ')) return [stem];
+    if (query.includes('FROM Nomination__c ')) return [nomination];
+    throw Error('Unexpected weekly query');
+  };
+  deps.gateway.facts = async () => [fact(stem.Id,created,{nomination,assignment:{status:'UNRESOLVED_TRADER'}})];
+  deps.gateway.byIds = async (object, fields, ids) => {
+    assert.deepEqual([object,fields,ids], ['ContentVersion','Id,ContentDocumentId,CreatedDate',[]]);
+    return [];
+  };
+  await runLiveFixture(client, deps);
+  const { snapshot:report } = await getNomBWeeklySnapshot({ week:'2026-12-28' }, { client,profile:{id:A} });
+  assert.equal(report.cases[0].trader.name, 'Ken Ito');
+  assert.equal(report.cases[0].reason, 'Nom B not filed (Trader activation pending)');
+  assert.deepEqual([...deliveries.keys()], [A]);
+  assert.deepEqual(sent.map(mail => mail.to), [roster[0].email]);
 });
 
 test('weekly report denies a changed address, skipped recipient and active nonrecipient', async () => {

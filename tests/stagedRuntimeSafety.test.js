@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { FCOS_CONNECTION_POLICY, fcosConnectionIdentifier } from '../config/fcosConnections.js';
 import { FCOS_READ_ONLY_CI as pin } from '../config/fcosCiIdentity.js';
 import { deploymentRequestSafety, currentDeploymentRequestSafety, runWithDeploymentRequestSafety, isDeploymentReadOnly, requireDeploymentMutationAllowed } from '../api/_deploymentReadOnly.js';
+import { listPendingTraderIdentities } from '../api/_pendingTraderAccess.js';
 import { deploymentSafeSupabaseFetch, requireDeploymentSupabaseRequestAllowed, withVerifiedFcunoSessionInsert, READ_ONLY_SUPABASE_RPCS } from '../api/_deploymentReadOnlyFetch.js';
 import { externalActionGates } from '../api/_externalActionGates.js';
 import { validateCiFederation } from '../api/_readOnlyCiAccess.js';
@@ -169,12 +170,36 @@ test('privileged Supabase transport denies every write, arbitrary RPC and storag
     await deploymentSafeSupabaseFetch(`${supabase}/auth/v1/user`, { method: 'GET' });
     await deploymentSafeSupabaseFetch(`${supabase}/rest/v1/user_profiles?select=id`, { method: 'GET' });
     for (const rpc of READ_ONLY_SUPABASE_RPCS) await deploymentSafeSupabaseFetch(`${supabase}/rest/v1/rpc/${rpc}`, { method: 'POST' });
-    assert.equal(calls, 5);
+    assert.equal(calls, 6);
   } finally { globalThis.fetch = original; }
 }));
 
+test('staged People & Access reads the pending directory and tolerates a missing migration', async () => {
+  await runWithDeploymentRequestSafety({ headers: { host: 'fcos-preview.vercel.app' } }, async () => {
+    const identity = { id: 'fixture', full_name: 'Pending trader', pendingTrader: true };
+    const call = async (name, terms, options) => {
+      assert.deepEqual(terms, {});
+      assert.deepEqual(options, { get: true });
+      requireDeploymentSupabaseRequestAllowed(`${supabase}/rest/v1/rpc/${name}`, { method: 'GET' });
+      return { data: [identity] };
+    };
+    assert.deepEqual(await listPendingTraderIdentities({ rpc: call }), [identity]);
+    assert.deepEqual(await listPendingTraderIdentities({
+      rpc: async (...args) => {
+        await call(...args);
+        return { error: { code: 'PGRST202' } };
+      },
+    }), []);
+    for (const write of ['fcos_set_pending_trader', 'fcos_consume_pending_trader']) {
+      for (const method of ['GET', 'POST']) {
+        assert.throws(() => requireDeploymentSupabaseRequestAllowed(`${supabase}/rest/v1/rpc/${write}`, { method }), denied);
+      }
+    }
+  }, { VERCEL_ENV: 'preview' });
+});
+
 test('safe read RPCs are an exact allowlist of SQL STABLE functions and every service client uses the barrier', async () => {
-  assert.deepEqual(READ_ONLY_SUPABASE_RPCS, ['fcos_effective_access', 'dashboard_ai_usage_summary', 'load_work_notification_snapshot']);
+  assert.deepEqual(READ_ONLY_SUPABASE_RPCS, ['fcos_effective_access', 'dashboard_ai_usage_summary', 'load_work_notification_snapshot', 'fcos_pending_trader_admin_identities']);
   const sql = (await Promise.all((await readdir(new URL('../supabase/migrations/', import.meta.url))).filter(name => name.endsWith('.sql')).map(name => readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), 'utf8')))).join('\n');
   for (const rpc of READ_ONLY_SUPABASE_RPCS) assert.match(sql, new RegExp(`function public\\.${rpc}\\([\\s\\S]*?language sql\\s+stable`, 'i'));
   const apiFiles = (await readdir(new URL('../api/', import.meta.url), { recursive: true })).filter(name => name.endsWith('.js'));

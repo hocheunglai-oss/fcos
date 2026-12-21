@@ -21,11 +21,11 @@ const users = [
   { id: 'carol', full_name: 'Carol Example', email: 'carol@example.invalid', user_type: 'finance', active: false, group_ids: ['finance'], access_revision: 0 },
   { id: 'admin', full_name: 'Admin Example', email: 'admin@example.invalid', user_type: 'administrator', active: true, group_ids: [], access_revision: 1 },
 ];
-window.peopleAccessFixture = { groups, users, requests: [], conflict: false, saves: 0 };
+window.peopleAccessFixture = { groups, users, requests: [], conflict: false, saves: 0, pendingTraderIdentities: [{ id: 'pending-ken', full_name: 'Ken Example', email: 'ken@example.invalid', pendingTrader: sessionStorage.getItem('pending-ken') === 'true' }] };
 appClient.functions.invoke = async (name, body = {}) => {
   const fixture = window.peopleAccessFixture;
   fixture.requests.push({ name, body: structuredClone(body) });
-  if (name === 'adminUsersList') return { data: { identityAuthority: new URLSearchParams(window.location.search).get('authority') === 'fcos' ? 'fcos' : 'fcuno', modules, capabilities, permissionGroups: fixture.groups.map((group) => ({ ...group, member_count: fixture.users.filter((person) => person.group_ids.includes(group.id)).length })), users: fixture.users.map((person) => ({ ...person, ...resolveGroupAccess({ groups: fixture.groups, groupIds: person.group_ids, moduleIds: modules.map((module) => module.id), capabilityIds: capabilities.map((capability) => capability.id), active: person.active, privileged: person.user_type === 'administrator' }) })), generalManager: null } };
+  if (name === 'adminUsersList') return { data: { pendingTraderIdentities: fixture.pendingTraderIdentities, identityAuthority: new URLSearchParams(window.location.search).get('authority') === 'fcos' ? 'fcos' : 'fcuno', modules, capabilities, permissionGroups: fixture.groups.map((group) => ({ ...group, member_count: fixture.users.filter((person) => person.group_ids.includes(group.id)).length })), users: fixture.users.map((person) => ({ ...person, ...resolveGroupAccess({ groups: fixture.groups, groupIds: person.group_ids, moduleIds: modules.map((module) => module.id), capabilityIds: capabilities.map((capability) => capability.id), active: person.active, privileged: person.user_type === 'administrator' }) })), generalManager: null } };
   if (name === 'adminPermissionGroupSave') {
     if (fixture.conflict) return { data: { error: 'Another administrator changed this group.', code: 'ACCESS_REVISION_CONFLICT' } };
     const existing = fixture.groups.find((group) => group.id === body.id);
@@ -47,6 +47,13 @@ appClient.functions.invoke = async (name, body = {}) => {
   }
   if (name === 'adminPermissionGroupDelete') { fixture.groups = fixture.groups.filter((group) => group.id !== body.id); return { data: { deleted: true, id: body.id } }; }
   if (name === 'adminUserSave') {
+    if (body.pendingTraderIdentityId) {
+      const pending = fixture.pendingTraderIdentities.find((item) => item.id === body.pendingTraderIdentityId);
+      if (!pending) throw new Error('Pending identity fixture not found');
+      pending.pendingTrader = body.assignPendingTrader;
+      sessionStorage.setItem('pending-ken', String(pending.pendingTrader));
+      return { data: { saved: true } };
+    }
     let person = fixture.users.find((item) => item.id === body.id);
     if (body.activationOnly === true) {
       if (!person) throw new Error('Activation fixture requires an existing person');

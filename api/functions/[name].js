@@ -79,6 +79,7 @@ import { allocateSupplierDispute, normalizeSupplierInvoiceExposure, resolveSuppl
 import { currentRequestTelemetry, logRequestTelemetry, recordRequestFailure, recordSupabaseRequest, requestIdFrom, runWithRequestTelemetry, salesforceLimitFromBody, telemetryResponseHeaders } from '../_requestTelemetry.js';
 import { parseSupabasePrometheusMetrics } from '../_supabaseMetrics.js';
 import { serverSupabaseConfig } from '../_supabaseConfig.js';
+import { listPendingTraderIdentities, savePendingTrader } from '../_pendingTraderAccess.js';
 import { enforceFcunoFederatedAccess, fcunoFederationConfig } from '../_fcunoIdentityFederation.js';
 import { GOOGLE_DRIVE_MARKET_OAUTH_REQUIRED_ENV, exchangeGoogleDriveRefreshToken, googleDriveMarketOAuthConfig } from '../_googleDriveOAuth.js';
 import { CONNECTION_INTEGRATIONS, connectionAttestationState, sanitizeConnectionAttestation } from '../../src/lib/connectionChecklist.js';
@@ -2212,6 +2213,7 @@ async function adminUsersList(body, req) {
   }
   return {
     users,
+    pendingTraderIdentities: identityManagedByFcuno ? await listPendingTraderIdentities(client) : [],
     permissionGroups,
     accessModelVersion: 2,
     modules: ADMIN_APP_MODULES,
@@ -2648,6 +2650,7 @@ async function universalAuditTrail(body, req) {
 
 async function adminUserSave(body, req) {
   const { client, profile } = await requireAdministrator(req);
+  if (Object.hasOwn(body, 'pendingTraderIdentityId')) return savePendingTrader({ client, profile, body, appError, federationEnabled: fcunoFederationConfig().federationEnabled });
   if (['permissions', 'capabilities', 'use_type_defaults'].some((key) => Object.prototype.hasOwnProperty.call(body, key))) {
     throw appError('Individual permission editing has been replaced by permission groups. Refresh People & Access.', 409, 'ACCESS_GROUPS_REQUIRED');
   }

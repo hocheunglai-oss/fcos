@@ -145,6 +145,7 @@ function trackedFederationClient(link, profile, binding) {
   const writes = [];
   return {
     writes,
+    rpc: async () => ({ data: false, error: null }),
     from(table) {
       if (table === 'fcos_external_identity_links') {
         const query = {
