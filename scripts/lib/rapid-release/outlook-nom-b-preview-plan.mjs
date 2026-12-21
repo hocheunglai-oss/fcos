@@ -83,7 +83,7 @@ export function previewMetadata(plan, planHash) {
 export function previewUploadArgs(plan, planHash, directory) {
   const metadata = previewMetadata(plan, planHash);
   return [
-    'deploy', '--prebuilt', '--environment', 'preview', '--skip-domain', '--no-wait', '--yes', '--cwd', directory,
+    'deploy', '--prebuilt', '--environment', 'preview', '--no-wait', '--yes', '--cwd', directory,
     ...Object.entries(metadata).flatMap(([key, value]) => ['--meta', `${key}=${value}`]),
     ...Object.keys(plan.environment).sort().flatMap(key => ['--env', `${key}=${plan.environment[key]}`]),
   ];

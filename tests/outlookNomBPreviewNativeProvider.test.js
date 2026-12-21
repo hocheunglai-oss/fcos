@@ -12,7 +12,7 @@ function fixture({ existing = false, protection = 'all_except_custom_domains', a
     project:{id:pins.projectId,accountId:pins.teamId}, protection:'all_except_custom_domains',
     expiresAt:new Date(Date.now()+60000).toISOString(), environment:{TEST:'value',FCOS_ENABLE_NOMINATION_FILING:filing} };
   const hash = digest(plan);
-  const args = ['deploy','--prebuilt','--environment','preview','--skip-domain','--no-wait','--yes','--cwd','/tmp/preview',
+  const args = ['deploy','--prebuilt','--environment','preview','--no-wait','--yes','--cwd','/tmp/preview',
     ...Object.entries({githubCommitSha:plan.candidate.sha,fcosNomBPreviewOperationId:plan.operationId,
       fcosNomBPreviewPlanHash:hash,fcosNomBPreviewBuildId:plan.build.id,fcosNomBPreviewArtifactDigest:plan.build.artifactDigest})
       .flatMap(([k,v])=>['--meta',`${k}=${v}`]), '--env','FCOS_ENABLE_NOMINATION_FILING=false','--env','TEST=value'];
@@ -48,4 +48,10 @@ test('native Preview adapter refuses changed arguments, existing operation or ch
 
 test('native Preview adapter refuses to enable filing', () => {
   assert.throws(() => fixture({ filing: 'true' }), /REFUSED/);
+});
+
+test('native Preview adapter refuses the production-only skip-domain flag before invoking Vercel', async () => {
+  const f = fixture();
+  await assert.rejects(f.adapter.submit([...f.args, '--skip-domain']), /PRECHECK_REFUSED/);
+  assert.equal(f.calls.filter(args => args[0] === 'deploy').length, 0);
 });
