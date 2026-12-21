@@ -15,6 +15,7 @@ import {
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, weeklyActivationPaths, weeklyActivationReleaseId,
   assertOutlookTermsPilotDeployment, carriesTermsPilot, tradeFxRuntimeProfileArgs, OUTLOOK_STARTUP_BASE_SOURCE, OUTLOOK_STARTUP_LIVE,
+  KEN_NOM_B_WEEKLY_LIVE, KEN_NOM_B_WEEKLY_QUALIFICATION_ID, requireTradeFxRuntimeAdmission,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 import {
@@ -341,6 +342,28 @@ test('routine lineage follows a complete v1 predecessor but rejects lock or sche
   const schemaMismatch = graph();
   await assert.rejects(shadow(schemaMismatch, routineCandidate(2, { ...previous, schemaDigest: 'e'.repeat(64) })), refused);
   assert.deepEqual(schemaMismatch.reads, [first.candidate.sha]);
+});
+
+test('Ken’s Nom B patch carries the Outlook baseline and Terms pilot into staging', async () => {
+  const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(module => module.id !== 'xero_portal'),
+    { id: 'terms_management', path: '/terms-management' }];
+  const candidate = { ...routineCandidate(3).candidate, lockDigest: outlookStartupRelease.candidate.lockDigest };
+  const options = { candidate, moduleInventory,
+    paths: reviewedRoutineReporterBlobs['nom-b-weekly-ken-ito'].map(([path]) => path) };
+  const manifest = routineCandidate(3, KEN_NOM_B_WEEKLY_LIVE, options);
+  assert.equal(carriesTermsPilot(manifest), true);
+  assert.ok(tradeFxRuntimeProfileArgs(manifest, digest(manifest)).includes('FCOS_TERMS_MODE=pilot'));
+  assert.throws(() => routineCandidate(3, OUTLOOK_STARTUP_LIVE, options), /KEN_NOM_B_WEEKLY_BASELINE_INVALID/);
+  const staged = { id: 'dpl_KenFixture', meta: { githubCommitSha: candidate.sha } };
+  assert.throws(() => assertOutlookTermsPilotDeployment(manifest, { ...staged, env: ['FCOS_TERMS_MODE'] }),
+    /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
+  assert.doesNotThrow(() => assertOutlookTermsPilotDeployment(manifest, {
+    ...staged, env: ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'],
+  }));
+  const qualification = createManifest({ controllerSha: manifest.controllerSha, candidate: outlookStartupRelease.candidate,
+    previous: KEN_NOM_B_WEEKLY_LIVE, publicEnvironment, paths: [], releaseId: KEN_NOM_B_WEEKLY_QUALIFICATION_ID });
+  await requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'promote' }), /QUALIFICATION_ONLY/);
 });
 
 test('later routine releases prove the new lock through the exact Startup-to-Dashboard transition', async () => {
