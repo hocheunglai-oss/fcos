@@ -1025,6 +1025,9 @@ export const PENDING_TRADER_RELEASE = Object.freeze({
 });
 
 export const NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-sandbox-controller-qualification';
+export const NOM_B_CURRENT_PILOT_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-current-pilot-controller-qualification';
+const nomBCurrentBaselineQualifications = [NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID, NOM_B_CURRENT_PILOT_QUALIFICATION_ID];
+export const isNomBCurrentBaselineQualification = releaseId => nomBCurrentBaselineQualifications.includes(releaseId);
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
   ...PENDING_TRADER_LIVE,
   sha: PENDING_TRADER_RELEASE.candidate.sha,
@@ -1033,8 +1036,10 @@ export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
   tradeFxRuntimeDigest: '62dddf7376b406f190d6949da2e1795467efd29815efd896cd41bb24743c9853',
   tradeFxReporterDigest: '1684bb98a1dbe7b4fd34895f575409da8b1b8a52bc1e21108863a0abe314e000',
 });
-reporterHandoverAnchors.set(NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID,
-  [PENDING_TRADER_RELEASE.candidate, NOM_B_POST_PENDING_TRADER_LIVE, 'NOM_B_POST_PENDING_TRADER']);
+for (const qualificationId of nomBCurrentBaselineQualifications) {
+  reporterHandoverAnchors.set(qualificationId,
+    [PENDING_TRADER_RELEASE.candidate, NOM_B_POST_PENDING_TRADER_LIVE, 'NOM_B_POST_PENDING_TRADER']);
+}
 
 export function isPendingTraderContinuation(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, PENDING_TRADER_RELEASE));
@@ -1242,7 +1247,7 @@ export function isReleaseListReporterContinuation(manifest) {
 }
 
 export function isReleaseListControllerQualification(manifest) {
-  if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID, NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
+  if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID, ...nomBCurrentBaselineQualifications].includes(manifest?.releaseId)) return true;
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
     OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID, OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID,
@@ -1353,7 +1358,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   const qualification = reporterHandoverAnchors.get(releaseId);
   if (qualification) {
     const [liveSource, liveDeployment, name] = qualification;
-    if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID, NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID].includes(releaseId)) {
+    if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID, ...nomBCurrentBaselineQualifications].includes(releaseId)) {
       const moduleError = releaseId === KEN_NOM_B_WEEKLY_QUALIFICATION_ID
         ? 'KEN_NOM_B_QUALIFICATION_MODULES_INVALID'
         : `${name}_QUALIFICATION_MODULES_INVALID`;
