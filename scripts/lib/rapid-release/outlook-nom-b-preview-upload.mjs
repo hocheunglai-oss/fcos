@@ -7,6 +7,12 @@ import { RAPID_VERCEL_CLI_VERSION } from './providers.mjs';
 import { prepareOutlookNomBPreview, previewMetadata, previewUploadArgs } from './outlook-nom-b-preview-plan.mjs';
 
 const refused = 'OUTLOOK_NOM_B_PREVIEW_UPLOAD_REFUSED';
+const safeSubmissionDiagnostics = new Set([
+  'NOM_B_PREVIEW_NATIVE_PRECHECK_REFUSED',
+  'NOM_B_PREVIEW_NATIVE_CLI_TIMEOUT',
+  'NOM_B_PREVIEW_NATIVE_CLI_EXITED',
+  'NOM_B_PREVIEW_NATIVE_SUBMIT_OUTCOME_UNKNOWN',
+]);
 
 // Called by the protected executor after the native enrollment, ownership and
 // live-alias reads. Returning arguments has no provider effect.
@@ -53,7 +59,7 @@ export function readOutlookNomBPreviewOperation({ upload, deployments }) {
 // provider. Losing the upload acknowledgement leaves a readback-only operation.
 export async function executeOutlookNomBPreviewUpload({
   plan, reviewedPlanHash, readUploadInputs, withOwner, journal, provider, now = Date.now,
-  reconcileOnly = false, wait = delay,
+  reconcileOnly = false, wait = delay, reportSubmissionFailure = console.error,
 }) {
   const planHash = digest(plan);
   const operationId = plan.operationId;
@@ -89,8 +95,13 @@ export async function executeOutlookNomBPreviewUpload({
         { expectedPreviousHash: chain.at(-1)?.payload.recordHash ?? null });
       check(isDigest(intentRecord?.payload?.recordHash) && await assertOwner() === ownerDigest
         && now() < Date.parse(plan.expiresAt), refused);
-      try { await provider.submit(upload.args); }
-      catch { /* Read back only the exact operation after a lost acknowledgement. */ }
+      try {
+        await provider.submit(upload.args);
+      } catch (error) {
+        // A diagnostic does not resolve an intent. Read back the original operation.
+        reportSubmissionFailure(safeSubmissionDiagnostics.has(error?.message)
+          ? error.message : 'NOM_B_PREVIEW_NATIVE_SUBMIT_OUTCOME_UNKNOWN');
+      }
     }
     let found = await discover();
     for (const interval of [1000, 3000, 5000]) {
