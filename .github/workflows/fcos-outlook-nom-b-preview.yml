@@ -1,0 +1,156 @@
+name: FCOS Outlook NOM B protected Preview
+run-name: FCOS NOM B protected Preview ${{ inputs.mode }} ${{ inputs.request_hash }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Upload the reviewed Preview or reconcile the original upload by readback
+        required: true
+        type: choice
+        options: [preview, reconcile]
+        default: preview
+      request_hash:
+        description: SHA-256 of the reviewed Preview request
+        required: true
+        type: string
+      request_json:
+        description: Exact Preview plan and artifact and enrollment receipt identifiers
+        required: true
+        type: string
+
+concurrency:
+  group: fcos-nom-b-protected-preview
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' && github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+    outputs:
+      controller_sha: ${{ steps.admit.outputs.controller_sha }}
+      build_run: ${{ steps.admit.outputs.build_run }}
+    steps:
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        id: admit
+        env:
+          REQUEST: ${{ inputs.request_json }}
+          REQUEST_HASH: ${{ inputs.request_hash }}
+          HANDOVER: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+        with:
+          script: |
+            const { createHash } = require('node:crypto');
+            const request = JSON.parse(process.env.REQUEST);
+            const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
+              ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
+            const hash = value => createHash('sha256').update(canonical(value)).digest('hex');
+            const need = value => { if (!value) throw new Error('NOM B Preview controller admission refused'); };
+            const pointer = Number(process.env.HANDOVER);
+            const id = n => Number.isSafeInteger(n) && n > 0;
+            const sha = s => /^[0-9a-f]{40}$/.test(s ?? '');
+            need(process.env.ENABLED === 'true' && id(pointer) && String(pointer) === process.env.HANDOVER
+              && sha(request.controllerSha) && hash(request) === process.env.REQUEST_HASH
+              && id(request.buildRunId) && id(request.artifactId) && id(request.enrollmentReceiptId));
+            const { data: recorded } = await github.rest.repos.getDeployment({ ...context.repo, deployment_id: pointer });
+            const receipt = recorded.payload;
+            need(recorded.id === pointer && recorded.creator.login === context.repo.owner
+              && receipt.kind === 'fcos_rapid_release_handover' && receipt.attestationContract === 'fcos-owner-recorded-handover/v1'
+              && receipt.repository === process.env.GITHUB_REPOSITORY && receipt.controllerSha === request.controllerSha
+              && receipt.plan.controllerSha === request.controllerSha && receipt.nativeReview.state === 'approved');
+            const path = '.github/workflows/fcos-outlook-nom-b-preview.yml';
+            const [frozen, current] = await Promise.all([request.controllerSha, context.sha].map(ref =>
+              github.rest.repos.getContent({ ...context.repo, path, ref }).then(result => result.data)));
+            need(frozen.type === 'file' && current.type === 'file' && frozen.sha === current.sha && sha(frozen.sha));
+            core.setOutput('controller_sha', request.controllerSha);
+            core.setOutput('build_run', request.buildRunId);
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.admit.outputs.controller_sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - name: Install locked controller dependencies
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+        working-directory: controller
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.mode == 'preview'
+        with:
+          name: nom-b-preview-build-${{ steps.admit.outputs.build_run }}
+          run-id: ${{ steps.admit.outputs.build_run }}
+          github-token: ${{ github.token }}
+          path: artifact
+      - name: Verify exact request, enrollment receipt and build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_NOM_B_PREVIEW_MODE: ${{ inputs.mode }}
+          FCOS_NOM_B_PREVIEW_REQUEST: ${{ inputs.request_json }}
+          FCOS_NOM_B_PREVIEW_REQUEST_HASH: ${{ inputs.request_hash }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+        run: node controller/scripts/rapid-release-outlook-nom-b-preview.mjs preflight
+
+  preview:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: fcos-hosted-preview
+    concurrency:
+      group: fcos-unaliased-staging
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.preflight.outputs.controller_sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: controller
+      - run: npm install --global vercel@68.2.0 --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.mode == 'preview'
+        with:
+          name: nom-b-preview-build-${{ needs.preflight.outputs.build_run }}
+          run-id: ${{ needs.preflight.outputs.build_run }}
+          github-token: ${{ github.token }}
+          path: artifact
+      - name: Prepare pinned release database certificate
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+        run: node --input-type=module -e 'import fs from "node:fs";fs.writeFileSync(process.env.RUNNER_TEMP+"/rapid-database-ca.pem",process.env.FCOS_CA,{mode:0o600})'
+      - name: Upload or read back the exact unaliased Preview
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.FCOS_RAPID_VERCEL_STAGE_TOKEN || secrets.FCOS_HOSTED_VERCEL_TOKEN }}
+          FCOS_NOM_B_PREVIEW_MODE: ${{ inputs.mode }}
+          FCOS_NOM_B_PREVIEW_REQUEST: ${{ inputs.request_json }}
+          FCOS_NOM_B_PREVIEW_REQUEST_HASH: ${{ inputs.request_hash }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/rapid-database-ca.pem
+          FCOS_E2E_VERCEL_BYPASS: ${{ inputs.mode == 'preview' && secrets.FCOS_E2E_VERCEL_BYPASS || '' }}
+        run: node controller/scripts/rapid-release-outlook-nom-b-preview.mjs preview
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nom-b-preview-readback-${{ github.run_id }}
+          path: nom-b-preview-receipt.json
+          if-no-files-found: error
+          retention-days: 7
