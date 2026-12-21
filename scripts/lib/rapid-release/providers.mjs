@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { assertOutlookTermsPilotDeployment, assertTradeFxRuntimeDeployment, tradeFxRuntimeProfileArgs } from './trade-fx-runtime-profile.mjs';
+import { requiresOutlookStartupProof } from './outlook-startup-release.mjs';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { handoverDigest } from './handover.mjs';
@@ -331,7 +332,10 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       const url = run(['deploy', '--prebuilt', '--prod', '--skip-domain', '--yes', '--no-wait', '--cwd', outputDirectory,
         '--meta', `githubCommitSha=${manifest.candidate.sha}`, '--meta', `fcosRapidBuildId=${build.buildId}`,
         '--meta', `fcosRapidArtifactDigest=${build.artifactDigest}`, '--meta', `fcosRapidOperationId=${operationId}`, '--meta', `fcosRapidManifestHash=${manifestHash}`,
-        ...(handoverPlanHash ? ['--meta', `fcosHandoverPlanHash=${handoverPlanHash}`] : []), ...tradeFxRuntimeProfileArgs(manifest, manifestHash)]);
+        ...(handoverPlanHash ? ['--meta', `fcosHandoverPlanHash=${handoverPlanHash}`] : []), ...tradeFxRuntimeProfileArgs(manifest, manifestHash),
+        ...(requiresOutlookStartupProof(manifest) ? [
+          '--env', 'FCOS_ENABLE_NOMINATION_FILING=false', '--env', 'FCOS_ENABLE_NOM_B_PREVIEW_IDENTITY=false',
+        ] : [])]);
       requireCondition(/^https:\/\/[a-z0-9.-]+\.vercel\.app$/.test(url), 'DEPLOYMENT_ACK_UNCERTAIN');
       const list = get(`/v6/deployments?projectId=${pins.projectId}&limit=100`);
       const matches = list.deployments?.filter(d => d.meta?.fcosRapidOperationId === operationId && d.meta?.fcosRapidManifestHash === manifestHash) || [];

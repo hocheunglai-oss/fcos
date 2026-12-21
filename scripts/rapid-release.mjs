@@ -18,6 +18,7 @@ import { readCandidateModuleInventory } from './lib/rapid-release/modules.mjs';
 import { nativeCompatibilityReader, verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './lib/rapid-release/compatibility.mjs';
 import { hasTradingFxSigningLocator, verifyTradingFxReleaseSigningConfig } from './lib/rapid-release/trading-fx-signing-config.mjs';
 import { readEditorPreflightAttestation } from './lib/rapid-release/salesforce-editor-preflight-transport.mjs';
+import { readOutlookStartupPilotEvidence } from './lib/rapid-release/outlook-startup-release.mjs';
 
 import { checkApprovalReadiness, planReleaseRecovery } from './lib/rapid-release/recovery.mjs';
 import { githubRequestDiagnostic } from './lib/rapid-release/github-request-diagnostic.mjs';
@@ -237,6 +238,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
   }
   requireCondition(['stage', 'promote', 'resume'].includes(command), 'CLI_COMMAND_INVALID');
   const execution = await verifyExecution({ github, manifest, env, phase: command });
+  await readOutlookStartupPilotEvidence(github, manifest);
   const provider = vercelProvider({ manifest, github, env, outputDirectory: opts['artifact-directory'] && resolve(opts['artifact-directory']) });
   runtime.provider = provider;
   const { runStagedSmoke, observeLive } = await import('./lib/rapid-release/smoke.mjs');

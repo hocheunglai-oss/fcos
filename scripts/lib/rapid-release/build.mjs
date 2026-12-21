@@ -6,6 +6,7 @@ import { canonical, changedPaths, digest, git, publicBuildEnvironment, PUBLIC_BU
 import { readCandidateModuleInventory } from './modules.mjs';
 import { releaseAuditNotes } from './release-label-publication.mjs';
 import { fcunoContractDirectory } from './fcuno-contract-input.mjs';
+import { assertOutlookStartupArtifact } from './outlook-startup-release.mjs';
 
 const MODULE_TESTS = Object.freeze({ dashboard: /^(?:dashboard|missingNomB)/i, markets: /^(?:market|hedgeMarket)/i,
   buyer_invoices: /^buyerInvoice/i, xero_portal: /^xero/i, email_router: /^email/i, settings: /^(?:settings|auth|capability|user|permission)/i });
@@ -38,6 +39,7 @@ export function assertBuildArtifact(directory, receipt, manifest) {
   const root = join(directory, '.vercel/output');
   const inventory = artifactInventory(root), files = new Set(inventory.map(entry => entry.path));
   requireCondition(digest(inventory) === receipt.artifactDigest, 'ARTIFACT_DIGEST_CHANGED');
+  assertOutlookStartupArtifact(inventory, manifest);
   for (const entry of inventory.filter(item => item.path === '.vc-config.json' || item.path.endsWith('/.vc-config.json'))) {
     const configuration = JSON.parse(readFileSync(join(root, entry.path), 'utf8'));
     for (const reference of Object.values(configuration.filePathMap || {})) {
