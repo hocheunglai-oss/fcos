@@ -1288,6 +1288,14 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     `${name}_CONTROLLER_QUALIFICATION_SCOPE_INVALID`);
     return;
   }
+  const routineScope = routineReporterScope(paths);
+  if (routineScope === outlookStartupScope || candidate?.sha === outlookStartupRelease.candidate.sha
+    || releaseId === routineReporterReleaseId(outlookStartupRelease.candidate.sha)) {
+    enforce(isOutlookStartupContinuation({ runtimeProfile: profile, releaseId, candidate, paths })
+      && Object.entries(outlookStartupRelease.candidate).every(([key, value]) => candidate?.[key] === value)
+      && Object.entries(OUTLOOK_STARTUP_LIVE).every(([key, value]) => previous?.[key] === value)
+      && isDeepStrictEqual(selection?.modules, pilotModules), 'OUTLOOK_STARTUP_RELEASE_SCOPE_INVALID');
+  }
   if (/^rapid-[a-f0-9]{12}-nom-b-weekly-activation-v1$/u.test(releaseId || '')) {
     const needed = ['admin','cashflow_forecast','dashboard','markets','settings','buyer_invoices'];
     enforce(isNomBWeeklyActivationContinuation({runtimeProfile:profile,releaseId,candidate})
@@ -1302,14 +1310,6 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && Array.isArray(paths) && paths.length===weeklyActivationPaths.length && weeklyActivationPaths.every(path=>paths.includes(path)),
     'NOM_B_WEEKLY_ACTIVATION_SCOPE_INVALID');
     return;
-  }
-  const routineScope = routineReporterScope(paths);
-  if (routineScope === outlookStartupScope || candidate?.sha === outlookStartupRelease.candidate.sha
-    || releaseId === routineReporterReleaseId(outlookStartupRelease.candidate.sha)) {
-    enforce(isOutlookStartupContinuation({ runtimeProfile: profile, releaseId, candidate, paths })
-      && Object.entries(outlookStartupRelease.candidate).every(([key, value]) => candidate?.[key] === value)
-      && Object.entries(OUTLOOK_STARTUP_LIVE).every(([key, value]) => previous?.[key] === value)
-      && isDeepStrictEqual(selection?.modules, pilotModules), 'OUTLOOK_STARTUP_RELEASE_SCOPE_INVALID');
   }
   if ([updatesRecoveryId, outlookTermsRecoveryId, decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId)
     || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {

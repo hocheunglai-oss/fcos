@@ -8,7 +8,8 @@ import { createManifest, selectChecks, targets } from '../scripts/lib/rapid-rele
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { OUTLOOK_DEVEE_PILOT_LIVE, RELEASE_LIST_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, OUTLOOK_NATIVE_HANDOFF_LIVE, OUTLOOK_AFTER_BIMCO_LIVE, carriesTermsPilot, assertOutlookTermsPilotDeployment, inheritsStemFixedReporter } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { isOutlookStartupContinuation, isReleaseListControllerQualification, OUTLOOK_STARTUP_BASE_SOURCE, OUTLOOK_STARTUP_LIVE,
- OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID, requiresMonthlyOfficeWorkbookSmoke, tradeFxRuntimeProfileArgs } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+ OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID, requireTradeFxRuntimeAdmission, requiresMonthlyOfficeWorkbookSmoke,
+ tradeFxRuntimeProfileArgs, weeklyActivationPaths, weeklyActivationReleaseId } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const old = '5add24401aa36a144452a3df217db0864ca150ce', first = 'a1ceddf6c6449d7bfad04d6e4585f471493aeeba';
 const sha = '7609aed6194e06cd1d8513f5fb37d21e14233587';
@@ -142,7 +143,7 @@ test('Outlook startup admits PR 514 and requires exact package and application b
  await assert.rejects(verifyOrdinaryReporterSource(ordinary), /ORDINARY_REPORTER_SOURCE_INVALID/u);
 });
 
-test('Startup carries Terms, signed reporting and the live module inventory through the normal release profile', () => {
+test('Startup carries Terms, signed reporting and the live module inventory through the normal release profile', async () => {
  const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(module => module.id !== 'xero_portal'),
   {id:'terms_management',path:'/terms-management'}];
  const options = {...fixture(true).manifest, controllerSha:'a'.repeat(40), previous:OUTLOOK_STARTUP_LIVE, moduleInventory,
@@ -169,11 +170,15 @@ test('Startup carries Terms, signed reporting and the live module inventory thro
   {candidate:{...options.candidate,sourceDigest:'9'.repeat(64)}},
   {previous:{...options.previous,deploymentId:'dpl_Other'}},
   {releaseId:'rapid-e910e06374c4-ordinary-app'},
+  {releaseId:weeklyActivationReleaseId(options.candidate.sha),paths:weeklyActivationPaths},
   {moduleInventory:moduleInventory.filter(module=>module.id!=='terms_management')},
  ]) assert.throws(() => createManifest({...options,...altered}), /OUTLOOK_STARTUP_RELEASE_SCOPE_INVALID/u);
 
  const qualification = {...options,candidate:OUTLOOK_STARTUP_BASE_SOURCE,paths:[],releaseId:OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID,
   runtimeProfile:undefined,reportingActorHash:undefined,reporterConfigDigest:undefined};
- assert.ok(isReleaseListControllerQualification(createManifest(qualification)));
+ const unchanged = createManifest(qualification);
+ assert.ok(isReleaseListControllerQualification(unchanged));
+ await assert.doesNotReject(requireTradeFxRuntimeAdmission({manifest:unchanged,phase:'handover-qualification'}));
+ await assert.rejects(requireTradeFxRuntimeAdmission({manifest:unchanged,phase:'stage'}), /RELEASE_LIST_CONTROLLER_QUALIFICATION_ONLY/u);
  assert.throws(() => createManifest({...qualification,candidate:options.candidate}), /OUTLOOK_STARTUP_RELEASE_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
 });
