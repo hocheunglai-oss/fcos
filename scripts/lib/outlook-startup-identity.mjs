@@ -3,12 +3,14 @@ import { outlookPilotBinding, verifyOutlookPilotToken } from '../../api/_outlook
 export const startupIdentityPath = '/api/outlook/nom-b-startup-identity';
 export const startupIdentityScope = 'NomB.PreviewIdentity';
 export const pilotOrigin = 'https://localhost:9443';
+export const hostedPilotOrigin = 'https://fcos-outlook-startup-pilot.vercel.app';
+export const hostedPilotProject = Object.freeze({ id: 'prj_dviygOrSrbDYtWgIJdkSUYr18ekr', teamId: 'team_MbKDazzCrou3eKTuausPv4X2' });
 const maxWindow = 15 * 60_000;
 
-export function createOutlookStartupIdentity({ env, expiresAt, now = Date.now,
+export function createOutlookStartupIdentity({ env, expiresAt, origin = pilotOrigin, now = Date.now,
   verify = verifyOutlookPilotToken } = {}) {
   const binding = outlookPilotBinding({ ...env, FCOS_OUTLOOK_PILOT_SCOPE: startupIdentityScope });
-  if (!binding || !Number.isSafeInteger(expiresAt) || expiresAt <= now() ||
+  if (![pilotOrigin, hostedPilotOrigin].includes(origin) || !binding || !Number.isSafeInteger(expiresAt) || expiresAt <= now() ||
       expiresAt > now() + maxWindow) throw new Error('OUTLOOK_STARTUP_BINDING_REQUIRED');
 
   return async function identity(req, res) {
@@ -23,7 +25,7 @@ export function createOutlookStartupIdentity({ env, expiresAt, now = Date.now,
       } });
     }
     if (req.method !== 'POST') return reply(405, { ok: false });
-    if (req.headers.origin !== pilotOrigin || req.headers['transfer-encoding'] ||
+    if (req.headers.origin !== origin || req.headers['transfer-encoding'] ||
         ![undefined, '0'].includes(req.headers['content-length'])) return reply(403, { ok: false });
     try {
       const auth = req.headers.authorization;

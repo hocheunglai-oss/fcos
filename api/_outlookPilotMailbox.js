@@ -1,10 +1,10 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { filingError } from './_nominationFiling.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const pilotEmail = 'fcos-outlook-pilot@cosulich.com.hk';
 const headerName = 'x-fcos-outlook-mailbox-token';
-const denied = () => filingError('OUTLOOK_PILOT_IDENTITY_REQUIRED', 403);
+const denied = () => Object.assign(new Error('OUTLOOK PILOT IDENTITY REQUIRED'),
+  { code: 'OUTLOOK_PILOT_IDENTITY_REQUIRED', status: 403 });
 
 export function outlookPilotBinding(env = process.env) {
   const binding = {

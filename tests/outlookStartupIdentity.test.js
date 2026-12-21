@@ -78,3 +78,31 @@ test('client requires a current server receipt instead of trusting the Office di
   await assert.rejects(verifyStartupIdentity(config,{acquire,now:()=>instant,
     fetcher:async ()=>new Response(JSON.stringify({ok:true,expiresAt:instant}))}),/could not verify/);
 });
+
+test('hosted startup opens verification only on the dedicated hostname and within its lease', async () => {
+  const { createHostedOutlookStartup } = await import('../scripts/lib/outlook-startup-hosted.mjs');
+  const { hostedPilotOrigin } = await import('../scripts/lib/outlook-startup-identity.mjs');
+  const expected = {
+    VERCEL: '1', FCOS_OUTLOOK_STARTUP_ORIGIN: hostedPilotOrigin,
+    FCOS_ENABLE_NOMINATION_FILING: 'false',
+    FCOS_OUTLOOK_STARTUP_EXPIRES_AT: new Date(instant+30_000).toISOString(),
+  };
+  async function request(host, envOverride={}) {
+    let status;
+    const hosted = createHostedOutlookStartup({
+      env:{...expected,...envOverride},now:()=>instant,
+      createIdentity:({origin,expiresAt})=>{
+        assert.equal(origin,hostedPilotOrigin);
+        assert.equal(expiresAt,instant+30_000);
+        return (_req,res)=>res.writeHead(204).end();
+      },
+    });
+    await hosted({headers:{host}}, {writeHead(code){status=code;return this;},end(){}});
+    return status;
+  }
+  const host=new URL(hostedPilotOrigin).host;
+  assert.equal(await request(host),204);
+  assert.equal(await request('fcos.fcuno.com'),404);
+  assert.equal(await request(host,{FCOS_ENABLE_NOMINATION_FILING:'true'}),404);
+  assert.equal(await request(host,{FCOS_OUTLOOK_STARTUP_EXPIRES_AT:new Date(instant).toISOString()}),404);
+});

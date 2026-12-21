@@ -5,6 +5,7 @@ import { createServer } from 'node:https';
 import { homedir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { createOutlookStartupIdentity, pilotOrigin, startupIdentityPath } from './lib/outlook-startup-identity.mjs';
+import { startupContentSecurityPolicy } from './lib/outlook-startup-policy.mjs';
 
 const [directory, ...extra] = process.argv.slice(2);
 assert.ok(directory && extra.length === 0, 'Pass the standalone Outlook startup build directory.');
@@ -30,22 +31,10 @@ for (const entry of await readdir(join(root, 'outlook/assets'), { withFileTypes:
   const path = '/outlook/assets/' + entry.name;
   files.set(path, await readFile(join(root, path)));
 }
-const csp = [
-  "default-src 'none'",
-  "script-src 'self' https://appsforoffice.microsoft.com https://res.cdn.office.net",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "worker-src 'self' blob:",
-  "frame-src 'self' https://login.microsoftonline.com",
-  "connect-src 'self' https://login.microsoftonline.com https://appsforoffice.microsoft.com https://res.cdn.office.net",
-  "frame-ancestors https://outlook.cloud.microsoft https://outlook.office.com https://outlook.office365.com",
-  "base-uri 'none'",
-  "form-action 'none'",
-].join('; ');
+
 
 function serve(req, res) {
-  res.setHeader('content-security-policy', csp);
+  res.setHeader('content-security-policy', startupContentSecurityPolicy);
   res.setHeader('cache-control', 'no-store');
   res.setHeader('referrer-policy', 'no-referrer');
   res.setHeader('x-content-type-options', 'nosniff');
