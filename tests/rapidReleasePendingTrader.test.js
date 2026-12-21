@@ -66,7 +66,7 @@ test('pending Trader controller qualification cannot enter ordinary staging/prom
 });
 
 test('NOM B controller qualifies only against the complete live Pending Trader baseline', async () => {
-  const { NOM_B_POST_PENDING_TRADER_LIVE: previous, NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID: releaseId } =
+  const { NOM_B_POST_PENDING_TRADER_LIVE: previous, NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID: releaseId, NOM_B_CURRENT_PILOT_QUALIFICATION_ID } =
     await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
   const input = { candidate: PENDING_TRADER_RELEASE.candidate, previous, publicEnvironment, moduleInventory,
     paths: [], releaseId, controllerSha: 'a'.repeat(40) };
@@ -84,6 +84,12 @@ test('NOM B controller qualifies only against the complete live Pending Trader b
   const live = { id: previous.deploymentId, sha: previous.sha, tradeFxRuntimeDigest: previous.tradeFxRuntimeDigest,
     tradeFxReporterDigest: previous.tradeFxReporterDigest };
   const qualification = { plan: { previousProductionId: previous.deploymentId }, manifest, current: live };
+  const pilot = createManifest({ ...input, releaseId: NOM_B_CURRENT_PILOT_QUALIFICATION_ID });
+  assert.notEqual(pilot.releaseId, manifest.releaseId);
+  await requireTradeFxRuntimeAdmission({ manifest: pilot, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: pilot, phase: 'promote' }), /CONTROLLER_QUALIFICATION_ONLY/);
+  assert.throws(() => assertHandoverLiveBaseline({ ...qualification, manifest: pilot, current: { ...live, tradeFxRuntimeDigest: undefined } }),
+    /HANDOVER_PRODUCTION_REPORTER_CHANGED/);
   assert.doesNotThrow(() => assertHandoverLiveBaseline(qualification));
   assert.throws(() => assertHandoverLiveBaseline({ ...qualification, current: { ...live, tradeFxReporterDigest: undefined } }),
     /HANDOVER_PRODUCTION_REPORTER_CHANGED/);
