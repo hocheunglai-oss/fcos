@@ -1,7 +1,7 @@
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export async function listPendingTraderIdentities(client) {
-  const { data, error } = await client.rpc('fcos_pending_trader_admin_identities');
+  const { data, error } = await client.rpc('fcos_pending_trader_admin_identities', {}, { get: true });
   if (error && !['PGRST202', '42883'].includes(error.code)) throw error;
   return data || [];
 }

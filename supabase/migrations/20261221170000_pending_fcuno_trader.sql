@@ -11,7 +11,7 @@ revoke all on public.fcos_pending_trader_grants from public, anon, authenticated
 grant select,insert,update,delete on public.fcos_pending_trader_grants to service_role;
 
 create function public.fcos_pending_trader_reporting_identities()
-returns table(id uuid,email text,full_name text) language sql security invoker set search_path='' as $$
+returns table(id uuid,email text,full_name text) language sql stable security invoker set search_path='' as $$
  select l.id,l.email,l.full_name from public.fcos_pending_trader_grants g
  join public.fcos_external_identity_links l on l.id=g.identity_link_id
  join public.permission_groups p on p.id='operations' and p.is_system and not p.is_legacy and p.permissions=g.group_permissions and p.capabilities=g.group_capabilities
@@ -23,7 +23,7 @@ returns table(id uuid,email text,full_name text) language sql security invoker s
 $$;
 
 create function public.fcos_pending_trader_admin_identities()
-returns table(id uuid,email text,full_name text,"pendingTrader" boolean) language sql security invoker set search_path='' as $$
+returns table(id uuid,email text,full_name text,"pendingTrader" boolean) language sql stable security invoker set search_path='' as $$
  select l.id,l.email,l.full_name,exists(select 1 from public.fcos_pending_trader_reporting_identities() p where p.id=l.id)
  from public.fcos_external_identity_links l
  where l.provider='fcuno' and l.issuer='https://fcuno.com' and l.auth_user_id is null
