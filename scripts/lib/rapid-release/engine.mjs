@@ -8,6 +8,7 @@ import { assertStemProductionStageReceipt, isFxBuildAdoption, sameRecoveredFxBui
 import { isStemProductionSuccessor, stemProductionOriginal } from './stem-production-resumption.mjs';
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
 import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
+import { assertOutlookStartupSmoke } from './outlook-startup-release.mjs';
 import { carriesTermsPilot, isTermsPilot, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, requiresDedicatedReporterPrerequisiteReadback, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
@@ -81,6 +82,7 @@ function releaseListPassed(proof) {
 }
 
 export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites = false } = {}) {
+  assertOutlookStartupSmoke(proof, manifest);
   requireTradeFxStageDenials(manifest, proof);
   if (manifest.paths?.includes('api/release-label.js')) {
     requireCondition(proof?.restrictedEvidence?.releaseLabelStagingVerified === true

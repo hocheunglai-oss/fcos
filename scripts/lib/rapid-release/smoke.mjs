@@ -6,6 +6,7 @@ import { assertWeeklyActivationStage } from './nom-b-weekly-activation/activatio
 import { verifyStagedWeeklyRuntime } from './nom-b-weekly-activation/runtime-smoke-evidence.mjs';
 import { fixedExtraCostStemId, fixedExtraCostStemRoute, verifyFixedExtraCostDesktop } from './fixed-extra-cost-smoke.mjs';
 import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
+import { verifyOutlookStartupDelivery } from './outlook-startup-release.mjs';
 import { isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
@@ -1137,6 +1138,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   requireFact(!normalModules.includes('admin') || normal?.role === 'general_manager', 'NORMAL_ROLE_ADMIN_REQUIRES_APPROVED_GM');
   requireFact(!env.FCOS_E2E_VERCEL_BYPASS || /^[a-zA-Z0-9]{32}$/.test(env.FCOS_E2E_VERCEL_BYPASS), 'SMOKE_PROTECTION_CREDENTIAL_INVALID');
   await verifyIdentity(origin, manifest, fetchImpl, env.FCOS_E2E_VERCEL_BYPASS);
+  const outlookStartup = await verifyOutlookStartupDelivery({ manifest, origin, fetchImpl, bypass: env.FCOS_E2E_VERCEL_BYPASS });
   const staffPaymentBinding = requiresStaffPaymentStageBinding(manifest)
     ? await checkStaffPaymentStageBinding({ manifest, staged, fetchImpl, bypass: env.FCOS_E2E_VERCEL_BYPASS }) : undefined;
   const launch = browserFactory || (async options => (await import('@playwright/test')).chromium.launch(options));
@@ -1165,6 +1167,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
   return { passed: true, deploymentId: staged.id, buildId: staged.buildId, login: true, restrictedAccess: true, businessWrites: 0,
     modules: unique([...restricted.modules, ...(ordinary?.modules || [])]), restrictedEvidence: restricted,
     ...(staffPaymentBinding ? { staffPaymentBinding } : {}),
+    ...(outlookStartup ? { outlookStartup } : {}),
     ...(ordinary ? { normalRole: true, normalRoleEvidence: ordinary } : {}),
     ...(browserRecovery ? { browserRecovery } : {}),
     ...(tradeFxStagedDenials ? { tradeFxStagedDenials } : {}),
@@ -1208,6 +1211,10 @@ export async function observeLive({ manifest, staged, durationMs = 300000, fetch
     let probe = 'runtime_identity', moduleId;
     try {
       await verifyIdentity(canonicalOrigin, manifest, fetchImpl, undefined, step => { probe = step; });
+      if (!samples) {
+        probe = 'outlook_startup';
+        await verifyOutlookStartupDelivery({ manifest, origin: canonicalOrigin, fetchImpl, live: true });
+      }
       for (const module of modules) {
         probe = 'module_auth_boundary';
         moduleId = module;

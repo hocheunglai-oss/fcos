@@ -2,36 +2,51 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordinary-reporter-source.mjs';
-import { reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { outlookStartupRelease, outlookStartupScope, reviewedRoutineReporterBlobs, routineReporterScope,
+ routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { createManifest, selectChecks, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { OUTLOOK_DEVEE_PILOT_LIVE, RELEASE_LIST_REPORTER_RELEASE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, OUTLOOK_NATIVE_HANDOFF_LIVE, OUTLOOK_AFTER_BIMCO_LIVE, carriesTermsPilot, assertOutlookTermsPilotDeployment, inheritsStemFixedReporter } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { isOutlookStartupContinuation, isReleaseListControllerQualification, OUTLOOK_STARTUP_BASE_SOURCE, OUTLOOK_STARTUP_LIVE,
+ OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID, requiresMonthlyOfficeWorkbookSmoke, tradeFxRuntimeProfileArgs } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 const old = '5add24401aa36a144452a3df217db0864ca150ce', first = 'a1ceddf6c6449d7bfad04d6e4585f471493aeeba';
 const sha = '7609aed6194e06cd1d8513f5fb37d21e14233587';
 const entries = reviewedRoutineReporterBlobs['outlook-hosted-nom-b'];
 const file = (path, hash) => ({ path, sha:hash, mode:'100644', type:'blob' });
 const directory = path => ({path,sha:'f'.repeat(40),mode:'040000',type:'tree'});
-function fixture() {
+function fixture(startup = false) {
+ const candidate = startup ? outlookStartupRelease.candidate : {sha};
+ const oldSha = startup ? outlookStartupRelease.previousSha : old;
+ const changed = startup ? reviewedRoutineReporterBlobs[outlookStartupScope] : entries;
+ const pathToHead = startup ? [
+  'e0535c3e65b4b6782183257640affa06160edced', '164c391b1000f50b00043fb6f1136e86b0f8b2f8',
+  '8013487546e9eeed0b72497ad71ddb74d22866cf', candidate.sha,
+ ] : [first, candidate.sha];
+ const number = startup ? 514 : 3;
  const repo={full_name:'hocheunglai-oss/fcos',id:1278654816,owner:{login:'hocheunglai-oss'}};
- const pr={state:'open',draft:false,number:3,user:{login:'hocheunglai-oss',id:265701760},head:{sha,repo},base:{sha:old,repo,ref:'main'}};
+ const pr={state:'open',draft:false,number,user:{login:'hocheunglai-oss',id:265701760},head:{sha:candidate.sha,repo},base:{sha:oldSha,repo,ref:'main'}};
  const baseTree='c'.repeat(40), newTree='d'.repeat(40), lock='e'.repeat(40);
- const data={ repo, pr, before:{sha:baseTree,truncated:false,tree:[...entries.filter(x=>x[1]).map(x=>file(x[0],x[1])),file('package.json',lock),file('package-lock.json',lock)]},
-  after:{sha:newTree,truncated:false,tree:[...['outlook','src/outlook','src/outlookFiling'].map(directory),...entries.map(x=>file(x[0],x[2])),file('package.json',lock),file('package-lock.json',lock)]},
-  compare:{base_commit:{sha:old},merge_base_commit:{sha:old},status:'ahead',ahead_by:2,behind_by:0,total_commits:2,commits:[{sha:first,parents:[{sha:old}]},{sha,parents:[{sha:first}]}],files:entries.map(([filename,before])=>({filename,status:before?'modified':'added'}))} };
+ const unchanged = startup ? [] : [file('package.json',lock),file('package-lock.json',lock)];
+ const directories = ['outlook','src/outlook','src/outlookFiling'].map(directory);
+ const data={ repo, pr, before:{sha:baseTree,truncated:false,tree:[...(startup ? directories : []),...changed.filter(x=>x[1]).map(x=>file(x[0],x[1])),...unchanged]},
+  after:{sha:newTree,truncated:false,tree:[...directories,...changed.map(x=>file(x[0],x[2])),...unchanged]},
+  compare:{base_commit:{sha:oldSha},merge_base_commit:{sha:oldSha},status:'ahead',ahead_by:pathToHead.length,behind_by:0,total_commits:pathToHead.length,
+   commits:pathToHead.map((sha,index)=>({sha,parents:[{sha:index===0 ? oldSha : pathToHead[index-1]}]})),
+   files:changed.map(([filename,before])=>({filename,status:before?'modified':'added'}))} };
  const github={read:async route=>{
   if(route==='/repos/hocheunglai-oss/fcos')return data.repo;
   if(route.endsWith('/pulls?state=open&per_page=100&page=1'))return [data.pr];
-  if(route.endsWith('/pulls/3'))return data.pr;
-  if(route.endsWith('/git/ref/heads/main'))return {ref:'refs/heads/main',object:{type:'commit',sha:old}};
-  if(route.endsWith(`/git/commits/${sha}`))return {sha,parents:[{sha:first}],tree:{sha:newTree}};
-  if(route.endsWith(`/git/commits/${old}`))return {sha:old,tree:{sha:baseTree}};
+  if(route.endsWith(`/pulls/${number}`))return data.pr;
+  if(route.endsWith('/git/ref/heads/main'))return {ref:'refs/heads/main',object:{type:'commit',sha:oldSha}};
+  if(route.endsWith(`/git/commits/${candidate.sha}`))return {sha:candidate.sha,parents:[{sha:pathToHead.at(-2)}],tree:{sha:newTree}};
+  if(route.endsWith(`/git/commits/${oldSha}`))return {sha:oldSha,tree:{sha:baseTree}};
   if(route.includes('/compare/'))return data.compare;
   if(route.endsWith(`/git/trees/${baseTree}?recursive=1`))return data.before;
   if(route.endsWith(`/git/trees/${newTree}?recursive=1`))return data.after;
   throw Error(route);
  }};
- return {data,github,manifest:{candidate:{sha},previous:{sha:old},paths:entries.map(x=>x[0]),releaseId:routineReporterReleaseId(sha)}};
+ return {data,github,manifest:{candidate:{...candidate},previous:{sha:oldSha},paths:changed.map(x=>x[0]),releaseId:routineReporterReleaseId(candidate.sha)}};
 }
 test('exact reviewed hosted Outlook blobs and broad normal-role scope',async()=>{
  assert.equal(entries.length,19);
@@ -92,4 +107,73 @@ test('native Outlook fix binds its exact candidate and carries the live Terms pi
  assert.throws(() => createManifest({...options, candidate:{...options.candidate,sha:otherSha},releaseId:routineReporterReleaseId(otherSha)}), /OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID/);
  assert.throws(() => assertOutlookTermsPilotDeployment(manifest,{meta:{githubCommitSha:sha},env:['FCOS_TERMS_MODE']}), /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
  assert.doesNotThrow(() => assertOutlookTermsPilotDeployment(manifest,{meta:{githubCommitSha:sha},env:['FCOS_TERMS_MODE','FCOS_TERMS_MANAGER_SHA256']}));
+});
+
+test('Outlook startup admits PR 514 and requires exact package and application blobs', async () => {
+ const f = fixture(true);
+ assert.equal(f.manifest.paths.length, 35);
+ assert.equal(routineReporterScope(f.manifest.paths), outlookStartupScope);
+ assert.equal(createHash('sha256').update(JSON.stringify(reviewedRoutineReporterBlobs[outlookStartupScope])).digest('hex'),
+  '67fb4418a5afecb32f147e637f92c60701d4e5f53e254088d2a683c3e9d9ddb8');
+ assert.equal((await verifyOrdinaryReporterSource(f)).prNumber, 514);
+ for (const change of [
+  ({data}) => { data.pr.number = 515; },
+  ({data}) => { data.pr.base.sha = old; },
+  ({data}) => { data.compare.commits[0].parents[0].sha = old; },
+  ({data}) => { data.after.tree.push(file('api/unrelated.js', '9'.repeat(40))); },
+  ({manifest}) => { manifest.candidate.sha = '9'.repeat(40); manifest.releaseId = routineReporterReleaseId(manifest.candidate.sha); },
+  ({manifest}) => { manifest.candidate.lockDigest = OUTLOOK_STARTUP_BASE_SOURCE.lockDigest; },
+ ]) {
+  const altered = fixture(true);
+  change(altered);
+  await assert.rejects(verifyOrdinaryReporterSource(altered), /ORDINARY_REPORTER_SOURCE_INVALID/u);
+ }
+ for (const [path, oldBlob] of reviewedRoutineReporterBlobs[outlookStartupScope]) {
+  const altered = fixture(true);
+  altered.data.after.tree.find(entry => entry.path === path).sha = '9'.repeat(40);
+  await assert.rejects(verifyOrdinaryReporterSource(altered), /ORDINARY_REPORTER_SOURCE_INVALID/u, path);
+  const prior = fixture(true);
+  if (oldBlob) prior.data.before.tree.find(entry => entry.path === path).sha = '9'.repeat(40);
+  else prior.data.before.tree.push(file(path, '9'.repeat(40)));
+  await assert.rejects(verifyOrdinaryReporterSource(prior), /ORDINARY_REPORTER_SOURCE_INVALID/u, path);
+ }
+ const ordinary = fixture();
+ ordinary.data.after.tree = ordinary.data.after.tree.map(entry => entry.path === 'package-lock.json' ? {...entry,sha:'9'.repeat(40)} : entry);
+ await assert.rejects(verifyOrdinaryReporterSource(ordinary), /ORDINARY_REPORTER_SOURCE_INVALID/u);
+});
+
+test('Startup carries Terms, signed reporting and the live module inventory through the normal release profile', () => {
+ const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(module => module.id !== 'xero_portal'),
+  {id:'terms_management',path:'/terms-management'}];
+ const options = {...fixture(true).manifest, controllerSha:'a'.repeat(40), previous:OUTLOOK_STARTUP_LIVE, moduleInventory,
+  publicEnvironment:{VITE_SUPABASE_URL:`https://${targets().supabaseProject}.supabase.co`,
+   VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_synthetic_qualification_only'},
+  runtimeProfile:TRADE_FX_DEDICATED_REPORTER_PROFILE, reportingActorHash:STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash,
+  reporterConfigDigest:STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest};
+ const manifest = createManifest(options);
+ assert.ok(isOutlookStartupContinuation(manifest));
+ assert.ok(inheritsStemFixedReporter(manifest));
+ assert.ok(requiresMonthlyOfficeWorkbookSmoke(manifest));
+ assert.ok(carriesTermsPilot(manifest));
+ assert.equal(manifest.selection.normalRole, true);
+ assert.equal(manifest.selection.database, false);
+ assert.equal(manifest.selection.salesforce, false);
+ assert.ok(tradeFxRuntimeProfileArgs(manifest, 'b'.repeat(64)).includes('FCOS_TERMS_MODE=pilot'));
+ const env = ['FCOS_TERMS_MODE','FCOS_TERMS_MANAGER_SHA256'];
+ for (const deployment of [{id:OUTLOOK_STARTUP_LIVE.deploymentId}, {meta:{githubCommitSha:options.candidate.sha}}]) {
+  assert.throws(() => assertOutlookTermsPilotDeployment(manifest, {...deployment,env:env.slice(1)}), /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/u);
+  assert.doesNotThrow(() => assertOutlookTermsPilotDeployment(manifest, {...deployment,env}));
+ }
+ for (const altered of [
+  {candidate:{...options.candidate,lockDigest:OUTLOOK_STARTUP_BASE_SOURCE.lockDigest}},
+  {candidate:{...options.candidate,sourceDigest:'9'.repeat(64)}},
+  {previous:{...options.previous,deploymentId:'dpl_Other'}},
+  {releaseId:'rapid-e910e06374c4-ordinary-app'},
+  {moduleInventory:moduleInventory.filter(module=>module.id!=='terms_management')},
+ ]) assert.throws(() => createManifest({...options,...altered}), /OUTLOOK_STARTUP_RELEASE_SCOPE_INVALID/u);
+
+ const qualification = {...options,candidate:OUTLOOK_STARTUP_BASE_SOURCE,paths:[],releaseId:OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID,
+  runtimeProfile:undefined,reportingActorHash:undefined,reporterConfigDigest:undefined};
+ assert.ok(isReleaseListControllerQualification(createManifest(qualification)));
+ assert.throws(() => createManifest({...qualification,candidate:options.candidate}), /OUTLOOK_STARTUP_RELEASE_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
 });
