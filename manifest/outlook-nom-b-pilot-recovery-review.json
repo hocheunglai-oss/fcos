@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "releaseMode": "reviewed-manifest-incremental-v1",
-  "sourceTreeHash": "abe7f1de87eec38fb7471ea29deb95c0d2ae1156f22d00113eb96e6001405e66",
+  "sourceTreeHash": "ead3e5e526db64dc4bb10fa8c22d5e20583675971516b3259080b1ea8c29fb9f",
   "baselineCommit": "239f2a02c9cd1fc4af76985ee3165069dd7b2715",
   "baselineSourceTreeHash": "f6109409f71300211fb69fafbcbf2fb943d4f6407ecf48c1ded0e9cd8e727a50",
   "baselineInventoryHash": "c9065b77126f412ee186c36264a3f1e9b35d12097a20e1d1fe55c3bee3a5b18d",
   "baselineMode": "read-only-owned-tree-inventory",
-  "manifestSha256": "4f40718c045cb7e5f4fa48ea7d4158043a5fb1019df439b7cfa3f94779747df7",
+  "manifestSha256": "9f0e8c37ca23c486d4f04347727c555986b2620a1ae0c22b81c8dc1f0fd912b8",
   "dependencyReview": {
     "complete": true,
-    "reviewer": "FCOS NOM B pilot source and inventory review",
-    "evidence": "Pinned complete mirror baseline and three native metadata inventories. DEVEE supplemental retrieve confirms the complete existing bridge, receipt object, and bridge permission set. The two reviewed objects and their fields are the entire schema bootstrap. The bridge uses the existing user-mode file binder and Nomination metadata. No permission assignments are in scope. The protected inventory reader will prove expected absences against positive controls before writing. The recovery adds nine existing Apex test classes only. The fixture helper isolates the unrelated vessel-report upload from synthetic nomination setup. The reminder test follows the editable-draft API. Existing role assertions and runtime source remain intact."
+    "reviewer": "FCOS NOM B invoice fixture continuation",
+    "evidence": "The existing invoice readiness test gets its own scoped read for STEM_Line_Item__c.BDN_Delivery_Date__c and asserts all three queried fields are readable. The unchanged bridge and invoice test passed the exact QAT check-only RunLocalTests package with 784 passes."
   },
   "components": [
     {
@@ -271,6 +271,14 @@
       "files": [
         "classes/OverviewReminderTest.cls",
         "classes/OverviewReminderTest.cls-meta.xml"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "ApexClass:InvoiceControllerTest",
+      "files": [
+        "classes/InvoiceControllerTest.cls",
+        "classes/InvoiceControllerTest.cls-meta.xml"
       ],
       "dependsOn": []
     }
@@ -1247,7 +1255,8 @@
         "CustomField:FCOS_Nomination_Filing__c.Slot__c",
         "CustomObject:FCOS_Nomination_Filing__c",
         "CustomPermission:FCOS_Nomination_Filing",
-        "PermissionSet:FCOS_Nomination_Filing"
+        "PermissionSet:FCOS_Nomination_Filing",
+        "ApexClass:InvoiceControllerTest"
       ],
       "baseline": {
         "inventoryHash": "963650d5794bf37c1713e64e9e944a3996cad19941b96311abff07d0a80bbb4c",
@@ -13793,7 +13802,7 @@
         "projected": true
       },
       "final": {
-        "inventoryHash": "7f924ac741fcf9c3ba92ea43d1536a84af4f1e263ddcc6a0174b57582f8d7b26",
+        "inventoryHash": "09b1b95ac00bce1ffcd0e0121a110387fb0e452acd6f46b915291d6117ad5bbc",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -14716,14 +14725,6 @@
             "size": 47315
           },
           "classes/InvoiceController.cls-meta.xml": {
-            "sha256": "93c98277e0edc72d11074aef3a175769c93fa2ea22e2753be76ac5746c951512",
-            "size": 174
-          },
-          "classes/InvoiceControllerTest.cls": {
-            "sha256": "04a3d3aed422ce87989b9cad567e7c4a09b31ca1ec5fe0f16eac0e7e081c6165",
-            "size": 22870
-          },
-          "classes/InvoiceControllerTest.cls-meta.xml": {
             "sha256": "93c98277e0edc72d11074aef3a175769c93fa2ea22e2753be76ac5746c951512",
             "size": 174
           },
@@ -19958,7 +19959,8 @@
         "ApexClass:FcosTradeDocumentLineSharingTest",
         "ApexClass:FcosTradeDocumentValuationV2Test",
         "ApexClass:FcosTradePaymentIntegrationTest",
-        "ApexClass:OverviewReminderTest"
+        "ApexClass:OverviewReminderTest",
+        "ApexClass:InvoiceControllerTest"
       ],
       "baseline": {
         "inventoryHash": "5a6fb095bdb8375376845e75c53be78e6d12c2d822615f63ccc5b4e580a6ff3d",
@@ -32404,7 +32406,7 @@
         "projected": true
       },
       "final": {
-        "inventoryHash": "397e776f249cfb8403d0411581a125439c0b1fd6d553abebb058b29eef171994",
+        "inventoryHash": "6d7929c1d9afd68911063039d0349af0ea1b630e9aa358cfc1754733be115446",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -33327,14 +33329,6 @@
             "size": 47315
           },
           "classes/InvoiceController.cls-meta.xml": {
-            "sha256": "93c98277e0edc72d11074aef3a175769c93fa2ea22e2753be76ac5746c951512",
-            "size": 174
-          },
-          "classes/InvoiceControllerTest.cls": {
-            "sha256": "04a3d3aed422ce87989b9cad567e7c4a09b31ca1ec5fe0f16eac0e7e081c6165",
-            "size": 22870
-          },
-          "classes/InvoiceControllerTest.cls-meta.xml": {
             "sha256": "93c98277e0edc72d11074aef3a175769c93fa2ea22e2753be76ac5746c951512",
             "size": 174
           },
@@ -38565,7 +38559,8 @@
         "ApexClass:FcosTradeDocumentLineSharingTest",
         "ApexClass:FcosTradeDocumentValuationV2Test",
         "ApexClass:FcosTradePaymentIntegrationTest",
-        "ApexClass:OverviewReminderTest"
+        "ApexClass:OverviewReminderTest",
+        "ApexClass:InvoiceControllerTest"
       ],
       "baseline": {
         "inventoryHash": "30eeb16e87014a9fa59187de776226a7d655eff1bbd591b3e47c91b481497bb7",
@@ -51035,7 +51030,7 @@
         "projected": true
       },
       "final": {
-        "inventoryHash": "499e5eeec68a642b4609570ede3c567263109386b40a8639273c59285a8098bd",
+        "inventoryHash": "cb160fe504da781c4b970047ee1192abd1bf6bc697acff2a09b32045077f2d0b",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -51958,14 +51953,6 @@
             "size": 47315
           },
           "classes/InvoiceController.cls-meta.xml": {
-            "sha256": "93c98277e0edc72d11074aef3a175769c93fa2ea22e2753be76ac5746c951512",
-            "size": 174
-          },
-          "classes/InvoiceControllerTest.cls": {
-            "sha256": "04a3d3aed422ce87989b9cad567e7c4a09b31ca1ec5fe0f16eac0e7e081c6165",
-            "size": 22870
-          },
-          "classes/InvoiceControllerTest.cls-meta.xml": {
             "sha256": "93c98277e0edc72d11074aef3a175769c93fa2ea22e2753be76ac5746c951512",
             "size": 174
           },
@@ -57264,6 +57251,30 @@
       }
     },
     "499e5eeec68a642b4609570ede3c567263109386b40a8639273c59285a8098bd": {
+      "path": "manifest/outlook-nom-b-pilot-recovery-inventory.xml",
+      "sha256": "d3766ea0611a7d5dc431d691c56756d8a73e2ead4c0dc4f746e68d76dbd839bc",
+      "metadata": {
+        "path": "manifest/outlook-nom-b-pilot-recovery-supplement-bridge.xml",
+        "sha256": "84011cb524dbee960830eabc10941c05ab452dbe75908d4d3fc98e7cdfcaac3c"
+      }
+    },
+    "09b1b95ac00bce1ffcd0e0121a110387fb0e452acd6f46b915291d6117ad5bbc": {
+      "path": "manifest/outlook-nom-b-pilot-recovery-inventory.xml",
+      "sha256": "d3766ea0611a7d5dc431d691c56756d8a73e2ead4c0dc4f746e68d76dbd839bc",
+      "metadata": {
+        "path": "manifest/outlook-nom-b-pilot-recovery-supplement-bridge.xml",
+        "sha256": "84011cb524dbee960830eabc10941c05ab452dbe75908d4d3fc98e7cdfcaac3c"
+      }
+    },
+    "6d7929c1d9afd68911063039d0349af0ea1b630e9aa358cfc1754733be115446": {
+      "path": "manifest/outlook-nom-b-pilot-recovery-inventory.xml",
+      "sha256": "d3766ea0611a7d5dc431d691c56756d8a73e2ead4c0dc4f746e68d76dbd839bc",
+      "metadata": {
+        "path": "manifest/outlook-nom-b-pilot-recovery-supplement-bridge.xml",
+        "sha256": "84011cb524dbee960830eabc10941c05ab452dbe75908d4d3fc98e7cdfcaac3c"
+      }
+    },
+    "cb160fe504da781c4b970047ee1192abd1bf6bc697acff2a09b32045077f2d0b": {
       "path": "manifest/outlook-nom-b-pilot-recovery-inventory.xml",
       "sha256": "d3766ea0611a7d5dc431d691c56756d8a73e2ead4c0dc4f746e68d76dbd839bc",
       "metadata": {
