@@ -1354,7 +1354,10 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   if (qualification) {
     const [liveSource, liveDeployment, name] = qualification;
     if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID, NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID].includes(releaseId)) {
-      enforce(isDeepStrictEqual(moduleInventory?.map(module => module.id), pilotModules), `${name}_QUALIFICATION_MODULES_INVALID`);
+      const moduleError = releaseId === KEN_NOM_B_WEEKLY_QUALIFICATION_ID
+        ? 'KEN_NOM_B_QUALIFICATION_MODULES_INVALID'
+        : `${name}_QUALIFICATION_MODULES_INVALID`;
+      enforce(isDeepStrictEqual(moduleInventory?.map(module => module.id), pilotModules), moduleError);
     }
     enforce(profile === undefined && prerequisites === null && Array.isArray(paths) && paths.length === 0
       && Object.entries(liveSource).every(([key, value]) => candidate?.[key] === value)
