@@ -9,13 +9,13 @@ import { DeploymentJournal, validateChain, pendingOperations } from './journal.m
 import { stageRelease } from './engine.mjs';
 import { runStagedSmoke } from './smoke.mjs';
 import { qualifyDownloadedArtifact } from '../../rapid-release-artifact.mjs';
-import { NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
+import { isNomBCurrentBaselineQualification } from './trade-fx-runtime-profile.mjs';
 
 
 export function assertHandoverLiveBaseline({ plan, manifest, current }) {
   requireCondition(current.id === plan.previousProductionId && current.sha === manifest.previous.sha,
     'HANDOVER_PRODUCTION_BASELINE_CHANGED');
-  if (manifest.releaseId === NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID) {
+  if (isNomBCurrentBaselineQualification(manifest.releaseId)) {
     requireCondition(current.tradeFxRuntimeDigest === manifest.previous.tradeFxRuntimeDigest
       && current.tradeFxReporterDigest === manifest.previous.tradeFxReporterDigest,
     'HANDOVER_PRODUCTION_REPORTER_CHANGED');
@@ -261,7 +261,7 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
       };
       await stageRelease({ manifest, journal, provider: stagedProvider, build, verifyStageBaseline, handoverQualification: true,
         smoke: values => runStagedSmoke({ ...values, env, requireNormalRole: true }) });
-      if (manifest.releaseId === NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID) {
+      if (isNomBCurrentBaselineQualification(manifest.releaseId)) {
         assertHandoverLiveBaseline({ plan: p, manifest, current: await stagedProvider.currentProduction() });
       }
       const events = (await journal.read()).map(row => row.payload), browser = events.filter(row => row.event === 'smoke.passed').at(-1)?.data;

@@ -2,7 +2,10 @@ import { canonical, digest, isDigest, requireCondition as check, targets } from 
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
 
+export const CURRENT_PREVIEW_SHA = 'bdfa3d053388bba5ddc9f11db32d8350966990ba';
+export const CURRENT_PREVIEW_LIVE_ID = 'dpl_93HWiFQYk2ShcTTRUoRKinoc4Dhv';
 const releasePairs = new Map([
+  [CURRENT_PREVIEW_SHA, CURRENT_PREVIEW_SHA],
   ['2d57216783149cb0368d624e2ef4db954bdd994d', '59882ea38f608fe89ee5cd234f34ce631dee1e4b'],
   ['e0535c3e65b4b6782183257640affa06160edced', '47f50b5dcf25c3678558314e8ae63c22012d593e'],
 ]);
@@ -26,11 +29,15 @@ const scope = 'NomB.PreviewIdentity';
 // Its caller must obtain the source, protection, and enrollment fields from
 // independently verified native provider readbacks under the release lock.
 export function prepareOutlookNomBPreview({
-  candidate, build, live, project, enrollment, expiresAt, operationId, now = Date.now(),
+  candidate, build, live, project, enrollment, sandboxReceipt, expiresAt, operationId, now = Date.now(),
 }) {
   const pins = targets();
   check(isOutlookNomBPreviewBaseline(candidate?.sha, live?.sha) && deploymentId.test(live.id)
     && isDigest(candidate.sourceDigest) && isDigest(candidate.lockDigest), refused);
+  if (candidate.sha === CURRENT_PREVIEW_SHA) {
+    check(live.id === CURRENT_PREVIEW_LIVE_ID && Number.isSafeInteger(sandboxReceipt?.id) && sandboxReceipt.id > 0
+      && isDigest(sandboxReceipt.manifestHash), refused);
+  } else check(sandboxReceipt === undefined, refused);
   check(build?.target === 'preview' && build.candidateSha === candidate.sha
     && build.sourceDigest === candidate.sourceDigest && build.lockDigest === candidate.lockDigest
     && isDigest(build.buildId) && isDigest(build.artifactDigest) && build.qualityPassed === true, refused);
@@ -67,6 +74,7 @@ export function prepareOutlookNomBPreview({
     build: { id: build.buildId, artifactDigest: build.artifactDigest },
     live: { id: live.id, sha: live.sha }, project: { id: project.id, accountId: project.accountId },
     protection: project.ssoProtection.deploymentType, expiresAt, environment,
+    ...(sandboxReceipt ? { sandboxReceipt: { id: sandboxReceipt.id, manifestHash: sandboxReceipt.manifestHash } } : {}),
   };
 }
 
@@ -101,6 +109,8 @@ export function verifyOutlookNomBPreviewDeployment({ plan, deployment, live, pro
     && isDigest(plan.build?.id) && isDigest(plan.build.artifactDigest)
     && plan.environment?.SUPABASE_URL === `https://${pins.supabaseProject}.supabase.co`
     && plan.environment.FCOS_ENABLE_NOMINATION_FILING === 'false'
+    && (plan.candidate.sha !== CURRENT_PREVIEW_SHA || (plan.live.id === CURRENT_PREVIEW_LIVE_ID
+      && Number.isSafeInteger(plan.sandboxReceipt?.id) && plan.sandboxReceipt.id > 0 && isDigest(plan.sandboxReceipt.manifestHash)))
     && Number.isFinite(now) && now < Date.parse(plan.expiresAt)
     && deploymentId.test(deployment?.id || '') && deployment.id !== plan.live.id
     && deployment.projectId === pins.projectId && deployment.ownerId === pins.teamId

@@ -45,6 +45,7 @@ jobs:
           case "$CANDIDATE/$BASELINE" in
             2d57216783149cb0368d624e2ef4db954bdd994d/59882ea38f608fe89ee5cd234f34ce631dee1e4b) pr=500 ;;
             e0535c3e65b4b6782183257640affa06160edced/47f50b5dcf25c3678558314e8ae63c22012d593e) pr=509 ;;
+            bdfa3d053388bba5ddc9f11db32d8350966990ba/bdfa3d053388bba5ddc9f11db32d8350966990ba) pr=live ;;
             *) exit 1 ;;
           esac
           [[ "$ENABLED" == true && "$HANDOVER" =~ ^[1-9][0-9]*$ ]]
@@ -58,7 +59,9 @@ jobs:
           path=".github/workflows/fcos-outlook-nom-b-preview-build.yml"
           test "$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$controller" --jq .sha)" = "$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$GITHUB_SHA" --jq .sha)"
           printf 'controller=%s\n' "$controller" >> "$GITHUB_OUTPUT"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)" = "$CANDIDATE"
+          if [[ "$pr" != live ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)" = "$CANDIDATE"
+          fi
           test "$(curl -fsS --max-time 12 -H 'Cache-Control: no-cache' https://fcos.fcuno.com/app-version.json | jq -er .commit)" = "$BASELINE"
           gh api "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE/check-runs?per_page=100" |
             jq -e --arg sha "$CANDIDATE" '
