@@ -20,7 +20,7 @@ test('pending trader grant is verified, consumed once, and preserves existing pr
         if not exists(select 1 from public.user_profiles where id=$1 and active and user_type='administrator') then raise exception 'not admin'; end if;
       end $$;
       insert into user_profiles values('00000000-0000-0000-0000-000000000001','admin@example.com','Admin','administrator',true,false);
-      insert into permission_groups(id,is_system,is_legacy,revision,permissions,capabilities) values('trader',true,false,1,'{"dashboard":true}','{}');
+      insert into permission_groups(id,is_system,is_legacy,revision,permissions,capabilities) values('operations',true,false,1,'{"dashboard":true}','{}');
       insert into fcos_external_identity_links values('00000000-0000-0000-0000-000000000002','fcuno','https://fcuno.com','ken',null,true,true,true,'ken@cosulich.com.hk','Ken',1,1,null);
     `);
     await db.exec(await readFile(new URL('../supabase/migrations/20261221170000_pending_fcuno_trader.sql', import.meta.url), 'utf8'));
@@ -49,11 +49,11 @@ test('pending trader grant is verified, consumed once, and preserves existing pr
     await db.query(assign);
     assert.equal((await db.query("select count(*)::int as count from permission_access_events where action='pending_trader_assigned'")).rows[0].count, 1);
     assert.equal((await db.query('select * from fcos_pending_trader_reporting_identities()')).rows.length, 1);
-    await db.exec("update permission_groups set revision=revision+1 where id='trader'");
+    await db.exec("update permission_groups set revision=revision+1 where id='operations'");
     assert.equal((await db.query('select * from fcos_pending_trader_reporting_identities()')).rows.length, 1);
-    await db.exec("update permission_groups set permissions='{}' where id='trader'");
+    await db.exec("update permission_groups set permissions='{}' where id='operations'");
     assert.equal((await db.query('select * from fcos_pending_trader_reporting_identities()')).rows.length, 0);
-    await db.exec("update permission_groups set permissions='{\"dashboard\":true}' where id='trader'; update fcos_external_identity_links set auth_user_id='00000000-0000-0000-0000-000000000003' where subject='ken'");
+    await db.exec("update permission_groups set permissions='{\"dashboard\":true}' where id='operations'; update fcos_external_identity_links set auth_user_id='00000000-0000-0000-0000-000000000003' where subject='ken'");
     const consume = "select fcos_consume_pending_trader('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000004') as consumed";
     assert.equal((await db.query(consume)).rows[0].consumed, false);
     await db.exec("insert into fcos_external_identity_sessions values('00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000002',1,1,'https://fcuno.com','ken',now(),now())");
@@ -65,7 +65,7 @@ test('pending trader grant is verified, consumed once, and preserves existing pr
     await db.exec("delete from user_profiles where email='ken@cosulich.com.hk'");
     assert.equal((await db.query(consume)).rows[0].consumed, true);
     assert.equal((await db.query(consume)).rows[0].consumed, false);
-    assert.deepEqual((await db.query("select user_type,active from user_profiles where email='ken@cosulich.com.hk'")).rows[0], {user_type:'trader',active:true});
-    assert.equal((await db.query("select * from user_permission_groups where group_id='trader'")).rows.length, 1);
+    assert.deepEqual((await db.query("select user_type,active from user_profiles where email='ken@cosulich.com.hk'")).rows[0], {user_type:'operations',active:true});
+    assert.equal((await db.query("select * from user_permission_groups where group_id='operations'")).rows.length, 1);
   } finally { await db.close(); }
 });

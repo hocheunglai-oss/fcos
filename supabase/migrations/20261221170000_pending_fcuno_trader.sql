@@ -1,4 +1,5 @@
 begin;
+-- FCOS labels the built-in operations role and permission group Trader.
 create table public.fcos_pending_trader_grants (
  identity_link_id uuid primary key references public.fcos_external_identity_links(id) on delete restrict,
  email text not null, identity_revision bigint not null, group_permissions jsonb not null, group_capabilities jsonb not null,
@@ -13,7 +14,7 @@ create function public.fcos_pending_trader_reporting_identities()
 returns table(id uuid,email text,full_name text) language sql security invoker set search_path='' as $$
  select l.id,l.email,l.full_name from public.fcos_pending_trader_grants g
  join public.fcos_external_identity_links l on l.id=g.identity_link_id
- join public.permission_groups p on p.id='trader' and p.is_system and not p.is_legacy and p.permissions=g.group_permissions and p.capabilities=g.group_capabilities
+ join public.permission_groups p on p.id='operations' and p.is_system and not p.is_legacy and p.permissions=g.group_permissions and p.capabilities=g.group_capabilities
  where l.provider='fcuno' and l.issuer='https://fcuno.com' and l.auth_user_id is null
  and l.source_active and l.use_fcos and l.email_verified
  and lower(l.email)=lower(g.email) and l.revision=g.identity_revision
@@ -46,7 +47,7 @@ begin
  select * into prior from public.fcos_pending_trader_grants where identity_link_id=l.id for update;
  if not p_assign and prior.identity_link_id is null then return jsonb_build_object('id',l.id,'pendingTrader',false); end if;
  if p_assign then
-   select * into g from public.permission_groups where id='trader' and is_system and not is_legacy for update;
+   select * into g from public.permission_groups where id='operations' and is_system and not is_legacy for update;
    if not found or not l.source_active or not l.use_fcos or not l.email_verified or coalesce(btrim(l.email),'')='' or
       exists(select 1 from public.user_profiles u where lower(u.email)=lower(l.email)) or
       exists(select 1 from public.fcos_external_identity_links o where o.id<>l.id and lower(o.email)=lower(l.email) and o.source_active) then
@@ -84,15 +85,15 @@ begin
       and s.auth_user_id=p_auth_user_id and s.identity_link_id=l.id and s.identity_revision=l.revision
       and s.credential_revision=l.credential_revision and s.issuer=l.issuer and s.subject=l.subject
       and (l.revoked_before is null or (s.authenticated_at > l.revoked_before and s.provider_issued_at > l.revoked_before)))
-   or not exists(select 1 from public.permission_groups where id='trader' and is_system and not is_legacy and permissions=grant_row.group_permissions and capabilities=grant_row.group_capabilities)
+   or not exists(select 1 from public.permission_groups where id='operations' and is_system and not is_legacy and permissions=grant_row.group_permissions and capabilities=grant_row.group_capabilities)
    or exists(select 1 from public.user_profiles where id=p_auth_user_id or lower(email)=lower(l.email))
    or exists(select 1 from public.fcos_external_identity_links o where o.id<>l.id and lower(o.email)=lower(l.email) and o.source_active)
  then return false; end if;
  insert into public.user_profiles(id,email,full_name,user_type,active,use_type_defaults)
- values(p_auth_user_id,l.email,coalesce(l.full_name,''),'trader',true,false) on conflict do nothing;
+ values(p_auth_user_id,l.email,coalesce(l.full_name,''),'operations',true,false) on conflict do nothing;
  if not found then return false; end if;
- insert into public.user_permission_groups(user_id,group_id) values(p_auth_user_id,'trader');
- update public.permission_groups set revision=revision+1,updated_at=clock_timestamp() where id='trader';
+ insert into public.user_permission_groups(user_id,group_id) values(p_auth_user_id,'operations');
+ update public.permission_groups set revision=revision+1,updated_at=clock_timestamp() where id='operations';
  insert into public.permission_access_events(actor_user_id,actor_email,action,target_id,new_value)
  values(grant_row.assigned_by,coalesce((select email from public.user_profiles where id=grant_row.assigned_by),''),
    'pending_trader_activated',p_auth_user_id::text,jsonb_build_object('identity_link_id',l.id));
