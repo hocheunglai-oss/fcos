@@ -254,6 +254,12 @@ A successor dispatch requires independent readback of the original run, the prot
 
 Use the existing serialization group and an independently qualified successor. Submit one replacement only. If the shared queue does not admit it, stop and preserve both run IDs. The existing protected handover and exact final Production go-live decisions still apply.
 
+### NOM B Salesforce Production metadata
+
+Use the protected Salesforce metadata workflow for the exact 28-member NOM B package after the controller handover. Production preflight binds sandbox receipt `8732773744`, the current byte-equivalent mirror, and Outlook receipt `8734410686` for the signed mailbox and both synthetic review flows. Read back DEVEE and QAT before presenting the Production gate. The exact native approval covers the 13-member schema bootstrap, one complete Production validation and Quick Deploy from that validation. The package installs the permission set definition with zero assignments. Verify that no pilot or filing rows exist, that `bdfa3d05` still serves FCOS, and that filing remains disabled.
+
+Each provider submission has a durable intent. Read the original job after a timeout. If validation fails after a successful bootstrap, retain the compatible schema, record the failed validation, and prepare a scoped recovery before any new submission. This workflow leaves the FCOS application and the two protected Previews in place.
+
 ### Protected Outlook NOM B Preview
 
 Use the separate credential-free NOM B Preview build workflow for the reviewed application commit and live baseline. The build workflow runs its trusted code from the exact activated controller and includes that SHA in the build receipt. The protected Preview workflow accepts the exact build run and artifact, the active controller, and an owner-recorded enrollment Deployment. It uses the existing protected Preview environment and staging lock. A candidate upload uses the Vercel Preview target with no alias assignment.

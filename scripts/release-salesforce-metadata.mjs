@@ -22,6 +22,7 @@ import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hos
 import { admitNomBQatContinuationCheckpoint, executeNomBQatContinuation, readNomBQatOriginal } from './lib/rapid-release/outlook-nom-b-qat-continuation-hosted.mjs';
 import { executeNomBSchemaSandboxHosted } from './lib/rapid-release/outlook-nom-b-schema-sandbox-hosted.mjs';
 import { isOriginalNomBSchemaRelease, nomBRecoveryPredecessor, verifyNomBRecoveryPredecessor, verifyOriginalNomBSchemaRun } from './lib/rapid-release/outlook-nom-b-schema-recovery.mjs';
+import { readNomBProductionPrerequisites, runNomBProductionHosted } from './lib/rapid-release/outlook-nom-b-production-hosted.mjs';
 import { NOM_B_REPAIRED_SCHEMA } from './lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
 import { matchesHistoricalRoutineSalesforceReport, normalizeRoutineSalesforceReport } from
   './lib/rapid-release/salesforce-native-report-proof.mjs';
@@ -262,12 +263,31 @@ function reviewedReleaseReadbacks({ provider, plan, candidate, scope }) {
 
 // The Salesforce CLI provider is synchronous. Separate workers let the two
 // independent org reads overlap without giving workers GitHub or database secrets.
-async function readSandboxStage({ candidate, plan, stage, installed, receipt, historical }) {
+async function readSandboxStage({ candidate, plan, stage, installed, receipt, historical, nomBSandbox }) {
   check(['devee', 'qat'].includes(stage), 'SALESFORCE_METADATA_RELEASE_READ_SCOPE_CHANGED');
   const environment = fcosSalesforceEnvironment(stage);
   const provider = cliSalesforceProvider({ cwd: candidate, policy, commandEnvironment: process.env });
   const expected = reviewedCheckpointInventory(plan, installed ? { deployment: { status: 'Succeeded' } } : {}, stage);
   await verifyReviewedOrgInventory({ provider, environment, plan, expected });
+  if (nomBSandbox) {
+    const proof = nomBSandbox[stage];
+    const testPlan = stage === 'devee'
+      ? { level: 'RunSpecifiedTests', tests: ['InvoiceControllerTest'], minimumTests: 15 }
+      : plan.binding.testPlan;
+    const expectedComponents = stage === 'devee' ? ['ApexClass:InvoiceControllerTest'] : plan.manifest;
+    const validation = normalizeRoutineSalesforceReport(await provider.report(environment, proof.validation));
+    const deployment = normalizeRoutineSalesforceReport(await provider.report(environment, proof.deployment));
+    assertReviewedJobReport(validation, { environment, jobId: proof.validation, validation: true, testPlan, expectedComponents });
+    assertReviewedJobReport(deployment, { environment, jobId: proof.deployment, testPlan, expectedComponents,
+      quickValidation: { id: proof.validation, report: validation } });
+    for (const report of [validation, deployment]) {
+      const components = report.details.componentSuccesses.filter(entry =>
+        !(entry.componentType === '' && entry.fullName === 'package.xml'));
+      check(components.every(entry => entry.success && !entry.deleted)
+        && sameReviewedComponents(components.map(entry => entry.componentType + ':' + entry.fullName), expectedComponents),
+      'SALESFORCE_NOM_B_PRODUCTION_SANDBOX_JOB_SCOPE_CHANGED');
+    }
+  }
   if (receipt) {
     const { validationJob: validationId, deploymentJob: deploymentId } = receipt;
     const [validation, deployment] = await Promise.all([provider.report(environment, validationId), provider.report(environment, deploymentId)]);
@@ -305,10 +325,10 @@ function sandboxWorker(data, auth) {
   });
 }
 
-async function verifyInParallel({ candidate, plan, auth, installed, reports, historical, prepare }) {
+async function verifyInParallel({ candidate, plan, auth, installed, reports, historical, prepare, nomBSandbox }) {
   const started = performance.now();
   const reads = ['devee', 'qat'].map(stage =>
-    sandboxWorker({ candidate, plan, stage, installed, historical, receipt: reports?.[stage] }, auth));
+    sandboxWorker({ candidate, plan, stage, installed, historical, receipt: reports?.[stage], nomBSandbox }, auth));
   // Always drain both reads before removing the short-lived login directory.
   const results = await Promise.allSettled([...reads, Promise.resolve().then(prepare)]);
   for (const result of results) if (result.status === 'rejected') throw result.reason;
@@ -323,6 +343,8 @@ async function verifySandboxForProduction({ env, scope, cwd, source }) {
   await Promise.all([assertCandidateRef(github, scope.candidateSha), assertLive(scope)]);
   const journal = journalFor(github, scope);
   const chain = await journal.read();
+  if (scope.nomBProduction) return runNomBProductionHosted({ env, cwd, source, ownership, scope, journal,
+    evidenceOnly: true, verifyInventories: verifyInParallel });
   await reviewStageChain(journal, chain, scope);
   if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
   const sandbox = await readProductionSandbox(github, scope, chain, source);
@@ -351,6 +373,8 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   await assertCandidateRef(github, scope.candidateSha);
   await assertLive(scope);
   const chain = await journal.read();
+  if (scope.nomBProduction) return runNomBProductionHosted({ env, cwd, source, ownership, scope, journal,
+    evidenceOnly: false, verifyInventories: verifyInParallel });
   if (scope.nomBQatContinuation) {
     await journal.assertNoUnresolvedOtherRelease();
     return executeNomBQatContinuation({ env, scope, cwd, source, ownership, journal, assertLive });
@@ -531,6 +555,11 @@ async function main(args, env, cwd) {
     await assertLive(scope);
     const journal = journalFor(github, scope);
     const chain = await journal.read();
+    if (scope.nomBProduction) {
+      check(chain.length === 0, 'SALESFORCE_NOM_B_PRODUCTION_ORIGINAL_RUN_EXISTS');
+      await readNomBProductionPrerequisites({ github, scope, journal });
+      return { phase: scope.phase, manifestHash: scope.manifestHash, candidateSha: scope.candidateSha, decision: scope.decision };
+    }
     if (scope.nomBRecovery) {
       await verifyOriginalNomBSchemaRun({ github, scope, chain, workflow: salesforceMetadataWorkflow });
       await journal.assertNoUnresolvedOtherRelease();
