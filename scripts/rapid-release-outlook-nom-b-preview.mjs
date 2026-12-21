@@ -4,7 +4,8 @@ import { assertBuildArtifact } from './lib/rapid-release/build.mjs';
 import { canonical, digest, git, isDigest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './lib/rapid-release/compatibility.mjs';
 import { DeploymentJournal } from './lib/rapid-release/journal.mjs';
-import { prepareOutlookNomBPreview } from './lib/rapid-release/outlook-nom-b-preview-plan.mjs';
+import { CURRENT_PREVIEW_SHA, prepareOutlookNomBPreview } from './lib/rapid-release/outlook-nom-b-preview-plan.mjs';
+import { verifyCurrentNomBSandboxEvidence } from './lib/rapid-release/outlook-nom-b-preview-sandbox-evidence.mjs';
 import { executeOutlookNomBPreviewLifecycle } from './lib/rapid-release/outlook-nom-b-preview-lifecycle.mjs';
 import { executeOutlookNomBPreviewUpload } from './lib/rapid-release/outlook-nom-b-preview-upload.mjs';
 import { readOutlookNomBPreviewRuntime } from './lib/rapid-release/outlook-nom-b-preview-runtime.mjs';
@@ -104,6 +105,9 @@ async function main() {
     }
   };
   await verifyOwner();
+  const verifySandbox = () => plan.candidate.sha === CURRENT_PREVIEW_SHA
+    ? verifyCurrentNomBSandboxEvidence({ github, receipt: plan.sandboxReceipt }) : Promise.resolve();
+  await verifySandbox();
   if (mode === 'preflight') return { requestHash, planHash: digest(plan), artifactId, providerWrites: 0 };
 
   check(URL.parse(env.FCOS_RAPID_DATABASE_URL || '')?.username === fcosConnectionIdentifier('supabase', 'Database release read-only user')
@@ -122,6 +126,7 @@ async function main() {
   const withOwner = (_plan, work) => withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {
     const assertOwner = async () => {
       await verifyOwner();
+      await verifySandbox();
       // The finalized database receipt is checked under the staging lock on every write admission.
       const database = await verifyNativeHandoverDatabase(db, active);
       return digest({ runId, requestHash, handoverId, receiptId: database.databaseReceiptId, workflowBlob: frozen.blobSha });
@@ -142,7 +147,7 @@ async function main() {
     readUploadInputs: async () => {
       await journal.assertNoUnresolvedOtherRelease();
       const [live, project] = await Promise.all([vercel.currentProduction(), vercel.project()]);
-      const inputs = { candidate: plan.candidate, build: receipt, live, project, enrollment,
+      const inputs = { candidate: plan.candidate, build: receipt, live, project, enrollment, sandboxReceipt: plan.sandboxReceipt,
         expiresAt: plan.expiresAt, operationId: plan.operationId };
       check(digest(prepareOutlookNomBPreview(inputs)) === reviewedPlanHash, refused);
       return { inputs, outputDirectory, buildManifest };

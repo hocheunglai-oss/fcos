@@ -235,3 +235,17 @@ test('hosted Preview readback uses the exact protected origin and refuses an ena
   bodies['/api/outlook/nomination-filing'] = [200, { ok: true }];
   await assert.rejects(readOutlookNomBPreviewRuntime(deps), /PREVIEW_RUNTIME_REFUSED/);
 });
+
+test('current live baseline is bound to its deployment and a Salesforce sandbox receipt', () => {
+  const changed = inputs();
+  changed.candidate.sha = changed.live.sha = changed.build.candidateSha = 'bdfa3d053388bba5ddc9f11db32d8350966990ba';
+  changed.live.id = 'dpl_93HWiFQYk2ShcTTRUoRKinoc4Dhv';
+  changed.operationId = 'nom-b-outlook-preview-bdfa3d053388-' + id('a');
+  assert.throws(() => prepareOutlookNomBPreview(changed), refused);
+  changed.sandboxReceipt = { id: 123, manifestHash: 'a'.repeat(64) };
+  const plan = prepareOutlookNomBPreview(changed);
+  assert.equal(plan.environment.FCOS_ENABLE_NOMINATION_FILING, 'false');
+  assert.deepEqual(plan.sandboxReceipt, changed.sandboxReceipt);
+  changed.live.id = 'dpl_Other';
+  assert.throws(() => prepareOutlookNomBPreview(changed), refused);
+});
