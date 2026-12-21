@@ -1,9 +1,12 @@
 import react from '@vitejs/plugin-react'
 import { build, defineConfig } from 'vite'
 import path from 'path'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'url'
 import { resolveAuthRuntimePolicy } from './shared/authRuntimePolicy.js'
 import { verifyOutlookBuild } from './scripts/lib/outlook-build-budget.mjs'
+import { copyOutlookStartupBuild } from './scripts/lib/outlook-startup-build.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -45,6 +48,19 @@ export default defineConfig({
         });
         const outlook = await verifyOutlookBuild(dist);
         process.stdout.write(`[Outlook asset budget] ${outlook.bytes} bytes, ${outlook.gzip} gzip bytes.\n`);
+        // Use the same independent build as the signed Outlook pilot.
+        const startup = await mkdtemp(path.join(tmpdir(), 'fcos-outlook-startup-build-'));
+        try {
+          await build({
+            root: __dirname,
+            configFile: path.resolve(__dirname, 'vite.outlook-startup.config.mjs'),
+            logLevel: 'warn',
+            build: { outDir: startup },
+          });
+          await copyOutlookStartupBuild(startup, dist);
+        } finally {
+          await rm(startup, { recursive: true, force: true });
+        }
       },
     },
     {

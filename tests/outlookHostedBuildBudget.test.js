@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { checkOutlookAssets } from '../scripts/lib/outlook-build-budget.mjs';
+import { startupContentSecurityPolicy } from '../scripts/lib/outlook-startup-policy.mjs';
 
 const worker={name:'pdf.worker.min-Az0.mjs',bytes:1265413,gzip:376093};
 const app={name:'nom-b-ABc.js',bytes:480000,gzip:125000};
@@ -34,6 +35,25 @@ test('the Outlook initial HTML entries cannot statically import PDF assets',asyn
   for (const dependency of [preview,generator]) {
     assert.throws(()=>checkOutlookGraph({...manifest,[pane]:item('pane',{imports:[dependency]})}),/before source preview/);
   }
+});
+
+test('FCOS serves the startup pages with the signed pilot framing policy and no SPA rewrite', () => {
+  const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const catchall = new RegExp('^' + config.rewrites.find(rule => rule.destination === '/index.html').source + '$');
+  for (const path of ['/outlook/nom-b-startup.html', '/outlook/nom-b-startup-review.html']) {
+    assert.equal(catchall.test(path), false);
+    assert.deepEqual(Object.fromEntries(config.headers.find(rule => rule.source === path).headers.map(
+      ({ key, value }) => [key, value])),
+    {
+      'Content-Security-Policy': startupContentSecurityPolicy,
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    });
+  }
+  assert.equal(catchall.test('/api/outlook/nom-b-startup-identity'), false);
+  assert.equal(catchall.test('/settings'), true);
+  assert.equal(config.git.deploymentEnabled, false);
 });
 
 test('the generated protected Outlook add-in exposes the Message Read button on its own origin', () => {
