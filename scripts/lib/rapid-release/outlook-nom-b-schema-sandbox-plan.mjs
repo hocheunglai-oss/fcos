@@ -42,6 +42,14 @@ export const NOM_B_REPAIRED_SCHEMA = Object.freeze({
     'FcosTradePaymentIntegrationTest', 'OverviewReminderTest',
   ].map(name => 'ApexClass:' + name)),
 });
+export const NOM_B_QAT_CONTINUATION = Object.freeze({
+  candidateSha: '7da5a608d606c3dd57bbb1e34ee62e8b437c45fe',
+  sourceTreeHash: 'ead3e5e526db64dc4bb10fa8c22d5e20583675971516b3259080b1ea8c29fb9f',
+  reviewedFingerprint: 'de502aff9b5fb53b8bcd248c70265882a852950950c9ec02bb3c0ac4271e3f16',
+  convertedPackageSha256: '07f71e0887cd25f7285f6e6daa6b7bf56d27ab64b914a78a36596c3f626a07d2',
+  originalRun: 50582107760, originalClosure: 8699342131, qatDiagnostic: '0AfBh000006tKM3KAM',
+});
+
 export function isNomBRepairedSchemaCandidate(sha) {
   return sha === NOM_B_REPAIRED_SCHEMA.candidateSha || sha === NOM_B_REPAIRED_SCHEMA.reviewRefCandidateSha;
 }
@@ -59,13 +67,17 @@ export function verifyNomBSchemaSandboxPlan({ admission, reviewed, expected, tar
   const salesforce = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce');
   const environment = salesforce?.environments.find(item => item.key === target?.key);
   const recovered = expected?.bridgeSourceSha === NOM_B_REPAIRED_SCHEMA.candidateSha;
-  const expectedComponents = recovered ? [...NOM_B_BRIDGE_COMPONENTS, ...NOM_B_REPAIRED_SCHEMA.testComponents] : NOM_B_BRIDGE_COMPONENTS;
+  const continuation = admission?.nomBQatContinuation === true;
+  const expectedComponents = recovered ? [...NOM_B_BRIDGE_COMPONENTS, ...NOM_B_REPAIRED_SCHEMA.testComponents, ...(continuation ? ['ApexClass:InvoiceControllerTest'] : [])] : NOM_B_BRIDGE_COMPONENTS;
   requireScope(admission?.phase === 'sandbox' && isSha(admission.candidateSha)
     && admission.candidateSha === expected?.candidateSha && isSha(expected?.controllerSha)
     && (recovered
-      ? isNomBRepairedSchemaCandidate(expected.candidateSha)
-        && ['sourceTreeHash', 'reviewedFingerprint', 'convertedPackageSha256', 'bootstrapSha256', 'convertedBootstrapSha256']
-        .every(key => expected[key] === NOM_B_REPAIRED_SCHEMA[key])
+      ? (continuation
+        ? expected.candidateSha === NOM_B_QAT_CONTINUATION.candidateSha
+          && ['sourceTreeHash', 'reviewedFingerprint', 'convertedPackageSha256'].every(key => expected[key] === NOM_B_QAT_CONTINUATION[key])
+        : isNomBRepairedSchemaCandidate(expected.candidateSha)
+          && ['sourceTreeHash', 'reviewedFingerprint', 'convertedPackageSha256'].every(key => expected[key] === NOM_B_REPAIRED_SCHEMA[key]))
+        && ['bootstrapSha256', 'convertedBootstrapSha256'].every(key => expected[key] === NOM_B_REPAIRED_SCHEMA[key])
       : expected.bridgeSourceSha === NOM_B_BRIDGE_CANDIDATE && expected.sourceTreeHash === NOM_B_BRIDGE_SOURCE_TREE)
     && admission.controllerSha === expected.controllerSha
     && ['devee', 'qat'].includes(target?.key) && environment?.isSandbox === true
