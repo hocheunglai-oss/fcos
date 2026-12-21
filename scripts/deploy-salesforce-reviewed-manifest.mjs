@@ -14,7 +14,7 @@ import { assertLegacySalesforceDocumentAdmission } from './lib/salesforce-legacy
 import { comparePermissionSetDefinition, verifyPermissionSetCatalog } from './lib/salesforce-permission-projection.mjs';
 import { normalizeTradingFxDeniedProfile, tradingFxProductionInventoryScope, tradingFxSalesSupportPath } from './lib/rapid-release/trading-fx-production-inventory.mjs';
 import { supportsTradingFxFormulaWitness, verifyTradingFxFormulaWitnesses } from './lib/salesforce-trading-fx-formula-evidence.mjs';
-import { NOM_B_REPAIRED_SCHEMA } from './lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
+import { NOM_B_REPAIRED_SCHEMA, NOM_B_QAT_CONTINUATION } from './lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const POLICY = FCOS_CONNECTION_POLICY.providers.find(({ id }) => id === 'salesforce');
@@ -68,7 +68,8 @@ export function equivalentNomBPilotScopeObject(fingerprint, name, source, native
   // DEVEE bootstrap 0AfHF000007QZz00AG returned the reviewed private-sharing
   // object with seven additional explicit defaults. Admit only that exact export.
   return (fingerprint === 'bd42a7935056db45acf70baa380f2c2d124e947d58e13acd55432f94669ee7bf'
-    || fingerprint === NOM_B_REPAIRED_SCHEMA.reviewedFingerprint)
+    || fingerprint === NOM_B_REPAIRED_SCHEMA.reviewedFingerprint
+    || fingerprint === NOM_B_QAT_CONTINUATION.reviewedFingerprint)
     && name === 'objects/FCOS_NomB_Pilot_Scope__c/FCOS_NomB_Pilot_Scope__c.object-meta.xml'
     && salesforcePromotionHash(source) === '363df3f905c95d6ffe1d5e759bec4ca99345dde8a9933fee442eacc0f8edcd8a'
     && salesforcePromotionHash(native) === 'eed590bfbab7c5b261ffe63e50c3e382cb75e6ecb9201e093d9c1b6dd2b9d187';
@@ -141,13 +142,19 @@ export function hasDisabledInvoiceTestProfileWitness(bytes) {
 }
 
 const nomBRecoveryTestNames = NOM_B_REPAIRED_SCHEMA.testComponents.map(id => id.split(':')[1]).sort();
+const nomBRecoveryClasses = fingerprint => {
+  if (fingerprint === NOM_B_REPAIRED_SCHEMA.reviewedFingerprint) return nomBRecoveryTestNames;
+  if (fingerprint === NOM_B_QAT_CONTINUATION.reviewedFingerprint) return [...nomBRecoveryTestNames, 'InvoiceControllerTest'].sort();
+  return [];
+};
 const apexAccessRows = /^    <classAccesses>\n        <apexClass>([^<]+)<\/apexClass>\n        <enabled>(true|false)<\/enabled>\n    <\/classAccesses>\n/gmu;
 
 export function reconstructNomBRecoveryProfile(bytes, expected, fingerprint) {
-  if (fingerprint !== NOM_B_REPAIRED_SCHEMA.reviewedFingerprint || !expected) return null;
+  const classes = nomBRecoveryClasses(fingerprint);
+  if (!classes.length || !expected) return null;
   let xml = bytes.toString('utf8');
   if (!Buffer.from(xml).equals(bytes)) return null;
-  for (const name of nomBRecoveryTestNames) {
+  for (const name of classes) {
     const entries = [...xml.matchAll(apexAccessRows)];
     if (!entries.length || xml.includes(`<apexClass>${name}</apexClass>`)) return null;
     const last = entries.at(-1);
@@ -159,9 +166,11 @@ export function reconstructNomBRecoveryProfile(bytes, expected, fingerprint) {
   return restored.length === expected.size && salesforcePromotionHash(restored) === expected.sha256 ? restored : null;
 }
 
-export function hasDeniedNomBRecoveryProfileWitness(bytes) {
+export function hasDeniedNomBRecoveryProfileWitness(bytes, fingerprint = NOM_B_REPAIRED_SCHEMA.reviewedFingerprint) {
+  const classes = nomBRecoveryClasses(fingerprint);
+  if (!classes.length) return false;
   const entries = [...bytes.toString('utf8').matchAll(apexAccessRows)];
-  return nomBRecoveryTestNames.every(name => {
+  return classes.every(name => {
     const rows = entries.filter(row => row[1] === name);
     return rows.length === 1 && rows[0][2] === 'false';
   });
@@ -954,23 +963,23 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         const observed = readReviewedInventory(root, { nativeExport, supplementalRoot, matchingSupplementalPaths });
         let inventoryFiles = observed.files;
         let rawProfileEvidence;
-        if (nativeExport && nativeBootstrap && !expectedSourceTreeHash
-          && plan.fingerprint === NOM_B_REPAIRED_SCHEMA.reviewedFingerprint
-          && NOM_B_REPAIRED_SCHEMA.testComponents.every(id => presentComponents.includes(id))) {
+        const deniedNomBClasses = nomBRecoveryClasses(plan.fingerprint);
+        if (nativeExport && nativeBootstrap && !expectedSourceTreeHash && deniedNomBClasses.length
+          && deniedNomBClasses.every(name => presentComponents.includes(`ApexClass:${name}`))) {
           const known = expectedInventory[salesSupportProfilePath];
           const found = observed.files[salesSupportProfilePath];
           if (known && found && found.sha256 !== known.sha256
             && reconstructNomBRecoveryProfile(readFileSync(safeProjectFile(root, salesSupportProfilePath)), known, plan.fingerprint)) {
             const version = bytes.toString('utf8').match(/<version>\s*(\d+\.0)\s*<\/version>/u)?.[1];
             if (!version) throw new Error('NOM B profile evidence requires an explicit metadata API version.');
-            const members = nomBRecoveryTestNames.map(name => `<members>${name}</members>`).join('');
+            const members = deniedNomBClasses.map(name => `<members>${name}</members>`).join('');
             const witnessManifest = Buffer.from('<?xml version="1.0" encoding="UTF-8"?>\n'
               + '<Package xmlns="http://soap.sforce.com/2006/04/metadata">'
               + `<types>${members}<name>ApexClass</name></types><types><members>Sales Support</members><name>Profile</name></types>`
               + `<version>${version}</version></Package>\n`);
             const witnessJobId = retrieve(witnessManifest, 'nom-b-recovery-profile.xml', 'nom-b-recovery-profile');
             const witness = readFileSync(safeProjectFile(path.join(project, 'nom-b-recovery-profile'), salesSupportProfilePath));
-            if (!hasDeniedNomBRecoveryProfileWitness(witness)) throw new Error('NOM B test class profile denials could not be verified.');
+            if (!hasDeniedNomBRecoveryProfileWitness(witness, plan.fingerprint)) throw new Error('NOM B test class profile denials could not be verified.');
             rawProfileEvidence = { rawProfileDigest: found.sha256, rawInventoryDigest: observed.inventoryHash,
               profileWitness: { jobId: witnessJobId, manifestSha256: salesforcePromotionHash(witnessManifest),
                 profileSha256: salesforcePromotionHash(witness) } };

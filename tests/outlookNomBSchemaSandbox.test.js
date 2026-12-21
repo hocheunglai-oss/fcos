@@ -154,6 +154,24 @@ test('NOM B profile readback reconstructs only the pinned test denials with a se
   assert.equal(hasDeniedNomBRecoveryProfileWitness(profile(...denials, denials[0])), false);
 });
 
+test('QAT successor witnesses all ten omitted class denials without admitting an enabled class', async () => {
+  const { NOM_B_QAT_CONTINUATION } = await import('../scripts/lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs');
+  const fingerprint = NOM_B_QAT_CONTINUATION.reviewedFingerprint;
+  const profile = rows => Buffer.from('<Profile>\n' + rows.map(([name, enabled]) =>
+    `    <classAccesses>\n        <apexClass>${name}</apexClass>\n        <enabled>${enabled}</enabled>\n    </classAccesses>\n`).join('') + '</Profile>\n');
+  const classes = [...NOM_B_REPAIRED_SCHEMA.testComponents.map(id => id.split(':')[1]), 'InvoiceControllerTest'].sort();
+  const denials = classes.map(name => [name, false]);
+  const raw = profile([['Before', true], ['ZAfter', true]]);
+  const expected = profile([['Before', true], ...denials, ['ZAfter', true]]);
+  const pin = { size: expected.length, sha256: salesforcePromotionHash(expected) };
+  assert.deepEqual(reconstructNomBRecoveryProfile(raw, pin, fingerprint), expected);
+  assert.equal(reconstructNomBRecoveryProfile(raw, pin, NOM_B_REPAIRED_SCHEMA.reviewedFingerprint), null);
+  assert.equal(hasDeniedNomBRecoveryProfileWitness(profile(denials), fingerprint), true);
+  assert.equal(hasDeniedNomBRecoveryProfileWitness(profile(denials.filter(([name]) => name !== 'InvoiceControllerTest')), fingerprint), false);
+  assert.equal(hasDeniedNomBRecoveryProfileWitness(profile(denials.map(([name]) => [name, name === 'InvoiceControllerTest'])), fingerprint), false);
+  assert.equal(hasDeniedNomBRecoveryProfileWitness(profile([...denials, ['InvoiceControllerTest', false]]), fingerprint), false);
+});
+
 test('continuation reconciles exact all-or-none schema job through read-only provider methods', async () => {
   const { reviewed: plan } = fixture();
   plan.binding.manifestSha256 = hash('7');
