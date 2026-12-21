@@ -18,8 +18,12 @@ async function main(env) {
     && env.GITHUB_WORKFLOW_SHA === env.GITHUB_SHA && git(process.cwd(), ['rev-parse', 'HEAD']) === env.GITHUB_SHA,
   'OUTLOOK_NOM_B_CLOSURE_RUNNER_MISMATCH');
   const github = githubClient({ token: env.GITHUB_TOKEN, candidateSha: original.candidate, actions: true });
-  const identity = await github.identity();
-  check(identity.repo.id === original.repositoryId && identity.user.id === original.botId,
+  const ownerAccess = githubClient({ token: env.FCOS_RAPID_CLOSURE_GITHUB_TOKEN,
+    candidateSha: original.candidate, actions: false });
+  const [identity, administrator] = await Promise.all([github.identity(), ownerAccess.identity()]);
+  check(identity.repo.id === original.repositoryId && identity.user.id === original.botId
+    && administrator.repo.id === original.repositoryId && owner(administrator.user)
+    && administrator.repo.permissions?.admin === true,
     'OUTLOOK_NOM_B_CLOSURE_REPOSITORY_MISMATCH');
   const runId = Number(env.GITHUB_RUN_ID);
   const runPath = repo + '/actions/runs/' + runId;
@@ -28,7 +32,7 @@ async function main(env) {
     manifestHash: original.planHash, actorIds: [original.botId] });
   const [run, source, jobs, protection, approvals, handoverRecord] = await Promise.all([
     github.read(runPath), github.read(sourcePath), github.read(sourcePath + '/attempts/1/jobs?per_page=100'),
-    github.read(repo + '/environments/' + environment), github.read(runPath + '/approvals'),
+    ownerAccess.read(repo + '/environments/' + environment), ownerAccess.read(runPath + '/approvals'),
     github.read(repo + '/deployments/' + original.handoverId),
   ]);
   check(run.id === runId && run.run_attempt === 1 && run.status === 'in_progress' && run.event === 'workflow_dispatch'
@@ -52,8 +56,8 @@ async function main(env) {
   return withPinnedReadOnlyDatabase({ env, lockStage: true }, async db => {
     const [main, pointer, enabled, database, records] = await Promise.all([
       github.read(repo + '/branches/main'),
-      github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
-      github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_ENABLED'),
+      ownerAccess.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
+      ownerAccess.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_ENABLED'),
       verifyNativeHandoverDatabase(db, handover),
       journal.read(),
     ]);
