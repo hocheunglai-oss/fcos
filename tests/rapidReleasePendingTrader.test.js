@@ -65,6 +65,30 @@ test('pending Trader controller qualification cannot enter ordinary staging/prom
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /CONTROLLER_QUALIFICATION_ONLY/);
 });
 
+test('NOM B controller qualifies only against the complete live Pending Trader baseline', async () => {
+  const { NOM_B_POST_PENDING_TRADER_LIVE: previous, NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID: releaseId } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const input = { candidate: PENDING_TRADER_RELEASE.candidate, previous, publicEnvironment, moduleInventory,
+    paths: [], releaseId, controllerSha: 'a'.repeat(40) };
+  const manifest = createManifest(input);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  for (const phase of ['stage', 'promote']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase }), /CONTROLLER_QUALIFICATION_ONLY/);
+  }
+  assert.throws(() => createManifest({ ...input, moduleInventory: moduleInventory.slice(1) }), /QUALIFICATION_MODULES_INVALID/);
+  for (const key of ['schemaDigest', 'tradeFxReporterDigest', 'configurationDigest']) {
+    assert.throws(() => createManifest({ ...input, previous: { ...previous, [key]: 'f'.repeat(64) } }), /QUALIFICATION_SCOPE_INVALID/);
+  }
+  assert.throws(() => createManifest({ ...input, paths: ['api/_pendingTraderAccess.js'] }), /QUALIFICATION_SCOPE_INVALID/);
+  const { assertHandoverLiveBaseline } = await import('../scripts/lib/rapid-release/handover-adapter.mjs');
+  const live = { id: previous.deploymentId, sha: previous.sha, tradeFxRuntimeDigest: previous.tradeFxRuntimeDigest,
+    tradeFxReporterDigest: previous.tradeFxReporterDigest };
+  const qualification = { plan: { previousProductionId: previous.deploymentId }, manifest, current: live };
+  assert.doesNotThrow(() => assertHandoverLiveBaseline(qualification));
+  assert.throws(() => assertHandoverLiveBaseline({ ...qualification, current: { ...live, tradeFxReporterDigest: undefined } }),
+    /HANDOVER_PRODUCTION_REPORTER_CHANGED/);
+});
+
 test('pending grant adapter digest and secret projection jointly bind only the new migration', async () => {
   const load = name => readFile(new URL('../' + name, import.meta.url), 'utf8');
   const registry = JSON.parse(await load('config/rapid-release-adapters.json'));
