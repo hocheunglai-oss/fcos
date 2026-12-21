@@ -159,6 +159,12 @@ test('the existing protected review ref verifier admits a tracked routine manife
   assert.equal(verifySalesforceReviewSource(args).salesforceFingerprint, reviewed.fingerprint);
   assert.throws(() => verifySalesforceReviewSource({ ...args, manifest: { ...manifest, reviewedFingerprint: hash('d') } }),
     /SALESFORCE_METADATA_RELEASE_SOURCE_CHANGED/);
+  write('.github/workflows/fcos-rapid-release.yml', 'name: Protected release\n');
+  const alignedSource = commit('refresh protected workflow only');
+  assert.throws(() => verifySalesforceReviewSource(args), /SALESFORCE_REVIEW_SOURCE_DEPLOYMENT_DISABLED_REQUIRED/);
+  const aligned = verifySalesforceReviewSource({ ...args, candidateSha: alignedSource,
+    manifest: { ...manifest, candidateSha: alignedSource } });
+  assert.equal(aligned.salesforceFingerprint, reviewed.fingerprint);
 });
 
 
