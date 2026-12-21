@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   reviewedRoutineReporterBlobs, routineReporterScope, matchesRoutineRelease, workNotificationActionPaths,
+  outlookStartupRelease, outlookStartupScope,
 } from './routine-reporter-scope.mjs';
 import { isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
@@ -22,6 +23,11 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const v1 = matchesRoutineRelease(candidate, manifest?.releaseId);
   const scope = v1 ? routineReporterScope(manifest?.paths) : null;
   check(!v1 || scope !== null, fail);
+  const outlookStartup = scope === outlookStartupScope;
+  if (outlookStartup || candidate === outlookStartupRelease.candidate.sha) {
+    check(outlookStartup && previous === outlookStartupRelease.previousSha
+      && Object.entries(outlookStartupRelease.candidate).every(([key, value]) => manifest.candidate[key] === value), fail);
+  }
   // A malformed v1 identifier must never fall through to the legacy path.
   check(v1 || !String(manifest?.releaseId || '').includes('-routine-app-v1'), fail);
   const { repository, account } = targets(), route = `/repos/${repository}`;
@@ -40,6 +46,7 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   check(matches.length === 1, fail);
   const validPr = pr => pr?.state === 'open' && pr.draft === false && pr.user?.login === account && pr.user?.id === 265701760
     && Number.isSafeInteger(pr.number) && pr.number > 0
+    && (!outlookStartup || pr.number === outlookStartupRelease.prNumber)
     && pr.head?.sha === candidate && pr.base?.sha === previous
     && pr.head?.repo?.id === repo.id && pr.base?.repo?.id === repo.id
     && pr.head?.repo?.full_name === repository && pr.base?.repo?.full_name === repository;
@@ -84,7 +91,7 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const before = entries(baseTree), after = entries(candidateTree);
   check(candidateTree.sha === commit.tree.sha && baseCommit?.sha === previous
     && isSha(baseCommit.tree?.sha) && baseTree.sha === baseCommit.tree.sha, fail);
-  if (v1) {
+  if (v1 && !outlookStartup) {
     for (const path of ['package.json', 'package-lock.json']) {
       const a = before.get(path), b = after.get(path);
       check(a?.type === 'blob' && a.mode === '100644' && b?.type === 'blob'

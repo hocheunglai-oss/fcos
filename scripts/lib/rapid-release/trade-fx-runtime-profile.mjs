@@ -5,7 +5,8 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
-import { decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookTermsRecoveryId, updatesRecoveryId, routineReporterScope } from './routine-reporter-scope.mjs';
+import { decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
+  outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
 export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
@@ -512,6 +513,11 @@ export function isRoutineAppReporterContinuation(manifest) {
     && matchesRoutineRelease(sha, manifest.releaseId);
 }
 
+export function isOutlookStartupContinuation(manifest) {
+  return manifest?.candidate?.sha === outlookStartupRelease.candidate.sha
+    && isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === outlookStartupScope;
+}
+
 export function requiresDashboardExpectedProfitSmoke(manifest) {
   return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'dashboard-expected-profit';
 }
@@ -790,13 +796,14 @@ export function carriesTermsPilot(manifest) {
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
     || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
     || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest)
-    || isDecemberDashboardPilotRecovery(manifest);
+    || isDecemberDashboardPilotRecovery(manifest) || isOutlookStartupContinuation(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
   if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest)
-    && !isDecemberDashboardPilotRecovery(manifest)) || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
+    && !isDecemberDashboardPilotRecovery(manifest) && !isOutlookStartupContinuation(manifest))
+    || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
   enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
     'OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH');
@@ -946,17 +953,21 @@ export const NOM_B_SCHEMA_RECOVERY_QUALIFICATION_ID = 'rapid-59882ea38f60-nom-b-
 reporterHandoverAnchors.set(NOM_B_SCHEMA_RECOVERY_QUALIFICATION_ID,
   [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'NOM_B_SCHEMA_RECOVERY']);
 
-const nomBAfterDashboardSource = Object.freeze({
-  sha: '47f50b5dcf25c3678558314e8ae63c22012d593e',
+export const OUTLOOK_STARTUP_BASE_SOURCE = Object.freeze({
+  sha: outlookStartupRelease.previousSha,
   sourceDigest: '7248e4150715327c1c1f95daccd5282adab1189392bebe123b1597ac2d767715',
   lockDigest: 'f74798f4d7b49a29d92341fe41346c5caaedbe4cf116e6218ab8d97f93e7ce23',
 });
+export const OUTLOOK_STARTUP_LIVE = Object.freeze({
+  ...ELEKTRA_POST_DOLPHIN_LIVE,
+  sha: OUTLOOK_STARTUP_BASE_SOURCE.sha,
+  deploymentId: 'dpl_4xXdrg9CyFUenqDYGzrJPdDHbmuS',
+});
 reporterHandoverAnchors.set('rapid-47f50b5dcf25-nom-b-schema-recovery-qualification',
-  [nomBAfterDashboardSource, Object.freeze({
-    ...ELEKTRA_POST_DOLPHIN_LIVE,
-    sha: nomBAfterDashboardSource.sha,
-    deploymentId: 'dpl_4xXdrg9CyFUenqDYGzrJPdDHbmuS',
-  }), 'NOM_B_AFTER_DASHBOARD_SCHEMA_RECOVERY']);
+  [OUTLOOK_STARTUP_BASE_SOURCE, OUTLOOK_STARTUP_LIVE, 'NOM_B_AFTER_DASHBOARD_SCHEMA_RECOVERY']);
+export const OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID = 'rapid-47f50b5dcf25-outlook-startup-release-qualification';
+reporterHandoverAnchors.set(OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID,
+  [OUTLOOK_STARTUP_BASE_SOURCE, OUTLOOK_STARTUP_LIVE, 'OUTLOOK_STARTUP_RELEASE']);
 
 export const DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-59882ea38f60-dashboard-december-controller-qualification';
 reporterHandoverAnchors.set(DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID,
@@ -1162,7 +1173,7 @@ export function isReleaseListReporterContinuation(manifest) {
 export function isReleaseListControllerQualification(manifest) {
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
-    OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID,
+    OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID, OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID,
     ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
     VARIABLE_CHARGE_PAIRED_GM_HANDOVER_QUALIFICATION_ID, VARIABLE_CHARGE_PAIRED_GM_AUDIT_QUALIFICATION_ID,
     VARIABLE_CHARGE_PAIRED_GM_SCHEMA_ORDER_QUALIFICATION_ID, ELEKTRA_POST_DOLPHIN_QUALIFICATION_ID,
@@ -1277,6 +1288,14 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     `${name}_CONTROLLER_QUALIFICATION_SCOPE_INVALID`);
     return;
   }
+  const routineScope = routineReporterScope(paths);
+  if (routineScope === outlookStartupScope || candidate?.sha === outlookStartupRelease.candidate.sha
+    || releaseId === routineReporterReleaseId(outlookStartupRelease.candidate.sha)) {
+    enforce(isOutlookStartupContinuation({ runtimeProfile: profile, releaseId, candidate, paths })
+      && Object.entries(outlookStartupRelease.candidate).every(([key, value]) => candidate?.[key] === value)
+      && Object.entries(OUTLOOK_STARTUP_LIVE).every(([key, value]) => previous?.[key] === value)
+      && isDeepStrictEqual(selection?.modules, pilotModules), 'OUTLOOK_STARTUP_RELEASE_SCOPE_INVALID');
+  }
   if (/^rapid-[a-f0-9]{12}-nom-b-weekly-activation-v1$/u.test(releaseId || '')) {
     const needed = ['admin','cashflow_forecast','dashboard','markets','settings','buyer_invoices'];
     enforce(isNomBWeeklyActivationContinuation({runtimeProfile:profile,releaseId,candidate})
@@ -1296,40 +1315,40 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
     if ([decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId)) {
-      enforce(routineReporterScope(paths) === 'dashboard-december-reconciliation'
+      enforce(routineScope === 'dashboard-december-reconciliation'
         && Object.entries(ELEKTRA_POST_DOLPHIN_LIVE).every(([key, value]) => previous?.[key] === value)
         && candidate?.lockDigest === VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate.lockDigest
         && (releaseId !== decemberDashboardPilotRecoveryId || selection?.modules.includes('terms_management')),
       'DECEMBER_DASHBOARD_RECOVERY_BASELINE_INVALID');
     }
     if (releaseId === outlookTermsRecoveryId) {
-      enforce(routineReporterScope(paths) === 'outlook-hosted-nom-b'
+      enforce(routineScope === 'outlook-hosted-nom-b'
         && Object.entries(OUTLOOK_DEVEE_PILOT_LIVE).every(([key,value]) => previous?.[key] === value)
         && selection?.modules.includes('terms_management'), 'OUTLOOK_TERMS_PILOT_BASELINE_INVALID');
     }
-    if (routineReporterScope(paths) === 'outlook-native-handoff-fix') {
+    if (routineScope === 'outlook-native-handoff-fix') {
       enforce(isOutlookNativeHandoffFix({ runtimeProfile: profile, releaseId, candidate, paths })
         && Object.entries(outlookNativeHandoffBaselines.get(candidate.sha)).every(([key,value]) => previous?.[key] === value)
         && candidate?.lockDigest === outlookNativeHandoffSource.lockDigest
         && selection?.modules.includes('terms_management'), 'OUTLOOK_NATIVE_HANDOFF_BASELINE_INVALID');
     }
-    if (routineReporterScope(paths) === 'bimco-priority') {
+    if (routineScope === 'bimco-priority') {
       enforce(candidate?.sha === '5bebe643556a098143a6b8936db17748337aa5b6'
         && Object.entries(BIMCO_PRIORITY_LIVE).every(([key, value]) => previous?.[key] === value)
         && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
         && selection?.modules.includes('terms_management'), 'BIMCO_PRIORITY_BASELINE_INVALID');
     }
-    if (routineReporterScope(paths) === 'bimco-prefill') {
+    if (routineScope === 'bimco-prefill') {
       enforce(candidate?.sha === '7541a95c7ea7d62a1bd1fd4c2eed6c5c78a8d1b3'
         && Object.entries(BIMCO_PREFILL_BASELINE).every(([key, value]) => previous?.[key] === value)
         && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
         && selection?.modules.includes('terms_management'), 'BIMCO_PREFILL_BASELINE_INVALID');
     }
-    if (routineReporterScope(paths) === 'variable-charge-bdn-delivery') {
+    if (routineScope === 'variable-charge-bdn-delivery') {
       enforce(['terms_management', 'buyer_invoices'].every(id => selection?.modules.includes(id)),
         'VARIABLE_CHARGE_BDN_SMOKE_SCOPE_INVALID');
     }
-    if (routineReporterScope(paths) === 'buyer-invoice-overdue') {
+    if (routineScope === 'buyer-invoice-overdue') {
       enforce(Object.entries(AI_MODEL_CATALOG_LIVE).every(([key, value]) => previous?.[key] === value)
         && candidate?.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
         && selection?.modules.includes('terms_management'), 'BUYER_INVOICE_OVERDUE_BASELINE_INVALID');
@@ -1344,7 +1363,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
       && selection?.salesforce === false && selection.database === false && selection.broad === true && selection.normalRole === true
       && Array.isArray(selection.modules) && needed.every(id => selection.modules.includes(id))
-      && routineReporterScope(paths) !== null,
+      && routineScope !== null,
     'ROUTINE_APP_REPORTER_SCOPE_INVALID');
     return;
   }

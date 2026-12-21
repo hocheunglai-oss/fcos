@@ -14,12 +14,12 @@ import {
   RELEASE_LIST_REPORTER_RELEASE, ROUTINE_SPEED_LIVE,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, weeklyActivationPaths, weeklyActivationReleaseId,
-  assertOutlookTermsPilotDeployment, carriesTermsPilot, tradeFxRuntimeProfileArgs,
+  assertOutlookTermsPilotDeployment, carriesTermsPilot, tradeFxRuntimeProfileArgs, OUTLOOK_STARTUP_BASE_SOURCE, OUTLOOK_STARTUP_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 import {
   dashboardExpectedProfitPaths, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryCandidate, decemberDashboardRecoveryId,
-  reviewedRoutineReporterBlobs, routineReporterReleaseId,
+  outlookStartupRelease, outlookStartupScope, reviewedRoutineReporterBlobs, routineReporterReleaseId,
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
 const { repository, account, supabaseProject } = targets();
@@ -341,6 +341,68 @@ test('routine lineage follows a complete v1 predecessor but rejects lock or sche
   const schemaMismatch = graph();
   await assert.rejects(shadow(schemaMismatch, routineCandidate(2, { ...previous, schemaDigest: 'e'.repeat(64) })), refused);
   assert.deepEqual(schemaMismatch.reads, [first.candidate.sha]);
+});
+
+test('later routine releases prove the new lock through the exact Startup-to-Dashboard transition', async () => {
+  const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(module => module.id !== 'xero_portal'),
+    { id: 'terms_management', path: '/terms-management' }];
+  const withTerms = events => {
+    const smoke = events.find(([event]) => event === 'smoke.passed')[1];
+    const path = '/api/functions/termsReviewList';
+    smoke.normalRoleEvidence.reads.push({ module: 'terms_management', path, authenticated: true, status: 200, dataVerified: true });
+    smoke.normalRoleEvidence.desktopChecks = [{ module: 'terms_management', route: '/terms-management', rendered: true,
+      businessSurface: true, dataSource: path }];
+    return smoke;
+  };
+  const dashboard = routineCandidate(1, ELEKTRA_POST_DOLPHIN_LIVE, {
+    candidate: OUTLOOK_STARTUP_BASE_SOURCE, releaseId: decemberDashboardPilotRecoveryId, moduleInventory,
+    paths: reviewedRoutineReporterBlobs['dashboard-december-reconciliation'].map(([path]) => path),
+  });
+  const startup = routineCandidate(2, OUTLOOK_STARTUP_LIVE, {
+    candidate: outlookStartupRelease.candidate, releaseId: routineReporterReleaseId(outlookStartupRelease.candidate.sha),
+    paths: reviewedRoutineReporterBlobs[outlookStartupScope].map(([path]) => path), moduleInventory,
+  });
+  const installed = { ...OUTLOOK_STARTUP_LIVE, sha: startup.candidate.sha, deploymentId: 'dpl_Startup' };
+  const successor = routineCandidate(3, installed, { candidate: { ...routineCandidate(3).candidate, lockDigest: startup.candidate.lockDigest } });
+  const oldEvents = journalEvents(dashboard, OUTLOOK_STARTUP_LIVE.deploymentId);
+  withTerms(oldEvents).dashboardGpAxis = { currenciesVerified: 2, statesVerified: 3, axesVerified: true, seriesVerified: true, hoverVerified: true };
+  const newEvents = journalEvents(startup, installed.deploymentId);
+  withTerms(newEvents).outlookStartup = { pilotReceipt: 8717815809, pagesVerified: 2, filingDisabled: true,
+    identityDisabled: true, originalPreviewProtected: true };
+  const reachedPairedCharge = new Error('Exact paired-charge predecessor reached');
+  const graph = (dashboardManifest = dashboard, startEvents = newEvents) => {
+    const reads = [];
+    return { reads, pages: async path => {
+      const sha = new URL(path, 'https://api.github.com').searchParams.get('sha');
+      reads.push(sha);
+      if (sha === ELEKTRA_POST_DOLPHIN_LIVE.sha) throw reachedPairedCharge;
+      if (sha === startup.candidate.sha) return journal(startup, startEvents);
+      assert.equal(sha, OUTLOOK_STARTUP_LIVE.sha);
+      const dashboardEvents = dashboardManifest === dashboard ? oldEvents : journalEvents(dashboardManifest, OUTLOOK_STARTUP_LIVE.deploymentId);
+      return journal(dashboardManifest, dashboardEvents);
+    } };
+  };
+
+  const coherent = graph();
+  await assert.rejects(shadow(coherent, successor), error => error === reachedPairedCharge);
+  assert.deepEqual(coherent.reads, [startup.candidate.sha, OUTLOOK_STARTUP_LIVE.sha, ELEKTRA_POST_DOLPHIN_LIVE.sha]);
+  const direct = graph();
+  await assert.rejects(readStemFixedReporterPredecessor({ github: direct, manifest: startup }), error => error === reachedPairedCharge);
+  assert.deepEqual(direct.reads, [OUTLOOK_STARTUP_LIVE.sha, ELEKTRA_POST_DOLPHIN_LIVE.sha]);
+  const oldLock = graph();
+  await assert.rejects(shadow(oldLock, routineCandidate(3, installed, { candidate: { ...successor.candidate, lockDigest: dashboard.candidate.lockDigest } })), refused);
+  assert.deepEqual(oldLock.reads, [startup.candidate.sha]);
+
+  const altered = routineCandidate(1, dashboard.previous, { ...dashboard,
+    candidate: { ...dashboard.candidate, sourceDigest: 'e'.repeat(64) } });
+  const wrongBase = graph(altered);
+  await assert.rejects(shadow(wrongBase, successor), refused);
+  assert.deepEqual(wrongBase.reads, [startup.candidate.sha, OUTLOOK_STARTUP_LIVE.sha]);
+  const missingEvidence = structuredClone(newEvents);
+  delete missingEvidence.find(([event]) => event === 'smoke.passed')[1].outlookStartup;
+  const unverified = graph(dashboard, missingEvidence);
+  await assert.rejects(shadow(unverified, successor), /OUTLOOK_STARTUP_RELEASE_EVIDENCE_INVALID/u);
+  assert.deepEqual(unverified.reads, [startup.candidate.sha]);
 });
 
 async function weeklyTransitionFixture() {

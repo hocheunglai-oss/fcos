@@ -22,6 +22,8 @@ export const dashboardGpAxisPaths = Object.freeze([
   'tests/dashboardAnalyticsChart.test.js',
 ]);
 
+export const outlookStartupScope = 'outlook-startup-nom-b';
+
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
@@ -78,6 +80,43 @@ export const reviewedRoutineReporterBlobs = Object.freeze({
     ['tests/outlookHostedHandoff.test.js', null, 'fe44afd824d4f36693fe647466741acd9565af33'],
     ['tests/outlookHostedSources.test.js', null, 'c4eea73b69ed1b7205dbcee5870bab8ad25bd0ab'],
     ['vite.config.js', '99eb1eeb3b8fdd8061070391e86856106cc8c808', '7578b88d1bc97a638f385530d1ea4330a1a58025'],
+  ],
+  [outlookStartupScope]: [
+    ['api/_authenticatedFunction.js', 'e5e994cefdb9780481be7cedf80dad0e5d1b855d', '679e77d3ae7c2241e3139db7530c15efe1d37844'],
+    ['api/_fcunoIdentityFederation.js', '807b86498285a00192a64d252b2b327d7d72b6fa', '19a6e6f5a8da9b669ac764c9309b13dcef715d71'],
+    ['api/_outlookPilotMailbox.js', null, '24503e73a912b5b6d10b2eed2980b3109a72e2cb'],
+    ['api/outlook/nom-b-preview-identity.js', null, '4530b65e55966dd7cb31cc16fadc1cdc54d894e0'],
+    ['api/outlook/nomination-filing.js', 'b944e998f632d0b89ba0a8e5f2346617de7d1116', '06db09870ea8c2b321fe87750582eb9755700a1f'],
+    ['outlook/nom-b-startup-review.html', null, '23fb09cead70420c773ea91dc361314ca2569644'],
+    ['outlook/nom-b-startup.html', null, '8faad268c06e676628e91a8d143d52c74d64de8d'],
+    ['package-lock.json', 'f27828adc91c24f39de73692cd130b390c4976ef', 'a0e434965923b52d5e254cd70cf2353dd1d8230e'],
+    ['package.json', '30919599d72d1d5a463445d7f32fd4f040186bc7', '6d14d5af0ffd28959e5183f21446529d62f03914'],
+    ['scripts/lib/outlook-startup-build.mjs', null, 'f0814209432a7c0c886e543ee6dc6ca685323dfa'],
+    ['scripts/lib/outlook-startup-hosted.mjs', null, '9ae6d400fe2183d23fc09c72354859ebc5bc83b1'],
+    ['scripts/lib/outlook-startup-identity.mjs', null, '267f8e4dee7f7f1c978328d76d3a4ff344b78381'],
+    ['scripts/lib/outlook-startup-policy.mjs', null, '77751db0e61adf871aaa1af521613aaf62afe1db'],
+    ['scripts/package-outlook-startup-hosted.mjs', null, '4a2df7a28572b07dbfd42642681746981a08bf43'],
+    ['scripts/render-outlook-nom-b-manifest.mjs', '8e5ffeb48bb169f2421babb5cfabd229a96afec0', 'f3b4c8c16e0df23aa519eef3e699d46361b1d873'],
+    ['scripts/serve-outlook-startup-local.mjs', null, '6bd2f99d1c47aa216dd009512914e66bde062f50'],
+    ['src/outlook/HostedNomBReview.jsx', 'faa54b52494e3806f60438c769b92cc2124117a8', 'f40426b5aa9e6098b5bbf74b281a2aae7014f787'],
+    ['src/outlookFiling/api.js', '36cb71b78877bba0c5784a6cfdc184417daf9921', '058aa6d22005ae748ff1900e0aa87752215bed35'],
+    ['src/outlookFiling/handoff.js', 'cf337e75a9cd13c360831896d4ffb2976d07d867', 'd3353ceb1c29af24ad35eeb34bc07a1cd5095348'],
+    ['src/outlookFiling/mailboxToken.js', null, '1cb50f7db98239335030c9fdea572cb39dde18a1'],
+    ['src/outlookFiling/pane.jsx', '9733ad04ab84d5f3acd5da1936970a22fcb89253', '8737afdf1373e48ce622442426097b7476967c10'],
+    ['src/outlookFiling/review.jsx', '099c220ab71eef9bb3f158e5f2f2acfba60109a7', '2cb75f488b17e24f092a12b53c53d6d99b577e6d'],
+    ['src/outlookFiling/startup.jsx', null, '77a4de5533c87471aef8d2592e3082c020711016'],
+    ['src/outlookFiling/startupIdentity.js', null, '7f4d65ad50d1593c3e99b43c5ef9712e6b2cbff6'],
+    ['src/outlookFiling/startupReview.jsx', null, '038b480fa23abb8b803ea2e9ef7cd25e04a04ce3'],
+    ['tests/nomBPreviewIdentity.test.js', null, '630b46e973cb023175366109c98dff80055d73bf'],
+    ['tests/outlookHostedBuildBudget.test.js', '890ea142945fc609a8deada12bc60e8c169d3203', '7c79bfe704adf0ca42231696440562eba48b203a'],
+    ['tests/outlookHostedFilingConnection.test.js', '3c0cc395292c7bcdf4e8520d16aae22c28d170ee', 'fbb9db16f90560009cab5c534b111b5372e60d16'],
+    ['tests/outlookHostedHandoff.test.js', '6a51e8c697d56d18cceb0a2fa331b7adc1f0d7d6', 'bc17607c52fe6f0f11bc347d6fa162cc68937e7b'],
+    ['tests/outlookHostedMailboxToken.test.js', null, '3b561e44e74d638a2fc6005d4569840b910149fb'],
+    ['tests/outlookPilotMailbox.test.js', null, '3529a4f3dc375a34890ec1284be358a25efebf13'],
+    ['tests/outlookStartupIdentity.test.js', null, '946e22f8f3b2aca4c6b6c63e193abab9e1ba1956'],
+    ['vercel.json', '6157a2219047e4516d465e8d51f9a28783b909f4', '267b70181bf6c1533d9c6a80c2a94c0eb1f218c6'],
+    ['vite.config.js', '7578b88d1bc97a638f385530d1ea4330a1a58025', 'd9a470c0b35c60a3e4222a4a4fd59ba3754371fe'],
+    ['vite.outlook-startup.config.mjs', null, '72ef10881bd62419a7d49e2674375fb7cb1a4bec'],
   ],
   'buyer-invoice-overdue': [
     ['api/functions/[name].js', 'ee4e3b388a370367b4db6b4c172ff3b64b3c1d67', 'd64dc2cd7d0767ad8dddcb4f9f1cfae675feee0c'],
@@ -170,3 +209,14 @@ export function matchesRoutineRelease(sha, releaseId) {
     || (sha === decemberDashboardRecoveryCandidate
       && [decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId));
 }
+
+// PR #514 adds only the pinned MSAL browser package and its pinned transitive dependency.
+export const outlookStartupRelease = Object.freeze({
+  prNumber: 514,
+  previousSha: decemberDashboardRecoveryCandidate,
+  candidate: Object.freeze({
+    sha: 'e910e06374c4b40b2ed3b2202ad7791c0c4c9bf5',
+    sourceDigest: 'c833560355a49271dfc24ad87c8f6e13797574d1e68d63130d84f56f0c2e992c',
+    lockDigest: '8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5',
+  }),
+});

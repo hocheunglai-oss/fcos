@@ -2,6 +2,7 @@ import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets
 import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
 import { verifyWeeklyConfigurationLineage } from './nom-b-weekly-activation/configuration-lineage.mjs';
+import { decemberDashboardPilotRecoveryId } from './routine-reporter-scope.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
   REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation,
   FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
@@ -13,7 +14,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation,
-  ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE,
+  ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, isOutlookStartupContinuation, OUTLOOK_STARTUP_BASE_SOURCE,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
   TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileBinding } from './trade-fx-runtime-profile.mjs';
@@ -315,8 +316,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
   for (let depth = 0; depth <= maximumOrdinaryPredecessors; depth += 1) {
     const { sha, deploymentId, configurationDigest, schemaDigest } = successor.previous;
     const atAnchor = sha === ROUTINE_SPEED_LIVE.sha && deploymentId === ROUTINE_SPEED_LIVE.deploymentId;
-    // Only a verified edge may select its predecessor. The dependency lock
-    // changes once, at the backlog release, regardless of the entry point.
+    // Only a verified release edge may change the expected dependency lock.
     const requiresFixedExtraCost = isReviewedRosterContinuation(successor);
     const requiresDirectFiling = isFixedExtraCostContinuation(successor);
     const requiresCutoff = isDirectFilingContinuation(successor);
@@ -329,6 +329,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const requiresEmailRouter = isAiModelCatalogContinuation(successor);
     const requiresAiCatalog = isBuyerInvoiceOverdueContinuation(successor);
     const crossesBacklogLock = isBacklogAppReporterContinuation(successor);
+    const crossesOutlookStartupLock = isOutlookStartupContinuation(successor);
     const requiresPairedCharge = isRoutineAppReporterContinuation(successor) && sha === ELEKTRA_POST_DOLPHIN_LIVE.sha;
     const migrationAnchor = requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
       : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
@@ -348,11 +349,17 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     if (requiresBacklog) requireCondition(Object.entries(backlogAnchor).every(([key, value]) => pin[key] === value), error);
     if (migrationAnchor) requireCondition(Object.keys(pin).every(key => pin[key] === migrationAnchor[key]), error);
     const { original, chain } = verifyCompletedReporter({ records, manifest: successor, pin, error, bindOriginal: true });
-    requireCondition(original.runtimeProfile === manifest.runtimeProfile
-      && original.candidate.lockDigest === (isTermsPilot(successor) ? BACKLOG_APP_REPORTER_RELEASE.candidate.lockDigest : crossesBacklogLock
-        ? AUTOMATION_REPORTER_RELEASE.candidate.lockDigest : successor.candidate.lockDigest)
+    let previousLock = successor.candidate.lockDigest;
+    if (isTermsPilot(successor)) previousLock = BACKLOG_APP_REPORTER_RELEASE.candidate.lockDigest;
+    if (crossesBacklogLock) previousLock = AUTOMATION_REPORTER_RELEASE.candidate.lockDigest;
+    if (crossesOutlookStartupLock) previousLock = OUTLOOK_STARTUP_BASE_SOURCE.lockDigest;
+    requireCondition(original.runtimeProfile === manifest.runtimeProfile && original.candidate.lockDigest === previousLock
       && new Set(chain.map(row => row.id)).size === chain.length
       && chain.every(row => Number.isSafeInteger(row.id) && row.id > 0), error);
+    if (crossesOutlookStartupLock) {
+      requireCondition(original.releaseId === decemberDashboardPilotRecoveryId
+        && original.candidate.sourceDigest === OUTLOOK_STARTUP_BASE_SOURCE.sourceDigest, error);
+    }
     if (isNomBWeeklyActivationContinuation(original)) {
       requireCondition(isRoutineAppReporterContinuation(successor) && !crossedWeeklyActivation && !migrationAnchor
         && !requiresFixedExtraCost && !requiresDirectFiling && !requiresCutoff && !requiresBuyerScope && !requiresCoverage
