@@ -14,6 +14,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation,
+  PENDING_TRADER_LIVE, isPendingTraderContinuation, KEN_NOM_B_WEEKLY_LIVE,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, isOutlookStartupContinuation, OUTLOOK_STARTUP_BASE_SOURCE,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
@@ -135,13 +136,18 @@ const weeklyAnchor = Object.freeze({
   manifestHash: 'c04e7dc1577cceeeeeebf6bc3e00e2174c28ae54001d45abcaa7b2ef8076b222',
   prepared: 8506800077, promotion: 8507145720, live: 8507212439, completed: 8507212587,
 });
+const kenNomBPublished = Object.freeze({
+  releaseId: 'rapid-927fc90ac98d-routine-app-v1',
+  manifestHash: 'bfdeff252f79ec1d43db3e1e3507d1374ff90233cfa8a4320bb7e1450c73fb2e',
+  prepared: 8721083309, promotion: 8721531329, live: 8721667948, completed: 8721668356,
+});
 const ordinaryLineageError = 'ORDINARY_APP_REPORTER_PREDECESSOR_UNVERIFIED';
 const maximumOrdinaryPredecessors = 64;
 const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
+  return isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
@@ -330,6 +336,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const requiresAiCatalog = isBuyerInvoiceOverdueContinuation(successor);
     const crossesBacklogLock = isBacklogAppReporterContinuation(successor);
     const crossesOutlookStartupLock = isOutlookStartupContinuation(successor);
+    const requiresKenNomB = isPendingTraderContinuation(successor);
     const requiresPairedCharge = isRoutineAppReporterContinuation(successor) && sha === ELEKTRA_POST_DOLPHIN_LIVE.sha;
     const migrationAnchor = requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
       : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
@@ -339,6 +346,8 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     seenDeployments.add(deploymentId);
     const records = await github.pages(`/repos/${repository}/deployments?environment=${environment}&sha=${sha}&per_page=100`);
     const pin = findCompletedReporterPin({ records, deploymentId, error });
+    if (requiresKenNomB) requireCondition(Object.entries(kenNomBPublished).every(([key, value]) => pin[key] === value)
+      && Object.entries(PENDING_TRADER_LIVE).every(([key, value]) => successor.previous[key] === value), error);
     if (requiresFixedExtraCost) requireCondition(Object.entries(fixedExtraCostAnchor).every(([key, value]) => pin[key] === value), error);
     if (requiresDirectFiling) requireCondition(Object.entries(directFilingAnchor).every(([key, value]) => pin[key] === value), error);
     if (requiresCutoff) requireCondition(Object.entries(weeklyCutoffAnchor).every(([key, value]) => pin[key] === value), error);
@@ -371,8 +380,14 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       successor = original;
       continue;
     }
-    requireCondition(original.previous.configurationDigest === configurationDigest,error);
-    if (requiresPairedCharge) {
+    // The prior exact release and the fresh protected baseline have distinct
+    // configuration digests. Only this identified edge can carry both pins.
+    requireCondition(original.previous.configurationDigest === (requiresKenNomB
+      ? KEN_NOM_B_WEEKLY_LIVE.configurationDigest : configurationDigest), error);
+    if (requiresKenNomB) {
+      requireCondition(isRoutineAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (requiresPairedCharge) {
       requireCondition(isVariableChargePairedGmContinuation(original) && original.releaseId === pairedChargeAnchor.releaseId
         && Object.entries(ELEKTRA_POST_DOLPHIN_LIVE).every(([key, value]) => successor.previous[key] === value), error);
     }

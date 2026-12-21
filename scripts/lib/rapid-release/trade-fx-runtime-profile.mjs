@@ -800,13 +800,13 @@ export function carriesTermsPilot(manifest) {
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
     || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
     || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest)
-    || isDecemberDashboardPilotRecovery(manifest) || isOutlookStartupContinuation(manifest) || isKenNomBWeeklyContinuation(manifest);
+    || isDecemberDashboardPilotRecovery(manifest) || isOutlookStartupContinuation(manifest) || isKenNomBWeeklyContinuation(manifest) || isPendingTraderContinuation(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
   if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest)
-    && !isDecemberDashboardPilotRecovery(manifest) && !isOutlookStartupContinuation(manifest) && !isKenNomBWeeklyContinuation(manifest))
+    && !isDecemberDashboardPilotRecovery(manifest) && !isOutlookStartupContinuation(manifest) && !isKenNomBWeeklyContinuation(manifest) && !isPendingTraderContinuation(manifest))
     || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
   enforce(Array.isArray(deployment.env) && ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'].every(key => deployment.env.includes(key)),
@@ -982,6 +982,52 @@ export const KEN_NOM_B_WEEKLY_LIVE = Object.freeze({
 reporterHandoverAnchors.set(KEN_NOM_B_WEEKLY_QUALIFICATION_ID,
   [outlookStartupRelease.candidate, KEN_NOM_B_WEEKLY_LIVE, 'KEN_NOM_B_WEEKLY']);
 
+export const PENDING_TRADER_QUALIFICATION_ID = 'rapid-927fc90ac98d-pending-trader-qualification';
+export const PENDING_TRADER_LIVE_SOURCE = Object.freeze({
+  sha: '927fc90ac98de7df25735d221336a4a113715c61',
+  sourceDigest: 'df63f09a5147e10ce1dc6476f2910e3bd0c434a120cb349f7f28d52794028af7',
+  lockDigest: outlookStartupRelease.candidate.lockDigest,
+});
+export const PENDING_TRADER_LIVE = Object.freeze({
+  ...KEN_NOM_B_WEEKLY_LIVE,
+  sha: PENDING_TRADER_LIVE_SOURCE.sha,
+  deploymentId: 'dpl_7Rzny3NcAtkrcSH7ZyQu5AYGPDAi',
+  configurationDigest: 'bce2a62b010120ab49fa597b83c77665a9107a27033b9e1a2c5e42c4c3fb5c56',
+});
+reporterHandoverAnchors.set(PENDING_TRADER_QUALIFICATION_ID,
+  [PENDING_TRADER_LIVE_SOURCE, PENDING_TRADER_LIVE, 'PENDING_TRADER']);
+
+export const PENDING_TRADER_PREREQUISITES = Object.freeze({
+  adapter: 'pending-trader-migration',
+  adapterDigest: 'f04889bddf7c05716e66a6822d99ef86e21db7b12f63adf6a573dc715f049135',
+  plan: {
+    migrations: [{
+      path: 'supabase/migrations/20261221170000_pending_fcuno_trader.sql',
+      digest: '55374ea1db3a6c0d4c6a9d8815331362babdb72bc9503fc89b0f4459d4372298',
+      transactionEnvelope: true,
+    }],
+  },
+});
+export const PENDING_TRADER_RELEASE = Object.freeze({
+  releaseId: 'rapid-9ace027e0f0d-pending-trader',
+  candidate: {
+    sha: '9ace027e0f0d73026d398120835177b59179f1d2',
+    sourceDigest: 'b7544b2a881f89a32aa710a6a5c4524b2dc51b67be493d8a073ca2157b95a8e2',
+    lockDigest: PENDING_TRADER_LIVE_SOURCE.lockDigest,
+  },
+  previous: PENDING_TRADER_LIVE,
+  paths: [
+    'api/_fcunoIdentityFederation.js', 'api/_missingNomBWeekly.js', 'api/_pendingTraderAccess.js',
+    'api/functions/[name].js', 'e2e/fixtures/people-access.jsx', 'e2e/people-access.spec.js',
+    'src/pages/AdminControl.jsx', PENDING_TRADER_PREREQUISITES.plan.migrations[0].path,
+    'tests/fcunoIdentityFederation.test.js', 'tests/missingNomBWeekly.test.js', 'tests/pendingTraderMigration.test.js',
+  ],
+});
+
+export function isPendingTraderContinuation(manifest) {
+  return Boolean(manifest && matchesReporterContinuation(manifest, PENDING_TRADER_RELEASE));
+}
+
 export const DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID = 'rapid-59882ea38f60-dashboard-december-controller-qualification';
 reporterHandoverAnchors.set(DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID,
   [VARIABLE_CHARGE_PAIRED_GM_RELEASE.candidate, ELEKTRA_POST_DOLPHIN_LIVE, 'DECEMBER_DASHBOARD']);
@@ -1001,7 +1047,7 @@ const outlookNativeHandoffBaselines = new Map([
   ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
 ]);
 
-const appReporterReleases = [VARIABLE_CHARGE_PAIRED_GM_RELEASE, AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
+const appReporterReleases = [PENDING_TRADER_RELEASE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -1184,7 +1230,7 @@ export function isReleaseListReporterContinuation(manifest) {
 }
 
 export function isReleaseListControllerQualification(manifest) {
-  if (manifest?.releaseId === KEN_NOM_B_WEEKLY_QUALIFICATION_ID) return true;
+  if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
     OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID, OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID,
@@ -1212,7 +1258,7 @@ export function isReleaseListControllerQualification(manifest) {
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
-  return isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
+  return isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
     || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
     || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
@@ -1222,7 +1268,7 @@ export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
 export function requiresDedicatedReporterPrerequisiteReadback(manifest) {
   return isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest)
     || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest)
-    || isVariableChargePairedGmContinuation(manifest);
+    || isVariableChargePairedGmContinuation(manifest) || isPendingTraderContinuation(manifest);
 }
 
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
@@ -1295,8 +1341,10 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   const qualification = reporterHandoverAnchors.get(releaseId);
   if (qualification) {
     const [liveSource, liveDeployment, name] = qualification;
-    if (releaseId === KEN_NOM_B_WEEKLY_QUALIFICATION_ID) {
-      enforce(isDeepStrictEqual(moduleInventory?.map(module => module.id), pilotModules), 'KEN_NOM_B_QUALIFICATION_MODULES_INVALID');
+    if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID].includes(releaseId)) {
+      const code = releaseId === PENDING_TRADER_QUALIFICATION_ID
+        ? 'PENDING_TRADER_QUALIFICATION_MODULES_INVALID' : 'KEN_NOM_B_QUALIFICATION_MODULES_INVALID';
+      enforce(isDeepStrictEqual(moduleInventory?.map(module => module.id), pilotModules), code);
     }
     enforce(profile === undefined && prerequisites === null && Array.isArray(paths) && paths.length === 0
       && Object.entries(liveSource).every(([key, value]) => candidate?.[key] === value)
@@ -1407,6 +1455,16 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     return;
   }
   const pin = appReporterReleaseForCandidate(candidate?.sha) || appReporterReleases.find(item => matchesReporterReleaseId(item, releaseId));
+  if (pin === PENDING_TRADER_RELEASE) {
+    enforce(isPendingTraderContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
+      && isDeepStrictEqual(prerequisites, PENDING_TRADER_PREREQUISITES)
+      && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === true && selection.normalRole === true
+      && selection.broad === true && isDeepStrictEqual(selection.modules, pilotModules)
+      && isDeepStrictEqual(paths, pin.paths), 'PENDING_TRADER_REPORTER_SCOPE_INVALID');
+    return;
+  }
   if (pin === VARIABLE_CHARGE_PAIRED_GM_RELEASE) {
     enforce(isVariableChargePairedGmContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
       && isDeepStrictEqual(prerequisites, VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES)
