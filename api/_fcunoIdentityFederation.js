@@ -501,7 +501,12 @@ export async function enforceFcunoFederatedAccess({ client, authUser, profile = 
   }
   if (!profile) {
     requireDeploymentMutationAllowed(true, env);
-    await provisionZeroPermissionProfile(client, authUser, link);
+    const { data: pendingApplied, error: pendingError } = await client.rpc('fcos_consume_pending_trader', {
+      p_identity_id: link.id, p_auth_user_id: authUser.id, p_session_id: session.sessionId,
+    });
+    // During an additive rollout, old environments keep their existing login path.
+    if (pendingError && !['PGRST202', '42883'].includes(pendingError.code)) throw pendingError;
+    if (!pendingApplied) await provisionZeroPermissionProfile(client, authUser, link);
   }
   const { data: resolvedProfile, error: profileError } = await client.from('user_profiles')
     .select('id,email,full_name,user_type,active,use_type_defaults').eq('id', authUser.id).maybeSingle();

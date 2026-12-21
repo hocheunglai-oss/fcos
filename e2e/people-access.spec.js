@@ -149,3 +149,17 @@ test('non-FCUNO identity controls remain separate and new users start without pe
   await page.getByRole('button', { name: 'Save person', exact: true }).click();
   expect(await page.evaluate(() => window.peopleAccessFixture.users.find((person) => person.id === 'new-person').active)).toBe(false);
 });
+
+test('pending Trader assignment survives reload and can be removed', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'People', exact: true }).click();
+  await page.getByLabel('Search people').fill('ken@example.invalid');
+  await page.getByRole('button', { name: 'Assign pending Trader role to Ken Example' }).click();
+  await expect(page.getByText('Trader pending first sign-in')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'People', exact: true }).click();
+  await expect(page.getByText('Trader pending first sign-in')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove pending Trader role from Ken Example' }).click();
+  await page.getByLabel('Search people').fill('ken@example.invalid');
+  await expect(page.getByRole('button', { name: 'Assign pending Trader role to Ken Example' })).toBeVisible();
+});
