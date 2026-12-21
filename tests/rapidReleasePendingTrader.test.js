@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
+import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
+import { pendingTraderMigration, readPendingTraderCatalog } from '../scripts/lib/rapid-release/pending-trader-migration-adapter.mjs';
+import {
+  assertOutlookTermsPilotDeployment, carriesTermsPilot, dedicatedReporterSchemaDigest,
+  PENDING_TRADER_LIVE, PENDING_TRADER_LIVE_SOURCE, PENDING_TRADER_PREREQUISITES, PENDING_TRADER_QUALIFICATION_ID, PENDING_TRADER_RELEASE,
+  requireTradeFxRuntimeAdmission, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE, tradeFxRuntimeProfileArgs,
+} from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+
+const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(module => module.id !== 'xero_portal'),
+  { id: 'terms_management', path: '/terms-management' }];
+const publicEnvironment = { VITE_SUPABASE_URL: `https://${targets().supabaseProject}.supabase.co`,
+  VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_qualification_only' };
+const options = {
+  ...PENDING_TRADER_RELEASE, moduleInventory, publicEnvironment, controllerSha: 'a'.repeat(40),
+  runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE, prerequisites: PENDING_TRADER_PREREQUISITES,
+  reportingActorHash: STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash,
+  reporterConfigDigest: STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest,
+};
+
+test('exact pending Trader release retains Terms and reporter through both schema phases', () => {
+  const manifest = createManifest(options);
+  const hash = digest(manifest);
+  const baseline = PENDING_TRADER_LIVE.schemaDigest;
+  assert.deepEqual(manifest.selection.modules, moduleInventory.map(({ id }) => id).sort());
+  assert.equal(manifest.selection.database, true);
+  assert.equal(manifest.selection.salesforce, false);
+  assert.equal(carriesTermsPilot(manifest), true);
+  const args = tradeFxRuntimeProfileArgs(manifest, hash);
+  assert.ok(args.includes('FCOS_TERMS_MODE=pilot') && args.includes('FCOS_TRADE_FX_DEDICATED_REPORTER=true'));
+  assertOutlookTermsPilotDeployment(manifest, { id: PENDING_TRADER_LIVE.deploymentId, env: ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'] });
+  assert.throws(() => assertOutlookTermsPilotDeployment(manifest, {
+    id: PENDING_TRADER_LIVE.deploymentId, env: [],
+  }), /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
+  assert.equal(dedicatedReporterSchemaDigest(manifest, 'stage', hash), baseline);
+  assert.equal(dedicatedReporterSchemaDigest(manifest, 'pre-prerequisites', hash), baseline);
+  assert.throws(() => dedicatedReporterSchemaDigest(manifest, 'promote', hash), /SCHEMA_READBACK_REQUIRED/);
+  const migrated = '0'.repeat(64);
+  const result = { outcome: 'applied', operationId: manifest.releaseId + '-prerequisites', result: {
+    manifestHash: hash, passed: true, backwardCompatible: true,
+    database: { readbackVerified: true, destructiveRollback: false, schemaDigest: migrated },
+  } };
+  assert.equal(dedicatedReporterSchemaDigest(manifest, 'promote', hash, result), migrated);
+  assert.throws(() => dedicatedReporterSchemaDigest(manifest, 'promote', hash, {
+    ...result, result: { ...result.result, database: { ...result.result.database, schemaDigest: baseline } },
+  }), /SCHEMA_READBACK_REQUIRED/);
+  assert.throws(() => createManifest({ ...options, previous: { ...options.previous, configurationDigest: '9'.repeat(64) } }), /PENDING_TRADER_REPORTER_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...options, prerequisites: { ...options.prerequisites, adapterDigest: '0'.repeat(64) } }), /PENDING_TRADER_REPORTER_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...options, paths: [...options.paths, 'src/pages/SettingsWorkspace.jsx'] }), /PENDING_TRADER_REPORTER_SCOPE_INVALID/);
+});
+
+test('pending Trader controller qualification cannot enter ordinary staging/promotion', async () => {
+  const input = { candidate: PENDING_TRADER_LIVE_SOURCE, previous: PENDING_TRADER_LIVE, publicEnvironment,
+    paths: [], releaseId: PENDING_TRADER_QUALIFICATION_ID, controllerSha: 'a'.repeat(40) };
+  assert.throws(() => createManifest(input), /PENDING_TRADER_QUALIFICATION_MODULES_INVALID/);
+  const manifest = createManifest({ ...input, moduleInventory });
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /CONTROLLER_QUALIFICATION_ONLY/);
+});
+
+test('pending grant adapter digest and secret projection jointly bind only the new migration', async () => {
+  const load = name => readFile(new URL('../' + name, import.meta.url), 'utf8');
+  const registry = JSON.parse(await load('config/rapid-release-adapters.json'));
+  const entry = registry.adapters.find(adapter => adapter.id === 'pending-trader-migration');
+  const workflow = await load('.github/workflows/fcos-rapid-release.yml');
+  assert.equal(entry.status, 'qualified');
+  assert.equal(entry.databaseWrite, true);
+  assert.equal(entry.salesforce, false);
+  assert.equal(entry.sourceDigest, digest(await load(entry.path)));
+  assert.equal(entry.sourceDigest, PENDING_TRADER_PREREQUISITES.adapterDigest);
+  assert.deepEqual(PENDING_TRADER_PREREQUISITES.plan.migrations, [pendingTraderMigration]);
+  const [beforeLive, goLive] = workflow.split('  go-live:\n');
+  assert.doesNotMatch(beforeLive, /FCOS_RAPID_PENDING_TRADER_.*TOKEN/);
+  for (const name of ['DB_ACCESS_TOKEN', 'GH_OWNER_TOKEN']) {
+    const binding = goLive.split('\n').find(line => line.includes('FCOS_RAPID_PENDING_TRADER_' + name));
+    assert.ok(binding.includes("prerequisites.adapter == 'pending-trader-migration'")
+      && binding.includes("prerequisites.adapterDigest == '" + entry.sourceDigest + "'"));
+  }
+});
+
+test('pending grant catalog rejects missing dependencies and partial provider application', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`create table public.user_profiles(id uuid primary key);
+      create table public.fcos_external_identity_links(id uuid primary key);
+      create table public.fcos_external_identity_sessions(id uuid primary key);
+      create table public.user_permission_groups(id uuid primary key);
+      create table public.permission_groups(id text,label text,is_system bool,is_legacy bool);
+      create function public.fcos_assert_access_administrator(uuid) returns void language sql as 'select';`);
+    await assert.rejects(readPendingTraderCatalog(db), /DEPENDENCY_DRIFT/);
+    await db.exec("insert into public.permission_groups values('operations','Trader',true,false)");
+    assert.equal((await readPendingTraderCatalog(db)).state, 'baseline');
+    await db.exec('create role service_role; create role anon; create role authenticated; create table public.fcos_pending_trader_grants(id uuid)');
+    await assert.rejects(readPendingTraderCatalog(db), /CATALOG_DRIFT/);
+  } finally { await db.close(); }
+});

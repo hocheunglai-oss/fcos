@@ -178,6 +178,15 @@
       "salesforce": false,
       "database": true,
       "databaseWrite": true
+    },
+    {
+      "id": "pending-trader-migration",
+      "status": "qualified",
+      "sourceDigest": "f04889bddf7c05716e66a6822d99ef86e21db7b12f63adf6a573dc715f049135",
+      "path": "scripts/lib/rapid-release/pending-trader-migration-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
     }
   ]
 }
