@@ -95,7 +95,7 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
           && manifest.reviewedFingerprint === NOM_B_QAT_CONTINUATION.reviewedFingerprint
           && manifest.convertedPackageSha256 === NOM_B_QAT_CONTINUATION.convertedPackageSha256
           && manifest.ownedSourceSha256 === NOM_B_QAT_CONTINUATION.sourceTreeHash
-          && manifest.liveAppSha === '927fc90ac98de7df25735d221336a4a113715c61'
+          && manifest.liveAppSha === NOM_B_QAT_CONTINUATION.liveAppSha
           : isNomBRepairedSchemaCandidate(manifest.candidateSha)
           && manifest.reviewedFingerprint === NOM_B_REPAIRED_SCHEMA.reviewedFingerprint
           && manifest.convertedPackageSha256 === NOM_B_REPAIRED_SCHEMA.convertedPackageSha256
