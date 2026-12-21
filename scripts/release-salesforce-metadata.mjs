@@ -19,6 +19,7 @@ import { readSalesforceMetadataEvidenceOwner, salesforceMetadataDecision, salesf
 import { assertNomBSchemaSandboxPhase, assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, loadRoutineSalesforceMetadataCandidate, salesforceSandboxEvidenceProof, verifySalesforceMetadataReleasePlan } from
   './lib/rapid-release/salesforce-metadata-release-plan.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
+import { admitNomBQatContinuationCheckpoint, executeNomBQatContinuation, readNomBQatOriginal } from './lib/rapid-release/outlook-nom-b-qat-continuation-hosted.mjs';
 import { executeNomBSchemaSandboxHosted } from './lib/rapid-release/outlook-nom-b-schema-sandbox-hosted.mjs';
 import { isOriginalNomBSchemaRelease, nomBRecoveryPredecessor, verifyNomBRecoveryPredecessor, verifyOriginalNomBSchemaRun } from './lib/rapid-release/outlook-nom-b-schema-recovery.mjs';
 import { NOM_B_REPAIRED_SCHEMA } from './lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
@@ -350,6 +351,10 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
   await assertCandidateRef(github, scope.candidateSha);
   await assertLive(scope);
   const chain = await journal.read();
+  if (scope.nomBQatContinuation) {
+    await journal.assertNoUnresolvedOtherRelease();
+    return executeNomBQatContinuation({ env, scope, cwd, source, ownership, journal, assertLive });
+  }
   if (scope.nomBSchemaSandbox) {
     const predecessor = repairedNomBSchema(scope) ? await readNomBRecoveryPredecessor(github) : null;
     const originalBootstrap = scope.nomBRecovery
@@ -528,6 +533,10 @@ async function main(args, env, cwd) {
     const chain = await journal.read();
     if (scope.nomBRecovery) {
       await verifyOriginalNomBSchemaRun({ github, scope, chain, workflow: salesforceMetadataWorkflow });
+      await journal.assertNoUnresolvedOtherRelease();
+    } else if (scope.nomBQatContinuation) {
+      await admitNomBQatContinuationCheckpoint({ chain, scope, github, runId: Number(env.GITHUB_RUN_ID) });
+      await readNomBQatOriginal(github);
       await journal.assertNoUnresolvedOtherRelease();
     } else if (repairedNomBSchema(scope)) {
       check(chain.length === 0, 'SALESFORCE_NOM_B_SCHEMA_ORIGINAL_RUN_REQUIRED');

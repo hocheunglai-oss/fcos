@@ -3,7 +3,7 @@ import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforceP
 import { safeProjectFile } from '../salesforce-reviewed-release.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check } from './contract.mjs';
 import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
-import { NOM_B_BRIDGE_CANDIDATE, NOM_B_REPAIRED_SCHEMA, isNomBRepairedSchemaCandidate, verifyNomBSchemaSandboxPlan } from './outlook-nom-b-schema-sandbox-plan.mjs';
+import { NOM_B_BRIDGE_CANDIDATE, NOM_B_REPAIRED_SCHEMA, NOM_B_QAT_CONTINUATION, isNomBRepairedSchemaCandidate, verifyNomBSchemaSandboxPlan } from './outlook-nom-b-schema-sandbox-plan.mjs';
 
 export const salesforceMetadataManifestKind = 'fcos-salesforce-metadata-release/v1';
 const manifestKeys = ['kind', 'releaseId', 'candidateSha', 'controllerSha', 'liveAppSha', 'priorMirror',
@@ -71,8 +71,9 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
   const adopting = Object.hasOwn(manifest || {}, 'adoptedSandbox');
   const probing = Object.hasOwn(manifest || {}, 'sandboxPreflightOnly');
   const nomBSchema = Object.hasOwn(manifest || {}, 'nomBSchemaSandbox');
+  const continuation = Object.hasOwn(manifest || {}, 'nomBQatContinuation');
   const keys = [...manifestKeys, ...(adopting ? ['adoptedSandbox'] : []), ...(probing ? ['sandboxPreflightOnly'] : []),
-    ...(nomBSchema ? ['nomBSchemaSandbox'] : [])];
+    ...(nomBSchema ? ['nomBSchemaSandbox'] : []), ...(continuation ? ['nomBQatContinuation'] : [])];
   check(exactKeys(manifest, keys) && (!probing || (manifest.sandboxPreflightOnly === true && !adopting))
     && manifest.kind === salesforceMetadataManifestKind
     && releaseId(manifest.releaseId) && isSha(activeController) && manifest.controllerSha === activeController
@@ -81,6 +82,8 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
     && isDigest(manifest.reviewedFingerprint) && isDigest(manifest.ownedSourceSha256) && isDigest(manifest.convertedPackageSha256)
     && metadataPath(manifest.manifestPath, '.xml') && metadataPath(manifest.reviewPath, '.json'),
   'SALESFORCE_METADATA_RELEASE_PLAN_CHANGED');
+  check(!continuation || (nomBSchema && exactKeys(manifest.nomBQatContinuation, ['originalRun', 'originalClosure', 'qatDiagnostic'])
+    && ['originalRun', 'originalClosure', 'qatDiagnostic'].every(key => manifest.nomBQatContinuation[key] === NOM_B_QAT_CONTINUATION[key])), 'SALESFORCE_NOM_B_CONTINUATION_REFUSED');
   if (nomBSchema) {
     const schema = manifest.nomBSchemaSandbox;
     const repaired = schema?.bridgeSourceSha === NOM_B_REPAIRED_SCHEMA.candidateSha;
@@ -88,15 +91,22 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
       && exactKeys(schema, ['bridgeSourceSha', 'bootstrapManifestSha256', 'convertedBootstrapSha256'])
       && ['bootstrapManifestSha256', 'convertedBootstrapSha256'].every(key => isDigest(schema[key]))
       && (repaired
-        ? isNomBRepairedSchemaCandidate(manifest.candidateSha)
-          && ['manifestPath', 'reviewPath', 'reviewedFingerprint', 'convertedPackageSha256']
-          .every(key => manifest[key] === NOM_B_REPAIRED_SCHEMA[key])
-          && manifest.ownedSourceSha256 === NOM_B_REPAIRED_SCHEMA.sourceTreeHash
+        ? (continuation ? manifest.candidateSha === NOM_B_QAT_CONTINUATION.candidateSha
+          && manifest.reviewedFingerprint === NOM_B_QAT_CONTINUATION.reviewedFingerprint
+          && manifest.convertedPackageSha256 === NOM_B_QAT_CONTINUATION.convertedPackageSha256
+          && manifest.ownedSourceSha256 === NOM_B_QAT_CONTINUATION.sourceTreeHash
+          && manifest.liveAppSha === '927fc90ac98de7df25735d221336a4a113715c61'
+          : isNomBRepairedSchemaCandidate(manifest.candidateSha)
+          && manifest.reviewedFingerprint === NOM_B_REPAIRED_SCHEMA.reviewedFingerprint
+          && manifest.convertedPackageSha256 === NOM_B_REPAIRED_SCHEMA.convertedPackageSha256
+          && manifest.ownedSourceSha256 === NOM_B_REPAIRED_SCHEMA.sourceTreeHash)
+          && ['manifestPath', 'reviewPath'].every(key => manifest[key] === NOM_B_REPAIRED_SCHEMA[key])
           && schema.bootstrapManifestSha256 === NOM_B_REPAIRED_SCHEMA.bootstrapSha256
           && schema.convertedBootstrapSha256 === NOM_B_REPAIRED_SCHEMA.convertedBootstrapSha256
-          && manifest.releaseId === 'nom-b-pilot-schema-fixture-recovery-dec20'
+          && manifest.releaseId === (continuation ? 'nom-b-qat-invoice-fixture-continuation-dec21' : 'nom-b-pilot-schema-fixture-recovery-dec20')
           && manifest.priorMirror?.pullRequest === 9
-          && manifest.priorMirror.commit === '33784360eb00d57795fcf99c28c6daced8a30bf4'
+          && manifest.priorMirror.commit === (continuation ? '21466e6ce8ee823026f93fc0f8d26c1caf8647a7' : '33784360eb00d57795fcf99c28c6daced8a30bf4')
+          && (!continuation || manifest.priorMirror.ownedSourceSha256 === NOM_B_REPAIRED_SCHEMA.sourceTreeHash)
         : schema.bridgeSourceSha === NOM_B_BRIDGE_CANDIDATE && manifest.manifestPath === 'manifest/outlook-nom-b-pilot-bridge.xml'),
     'SALESFORCE_NOM_B_SCHEMA_PLAN_REFUSED');
   }
@@ -156,7 +166,8 @@ export function verifySalesforceMetadataReleasePlan({ manifest, manifestHash, ac
     reviewedFingerprint: manifest.reviewedFingerprint, ownedSourceSha256: manifest.ownedSourceSha256,
     convertedPackageSha256: manifest.convertedPackageSha256,
     priorMirror: { ...mirror }, ...(adoptedSandbox && { adoptedSandbox }), ...(probing && { sandboxPreflightOnly: true }),
-    ...(nomBSchema && { nomBSchemaSandbox: { ...manifest.nomBSchemaSandbox } }) };
+    ...(nomBSchema && { nomBSchemaSandbox: { ...manifest.nomBSchemaSandbox } }),
+    ...(continuation && { nomBQatContinuation: { ...manifest.nomBQatContinuation } }) };
 }
 
 export function salesforceSandboxEvidenceProof({ scope, sandbox, ownership }) {
@@ -215,11 +226,19 @@ export function loadRoutineSalesforceMetadataCandidate({ cwd, binding }) {
   if (binding.nomBSchemaSandbox) {
     const pinnedSource = binding.nomBSchemaSandbox.bridgeSourceSha;
     const pinnedPaths = pinnedSource === NOM_B_REPAIRED_SCHEMA.candidateSha ? [binding.reviewPath, ...referencePaths] : [];
-    check(plan.binding.baselineSourceTreeHash === binding.priorMirror.ownedSourceSha256
+    const changed = git(cwd, ['diff', '--name-only', pinnedSource, '--', 'force-app/main/default',
+      binding.manifestPath, review.bootstrap.manifestPath, ...pinnedPaths]);
+    const permittedChanges = ['force-app/main/default/classes/InvoiceControllerTest.cls', binding.manifestPath, binding.reviewPath,
+      ...['inventory', 'supplement-bridge', 'supplement-devee', 'supplement-existing', 'supplement-schema']
+        .map(name => `manifest/outlook-nom-b-pilot-recovery-${name}.xml`)].sort();
+    const diffAllowed = binding.nomBQatContinuation ? JSON.stringify(changed.split('\n').filter(Boolean).sort()) === JSON.stringify(permittedChanges) : !changed;
+    check((binding.nomBQatContinuation
+      ? plan.binding.baselineSourceTreeHash === 'f6109409f71300211fb69fafbcbf2fb943d4f6407ecf48c1ded0e9cd8e727a50'
+        && binding.priorMirror.ownedSourceSha256 === NOM_B_REPAIRED_SCHEMA.sourceTreeHash
+      : plan.binding.baselineSourceTreeHash === binding.priorMirror.ownedSourceSha256)
       && review.bootstrap?.manifestPath === 'manifest/outlook-nom-b-pilot-schema-bootstrap.xml'
       && git(cwd, ['merge-base', pinnedSource, 'HEAD']) === pinnedSource
-      && !git(cwd, ['diff', '--name-only', pinnedSource, '--', 'force-app/main/default',
-        binding.manifestPath, review.bootstrap.manifestPath, ...pinnedPaths]),
+      && diffAllowed,
     'SALESFORCE_NOM_B_SCHEMA_BASELINE_REFUSED');
     const evidence = nomBSchemaPackageEvidence(binding);
     const sandbox = FCOS_CONNECTION_POLICY.providers.find(item => item.id === 'salesforce').environments[0];
@@ -245,5 +264,6 @@ export function nomBSchemaPackageEvidence(binding) {
     bootstrapSha256: binding.nomBSchemaSandbox.bootstrapManifestSha256,
     convertedBootstrapSha256: binding.nomBSchemaSandbox.convertedBootstrapSha256,
   };
-  return { expected, admission: { ...expected, phase: 'sandbox', production: false, assignments: false } };
+  return { expected, admission: { ...expected, phase: 'sandbox', production: false, assignments: false,
+    ...(binding.nomBQatContinuation && { nomBQatContinuation: true }) } };
 }
