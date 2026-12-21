@@ -4,15 +4,16 @@ const encodedLimit = Math.ceil(LIMIT / 3) * 4;
 const digest = /^[a-f0-9]{64}$/;
 
 export const reviewPath = '/outlook/nom-b-review.html';
+export const startupReviewPath = '/outlook/nom-b-startup-review.html';
 export const validAttempt = value => typeof value === 'string' && /^[a-f0-9]{48}$/.test(value);
 
-export function dialogAttempt(url, origin) {
+export function dialogAttempt(url, origin, path = reviewPath) {
   const parsed = new URL(url);
   const entries = [...parsed.searchParams.entries()];
   // Office may append _host_info to the dialog URL. Its value is not used.
   const applicationEntries = entries.filter(([name]) => name.toLowerCase() !== '_host_info');
   const [entry] = applicationEntries;
-  if (parsed.origin !== origin || parsed.pathname !== reviewPath || parsed.hash ||
+  if (parsed.origin !== origin || parsed.pathname !== path || parsed.hash ||
       entries.length - applicationEntries.length > 1 || applicationEntries.length !== 1 ||
       entry[0] !== 'attempt' || !validAttempt(entry[1])) {
     throw new Error('Open the FCOS review from the Outlook add-in.');
@@ -70,7 +71,8 @@ export function createHandoffReceiver(origin, attempt) {
       if (state) throw new Error('The Outlook review was restarted. Open it again.');
       const meta = validateMetadata(message.meta);
       const expected = Math.ceil(meta.size / 3) * 4;
-      state = { meta, expected, size:0, parts:[] };
+      if (message.mailboxToken != null && (typeof message.mailboxToken !== 'string' || message.mailboxToken.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(message.mailboxToken))) throw new Error('The Outlook mailbox proof is invalid.');
+      state = { meta, expected, size:0, parts:[], mailboxToken:message.mailboxToken || null };
       return null;
     }
     if (message.type !== 'file-part') return null;
@@ -83,7 +85,7 @@ export function createHandoffReceiver(origin, attempt) {
     state.parts.push(message.part);
     state.size += message.part.length;
     if (state.size !== state.expected) return null;
-    const { meta, parts } = state;
+    const { meta, parts, mailboxToken } = state;
     consumed = true;
     state = null;
     const base64 = parts.join('');
@@ -92,12 +94,13 @@ export function createHandoffReceiver(origin, attempt) {
     if (bytes.length !== meta.size || btoa(binary) !== base64 || !binary.startsWith('%PDF-') || await hashBytes(bytes) !== meta.sha256) {
       throw new Error('The received file differs from the Outlook preview.');
     }
-    return { ...meta, base64 };
+    return { file:{ ...meta, base64 }, mailboxToken };
   };
 }
 
-export function openFcosReview(file, office = window.Office, origin = window.location.origin) {
-  const url = new URL(reviewPath, origin);
+export function openFcosReview(file, office = window.Office, origin = window.location.origin, mailboxToken = null, path = reviewPath) {
+  if (![reviewPath, startupReviewPath].includes(path)) return Promise.reject(new Error('Invalid Outlook review route.'));
+  const url = new URL(path, origin);
   if (url.protocol !== 'https:' || !office?.context.requirements.isSetSupported('DialogApi','1.2') ||
       !office.context.requirements.isSetSupported('DialogOrigin','1.1')) {
     return Promise.reject(new Error('This Outlook client does not support the secure FCOS review window.'));
@@ -133,7 +136,7 @@ export function openFcosReview(file, office = window.Office, origin = window.loc
         try {
           sent=true;
           const send=body=>dialog.messageChild(JSON.stringify({...body,attempt}),{targetOrigin:origin});
-          send({type:'start',meta:transfer.meta});
+          send({type:'start',meta:transfer.meta,mailboxToken});
           transfer.parts.forEach((part,index)=>send({type:'file-part',part,index}));
         } catch {
           finish(new Error('Outlook could not transfer the reviewed PDF to FCOS.'));
