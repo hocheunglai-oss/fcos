@@ -44,8 +44,8 @@ export const NOM_B_REPAIRED_SCHEMA = Object.freeze({
 });
 export const NOM_B_QAT_CONTINUATION = Object.freeze({
   // Reviewed Salesforce bytes are unchanged from 7da5a608. The review-ref
-  // source carries the protected dispatchers from the PR #519 merge.
-  candidateSha: 'cd7307a9ed6eecd1633d4fa319afedc723c11e5d',
+  // source carries the protected dispatchers from the shared release baseline.
+  candidateSha: '3dc467884e8f06c9fdbdbe3fbe15d9a8b77566c4',
   sourceTreeHash: 'ead3e5e526db64dc4bb10fa8c22d5e20583675971516b3259080b1ea8c29fb9f',
   reviewedFingerprint: 'de502aff9b5fb53b8bcd248c70265882a852950950c9ec02bb3c0ac4271e3f16',
   convertedPackageSha256: '07f71e0887cd25f7285f6e6daa6b7bf56d27ab64b914a78a36596c3f626a07d2',
