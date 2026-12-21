@@ -102,3 +102,43 @@ test('protected plan admits reviewed source only and cannot enter the Production
   assert.throws(() => verify({ ...manifest, nomBSchemaSandbox: { ...manifest.nomBSchemaSandbox, bridgeSourceSha: 'f'.repeat(40) } }),
     /SALESFORCE_NOM_B_SCHEMA_PLAN_REFUSED/);
 });
+
+test('explicit QAT continuation is pinned to the saved evidence and remains sandbox-only', async () => {
+  const { NOM_B_QAT_CONTINUATION: pin } = await import('../scripts/lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs');
+  const { assertNomBSchemaSandboxPhase, verifySalesforceMetadataReleasePlan } = await import('../scripts/lib/rapid-release/salesforce-metadata-release-plan.mjs');
+  const { digest } = await import('../scripts/lib/rapid-release/contract.mjs');
+  const manifest = { kind: 'fcos-salesforce-metadata-release/v1', releaseId: 'nom-b-qat-invoice-fixture-continuation-dec21',
+    candidateSha: pin.candidateSha, controllerSha: 'c'.repeat(40), liveAppSha: '927fc90ac98de7df25735d221336a4a113715c61',
+    priorMirror: { pullRequest: 9, commit: '21466e6ce8ee823026f93fc0f8d26c1caf8647a7', ownedSourceSha256: NOM_B_REPAIRED_SCHEMA.sourceTreeHash },
+    manifestPath: NOM_B_REPAIRED_SCHEMA.manifestPath, reviewPath: NOM_B_REPAIRED_SCHEMA.reviewPath,
+    reviewedFingerprint: pin.reviewedFingerprint, ownedSourceSha256: pin.sourceTreeHash, convertedPackageSha256: pin.convertedPackageSha256,
+    nomBSchemaSandbox: { bridgeSourceSha: NOM_B_REPAIRED_SCHEMA.candidateSha, bootstrapManifestSha256: NOM_B_REPAIRED_SCHEMA.bootstrapSha256,
+      convertedBootstrapSha256: NOM_B_REPAIRED_SCHEMA.convertedBootstrapSha256 },
+    nomBQatContinuation: { originalRun: pin.originalRun, originalClosure: pin.originalClosure, qatDiagnostic: pin.qatDiagnostic } };
+  const verify = value => verifySalesforceMetadataReleasePlan({ manifest: value, manifestHash: digest(value), activeController: manifest.controllerSha, candidateSha: manifest.candidateSha });
+  const binding = verify(manifest);
+  assert.doesNotThrow(() => assertNomBSchemaSandboxPhase(binding, 'sandbox', null));
+  assert.throws(() => assertNomBSchemaSandboxPhase(binding, 'production', null));
+  for (const change of [
+    m => { delete m.nomBQatContinuation; }, m => { m.nomBQatContinuation.originalClosure++; },
+    m => { m.nomBQatContinuation.qatDiagnostic = 'other'; }, m => { m.nomBQatContinuation.extra = true; },
+    m => { m.candidateSha = NOM_B_REPAIRED_SCHEMA.candidateSha; }, m => { m.priorMirror.commit = 'f'.repeat(40); },
+    m => { m.reviewedFingerprint = hash('f'); }, m => { m.convertedPackageSha256 = hash('f'); },
+    m => { m.ownedSourceSha256 = hash('f'); }, m => { m.liveAppSha = 'f'.repeat(40); },
+    m => { m.sandboxPreflightOnly = true; }, m => { delete m.nomBSchemaSandbox; },
+  ]) { const changed = structuredClone(manifest); change(changed); assert.throws(() => verify(changed)); }
+  const input = fixture();
+  Object.assign(input.expected, NOM_B_REPAIRED_SCHEMA, pin, { bridgeSourceSha: NOM_B_REPAIRED_SCHEMA.candidateSha });
+  Object.assign(input.admission, input.expected, { nomBQatContinuation: true });
+  input.actualPackageSha256 = pin.convertedPackageSha256;
+  input.reviewed.fingerprint = pin.reviewedFingerprint;
+  input.reviewed.binding.sourceTreeHash = pin.sourceTreeHash;
+  input.reviewed.binding.bootstrapSha256 = NOM_B_REPAIRED_SCHEMA.bootstrapSha256;
+  input.reviewed.finalInventory.sourceTreeHash = pin.sourceTreeHash;
+  input.reviewed.manifest.push(...NOM_B_REPAIRED_SCHEMA.testComponents, 'ApexClass:InvoiceControllerTest');
+  assert.equal(verifyNomBSchemaSandboxPlan(input).candidateSha, pin.candidateSha);
+  for (const change of [x => { delete x.admission.nomBQatContinuation; }, x => x.reviewed.manifest.pop(),
+    x => { x.admission.production = true; }, x => { x.expected.convertedBootstrapSha256 = hash('f'); }]) {
+    const changed = structuredClone(input); change(changed); assert.throws(() => verifyNomBSchemaSandboxPlan(changed));
+  }
+});
