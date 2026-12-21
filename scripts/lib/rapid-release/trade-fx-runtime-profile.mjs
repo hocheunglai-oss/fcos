@@ -982,7 +982,7 @@ export const KEN_NOM_B_WEEKLY_LIVE = Object.freeze({
 reporterHandoverAnchors.set(KEN_NOM_B_WEEKLY_QUALIFICATION_ID,
   [outlookStartupRelease.candidate, KEN_NOM_B_WEEKLY_LIVE, 'KEN_NOM_B_WEEKLY']);
 
-export const PENDING_TRADER_QUALIFICATION_ID = 'rapid-927fc90ac98d-pending-trader-qualification';
+export const PENDING_TRADER_QUALIFICATION_ID = 'rapid-927fc90ac98d-pending-trader-read-guard-qualification';
 export const PENDING_TRADER_LIVE_SOURCE = Object.freeze({
   sha: '927fc90ac98de7df25735d221336a4a113715c61',
   sourceDigest: 'df63f09a5147e10ce1dc6476f2910e3bd0c434a120cb349f7f28d52794028af7',
@@ -999,28 +999,28 @@ reporterHandoverAnchors.set(PENDING_TRADER_QUALIFICATION_ID,
 
 export const PENDING_TRADER_PREREQUISITES = Object.freeze({
   adapter: 'pending-trader-migration',
-  adapterDigest: 'f04889bddf7c05716e66a6822d99ef86e21db7b12f63adf6a573dc715f049135',
+  adapterDigest: '9b756c0032035702343b30f6a7e9fe25e2ae5370512b2856c00e9c72bb16f469',
   plan: {
     migrations: [{
       path: 'supabase/migrations/20261221170000_pending_fcuno_trader.sql',
-      digest: '55374ea1db3a6c0d4c6a9d8815331362babdb72bc9503fc89b0f4459d4372298',
+      digest: '6e14019750e93bbdfaed7d2792e4ee6cb0c6025ded84b1826129a3dcda1eaab7',
       transactionEnvelope: true,
     }],
   },
 });
 export const PENDING_TRADER_RELEASE = Object.freeze({
-  releaseId: 'rapid-9ace027e0f0d-pending-trader',
+  releaseId: 'rapid-bdfa3d053388-pending-trader',
   candidate: {
-    sha: '9ace027e0f0d73026d398120835177b59179f1d2',
-    sourceDigest: 'b7544b2a881f89a32aa710a6a5c4524b2dc51b67be493d8a073ca2157b95a8e2',
+    sha: 'bdfa3d053388bba5ddc9f11db32d8350966990ba',
+    sourceDigest: '594d961fda24c9e70fbf7e9ac4a6c872fd25b128757564b79ccd84d9006adac1',
     lockDigest: PENDING_TRADER_LIVE_SOURCE.lockDigest,
   },
   previous: PENDING_TRADER_LIVE,
   paths: [
-    'api/_fcunoIdentityFederation.js', 'api/_missingNomBWeekly.js', 'api/_pendingTraderAccess.js',
+    'api/_deploymentReadOnlyFetch.js', 'api/_fcunoIdentityFederation.js', 'api/_missingNomBWeekly.js', 'api/_pendingTraderAccess.js',
     'api/functions/[name].js', 'e2e/fixtures/people-access.jsx', 'e2e/people-access.spec.js',
     'src/pages/AdminControl.jsx', PENDING_TRADER_PREREQUISITES.plan.migrations[0].path,
-    'tests/fcunoIdentityFederation.test.js', 'tests/missingNomBWeekly.test.js', 'tests/pendingTraderMigration.test.js',
+    'tests/fcunoIdentityFederation.test.js', 'tests/missingNomBWeekly.test.js', 'tests/pendingTraderMigration.test.js', 'tests/stagedRuntimeSafety.test.js',
   ],
 });
 

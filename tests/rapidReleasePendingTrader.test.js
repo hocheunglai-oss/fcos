@@ -51,6 +51,9 @@ test('exact pending Trader release retains Terms and reporter through both schem
   assert.throws(() => createManifest({ ...options, previous: { ...options.previous, configurationDigest: '9'.repeat(64) } }), /PENDING_TRADER_REPORTER_SCOPE_INVALID/);
   assert.throws(() => createManifest({ ...options, prerequisites: { ...options.prerequisites, adapterDigest: '0'.repeat(64) } }), /PENDING_TRADER_REPORTER_SCOPE_INVALID/);
   assert.throws(() => createManifest({ ...options, paths: [...options.paths, 'src/pages/SettingsWorkspace.jsx'] }), /PENDING_TRADER_REPORTER_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...options, candidate: {
+    ...options.candidate, sha: '9ace027e0f0d73026d398120835177b59179f1d2',
+  } }), /PENDING_TRADER_REPORTER_SCOPE_INVALID/);
 });
 
 test('pending Trader controller qualification cannot enter ordinary staging/promotion', async () => {
@@ -97,4 +100,17 @@ test('pending grant catalog rejects missing dependencies and partial provider ap
     await db.exec('create role service_role; create role anon; create role authenticated; create table public.fcos_pending_trader_grants(id uuid)');
     await assert.rejects(readPendingTraderCatalog(db), /CATALOG_DRIFT/);
   } finally { await db.close(); }
+});
+
+test('pending Trader catalog measures PostgreSQL volatility along with function bodies', async () => {
+  const db = {
+    query: async (sql, [names]) => {
+      assert.match(sql, /encode\(sha256\(convert_to\(p\.prosrc,'UTF8'\)\),'hex'\),p\.provolatile::text/);
+      assert.deepEqual(names.filter(name => name.endsWith('_identities')), [
+        'fcos_pending_trader_admin_identities', 'fcos_pending_trader_reporting_identities',
+      ]);
+      return { rows: [{ dependencies: true, grantTable: null, functions: [] }] };
+    },
+  };
+  assert.equal((await readPendingTraderCatalog(db)).state, 'baseline');
 });
