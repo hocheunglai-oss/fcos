@@ -1281,7 +1281,7 @@ function exactStemFixedPaymentLayoutPlan(plan) {
     && Number.isSafeInteger(plan.stemFixedPaymentLayoutClosureId) && plan.stemFixedPaymentLayoutClosureId > 0;
 }
 
-export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths }) {
+export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, moduleInventory, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths }) {
   enforce((profile === TRADE_FX_SIGNED_RUNTIME_PROFILE || profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) ? /^[a-f0-9]{64}$/u.test(reportingActorHash) : reportingActorHash === undefined,
     'TRADE_FX_REPORTING_ACTOR_BINDING_INVALID');
   enforce(profile === TRADE_FX_SIGNED_RUNTIME_PROFILE ? /^[a-f0-9]{64}$/u.test(staffAccessDigest) : staffAccessDigest === undefined,
@@ -1295,6 +1295,9 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   const qualification = reporterHandoverAnchors.get(releaseId);
   if (qualification) {
     const [liveSource, liveDeployment, name] = qualification;
+    if (releaseId === KEN_NOM_B_WEEKLY_QUALIFICATION_ID) {
+      enforce(isDeepStrictEqual(moduleInventory?.map(module => module.id), pilotModules), 'KEN_NOM_B_QUALIFICATION_MODULES_INVALID');
+    }
     enforce(profile === undefined && prerequisites === null && Array.isArray(paths) && paths.length === 0
       && Object.entries(liveSource).every(([key, value]) => candidate?.[key] === value)
       && Object.entries(liveDeployment).every(([key, value]) => previous?.[key] === value)

@@ -360,8 +360,10 @@ test('Ken’s Nom B patch carries the Outlook baseline and Terms pilot into stag
   assert.doesNotThrow(() => assertOutlookTermsPilotDeployment(manifest, {
     ...staged, env: ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'],
   }));
-  const qualification = createManifest({ controllerSha: manifest.controllerSha, candidate: outlookStartupRelease.candidate,
-    previous: KEN_NOM_B_WEEKLY_LIVE, publicEnvironment, paths: [], releaseId: KEN_NOM_B_WEEKLY_QUALIFICATION_ID });
+  const qualificationOptions = { controllerSha: manifest.controllerSha, candidate: outlookStartupRelease.candidate,
+    previous: KEN_NOM_B_WEEKLY_LIVE, publicEnvironment, paths: [], releaseId: KEN_NOM_B_WEEKLY_QUALIFICATION_ID };
+  assert.throws(() => createManifest(qualificationOptions), /KEN_NOM_B_QUALIFICATION_MODULES_INVALID/);
+  const qualification = createManifest({ ...qualificationOptions, moduleInventory });
   await requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'handover-qualification' });
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'promote' }), /QUALIFICATION_ONLY/);
 });

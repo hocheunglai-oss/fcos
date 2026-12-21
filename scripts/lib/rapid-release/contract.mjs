@@ -209,7 +209,7 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
     const expected = normalizeModuleInventory(DEFAULT_MODULE_INVENTORY.filter(module => module.id !== 'xero_portal'));
     requireCondition(canonical(modules) === canonical(expected), 'DASHBOARD_CLEAR_REGISTRY_INVALID');
   }
-  validateTradeFxRuntimeProfile(runtimeProfile, { candidate, previous, selection, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths });
+  validateTradeFxRuntimeProfile(runtimeProfile, { candidate, previous, selection, moduleInventory: modules, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths });
   if (requiresTradingFxSmoke({ prerequisites })) {
     const { xeroQualificationDeploymentId, xeroQualificationDigest } = prerequisites.plan;
     const pendingQualification = sourcePublicationOnly
