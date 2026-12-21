@@ -112,7 +112,6 @@
         <members>HongKongBasicCallingBundleService</members>
         <members>HongKongBasicCallingBundleServiceTest</members>
         <members>InvoiceController</members>
-        <members>InvoiceControllerTest</members>
         <members>InvoiceOverviewController</members>
         <members>InvoiceOverviewControllerTest</members>
         <members>InvoiceReplacementTest</members>

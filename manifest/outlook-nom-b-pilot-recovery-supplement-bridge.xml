@@ -12,6 +12,7 @@
         <members>FcosTradeDocumentValuationV2Test</members>
         <members>FcosTradePaymentIntegrationTest</members>
         <members>OverviewReminderTest</members>
+        <members>InvoiceControllerTest</members>
         <name>ApexClass</name>
     </types>
     <types>
