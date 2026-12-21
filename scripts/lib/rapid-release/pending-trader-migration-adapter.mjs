@@ -4,16 +4,16 @@ import { runReviewedMigrationTransaction } from './reviewed-migration-transactio
 
 export const pendingTraderMigration = Object.freeze({
   path: 'supabase/migrations/20261221170000_pending_fcuno_trader.sql',
-  digest: '55374ea1db3a6c0d4c6a9d8815331362babdb72bc9503fc89b0f4459d4372298',
+  digest: '6e14019750e93bbdfaed7d2792e4ee6cb0c6025ded84b1826129a3dcda1eaab7',
   transactionEnvelope: true,
 });
 
 const errorPrefix = 'PENDING_TRADER_MIGRATION';
 const functions = [
-  ['fcos_consume_pending_trader', 'uuid, uuid, uuid', 'plpgsql', 'boolean', '2fa1496de4a291c2c148c0256fb5708c538c3064c52beca28e42fb9573be22f1'],
-  ['fcos_pending_trader_admin_identities', '', 'sql', 'TABLE(id uuid, email text, full_name text, "pendingTrader" boolean)', 'd34e1a8347bc7f6771dfcabb2d812f6fd0026b30a1db41e2ccc23ef53a6b7cd9'],
-  ['fcos_pending_trader_reporting_identities', '', 'sql', 'TABLE(id uuid, email text, full_name text)', 'd61822f2f3063913ef269d6a8c8334ee7d5cbf83900a87fbfdcfb418bb558621'],
-  ['fcos_set_pending_trader', 'uuid, uuid, boolean', 'plpgsql', 'jsonb', '72a95145a47777243e4e1dd78412b632d643c854dcad53b9030ec60bf3396271'],
+  ['fcos_consume_pending_trader', 'uuid, uuid, uuid', 'plpgsql', 'boolean', '2fa1496de4a291c2c148c0256fb5708c538c3064c52beca28e42fb9573be22f1', 'v'],
+  ['fcos_pending_trader_admin_identities', '', 'sql', 'TABLE(id uuid, email text, full_name text, "pendingTrader" boolean)', 'd34e1a8347bc7f6771dfcabb2d812f6fd0026b30a1db41e2ccc23ef53a6b7cd9', 's'],
+  ['fcos_pending_trader_reporting_identities', '', 'sql', 'TABLE(id uuid, email text, full_name text)', 'd61822f2f3063913ef269d6a8c8334ee7d5cbf83900a87fbfdcfb418bb558621', 's'],
+  ['fcos_set_pending_trader', 'uuid, uuid, boolean', 'plpgsql', 'jsonb', '72a95145a47777243e4e1dd78412b632d643c854dcad53b9030ec60bf3396271', 'v'],
 ];
 const columns = [
   ['identity_link_id', 'uuid', true, null], ['email', 'text', true, null],
@@ -57,7 +57,7 @@ select (
   'policies',(select count(*)::int from pg_policy x where x.polrelid=c.oid))
  from t c) as "grantTable",
 (select coalesce(jsonb_agg(jsonb_build_array(p.proname,oidvectortypes(p.proargtypes),p.lanname,pg_get_function_result(p.oid),
-    encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),not p.prosecdef,p.proconfig=array['search_path=""'],
+    encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'),p.provolatile::text,not p.prosecdef,p.proconfig=array['search_path=""'],
     has_function_privilege('service_role',p.oid,'EXECUTE'),
     not has_function_privilege('anon',p.oid,'EXECUTE') and not has_function_privilege('authenticated',p.oid,'EXECUTE'))
   order by p.proname::text collate "C",oidvectortypes(p.proargtypes)), '[]'::jsonb) from f p) as functions`;
