@@ -27,6 +27,10 @@ export const outlookStartupScope = 'outlook-startup-nom-b';
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'nom-b-weekly-ken-ito': [
+    ['api/_missingNomBWeekly.js', '83a914c078bd94e3e7283d7e94a83afe7cadb78c', '32e8f4a2d021381baa9f22e396e966a545837f57'],
+    ['tests/missingNomBWeekly.test.js', '0b108d7a59188ed1940dba091a970bb8e1e1371a', '44cfd1a0651a47669f605eb485174fce679da361'],
+  ],
   'dashboard-december-reconciliation': [
     ['api/_dashboardVolume.js', '76c7e1c87a16d5b71ec8394a6eecfc186e2a20be', '07d9ab0aa68519ecdcd35257b6946c2baeb8a099'],
     ['api/_decisionDashboard.js', 'a3e2457a95d0a4299627fcd0ce66cfd1cb4e2040', 'a4d7bf2360d2624a30649e5f691e3bffd7ddba21'],
