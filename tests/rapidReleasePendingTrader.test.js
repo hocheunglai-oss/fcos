@@ -95,6 +95,30 @@ test('NOM B controller qualifies only against the complete live Pending Trader b
     /HANDOVER_PRODUCTION_REPORTER_CHANGED/);
 });
 
+test('disabled NOM B filing controller has a separate journal identity and cannot promote or roll back', async () => {
+  const { NOM_B_DISABLED_FILING_QUALIFICATION_ID: releaseId, NOM_B_SALESFORCE_PRODUCTION_QUALIFICATION_ID,
+    NOM_B_POST_PENDING_TRADER_LIVE: previous } = await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const { collectRapidJournalState } = await import('../scripts/lib/rapid-release/handover-adapter.mjs');
+  const input = { candidate: PENDING_TRADER_RELEASE.candidate, previous, publicEnvironment, moduleInventory,
+    paths: [], controllerSha: 'a'.repeat(40) };
+  const predecessor = createManifest({ ...input, releaseId: NOM_B_SALESFORCE_PRODUCTION_QUALIFICATION_ID });
+  const manifest = createManifest({ ...input, releaseId });
+  assert.notEqual(manifest.releaseId, predecessor.releaseId);
+  const priorEntry = { schemaVersion: 1, kind: 'fcos_rapid_release_event', releaseId: predecessor.releaseId,
+    manifestHash: digest(predecessor), event: 'release.prepared', data: {}, sequence: 0, previousHash: null };
+  const audit = await collectRapidJournalState({ manifest, actorIds: [1], pages: async () => [
+    { creator: { id: 1 }, payload: { ...priorEntry, recordHash: digest(priorEntry) } },
+  ] });
+  assert.equal(audit.ignoredQualification.releaseId, releaseId);
+  assert.equal(audit.unresolvedProduction, 0);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  for (const phase of ['stage', 'promote', 'rollback']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase }), /CONTROLLER_QUALIFICATION_ONLY/);
+  }
+  assert.throws(() => createManifest({ ...input, releaseId, previous: { ...previous, tradeFxReporterDigest: 'f'.repeat(64) } }),
+    /QUALIFICATION_SCOPE_INVALID/);
+});
+
 test('pending grant adapter digest and secret projection jointly bind only the new migration', async () => {
   const load = name => readFile(new URL('../' + name, import.meta.url), 'utf8');
   const registry = JSON.parse(await load('config/rapid-release-adapters.json'));

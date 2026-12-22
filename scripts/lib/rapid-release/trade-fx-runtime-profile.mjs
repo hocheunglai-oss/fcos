@@ -795,8 +795,12 @@ function isKenNomBWeeklyContinuation(manifest) {
   return routineReporterScope(manifest?.paths) === 'nom-b-weekly-ken-ito' && isRoutineAppReporterContinuation(manifest);
 }
 
+function isDisabledNomBFilingClient(manifest) {
+  return routineReporterScope(manifest?.paths) === 'nom-b-disabled-filing-client';
+}
+
 export function carriesTermsPilot(manifest) {
-  return isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
+  return isDisabledNomBFilingClient(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
     || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
     || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest)
@@ -804,7 +808,7 @@ export function carriesTermsPilot(manifest) {
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if ((!isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
+  if ((!isDisabledNomBFilingClient(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest)
     && !isDecemberDashboardPilotRecovery(manifest) && !isOutlookStartupContinuation(manifest) && !isKenNomBWeeklyContinuation(manifest) && !isPendingTraderContinuation(manifest))
     || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
@@ -1027,8 +1031,10 @@ export const PENDING_TRADER_RELEASE = Object.freeze({
 export const NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-sandbox-controller-qualification';
 export const NOM_B_CURRENT_PILOT_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-current-pilot-controller-qualification';
 export const NOM_B_SALESFORCE_PRODUCTION_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-salesforce-production-controller-qualification';
+export const NOM_B_DISABLED_FILING_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-disabled-filing-controller-qualification';
 const nomBCurrentBaselineQualifications = [
   NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID, NOM_B_CURRENT_PILOT_QUALIFICATION_ID, NOM_B_SALESFORCE_PRODUCTION_QUALIFICATION_ID,
+  NOM_B_DISABLED_FILING_QUALIFICATION_ID,
 ];
 export const isNomBCurrentBaselineQualification = releaseId => nomBCurrentBaselineQualifications.includes(releaseId);
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
@@ -1412,6 +1418,13 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && Object.entries(OUTLOOK_DEVEE_PILOT_LIVE).every(([key,value]) => previous?.[key] === value)
         && selection?.modules.includes('terms_management'), 'OUTLOOK_TERMS_PILOT_BASELINE_INVALID');
     }
+    if (routineScope === 'nom-b-disabled-filing-client') {
+      enforce(candidate.sha === '1326923df1f94ea0fc01cc230ac0ca72b2fa134c'
+        && candidate.sourceDigest === '654fbd72b2ef9762fef1afbffe08792063da1b992ccaf88d9953a4ff1c822acd'
+        && candidate.lockDigest === PENDING_TRADER_RELEASE.candidate.lockDigest
+        && Object.entries(NOM_B_POST_PENDING_TRADER_LIVE).every(([key, value]) => previous?.[key] === value)
+        && selection.modules.includes('terms_management'), 'NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID');
+    }
     if (routineScope === 'outlook-native-handoff-fix') {
       enforce(isOutlookNativeHandoffFix({ runtimeProfile: profile, releaseId, candidate, paths })
         && Object.entries(outlookNativeHandoffBaselines.get(candidate.sha)).every(([key,value]) => previous?.[key] === value)
@@ -1654,6 +1667,7 @@ export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
   return [
     ...(carriesTermsPilot(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
       '--env', 'FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'] : []),
+    ...(isDisabledNomBFilingClient(manifest) ? ['--env', 'FCOS_ENABLE_NOMINATION_FILING=false'] : []),
     ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
     '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,
     ...(usesTradeFxDedicatedReporter(manifest) ? [
@@ -1692,6 +1706,7 @@ export function assertTradeFxRuntimeContinuity(manifest, current) {
 }
 
 export async function requireTradeFxRuntimeAdmission({ manifest, manifestHash, phase, verify, staged }) {
+  if (isDisabledNomBFilingClient(manifest)) enforce(phase === 'stage', 'NOM_B_FILING_CLIENT_STAGE_ONLY');
   if (isReleaseListControllerQualification(manifest)) {
     enforce(phase === 'handover-qualification' && manifest.runtimeProfile === undefined,
       'RELEASE_LIST_CONTROLLER_QUALIFICATION_ONLY');

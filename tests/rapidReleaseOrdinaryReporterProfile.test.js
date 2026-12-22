@@ -307,3 +307,34 @@ test('NOM B schema qualification preserves the unchanged live build and cannot p
   assert.throws(() => createManifest({ ...options, previous: { ...options.previous, deploymentId: 'dpl_other' } }),
     /NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
 });
+
+test('dedicated NOM B client can stage with existing runtime and filing disabled', async () => {
+  const previous = {
+    sha: 'bdfa3d053388bba5ddc9f11db32d8350966990ba',
+    deploymentId: 'dpl_93HWiFQYk2ShcTTRUoRKinoc4Dhv',
+    schemaDigest: 'e22fdea7b800687069e445117ce5081bc0e4b5af7bfa17d52ee1b12f90dd7099',
+    configurationDigest: 'bce2a62b010120ab49fa597b83c77665a9107a27033b9e1a2c5e42c4c3fb5c56',
+    tradeFxRuntimeDigest: '62dddf7376b406f190d6949da2e1795467efd29815efd896cd41bb24743c9853',
+    tradeFxReporterDigest: '1684bb98a1dbe7b4fd34895f575409da8b1b8a52bc1e21108863a0abe314e000',
+  };
+  const sha = '1326923df1f94ea0fc01cc230ac0ca72b2fa134c';
+  const paths = reviewedRoutineReporterBlobs['nom-b-disabled-filing-client'].map(([path]) => path);
+  const options = {
+    ...base, previous, paths,
+    candidate: { sha, sourceDigest: '654fbd72b2ef9762fef1afbffe08792063da1b992ccaf88d9953a4ff1c822acd',
+      lockDigest: '8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5' },
+    releaseId: routineReporterReleaseId(sha),
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+      { id: 'terms_management', path: '/terms-management' }],
+  };
+  const manifest = createManifest(options);
+  assert.doesNotThrow(() => assertTradeFxRuntimeContinuity(manifest, previous));
+  assert.throws(() => assertTradeFxRuntimeContinuity({ ...manifest, runtimeProfile: undefined }, previous),
+    /TRADE_FX_ACTIVE_RUNTIME_WOULD_BE_LOST/);
+  const args = tradeFxRuntimeProfileArgs(manifest, validateManifest(manifest));
+  for (const expected of ['FCOS_ENABLE_NOMINATION_FILING=false', 'FCOS_TERMS_MODE=pilot',
+    'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true']) assert.ok(args.includes(expected));
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/);
+  assert.throws(() => createManifest({ ...options, previous: { ...previous, deploymentId: 'dpl_other' } }),
+    /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/);
+});
