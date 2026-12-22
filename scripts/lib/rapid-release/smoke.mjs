@@ -1,3 +1,4 @@
+import { verifyDashboardSelectedYearDesktop } from './dashboard-selected-year-smoke.mjs';
 import { verifyDashboardGpAxisDesktop } from './dashboard-gp-axis-smoke.mjs';
 import { verifyDashboardExpectedProfitDesktop } from './dashboard-expected-profit-smoke.mjs';
 import { releaseListDesktopRoute, releaseListReadPath, verifyReleaseListDesktop } from './release-list-smoke.mjs';
@@ -7,7 +8,7 @@ import { verifyStagedWeeklyRuntime } from './nom-b-weekly-activation/runtime-smo
 import { fixedExtraCostStemId, fixedExtraCostStemRoute, verifyFixedExtraCostDesktop } from './fixed-extra-cost-smoke.mjs';
 import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
 import { verifyOutlookStartupDelivery } from './outlook-startup-release.mjs';
-import { isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresDashboardSelectedYearSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -743,7 +744,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
   let tradingFxVerified, signingRateDigest, existingDraftDenialsVerified, monthlyOfficeVerified, dashboardGrossProfit, cleanupFailed = false;
   const monthlyOfficeRequired = normal && requiresMonthlyOfficeWorkbookSmoke(manifest);
   const monthlyOfficeYear = monthlyOfficeRequired ? Number(hongKongDate().slice(0, 4)) : undefined;
-  let aiModelAccess, aiSettingsDesktop, workNotifications, dashboardExpectedProfit, dashboardGpAxis, fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
+  let aiModelAccess, aiSettingsDesktop, workNotifications, dashboardExpectedProfit, dashboardGpAxis, dashboardSelectedYear, fixedExtraCost, releaseList, weeklyOutcome, weeklyRuntime, denialReceipts = [], extraReads = [], desktopChecks = [], authProbed = false, probeError, rejectProbe, resolveProbe;
   let probeFailure, probeSettled, reauthenticationRequired = false, reauthenticationInProgress = false, freshPromptSeen = false;
   function resetSignInProbe() {
     authProbed = false;
@@ -948,6 +949,10 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
       phase = 'DESKTOP_DASHBOARD';
       dashboardGpAxis = await checkModule('dashboard', 'desktop', () => verifyDashboardGpAxisDesktop({ page, origin }));
     }
+    if (normal && requiresDashboardSelectedYearSmoke(manifest)) {
+      phase = 'DESKTOP_DASHBOARD';
+      dashboardSelectedYear = await checkModule('dashboard', 'desktop', () => verifyDashboardSelectedYearDesktop({ page, origin }));
+    }
     if (normal && isDashboardReporterContinuation(manifest)) {
       phase = 'DESKTOP_DASHBOARD';
       dashboardGrossProfit = await checkModule('dashboard', 'desktop', () =>
@@ -994,7 +999,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
       requireFact(denialReceipts.length === CI_DENIAL_PROBES.length, 'SMOKE_RESTRICTED_ACCESS_NOT_PROVEN');
     }
     gate.assertHealthy();
-    return { role: credentials.role, ...(workNotifications ? { workNotifications } : {}), ...(dashboardExpectedProfit ? { dashboardExpectedProfit } : {}), ...(dashboardGpAxis ? { dashboardGpAxis } : {}), ...(fixedExtraCost ? { fixedExtraCost } : {}), requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
+    return { role: credentials.role, ...(workNotifications ? { workNotifications } : {}), ...(dashboardExpectedProfit ? { dashboardExpectedProfit } : {}), ...(dashboardGpAxis ? { dashboardGpAxis } : {}), ...(dashboardSelectedYear ? { dashboardSelectedYear } : {}), ...(fixedExtraCost ? { fixedExtraCost } : {}), requiredModules: unique(modules), modules: unique(reads.map(read => read.module)), reads, desktopChecks, denialReceipts,
       ...gate.summary(), candidateSha: manifest.candidate.sha, ...(verifyLabel ? {
         releaseLabelStagingVerified: true, releaseLabelSurface: normal ? 'settings-button' : 'settings-denied',
       } : {}), ...(companyFxHistory ? { companyFxHistory } : {}),
@@ -1192,6 +1197,7 @@ async function stagedSmoke({ manifest, staged, env = process.env, fetchImpl = fe
     ...(requiresDashboardExpectedProfitSmoke(manifest) ? { dashboardExpectedProfit: ordinary?.dashboardExpectedProfit } : {}),
     ...(requiresWorkNotificationsSmoke(manifest) ? { workNotifications: ordinary?.workNotifications } : {}),
     ...(requiresDashboardGpAxisSmoke(manifest) ? { dashboardGpAxis: ordinary?.dashboardGpAxis } : {}),
+    ...(requiresDashboardSelectedYearSmoke(manifest) ? { dashboardSelectedYear: ordinary?.dashboardSelectedYear } : {}),
     ...(isFixedExtraCostContinuation(manifest) ? { fixedExtraCost: ordinary?.fixedExtraCost } : {}),
     ...(ordinary?.companyFxHistory ? { companyFxHistory: ordinary.companyFxHistory } : {}),
     ...(ordinary?.signingRateDigest ? { signingRateDigest: ordinary.signingRateDigest } : {}) };

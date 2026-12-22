@@ -119,6 +119,24 @@ test('disabled NOM B filing controller has a separate journal identity and canno
     /QUALIFICATION_SCOPE_INVALID/);
 });
 
+test('selected-year controller qualification preserves live Pending Trader and permits handover staging only', async () => {
+  const { DASHBOARD_SELECTED_YEAR_CONTROLLER_QUALIFICATION_ID: releaseId, NOM_B_POST_PENDING_TRADER_LIVE: previous } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const { assertHandoverLiveBaseline } = await import('../scripts/lib/rapid-release/handover-adapter.mjs');
+  const input = { candidate: PENDING_TRADER_RELEASE.candidate, previous, publicEnvironment, moduleInventory,
+    paths: [], releaseId, controllerSha: 'a'.repeat(40) };
+  const manifest = createManifest(input);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  for (const phase of ['stage', 'promote', 'rollback']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase }), /CONTROLLER_QUALIFICATION_ONLY/);
+  }
+  assert.throws(() => createManifest({ ...input, previous: { ...previous, tradeFxReporterDigest: 'f'.repeat(64) } }),
+    /QUALIFICATION_SCOPE_INVALID/);
+  assert.throws(() => assertHandoverLiveBaseline({ plan: { previousProductionId: previous.deploymentId }, manifest,
+    current: { id: previous.deploymentId, sha: previous.sha, tradeFxRuntimeDigest: previous.tradeFxRuntimeDigest } }),
+  /HANDOVER_PRODUCTION_REPORTER_CHANGED/);
+});
+
 test('pending grant adapter digest and secret projection jointly bind only the new migration', async () => {
   const load = name => readFile(new URL('../' + name, import.meta.url), 'utf8');
   const registry = JSON.parse(await load('config/rapid-release-adapters.json'));

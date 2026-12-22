@@ -527,6 +527,10 @@ export function requiresWorkNotificationsSmoke(manifest) {
   return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'work-notification-actions';
 }
 
+export function requiresDashboardSelectedYearSmoke(manifest) {
+  return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'dashboard-selected-year';
+}
+
 export function requiresDashboardGpAxisSmoke(manifest) {
   return isRoutineAppReporterContinuation(manifest)
     && ['dashboard-gp-axis', 'dashboard-december-reconciliation'].includes(routineReporterScope(manifest.paths));
@@ -1039,7 +1043,11 @@ const nomBCurrentBaselineQualifications = [
   NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID, NOM_B_CURRENT_PILOT_QUALIFICATION_ID, NOM_B_SALESFORCE_PRODUCTION_QUALIFICATION_ID,
   NOM_B_DISABLED_FILING_QUALIFICATION_ID, NOM_B_FILING_SOURCE_ADMISSION_QUALIFICATION_ID, NOM_B_FILING_LINEAGE_QUALIFICATION_ID,
 ];
-export const isNomBCurrentBaselineQualification = releaseId => nomBCurrentBaselineQualifications.includes(releaseId);
+export const DASHBOARD_SELECTED_YEAR_CONTROLLER_QUALIFICATION_ID = 'rapid-bdfa3d053388-dashboard-selected-year-controller-qualification';
+const currentPendingTraderBaselineQualifications = [
+  ...nomBCurrentBaselineQualifications, DASHBOARD_SELECTED_YEAR_CONTROLLER_QUALIFICATION_ID,
+];
+export const isCurrentPendingTraderBaselineQualification = releaseId => currentPendingTraderBaselineQualifications.includes(releaseId);
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
   ...PENDING_TRADER_LIVE,
   sha: PENDING_TRADER_RELEASE.candidate.sha,
@@ -1048,7 +1056,7 @@ export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
   tradeFxRuntimeDigest: '62dddf7376b406f190d6949da2e1795467efd29815efd896cd41bb24743c9853',
   tradeFxReporterDigest: '1684bb98a1dbe7b4fd34895f575409da8b1b8a52bc1e21108863a0abe314e000',
 });
-for (const qualificationId of nomBCurrentBaselineQualifications) {
+for (const qualificationId of currentPendingTraderBaselineQualifications) {
   reporterHandoverAnchors.set(qualificationId,
     [PENDING_TRADER_RELEASE.candidate, NOM_B_POST_PENDING_TRADER_LIVE, 'NOM_B_POST_PENDING_TRADER']);
 }
@@ -1259,7 +1267,7 @@ export function isReleaseListReporterContinuation(manifest) {
 }
 
 export function isReleaseListControllerQualification(manifest) {
-  if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID, ...nomBCurrentBaselineQualifications].includes(manifest?.releaseId)) return true;
+  if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID, ...currentPendingTraderBaselineQualifications].includes(manifest?.releaseId)) return true;
   if ([EMAIL_ROUTER_DESTINATION_QUALIFICATION_ID, AI_MODEL_CATALOG_QUALIFICATION_ID,
     AI_MODEL_CATALOG_REAUTH_QUALIFICATION_ID, BUYER_INVOICE_OVERDUE_QUALIFICATION_ID, OUTLOOK_DEVEE_PILOT_QUALIFICATION_ID,
     OUTLOOK_NATIVE_HANDOFF_QUALIFICATION_ID, OUTLOOK_AFTER_BIMCO_QUALIFICATION_ID, OUTLOOK_STARTUP_RELEASE_QUALIFICATION_ID,
@@ -1370,7 +1378,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   const qualification = reporterHandoverAnchors.get(releaseId);
   if (qualification) {
     const [liveSource, liveDeployment, name] = qualification;
-    if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID, ...nomBCurrentBaselineQualifications].includes(releaseId)) {
+    if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID, ...currentPendingTraderBaselineQualifications].includes(releaseId)) {
       const moduleError = releaseId === KEN_NOM_B_WEEKLY_QUALIFICATION_ID
         ? 'KEN_NOM_B_QUALIFICATION_MODULES_INVALID'
         : `${name}_QUALIFICATION_MODULES_INVALID`;
