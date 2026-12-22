@@ -92,6 +92,9 @@ export async function runRollbackPilotAccess({phase,native,config,expected}) {
   try { result=await native.executeApex(source); } catch { failure=true; }
   const after=await readRollbackPilotAccess(native,config);
   const matches=phase === 'enroll' ? enrolled(after,config) && after.sessions.length === 0 : baseline(after);
+  if (result?.outcome === 'rolled-back' && equal(before, after)) {
+    return { before, after, sourceDigest: digest(source), outcome: 'rolled-back' };
+  }
   if (failure || result !== 'committed') {
     const error = new Error(equal(before,after) ? 'ROLLBACK_ACCESS_NO_EFFECT_OR_UNKNOWN' : matches ? 'ROLLBACK_ACCESS_COMMITTED_ACK_UNKNOWN' : 'ROLLBACK_ACCESS_PARTIAL_OR_UNKNOWN');
     error.readback=after; throw error;

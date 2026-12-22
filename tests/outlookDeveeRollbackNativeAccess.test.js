@@ -16,6 +16,7 @@ function fixture() {
     throw Error('unexpected query');
   },executeApex:source=>{ writes++; assert.match(source,/IsSandbox/); assert.match(source,/SELECT count\(\) FROM AuthSession/);
     if(behavior==='no-effect') throw Error('unavailable');
+    if(behavior==='rolled-back') return {outcome:'rolled-back',diagnostic:'runtime'};
     if(source.includes('pilot.IsActive=true')) state={active:true,assignments:config.sets.map((s,i)=>({id:`0Pa00000000000${i+1}AAA`,permissionSetId:s.id})),licenses:[{id:'2LA000000000001AAA',permissionSetLicenseId:psl}],sessions:[]};
     else state=empty();
     if(behavior==='unknown') throw Error('lost acknowledgement');
@@ -47,4 +48,13 @@ test('Apex preconditions bind scope and exact retained IDs',()=>{
   const src=rollbackPilotAccessCompileProbe(config,'revoke');
   assert.match(src,/005HF000006agBlYAI/); assert.match(src,/0Pa000000000001AAA/); assert.match(src,/2LA000000000001AAA/);
   assert.match(src,/PermissionsModifyAllData/); assert.match(src,/delete assignments; delete licenses/);
+});
+
+test('an explicitly rolled-back enrollment verifies the zero-access preimage without replay', async () => {
+  const f = fixture();
+  f.behavior = 'rolled-back';
+  const outcome = await runRollbackPilotAccess({phase:'enroll', native:f.native, config, expected:empty()});
+  assert.equal(outcome.outcome,'rolled-back');
+  assert.deepEqual(outcome.after,empty());
+  assert.equal(f.writes,1);
 });

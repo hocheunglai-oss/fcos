@@ -108,7 +108,9 @@ export function createRollbackFixtureOperations({ native, journal, planHash, ass
       async (prior, result) => {
         const after = result?.after ?? await readRollbackPilotAccess(native, config);
         if (!isClean(prior)) return null;
-        return isEnrolled(after) ? { status: 'enrolled', after } : null;
+        if (isEnrolled(after)) return { status: 'enrolled', after };
+        if (result?.outcome === 'rolled-back' && isClean(after)) return { status: 'rolled_back' };
+        return null;
       });
   }
 
@@ -197,12 +199,16 @@ delete expected;`),
   async function revokeAccess(config, chain) {
     const previous = read(chain, 'access-on', 'result');
     const current = await readRollbackPilotAccess(native, config);
-    if (!previous) return isClean(current);
+    if (!previous || previous.status === 'rolled_back') return isClean(current);
     check(previous.status === 'enrolled' && !current.sessions.length, 'DEVEE_ROLLBACK_OPEN_SESSION');
     const result = await operate('access-off', previous.after, () =>
       runRollbackPilotAccess({ phase: 'revoke', native, config, expected: previous.after }),
-      async prior => equal(prior, previous.after) && isClean(await readRollbackPilotAccess(native, config))
-        ? { status: 'revoked' } : null);
+      async (prior, submitted) => {
+        if (!equal(prior, previous.after)) return null;
+        if (isClean(await readRollbackPilotAccess(native, config))) return { status: 'revoked' };
+        if (submitted?.outcome === 'rolled-back') return { status: 'recovery_required' };
+        return null;
+      });
     return result?.status === 'revoked';
   }
 
