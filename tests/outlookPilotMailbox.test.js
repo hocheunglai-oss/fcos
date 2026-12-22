@@ -86,11 +86,21 @@ test('Production with a flag but no mailbox binding still returns disabled befor
 });
 
 test('only an enabled, fully bound Production configuration exposes public auth settings', t => {
-  const keys=['FCOS_ENABLE_NOMINATION_FILING','FCOS_NOMINATION_FILING_ENVIRONMENT',...Object.keys(env)];
+  const pilotConnection = {
+    FCOS_NOM_B_SALESFORCE_USERNAME: 'nom-b-fixture@example.test',
+    FCOS_NOM_B_SALESFORCE_USER_ID: '005000000000001AAA',
+    FCOS_NOM_B_SALESFORCE_CLIENT_ID: 'test-filing-client',
+    FCOS_NOM_B_SALESFORCE_PRIVATE_KEY: 'test-filing-key',
+  };
+  const keys=['FCOS_ENABLE_NOMINATION_FILING','FCOS_NOMINATION_FILING_ENVIRONMENT',...Object.keys(env),...Object.keys(pilotConnection)];
   const previous=new Map(keys.map(name=>[name,process.env[name]]));
   t.after(()=>{for(const [name,value] of previous) value===undefined ? delete process.env[name] : process.env[name]=value;});
   Object.assign(process.env,env,{FCOS_ENABLE_NOMINATION_FILING:'true',FCOS_NOMINATION_FILING_ENVIRONMENT:'production'});
   const res={setHeader(){},end(body){this.body=JSON.parse(body);}};
+  for (const key of Object.keys(pilotConnection)) delete process.env[key];
+  nominationFilingHandler({method:'GET'},res);
+  assert.equal(res.statusCode,503);
+  Object.assign(process.env,pilotConnection);
   nominationFilingHandler({method:'GET'},res);
   assert.equal(res.statusCode,200);
   assert.deepEqual(res.body,{enabled:true,mailboxAuth:{tenantId:binding.tenantId,clientId:binding.applicationId,scope:binding.scope}});
