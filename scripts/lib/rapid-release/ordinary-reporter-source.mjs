@@ -100,7 +100,7 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   }
   const permitted = v1 ? new Set(manifest.paths) : allowed;
   const reviewedBlobs = reviewedRoutineReporterBlobs[scope];
-  const requiredApp = reviewedBlobs?.[0][0] ?? routineApp[scope] ?? app;
+  const requiredApp = reviewedBlobs?.find(([, previousSha]) => previousSha !== null)?.[0] ?? routineApp[scope] ?? app;
   const changes = [];
   for (const path of new Set([...before.keys(), ...after.keys()])) {
     const a = before.get(path), b = after.get(path);
