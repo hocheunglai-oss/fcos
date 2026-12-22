@@ -5,7 +5,8 @@ import { assertFrozenWorkflow, assertPermanentHandover } from './providers.mjs';
 import { lockOutlookDeveePilot, verifyOutlookDeveePilotCredentials } from './outlook-devee-pilot-owner.mjs';
 import { verifyProformaDateDeveeGithub } from './proforma-date-devee-owner.mjs';
 import { advanceDeveeRollbackMetadata, deveeRollbackMetadata } from './outlook-devee-rollback-metadata.mjs';
-import { assertNomBProductionFilingDisabled } from './outlook-nom-b-production-pilot-proof.mjs';
+import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
+import { NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE } from './trade-fx-runtime-profile.mjs';
 import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
 import { runDeveeJwtRollback } from './outlook-devee-jwt-rollback-client.mjs';
 
@@ -13,8 +14,8 @@ const ownerId = 265701760;
 const botId = 41898282;
 export const rollbackOwnerScope = Object.freeze({
   reviewedScope: '6bc454a5a90ba8848748888334923b8db2c37d3a9da3bb80fca2c7dcbafd86d1',
-  candidateSha: 'bdfa3d053388bba5ddc9f11db32d8350966990ba',
-  liveDeployment: 'dpl_93HWiFQYk2ShcTTRUoRKinoc4Dhv',
+  candidateSha: NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE.sha,
+  liveDeployment: NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE.deploymentId,
   reviewedPredecessor: 8751188271,
   actorId: '005HF000006agBlYAI',
   cases: Object.freeze([
@@ -82,7 +83,7 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run })
     await journal.assertNoUnresolvedOtherRelease();
     return run({
       journal, assertOwner,
-      assertFilingOff: () => assertNomBProductionFilingDisabled({ liveAppSha: rollbackOwnerScope.candidateSha }),
+      assertFilingOff: () => verifyNomBProductionFilingOff(rollbackOwnerScope.candidateSha),
     });
   });
 }
