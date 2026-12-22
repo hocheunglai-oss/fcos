@@ -14,7 +14,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation,
-  NOM_B_POST_PENDING_TRADER_LIVE, PENDING_TRADER_LIVE, PENDING_TRADER_RELEASE, isPendingTraderContinuation, KEN_NOM_B_WEEKLY_LIVE,
+  NOM_B_POST_PENDING_TRADER_LIVE, PENDING_TRADER_LIVE, PENDING_TRADER_RELEASE, isPendingTraderContinuation, isDashboardSelectedYearLineageRecovery, KEN_NOM_B_WEEKLY_LIVE,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, isOutlookStartupContinuation, OUTLOOK_STARTUP_BASE_SOURCE,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
@@ -345,7 +345,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const crossesBacklogLock = isBacklogAppReporterContinuation(successor);
     const crossesOutlookStartupLock = isOutlookStartupContinuation(successor);
     const requiresKenNomB = isPendingTraderContinuation(successor);
-    const requiresPendingTrader = successor.candidate.sha === nomBDisabledFilingCandidate
+    const requiresPendingTrader = (successor.candidate.sha === nomBDisabledFilingCandidate || isDashboardSelectedYearLineageRecovery(successor))
       && isRoutineAppReporterContinuation(successor)
       && sha === NOM_B_POST_PENDING_TRADER_LIVE.sha && deploymentId === NOM_B_POST_PENDING_TRADER_LIVE.deploymentId;
     const requiresPairedCharge = isRoutineAppReporterContinuation(successor) && sha === ELEKTRA_POST_DOLPHIN_LIVE.sha;

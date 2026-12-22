@@ -225,8 +225,12 @@ export const decemberDashboardPilotRecoveryId = routineReporterReleaseId(decembe
 export const nomBDisabledFilingCandidate = '1326923df1f94ea0fc01cc230ac0ca72b2fa134c';
 export const nomBDisabledFilingRecoveryId = routineReporterReleaseId(nomBDisabledFilingCandidate) + '-source-admission';
 export const nomBDisabledFilingLineageRecoveryId = routineReporterReleaseId(nomBDisabledFilingCandidate) + '-pending-trader-lineage';
+// The original Dashboard staging journal contains only its preflight failure.
+export const dashboardSelectedYearCandidate = '8ea9afa2c2f7303931a18af2e8a27cdf643dccc9';
+export const dashboardSelectedYearLineageRecoveryId = routineReporterReleaseId(dashboardSelectedYearCandidate) + '-pending-trader-lineage';
 export function matchesRoutineRelease(sha, releaseId) {
   return releaseId === routineReporterReleaseId(sha)
+    || (sha === dashboardSelectedYearCandidate && releaseId === dashboardSelectedYearLineageRecoveryId)
     || (sha === updatesRecoveryCandidate && releaseId === updatesRecoveryId)
     || (sha === nomBDisabledFilingCandidate && [nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId].includes(releaseId))
     || (sha === decemberDashboardRecoveryCandidate
