@@ -64,7 +64,7 @@ test('requires the independently compared paths in the manifest', async () => {
 });
 
 import { createHash } from 'node:crypto';
-import { dashboardExpectedProfitPaths, dashboardGpAxisPaths, reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths, workNotificationSidebarPath } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { dashboardExpectedProfitPaths, dashboardGpAxisPaths, matchesRoutineRelease, nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths, workNotificationSidebarPath } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { requiresDashboardGpAxisSmoke, TRADE_FX_DEDICATED_REPORTER_PROFILE } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 function v1Fixture() {
@@ -222,6 +222,23 @@ function reviewedBlobFixture(pins) {
   f.data.compare.files = pins.map(([filename, before]) => ({ filename, status: before ? 'modified' : 'added' }));
   return f;
 }
+
+test('NOM B source admission accepts an added helper alongside the reviewed existing filing endpoint', async () => {
+  const scope = 'nom-b-disabled-filing-client';
+  const f = reviewedBlobFixture(reviewedRoutineReporterBlobs[scope]);
+  const endpoint = 'api/outlook/nomination-filing.js';
+  assert.equal(routineReporterScope(f.manifest.paths), scope);
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  f.data.pr.draft = true;
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+  f.data.pr.draft = false;
+  f.data.baseTree.tree = f.data.baseTree.tree.filter(row => row.path !== endpoint);
+  f.data.compare.files.find(row => row.filename === endpoint).status = 'added';
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+  assert.notEqual(nomBDisabledFilingRecoveryId, routineReporterReleaseId(nomBDisabledFilingCandidate));
+  assert.ok(matchesRoutineRelease(nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId));
+  assert.equal(matchesRoutineRelease(sha, nomBDisabledFilingRecoveryId), false);
+});
 
 test('December Dashboard admits the exact six files and requires Dashboard desktop smoke', async () => {
   const scope = 'dashboard-december-reconciliation';

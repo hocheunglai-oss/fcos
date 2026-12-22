@@ -213,9 +213,12 @@ export const updatesRecoveryId = routineReporterReleaseId(updatesRecoveryCandida
 export const decemberDashboardRecoveryCandidate = '47f50b5dcf25c3678558314e8ae63c22012d593e';
 export const decemberDashboardRecoveryId = routineReporterReleaseId(decemberDashboardRecoveryCandidate) + '-lineage-recovery';
 export const decemberDashboardPilotRecoveryId = routineReporterReleaseId(decemberDashboardRecoveryCandidate) + '-terms-continuity';
+export const nomBDisabledFilingCandidate = '1326923df1f94ea0fc01cc230ac0ca72b2fa134c';
+export const nomBDisabledFilingRecoveryId = routineReporterReleaseId(nomBDisabledFilingCandidate) + '-source-admission';
 export function matchesRoutineRelease(sha, releaseId) {
   return releaseId === routineReporterReleaseId(sha)
     || (sha === updatesRecoveryCandidate && releaseId === updatesRecoveryId)
+    || (sha === nomBDisabledFilingCandidate && releaseId === nomBDisabledFilingRecoveryId)
     || (sha === decemberDashboardRecoveryCandidate
       && [decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId));
 }
