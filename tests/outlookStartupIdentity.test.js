@@ -106,3 +106,30 @@ test('hosted startup opens verification only on the dedicated hostname and withi
   assert.equal(await request(host,{FCOS_ENABLE_NOMINATION_FILING:'true'}),404);
   assert.equal(await request(host,{FCOS_OUTLOOK_STARTUP_EXPIRES_AT:new Date(instant).toISOString()}),404);
 });
+
+test('hosted read-only pilot admits the signed mailbox during its lease and closes it at expiry', async () => {
+  const { createHostedOutlookStartup } = await import('../scripts/lib/outlook-startup-hosted.mjs');
+  const { hostedPilotOrigin } = await import('../scripts/lib/outlook-startup-identity.mjs');
+  const expiresAt = instant + 30_000;
+  let now = instant;
+  const hosted = createHostedOutlookStartup({
+    env: { ...env, VERCEL: '1', FCOS_OUTLOOK_STARTUP_ORIGIN: hostedPilotOrigin,
+      FCOS_ENABLE_NOMINATION_FILING: 'false', FCOS_OUTLOOK_STARTUP_EXPIRES_AT: new Date(expiresAt).toISOString() },
+    now: () => now,
+    createIdentity: options => createOutlookStartupIdentity({ ...options, verify: input => verifyOutlookPilotToken({ ...input, key: pair.publicKey }) }),
+  });
+  async function request(token) {
+    const reply = {};
+    await hosted({ method: 'POST', headers: { host: new URL(hostedPilotOrigin).host, origin: hostedPilotOrigin,
+      authorization: `Bearer ${token}` } }, {
+      writeHead(code) { reply.status = code; return this; },
+      end(body) { if (body) reply.body = JSON.parse(body); },
+    });
+    return reply;
+  }
+  const pilotToken = await issue(env.FCOS_OUTLOOK_PILOT_MAILBOX_ID);
+  assert.deepEqual(await request(pilotToken), { status: 200, body: { ok: true, expiresAt } });
+  assert.equal((await request(await issue(env.FCOS_OUTLOOK_PILOT_FCOS_USER_ID))).status, 403);
+  now = expiresAt;
+  assert.equal((await request(pilotToken)).status, 404);
+});
