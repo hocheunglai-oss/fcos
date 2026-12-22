@@ -1,5 +1,5 @@
 import { verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './compatibility.mjs';
-import { digest, git, isSha, requireCondition as check, targets } from './contract.mjs';
+import { digest, git, isDigest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { DeploymentJournal } from './journal.mjs';
 import { assertFrozenWorkflow, assertPermanentHandover } from './providers.mjs';
 import { lockOutlookDeveePilot, verifyOutlookDeveePilotCredentials } from './outlook-devee-pilot-owner.mjs';
@@ -16,8 +16,6 @@ export const rollbackOwnerScope = Object.freeze({
   candidateSha: 'bdfa3d053388bba5ddc9f11db32d8350966990ba',
   liveDeployment: 'dpl_93HWiFQYk2ShcTTRUoRKinoc4Dhv',
   reviewedPredecessor: 8751188271,
-  predecessor: 8765940405,
-  predecessorController: 'e53a0dcc6fd6b6b4fefc384ee1ef6bcdf1119b23',
   actorId: '005HF000006agBlYAI',
   cases: Object.freeze([
     '09699b78814238ed457859edd937e000ae4e5aa1d945466cfab612bb9bb74adf',
@@ -38,11 +36,12 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run })
   const pointerRoute = api + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID';
   const original = await github.read(pointerRoute);
   const receiptId = Number(original.value);
-  check(Number.isSafeInteger(receiptId) && receiptId > rollbackOwnerScope.predecessor, 'DEVEE_ROLLBACK_HANDOVER_REQUIRED');
+  check(Number.isSafeInteger(receiptId) && receiptId > rollbackOwnerScope.reviewedPredecessor, 'DEVEE_ROLLBACK_HANDOVER_REQUIRED');
   const journal = new DeploymentJournal({
     github, releaseId: 'outlook-devee-rollback-' + rollbackScopeHash.slice(0, 24),
     manifestHash: rollbackScopeHash, actorIds: [ownerId], otherReleaseActorIds: [ownerId, botId],
   });
+  let verifiedParentDigest;
   return withPinnedReadOnlyDatabase({ env, lockStage: true }, async database => {
     await lockOutlookDeveePilot(database);
     const assertOwner = async ({ kind, planHash }) => {
@@ -55,12 +54,22 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run })
         && record.creator.id === ownerId && branch.protected === true && isSha(branch.commit?.sha),
       'DEVEE_ROLLBACK_OWNER_CHANGED');
       const active = assertPermanentHandover(record, { controllerSha }, ownerId);
+      const parent = active.plan.supersedes;
       check(active.plan.handoverId === rollbackHandoverId(controllerSha)
-        && active.plan.supersedes?.deploymentId === rollbackOwnerScope.predecessor
-        && active.plan.supersedes?.controllerSha === rollbackOwnerScope.predecessorController
+        && Number.isSafeInteger(parent?.deploymentId) && parent.deploymentId >= rollbackOwnerScope.reviewedPredecessor
+        && parent.deploymentId < receiptId && isSha(parent.controllerSha) && isDigest(parent.planHash)
         && active.plan.candidateSha === rollbackOwnerScope.candidateSha
         && active.plan.previousProductionId === rollbackOwnerScope.liveDeployment,
       'DEVEE_ROLLBACK_HANDOVER_SCOPE_MISMATCH');
+      if (verifiedParentDigest !== digest(parent)) {
+        const parentRecord = await github.read(api + '/deployments/' + parent.deploymentId);
+        const previous = assertPermanentHandover(parentRecord, { controllerSha: parent.controllerSha }, ownerId);
+        check(parentRecord.id === parent.deploymentId && previous.planHash === parent.planHash
+          && previous.handoverId === parent.handoverId && previous.databaseReceiptId === parent.databaseReceiptId
+          && previous.nativeCoordinatorReadbackDigest === parent.nativeCoordinatorReadbackDigest,
+        'DEVEE_ROLLBACK_NATIVE_PARENT_MISMATCH');
+        verifiedParentDigest = digest(parent);
+      }
       await Promise.all([
         verifyNativeHandoverDatabase(database, active),
         assertFrozenWorkflow({ github, controllerSha, dispatcherSha: branch.commit.sha,
