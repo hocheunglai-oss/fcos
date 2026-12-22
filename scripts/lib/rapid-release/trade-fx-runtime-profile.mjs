@@ -527,6 +527,10 @@ export function requiresWorkNotificationsSmoke(manifest) {
   return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'work-notification-actions';
 }
 
+export function requiresDashboardSelectedYearSmoke(manifest) {
+  return isRoutineAppReporterContinuation(manifest) && routineReporterScope(manifest.paths) === 'dashboard-selected-year';
+}
+
 export function requiresDashboardGpAxisSmoke(manifest) {
   return isRoutineAppReporterContinuation(manifest)
     && ['dashboard-gp-axis', 'dashboard-december-reconciliation'].includes(routineReporterScope(manifest.paths));

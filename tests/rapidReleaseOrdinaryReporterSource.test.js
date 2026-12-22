@@ -65,7 +65,8 @@ test('requires the independently compared paths in the manifest', async () => {
 
 import { createHash } from 'node:crypto';
 import { dashboardExpectedProfitPaths, dashboardGpAxisPaths, matchesRoutineRelease, nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, reviewedRoutineReporterBlobs, routineReporterScope, routineReporterReleaseId, workNotificationActionPaths, workNotificationSidebarPath } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
-import { requiresDashboardGpAxisSmoke, TRADE_FX_DEDICATED_REPORTER_PROFILE } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
+import { assertDashboardSelectedYearDesktopReceipt, verifySelectedYearResponses } from '../scripts/lib/rapid-release/dashboard-selected-year-smoke.mjs';
+import { requiresDashboardGpAxisSmoke, requiresDashboardSelectedYearSmoke, TRADE_FX_DEDICATED_REPORTER_PROFILE } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
 function v1Fixture() {
   const f = fixture();
@@ -252,6 +253,31 @@ test('December Dashboard admits the exact six files and requires Dashboard deskt
   assert.equal(routineReporterScope([...f.manifest.paths, 'vercel.json']), null);
   f.data.newTree.tree.find(row => row.path === 'api/functions/[name].js').sha = '9'.repeat(40);
   await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+
+test('selected-year Dashboard requires the exact reviewed app changes and staged desktop evidence', async () => {
+  const scope = 'dashboard-selected-year';
+  const f = reviewedBlobFixture(reviewedRoutineReporterBlobs[scope]);
+  f.manifest.runtimeProfile = TRADE_FX_DEDICATED_REPORTER_PROFILE;
+  assert.equal(f.manifest.paths.length, 7);
+  assert.equal(routineReporterScope(f.manifest.paths), scope);
+  assert.equal(requiresDashboardSelectedYearSmoke(f.manifest), true);
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  assert.equal(routineReporterScope([...f.manifest.paths, 'vercel.json']), null);
+  f.data.newTree.tree.find(row => row.path === 'api/functions/[name].js').sha = '9'.repeat(40);
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+
+test('selected-year Dashboard witness accepts empty 2027 and rejects stale KPI or chart scope', () => {
+  const request = { dateWindows: [{ startDate: '2027-01-01', endDate: '2027-12-31' }] };
+  const summary = { data: { complete: true, matchingCount: 0 } };
+  const chart = (calendarYear, rows) => ({ data: { trend: { monthlyComparison: { calendarYear, rows } } } });
+  assert.equal(verifySelectedYearResponses(summary, chart('2027', []), request, request).chartHasRows, false);
+  assert.equal(verifySelectedYearResponses(summary, chart('2027', [{ month: '2027-01' }]), request, request).chartHasRows, true);
+  assert.throws(() => verifySelectedYearResponses(summary, chart('2027', []), {}, request), /SCOPE_MISMATCH/);
+  assert.throws(() => verifySelectedYearResponses(summary, chart('2026', []), request, request), /CHART_INVALID/);
+  assert.throws(() => verifySelectedYearResponses(summary, chart('2027', [{ month: '2026-01' }]), request, request), /CHART_INVALID/);
+  assert.throws(() => assertDashboardSelectedYearDesktopReceipt({ year: '2027' }), /RECEIPT_INVALID/);
 });
 
 test('Email Router requires the exact workspace and a genuinely new regression test', async () => {
