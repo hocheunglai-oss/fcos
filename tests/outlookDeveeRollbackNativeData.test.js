@@ -61,3 +61,45 @@ test('event streams and query-only views retain concrete dependency checks', asy
   assert.equal(queries, undefined);
   assert.deepEqual(seen.map(sql => sql.split(' ')[3]), ['OrdinaryChild__c', 'ContentDocumentLink', 'Task', 'Event']);
 });
+
+test('the exact Send Email action relationship checks stored mail without hiding schema drift', async () => {
+  const outgoing = { childSObject: 'OutgoingEmail', field: 'RelatedToId', cascadeDelete: false,
+    restrictedDelete: false, relationshipName: null };
+  const steps = { childSObject: 'ProcessInstanceHistory', field: 'TargetObjectId', cascadeDelete: false,
+    restrictedDelete: false, relationshipName: 'ProcessSteps' };
+  const queries = [];
+  const native = {
+    describe: name => ({ name, childRelationships: [outgoing, steps] }),
+    query(sql) {
+      queries.push(sql);
+      return sql.includes(' FROM EmailMessage ') ? [{ Id: makeId(100) }] : [];
+    },
+  };
+  await assert.rejects(assertNoRollbackFixtureDependencies(native, plan, { account: ids.account }), /FOREIGN_FIXTURE_DEPENDENCY/u);
+  assert.match(queries[0], /FROM EmailMessage WHERE RelatedToId IN/u);
+  native.query = sql => { queries.push(sql); return []; };
+  await assertNoRollbackFixtureDependencies(native, plan, { account: ids.account });
+  assert.match(queries.at(-1), /FROM ProcessInstance WHERE TargetObjectId IN/u);
+  outgoing.cascadeDelete = true;
+  await assertNoRollbackFixtureDependencies(native, plan, { account: ids.account });
+  assert.match(queries.at(-2), /FROM OutgoingEmail WHERE RelatedToId IN/u);
+});
+
+test('a named RecordActions query requires all original parents and complete empty child results', async () => {
+  const native = {
+    describe: name => ({ name, childRelationships: [{ childSObject: 'RecordAction', field: 'RecordId',
+      relationshipName: 'RecordActions', cascadeDelete: true, restrictedDelete: false }] }),
+    query(sql) {
+      assert.match(sql, /SELECT Id,\(SELECT Id FROM RecordActions LIMIT 1\) FROM Account WHERE Id IN/u);
+      return [{ Id: ids.account, RecordActions: null }];
+    },
+  };
+  await assertNoRollbackFixtureDependencies(native, plan, { account: ids.account });
+  await assert.rejects(assertNoRollbackFixtureDependencies({ ...native, query: () => [] }, plan,
+    { account: ids.account }), /DEPENDENCY_PARENT_MISSING/u);
+  await assert.rejects(assertNoRollbackFixtureDependencies({ ...native, query: () => [{ Id: ids.account }] }, plan,
+    { account: ids.account }), /FOREIGN_FIXTURE_DEPENDENCY/u);
+  await assert.rejects(assertNoRollbackFixtureDependencies({ ...native, query: () => [{ Id: ids.account,
+    RecordActions: { done: true, totalSize: 1, records: [{ Id: makeId(95) }] } }] }, plan,
+    { account: ids.account }), /FOREIGN_FIXTURE_DEPENDENCY/u);
+});

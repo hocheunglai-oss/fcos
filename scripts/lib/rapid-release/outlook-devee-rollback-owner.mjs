@@ -144,14 +144,18 @@ export async function advanceProtectedDeveeRollback({
     if (!enrolled) return { state: 'reconcile_enrollment' };
     if (enrolled.status === 'complete') {
       verifyEnrollment(enrolled, { now: now() });
-      if (Date.parse(enrolled.expiresAt) > now()) {
+      const alreadySubmitted = (await journal.read()).some(row => row.payload.event === eventRoot + '.intent'
+        && row.payload.data.operationId === operation + ':jwt');
+      if (Date.parse(enrolled.expiresAt) > now() || alreadySubmitted) {
         jwtResult = await step('jwt', {
           apply: () => jwt({
             files: files.map((file, index) => ({ ...file, nominationId: enrolled.nominationIds[index] })),
             unrelatedNominationId: enrolled.unrelatedNominationId, clientId: jwtCredentials.clientId, privateKey: jwtCredentials.privateKey,
             requestSalesforceJwtToken: jwtRequester ?? requestSalesforceJwtToken,
           }),
-          observe: args => fixtures.readJwtOutcome(enrolled, args),
+          observe: args => fixtures.readJwtOutcome(enrolled, {
+            ...args, cleanupOnly: args.inRecovery && now() >= Date.parse(enrolled.expiresAt),
+          }),
         });
         if (!jwtResult) return { state: 'reconcile_jwt' };
       }
@@ -169,7 +173,7 @@ export async function advanceProtectedDeveeRollback({
       && row.payload.data.operationId === operation + ':' + name);
     let enrolled;
     if (exists('enroll')) {
-      enrolled = await step('enroll', { reconcileOnly: true, observe: args => fixtures.readEnrollment(args) });
+      enrolled = await step('enroll', { reconcileOnly: true, observe: args => fixtures.readEnrollment({ ...args, cleanupOnly: true }) });
       if (!enrolled) return { state: 'reconcile_enrollment' };
     }
     if (exists('jwt')) {

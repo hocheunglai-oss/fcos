@@ -143,22 +143,26 @@ export function createRollbackFixtureOperations({ native, journal, planHash, ass
     check(permissions.length === 0, 'DEVEE_ROLLBACK_BROAD_OBJECT_ACCESS');
   }
 
-  async function readEnrollment() {
+  async function readEnrollment({ cleanupOnly = false } = {}) {
     const chain = await rows();
     const plan = read(chain, 'fixture', 'plan');
-    if (!plan) return { terminal: false };
+    if (!plan) {
+      // Native enrollment always persists the fixture plan before any write.
+      const access = await readRollbackPilotAccess(native, accessConfig(native));
+      return isClean(access) ? { terminal: true, result: { status: 'not_started' } } : { terminal: false };
+    }
     const config = accessConfig(native);
     const access = await completeAccess(config, false);
     if (!access) return { terminal: false };
     const data = await completeData(plan, false);
     if (!data) return { terminal: false };
     const complete = access.status === 'enrolled' && data.status === 'enrolled';
-    if (complete) assertNoBroadObjectAccess(config);
+    if (complete && !cleanupOnly) assertNoBroadObjectAccess(config);
     return { terminal: true, result: {
       status: complete ? 'complete' : 'partial', orgId: org.orgId, actorId, expiresAt: new Date(plan.expiresAt).toISOString(),
       ...(complete ? { nominationIds: [data.ids.nomBody, data.ids.nomPdf], unrelatedNominationId: data.ids.nomOther,
         // The endpoint rechecks object access natively before its rollback transaction.
-        noAccountAccess: true } : {}),
+        noAccountAccess: !cleanupOnly } : {}),
     } };
   }
 
@@ -191,8 +195,9 @@ delete expected;`),
     const passed = submitted?.rolledBack === true && submitted.unrelatedRefused === true && submitted.swappedRefused === true
       && submitted.orgId === org.orgId && submitted.actorId === actorId
       && equal(submitted.cases?.map(item => item.nominationId).sort(), [...enrolled.nominationIds].sort());
-    // A missing response is never a passing JWT result. The exact fixture and
-    // session readback permits cleanup without another POST.
+    // Give an unknown request the original window to settle. The later
+    // native readback permits cleanup without resubmitting the signed files.
+    if (!passed && now() < Date.parse(enrolled.expiresAt)) return { terminal: false };
     return { terminal: true, result: { passed } };
   }
 

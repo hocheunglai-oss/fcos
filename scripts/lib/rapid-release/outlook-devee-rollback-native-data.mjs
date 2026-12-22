@@ -106,6 +106,16 @@ function dependencySelectors(relationship, type) {
   check(identifier(child) && identifier(field), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
   if ((child.endsWith('ChangeEvent') || child === 'FlowExecutionErrorEvent')
     && cascadeDelete === false && restrictedDelete === false && relationshipName === null) return [];
+  if (child === 'OutgoingEmail' && field === 'RelatedToId' && ['Account', 'STEM__c', 'Nomination__c'].includes(type)
+    && cascadeDelete === false && restrictedDelete === false && relationshipName === null) {
+    // The internal Send Email action input has no query operation. Check
+    // stored mail, including drafts visible to the administrator, by exact ID.
+    return [['EmailMessage', 'RelatedToId']];
+  }
+  if (child === 'ProcessInstanceHistory' && field === 'TargetObjectId'
+    && cascadeDelete === false && restrictedDelete === false && relationshipName === 'ProcessSteps') {
+    return [['ProcessInstance', 'TargetObjectId']];
+  }
   if (fileViews.has(child)) {
     check(['LinkedEntityId', 'ParentId'].includes(field), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
     return fileViews.get(child);
@@ -118,7 +128,7 @@ function dependencySelectors(relationship, type) {
   return [[child, field]];
 }
 
-export async function assertNoRollbackFixtureDependencies(native, plan, ids) {
+export async function assertNoRollbackFixtureDependencies(native, plan, ids, { preflight = false } = {}) {
   const queries = [];
   const groupsByType = new Map();
   for (const key of fixtureKeys) {
@@ -135,6 +145,19 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids) {
     check(description?.name === type && Array.isArray(description.childRelationships), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
     for (const relationship of description.childRelationships) {
       if (relationship.deprecatedAndHidden === true) continue;
+      if (relationship.childSObject === 'RecordAction' && relationship.field === 'RecordId'
+        && relationship.relationshipName === 'RecordActions' && relationship.cascadeDelete === true
+        && relationship.restrictedDelete === false) {
+        const whereIds = parentIds.map(apexString).join(',');
+        const records = native.query(`SELECT Id,(SELECT Id FROM RecordActions LIMIT 1) FROM ${type} WHERE Id IN (${whereIds})`);
+        check(preflight ? records.length === 0 : records.length === parentIds.length
+          && new Set(records.map(row => row.Id)).size === parentIds.length
+          && records.every(row => parentIds.includes(row.Id)), 'DEVEE_ROLLBACK_DEPENDENCY_PARENT_MISSING');
+        check(records.every(row => Object.hasOwn(row, 'RecordActions') && (row.RecordActions === null
+          || (row.RecordActions?.done === true && row.RecordActions.totalSize === 0
+            && row.RecordActions.records?.length === 0))), 'DEVEE_ROLLBACK_FOREIGN_FIXTURE_DEPENDENCY');
+        continue;
+      }
       for (const [child, field] of dependencySelectors(relationship, type)) {
         const own = groupsByType.get(child) ?? [];
         const where = `${field} IN (${parentIds.map(apexString).join(',')})`

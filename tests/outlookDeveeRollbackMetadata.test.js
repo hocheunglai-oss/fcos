@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyDeveeRollbackMetadataReport, advanceDeveeRollbackMetadata, isTerminalRemovalValidationFailure } from '../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs';
+import { assertDeveeDependencyQueries, verifyDeveeRollbackMetadataReport, advanceDeveeRollbackMetadata, isTerminalRemovalValidationFailure } from '../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs';
 
 const id = '0AfHF000007RVF40AO';
 const members = [
@@ -57,4 +57,21 @@ test('only the original terminal all-or-none check-only failure is recoverable e
     { rollbackOnError: false }, { createdDate: '2026-12-22T14:59:00Z' },
   ]) assert.equal(isTerminalRemovalValidationFailure({ ...failed, ...change }, options), false);
   assert.equal(isTerminalRemovalValidationFailure(failed, { ...options, submittedAt: 'invalid' }), false);
+});
+
+test('DEVEE dependency scan submits only exact GET queries and refuses partial or foreign results', async () => {
+  const query = "SELECT Id FROM EmailMessage WHERE RelatedToId IN ('001000000000001AAA') LIMIT 1";
+  const request = status => async batch => {
+    assert.deepEqual(batch, {
+      haltOnError: false, batchRequests: [{ method: 'GET', url: 'v67.0/query?q=' + encodeURIComponent(query) }],
+    });
+    return status;
+  };
+  const check = submitBatch => assertDeveeDependencyQueries({ queries: [query], submitBatch });
+  const response = result => ({ hasErrors: false, results: [{ statusCode: 200, result }] });
+  await check(request(response({ done: true, totalSize: 0, records: [] })));
+  await assert.rejects(check(request(response({ done: false, totalSize: 0, records: [] }))), /DEPENDENCY_REFUSED/u);
+  await assert.rejects(check(request(response({ done: true, totalSize: 1, records: [{ Id: 'example' }] }))),
+    /FOREIGN_FIXTURE_DEPENDENCY/u);
+  await assert.rejects(check(request({ hasErrors: true, results: [] })), /DEPENDENCY_INCOMPLETE/u);
 });

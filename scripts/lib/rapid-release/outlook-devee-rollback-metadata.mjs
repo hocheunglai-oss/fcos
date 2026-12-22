@@ -56,6 +56,29 @@ export function verifyDeveeRollbackMetadataReport(report, { id, kind, submittedA
   return digest({ id, kind, createdAt: report.createdDate, members: expectedMembers });
 }
 
+export async function assertDeveeDependencyQueries({ queries, submitBatch }) {
+  const exact = /^SELECT Id FROM ([A-Za-z0-9_]+) WHERE ([A-Za-z0-9_]+) IN \('[A-Za-z0-9]{18}'(?:,'[A-Za-z0-9]{18}')*\)(?: AND Id NOT IN \('[A-Za-z0-9]{18}'(?:,'[A-Za-z0-9]{18}')*\))? LIMIT 1$/u;
+  const unique = [...new Set(queries)];
+  check(unique.every(query => exact.test(query)), 'DEVEE_ROLLBACK_DEPENDENCY_QUERY_INVALID');
+  for (let i = 0; i < unique.length; i += 25) {
+    const chunk = unique.slice(i, i + 25);
+    const data = await submitBatch({ haltOnError: false, batchRequests: chunk.map(q => ({
+      method: 'GET', url: 'v67.0/query?q=' + encodeURIComponent(q),
+    })) });
+    check(Array.isArray(data.results) && data.results.length === chunk.length, 'DEVEE_ROLLBACK_DEPENDENCY_INCOMPLETE');
+    for (const [index, item] of data.results.entries()) {
+      const [_, object, field] = exact.exec(chunk[index]);
+      const source = (object + '_' + field).toUpperCase();
+      const nativeCode = item.result?.[0]?.errorCode;
+      const detail = /^[A-Z0-9_]+$/u.test(nativeCode ?? '') ? '_' + nativeCode : '';
+      check(item.statusCode === 200 && item.result?.done === true && Array.isArray(item.result.records),
+        'DEVEE_ROLLBACK_DEPENDENCY_REFUSED_' + source + detail);
+      check(item.result.totalSize === 0 && item.result.records.length === 0, 'DEVEE_ROLLBACK_FOREIGN_FIXTURE_DEPENDENCY');
+    }
+    check(data.hasErrors === false, 'DEVEE_ROLLBACK_DEPENDENCY_INCOMPLETE');
+  }
+}
+
 export function createDeveeRollbackMetadataClient({ command = 'sf', env, cwd }) {
   function sf(args, timeout = 60000) {
     let raw;
@@ -87,6 +110,23 @@ export function createDeveeRollbackMetadataClient({ command = 'sf', env, cwd }) 
     check(!extra && organization?.Id === org.orgId && organization.IsSandbox === true, 'DEVEE_ROLLBACK_WRONG_ORG');
   }
 
+  async function dependencyBatch(queries) {
+    verifyIdentity();
+    return assertDeveeDependencyQueries({ queries, submitBatch(batch) {
+      let raw;
+      try {
+        raw = execFileSync(command, ['api', 'request', 'rest', '/services/data/v67.0/composite/batch',
+          '--method', 'POST', '--header', 'Content-Type:application/json', '--body', '-', '--target-org', org.alias], {
+          cwd, env, input: JSON.stringify(batch), encoding: 'utf8', timeout: 45000,
+          maxBuffer: 2 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        return JSON.parse(raw);
+      } catch {
+        throw Error('DEVEE_ROLLBACK_DEPENDENCY_BATCH_REFUSED');
+      }
+    } });
+  }
+
   function assertInstalled(installed) {
     verifyIdentity();
     const rows = query(`SELECT Id,Name,Body,Status,ApiVersion FROM ApexClass WHERE Name IN ('${endpoint}','${endpointTest}','FCOSNominationFilingRest')`, true);
@@ -115,7 +155,7 @@ export function createDeveeRollbackMetadataClient({ command = 'sf', env, cwd }) 
   }
 
   return {
-    verifyIdentity, assertInstalled, assertNoDeployments, query,
+    verifyIdentity, assertInstalled, assertNoDeployments, query, dependencyBatch,
     describe(sobject) {
       check(/^[a-zA-Z][a-zA-Z0-9_]*$/u.test(sobject), 'DEVEE_ROLLBACK_INVALID_OBJECT');
       return sf(['sobject', 'describe', '--sobject', sobject, '--api-version', '67.0']);
