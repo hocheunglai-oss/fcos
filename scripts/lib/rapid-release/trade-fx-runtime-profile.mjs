@@ -5,7 +5,7 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mjs';
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
-import { decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
+import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
   nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId,
   outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
@@ -796,6 +796,11 @@ function isDecemberDashboardPilotRecovery(manifest) {
     && routineReporterScope(manifest.paths) === 'dashboard-december-reconciliation';
 }
 
+export function isDashboardSelectedYearLineageRecovery(manifest) {
+  return manifest?.releaseId === dashboardSelectedYearLineageRecoveryId
+    && requiresDashboardSelectedYearSmoke(manifest);
+}
+
 function isKenNomBWeeklyContinuation(manifest) {
   return routineReporterScope(manifest?.paths) === 'nom-b-weekly-ken-ito' && isRoutineAppReporterContinuation(manifest);
 }
@@ -805,7 +810,7 @@ function isDisabledNomBFilingClient(manifest) {
 }
 
 export function carriesTermsPilot(manifest) {
-  return isDisabledNomBFilingClient(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
+  return isDisabledNomBFilingClient(manifest) || isDashboardSelectedYearLineageRecovery(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
     || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
     || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest)
@@ -813,7 +818,7 @@ export function carriesTermsPilot(manifest) {
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if ((!isDisabledNomBFilingClient(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
+  if ((!isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest)
     && !isDecemberDashboardPilotRecovery(manifest) && !isOutlookStartupContinuation(manifest) && !isKenNomBWeeklyContinuation(manifest) && !isPendingTraderContinuation(manifest))
     || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
@@ -1046,8 +1051,10 @@ const nomBCurrentBaselineQualifications = [
   NOM_B_DEVEE_ROLLBACK_OWNER_QUALIFICATION_ID,
 ];
 export const DASHBOARD_SELECTED_YEAR_CONTROLLER_QUALIFICATION_ID = 'rapid-bdfa3d053388-dashboard-selected-year-controller-qualification';
+export const DASHBOARD_SELECTED_YEAR_LINEAGE_QUALIFICATION_ID = 'rapid-bdfa3d053388-dashboard-selected-year-lineage-controller-qualification';
 const currentPendingTraderBaselineQualifications = [
   ...nomBCurrentBaselineQualifications, DASHBOARD_SELECTED_YEAR_CONTROLLER_QUALIFICATION_ID,
+  DASHBOARD_SELECTED_YEAR_LINEAGE_QUALIFICATION_ID,
 ];
 export const isCurrentPendingTraderBaselineQualification = releaseId => currentPendingTraderBaselineQualifications.includes(releaseId);
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
@@ -1417,7 +1424,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     return;
   }
   if ([updatesRecoveryId, outlookTermsRecoveryId, decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId,
-    nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId].includes(releaseId)
+    nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, dashboardSelectedYearLineageRecoveryId].includes(releaseId)
     || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
     if ([decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId)) {
@@ -1439,6 +1446,13 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && candidate.lockDigest === PENDING_TRADER_RELEASE.candidate.lockDigest
         && Object.entries(NOM_B_POST_PENDING_TRADER_LIVE).every(([key, value]) => previous?.[key] === value)
         && selection.modules.includes('terms_management'), 'NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID');
+    }
+    if (releaseId === dashboardSelectedYearLineageRecoveryId) {
+      enforce(routineScope === 'dashboard-selected-year' && candidate.sha === dashboardSelectedYearCandidate
+        && candidate.sourceDigest === 'dc63919acc05b136a902c1528308a9c99f8f4ed77326352cb5fde7dccfe3b3b9'
+        && candidate.lockDigest === PENDING_TRADER_RELEASE.candidate.lockDigest
+        && Object.entries(NOM_B_POST_PENDING_TRADER_LIVE).every(([key, value]) => previous?.[key] === value)
+        && selection.modules.includes('terms_management'), 'DASHBOARD_SELECTED_YEAR_LINEAGE_SCOPE_INVALID');
     }
     if (routineScope === 'outlook-native-handoff-fix') {
       enforce(isOutlookNativeHandoffFix({ runtimeProfile: profile, releaseId, candidate, paths })
