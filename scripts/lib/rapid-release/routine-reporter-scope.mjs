@@ -27,6 +27,15 @@ export const outlookStartupScope = 'outlook-startup-nom-b';
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'dashboard-selected-year': [
+    ['api/_decisionDashboard.js', 'a4d7bf2360d2624a30649e5f691e3bffd7ddba21', '8bdcbbc3851102e498200da9e032b041ae3fefc0'],
+    ['api/functions/[name].js', '167b2573fdd83b3b120e460d2daeda86185d1ffc', '4d38547c5e10baa0ae6b4d9e1493d977a3843bcb'],
+    ['src/components/dashboard/DashboardAnalytics.jsx', '6c1a60091057b4b610626e319d4259534a4b0a05', '61e5d7f03bd92bd6ad1b6007ab3e9ad3fa5b8674'],
+    ['src/lib/dashboardFilters.js', 'b19d78a77abd0a55e66b049da249745dd5cc33f6', '2ea0f7ce13d1dec7bd3b977bbb7a08ccf35826e8'],
+    ['src/pages/DashboardSettings.jsx', '3e9f8a68ca9f071f009fa9b0718031c3cf16d554', '871981560dc30804124ed5bdbdd4a150fb0c95df'],
+    ['tests/dashboardFilters.test.js', 'e59276e77ed936efdd6dcda9bc71f12f5fa4fcaf', '5632d897f33f22883a05212d38c0c21d0322650e'],
+    ['tests/decisionDashboard.test.js', '1dbbf12c002da9a5dc09bc6d0ed5170007728cf5', 'b244d33b15679d135a0af4a1c39929db76800107'],
+  ],
   'nom-b-disabled-filing-client': [
     ['api/_nominationPilotSalesforce.js', null, '7d878e95335a2ab81412b578e585a277f3702c7c'],
     ['api/outlook/nomination-filing.js', '06db09870ea8c2b321fe87750582eb9755700a1f', '1a8087bf5afd4143796f0ab34527835fa82ca4c6'],
