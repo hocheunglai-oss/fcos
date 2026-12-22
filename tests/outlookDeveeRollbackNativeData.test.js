@@ -103,3 +103,22 @@ test('a named RecordActions query requires all original parents and complete emp
     RecordActions: { done: true, totalSize: 1, records: [{ Id: makeId(95) }] } }] }, plan,
     { account: ids.account }), /FOREIGN_FIXTURE_DEPENDENCY/u);
 });
+
+test('Account social personas remain a required read and index-free event rows do not mask them', async () => {
+  const describe = name => ({ name, childRelationships: [
+    { childSObject: 'ProcessExceptionEvent', field: 'AttachedToId', relationshipName: null,
+      cascadeDelete: false, restrictedDelete: false },
+    { childSObject: 'SocialPersona', field: 'ParentId', relationshipName: 'Personas',
+      cascadeDelete: true, restrictedDelete: false },
+  ] });
+  const native = {
+    describe,
+    query(sql) {
+      assert.match(sql, /SELECT Id,\(SELECT Id FROM Personas LIMIT 1\)/u);
+      return [{ Id: ids.account, Personas: null }];
+    },
+  };
+  await assertNoRollbackFixtureDependencies(native, plan, { account: ids.account });
+  await assert.rejects(assertNoRollbackFixtureDependencies({ ...native, query: () => [{ Id: ids.account }] },
+    plan, { account: ids.account }), /FOREIGN_FIXTURE_DEPENDENCY/u);
+});
