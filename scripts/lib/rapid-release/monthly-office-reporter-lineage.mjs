@@ -2,7 +2,7 @@ import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets
 import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
 import { verifyWeeklyConfigurationLineage } from './nom-b-weekly-activation/configuration-lineage.mjs';
-import { decemberDashboardPilotRecoveryId } from './routine-reporter-scope.mjs';
+import { decemberDashboardPilotRecoveryId, nomBDisabledFilingCandidate } from './routine-reporter-scope.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
   REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation,
   FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
@@ -14,7 +14,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
   AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation,
-  PENDING_TRADER_LIVE, isPendingTraderContinuation, KEN_NOM_B_WEEKLY_LIVE,
+  NOM_B_POST_PENDING_TRADER_LIVE, PENDING_TRADER_LIVE, PENDING_TRADER_RELEASE, isPendingTraderContinuation, KEN_NOM_B_WEEKLY_LIVE,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, isOutlookStartupContinuation, OUTLOOK_STARTUP_BASE_SOURCE,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
   RELEASE_LIST_REPORTER_RELEASE, requireTradeFxStageDenials, ROUTINE_SPEED_LIVE,
@@ -57,6 +57,14 @@ const automationAnchor = Object.freeze({
   promotion: 8498845601, live: 8498921410, completed: 8498921558, runId: 48999143933,
   schemaDigest: INVOICE_ACCEPTANCE_LIVE.schemaDigest,
   completionHash: '29369508c27d8f657c6f4b0b29039189dbe1fcf945f4d54a93b16aa481033a12',
+});
+const pendingTraderAnchor = Object.freeze({
+  releaseId: PENDING_TRADER_RELEASE.releaseId,
+  manifestHash: '1470e5f2f21ac4e280cef6b3368ab2530534217453de701f938794542f8e6f34',
+  prepared: 8727180982, approval: 8730515698, migration: 8730556764, postMigrationSmoke: 8731034497,
+  promotion: 8731081539, live: 8731234998, completed: 8731235390, runId: 50805447676,
+  schemaDigest: NOM_B_POST_PENDING_TRADER_LIVE.schemaDigest,
+  completionHash: '4cebc8c4a05265da2d0532f79358f00db3d950b6f5808fff5bc6ee7f676b6528',
 });
 const backlogAnchor = Object.freeze({
   releaseId: BACKLOG_APP_REPORTER_RELEASE.releaseId,
@@ -337,8 +345,11 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     const crossesBacklogLock = isBacklogAppReporterContinuation(successor);
     const crossesOutlookStartupLock = isOutlookStartupContinuation(successor);
     const requiresKenNomB = isPendingTraderContinuation(successor);
+    const requiresPendingTrader = successor.candidate.sha === nomBDisabledFilingCandidate
+      && isRoutineAppReporterContinuation(successor)
+      && sha === NOM_B_POST_PENDING_TRADER_LIVE.sha && deploymentId === NOM_B_POST_PENDING_TRADER_LIVE.deploymentId;
     const requiresPairedCharge = isRoutineAppReporterContinuation(successor) && sha === ELEKTRA_POST_DOLPHIN_LIVE.sha;
-    const migrationAnchor = requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
+    const migrationAnchor = requiresPendingTrader ? pendingTraderAnchor : requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
       : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
     requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
       && (atAnchor || depth < maximumOrdinaryPredecessors), error);
@@ -386,6 +397,10 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       ? KEN_NOM_B_WEEKLY_LIVE.configurationDigest : configurationDigest), error);
     if (requiresKenNomB) {
       requireCondition(isRoutineAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (requiresPendingTrader) {
+      requireCondition(isPendingTraderContinuation(original)
+        && Object.entries(NOM_B_POST_PENDING_TRADER_LIVE).every(([key, value]) => successor.previous[key] === value), error);
     }
     else if (requiresPairedCharge) {
       requireCondition(isVariableChargePairedGmContinuation(original) && original.releaseId === pairedChargeAnchor.releaseId
@@ -516,7 +531,7 @@ async function verifyOrdinaryReporterJournal({ github, chain, original, pin, dep
         evidenceDigest: recovered.evidenceDigest, verified: true, intentRecorded: true }]), error);
     return recovered;
   }
-  if ([automationAnchor, emailRouterAnchor, aiCatalogAnchor, pairedChargeAnchor].includes(migrationAnchor)) {
+  if ([automationAnchor, emailRouterAnchor, aiCatalogAnchor, pairedChargeAnchor, pendingTraderAnchor].includes(migrationAnchor)) {
     const intent = event('prerequisites.intent');
     const submitting = event('prerequisites.database_submitting');
     const operationId = `${releaseId}-prerequisites`;
