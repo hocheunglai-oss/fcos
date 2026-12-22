@@ -15,7 +15,9 @@ export const rollbackOwnerScope = Object.freeze({
   reviewedScope: '6bc454a5a90ba8848748888334923b8db2c37d3a9da3bb80fca2c7dcbafd86d1',
   candidateSha: 'bdfa3d053388bba5ddc9f11db32d8350966990ba',
   liveDeployment: 'dpl_93HWiFQYk2ShcTTRUoRKinoc4Dhv',
-  predecessor: 8751188271,
+  reviewedPredecessor: 8751188271,
+  predecessor: 8765940405,
+  predecessorController: 'e53a0dcc6fd6b6b4fefc384ee1ef6bcdf1119b23',
   actorId: '005HF000006agBlYAI',
   cases: Object.freeze([
     '09699b78814238ed457859edd937e000ae4e5aa1d945466cfab612bb9bb74adf',
@@ -55,6 +57,7 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run })
       const active = assertPermanentHandover(record, { controllerSha }, ownerId);
       check(active.plan.handoverId === rollbackHandoverId(controllerSha)
         && active.plan.supersedes?.deploymentId === rollbackOwnerScope.predecessor
+        && active.plan.supersedes?.controllerSha === rollbackOwnerScope.predecessorController
         && active.plan.candidateSha === rollbackOwnerScope.candidateSha
         && active.plan.previousProductionId === rollbackOwnerScope.liveDeployment,
       'DEVEE_ROLLBACK_HANDOVER_SCOPE_MISMATCH');
