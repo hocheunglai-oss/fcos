@@ -1,4 +1,5 @@
 import { githubRequestDiagnostic } from './github-request-diagnostic.mjs';
+import { assertDashboardSelectedYearDesktopReceipt } from './dashboard-selected-year-smoke.mjs';
 import { assertDashboardGpAxisDesktopReceipt } from './dashboard-gp-axis-smoke.mjs';
 import { assertDashboardExpectedProfitDesktopReceipt } from './dashboard-expected-profit-smoke.mjs';
 import { assertFixedExtraCostDesktopReceipt } from './fixed-extra-cost-smoke.mjs';
@@ -9,7 +10,7 @@ import { isStemProductionSuccessor, stemProductionOriginal } from './stem-produc
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
 import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
 import { assertOutlookStartupSmoke } from './outlook-startup-release.mjs';
-import { carriesTermsPilot, isTermsPilot, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, requiresDedicatedReporterPrerequisiteReadback, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { carriesTermsPilot, isTermsPilot, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresDashboardSelectedYearSmoke, isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, requiresDedicatedReporterPrerequisiteReadback, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -139,6 +140,7 @@ export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites =
       'SMOKE_WORK_NOTIFICATIONS_DESKTOP_UNVERIFIED');
   }
   if (requiresDashboardGpAxisSmoke(manifest)) assertDashboardGpAxisDesktopReceipt(proof?.dashboardGpAxis);
+  if (requiresDashboardSelectedYearSmoke(manifest)) assertDashboardSelectedYearDesktopReceipt(proof?.dashboardSelectedYear);
   if (isDashboardReporterContinuation(manifest)) assertDashboardGrossProfitChartReceipt(proof?.dashboardGrossProfit);
   if (isFixedExtraCostContinuation(manifest)) assertFixedExtraCostDesktopReceipt(proof?.fixedExtraCost);
   if (requiresMonthlyOfficeWorkbookSmoke(manifest)) {
