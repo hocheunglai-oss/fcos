@@ -42,7 +42,7 @@ import { grossMarginPercent } from '../_dashboardMetrics.js';
 import { buildDashboardDateScopeWhere } from '../_dashboardDateScope.js';
 import { dashboardExportScope } from '../_dashboardExportScope.js';
 import { addDashboardMetricTonQuantity, dashboardLineItemVolume, dashboardMetricTonQuantity, dashboardVolumeLabel, findDashboardUomField } from '../_dashboardVolume.js';
-import { addReportedDashboardQuantity, dashboardCurrency, dashboardCurrentYearDateWindows, dashboardDirectoryFinancialFilters, dashboardDisputeCondition, dashboardMonthlyComparison, dashboardMonthlyFinancialTrend, dashboardInvoiceSummary, dashboardMonthlyProductVolume, dashboardRowsInSelectedMonths, dashboardMonthlyInvoiceAmounts, dashboardMonthlyInvoiceFinancials, dashboardMonthlyInvoiceSelectFields, dashboardMonthlyYearOverYear, dashboardStemCancelled, dashboardStemStatusFields, dashboardSupplierProductRows, dashboardVolumeWarnings, decodeDashboardCursor, decisionDashboardCompleteness, decisionDashboardSummary, decisionDashboardSupplierAmount, encodeDashboardCursor, normalizeDecisionDashboardFilters, priorEquivalentDateWindows, yearOverYearDateWindows } from '../_decisionDashboard.js';
+import { addReportedDashboardQuantity, dashboardCurrency, dashboardChartYearDateWindows, dashboardDirectoryFinancialFilters, dashboardDisputeCondition, dashboardMonthlyComparison, dashboardMonthlyFinancialTrend, dashboardInvoiceSummary, dashboardMonthlyProductVolume, dashboardRowsInSelectedMonths, dashboardMonthlyInvoiceAmounts, dashboardMonthlyInvoiceFinancials, dashboardMonthlyInvoiceSelectFields, dashboardMonthlyYearOverYear, dashboardStemCancelled, dashboardStemStatusFields, dashboardSupplierProductRows, dashboardVolumeWarnings, decodeDashboardCursor, decisionDashboardCompleteness, decisionDashboardSummary, decisionDashboardSupplierAmount, encodeDashboardCursor, normalizeDecisionDashboardFilters, priorEquivalentDateWindows, yearOverYearDateWindows } from '../_decisionDashboard.js';
 import { dashboardAccountRankings } from '../../src/lib/dashboardAccountRankings.js';
 import { loadDashboardAccountInsight } from '../_dashboardAccountInsightService.js';
 import { generateDashboardAccountInsightExport } from '../_dashboardAccountInsightExport.js';
@@ -8628,13 +8628,13 @@ async function dashboardStemListUncached(body = {}, req = null, accessContext = 
 
 async function dashboardAnalyticsUncached(body = {}, req = null, accessContext = null) {
   const previousDateWindows = body.previousDateWindows || priorEquivalentDateWindows(body.dateWindows);
-  const currentYearDateWindows = dashboardCurrentYearDateWindows();
-  const currentYear = currentYearDateWindows[0]?.startDate?.slice(0, 4) || null;
-  const yearOverYearWindows = yearOverYearDateWindows(currentYearDateWindows);
+  const chartYearDateWindows = dashboardChartYearDateWindows(body.dateWindows);
+  const chartYear = chartYearDateWindows[0]?.startDate?.slice(0, 4) || null;
+  const yearOverYearWindows = yearOverYearDateWindows(chartYearDateWindows);
   const [current, prior, calendarYear, priorYear, internalAccounts] = await Promise.all([
     loadDecisionDashboardScope(body, req, accessContext, { monthlyInvoiceBasis: true, preserveBaseFinancials: true }),
     loadDecisionDashboardScope({ ...body, dateWindows: previousDateWindows }, req, accessContext, { monthlyInvoiceBasis: true, preserveBaseFinancials: true }),
-    loadDecisionDashboardScope({ ...body, dateWindows: currentYearDateWindows }, req, accessContext, { monthlyInvoiceBasis: true }),
+    loadDecisionDashboardScope({ ...body, dateWindows: chartYearDateWindows }, req, accessContext, { monthlyInvoiceBasis: true }),
     loadDecisionDashboardScope({ ...body, dateWindows: yearOverYearWindows }, req, accessContext, { monthlyInvoiceBasis: true, actualOnlyDate: true }),
     decisionDashboardInternalAccountIdentity(body, req, accessContext),
   ]);
@@ -8672,7 +8672,7 @@ async function dashboardAnalyticsUncached(body = {}, req = null, accessContext =
     currentVolume: monthlyVolume,
     priorVolume: priorMonthlyVolume,
     priorComplete: yearOverYearComplete,
-    calendarYear: currentYear,
+    calendarYear: chartYear,
   });
   const currentSummary = dashboardInvoiceSummary(current);
   const priorSummary = dashboardInvoiceSummary(prior);
@@ -8688,8 +8688,8 @@ async function dashboardAnalyticsUncached(body = {}, req = null, accessContext =
       monthlyVolume,
       monthlyComparison: {
         complete: yearOverYearComplete,
-        calendarYear: currentYear,
-        currentDateWindows: currentYearDateWindows,
+        calendarYear: chartYear,
+        currentDateWindows: chartYearDateWindows,
         dateWindows: yearOverYearWindows,
         rows: monthlyComparison,
       },
@@ -8721,7 +8721,7 @@ async function cachedDecisionDashboard(handler, body, req, accessContext, ttlSec
     namespace: handler === 'stems'
       ? 'decision-dashboard-v10-stems'
       : handler === 'analytics'
-        ? 'decision-dashboard-v11-analytics-calendar-year'
+        ? 'decision-dashboard-v12-analytics-selected-year'
         : handler === 'summary' ? 'decision-dashboard-v10-summary' : `decision-dashboard-v9-${handler}`,
     ttlSeconds,
     payload: cachePayload,

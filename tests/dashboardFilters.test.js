@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { dashboardFilterPayload, dashboardSuggestionMatches, normalizeDashboardFilters, presetDashboardPeriod } from '../src/lib/dashboardFilters.js';
+import { dashboardFilterPayload, dashboardPeriodYearOptions, dashboardSuggestionMatches, normalizeDashboardFilters, presetDashboardPeriod } from '../src/lib/dashboardFilters.js';
+
+test('the Dashboard offers next year while keeping the current preset and available history', () => {
+  const now = new Date(2026, 11, 20);
+  assert.deepEqual(dashboardPeriodYearOptions([2022, 2026], now.getFullYear()), [2027, 2026, 2025, 2024, 2023, 2022]);
+  const current = presetDashboardPeriod('year_to_date', now);
+  assert.deepEqual(current.selectedYears, [2026]);
+  assert.deepEqual(dashboardFilterPayload({ datePreset: 'custom', selectedYears: [2027], selectedMonths: current.selectedMonths }).dateWindows,
+    [{ startDate: '2027-01-01', endDate: '2027-12-31' }]);
+});
 
 test('decision dashboard filter payload uses exact account identifiers and never text matching for a buyer', () => {
   const payload = dashboardFilterPayload(normalizeDashboardFilters({

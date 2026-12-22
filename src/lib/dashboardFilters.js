@@ -13,6 +13,11 @@ export const THIS_MONTH = now.getMonth() + 1;
 export const getRecentYears = (baseYear = THIS_YEAR, count = 3) =>
   Array.from({ length: count }, (_, index) => baseYear - index);
 
+export function dashboardPeriodYearOptions(selectedYears = [], currentYear = new Date().getFullYear()) {
+  return [...new Set([currentYear + 1, ...getRecentYears(currentYear, 4), ...selectedYears])]
+    .sort((left, right) => right - left);
+}
+
 export function buildDashboardDateWindows(years, months) {
   const normalizedYears = [...new Set((years || []).map(Number).filter(Number.isInteger))].sort((a, b) => a - b);
   const normalizedMonths = [...new Set((months || []).map(Number).filter((month) => Number.isInteger(month) && month >= 1 && month <= 12))].sort((a, b) => a - b);

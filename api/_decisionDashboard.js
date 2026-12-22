@@ -385,6 +385,20 @@ export function dashboardCurrentYearDateWindows(now = new Date()) {
   return [{ startDate: `${year}-01-01`, endDate: `${year}-12-31` }];
 }
 
+export function dashboardChartYearDateWindows(dateWindows, now = new Date()) {
+  const years = (Array.isArray(dateWindows) ? dateWindows : []).flatMap((window) => {
+    const start = window?.startDate || window?.start;
+    const end = window?.endDate || window?.end;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || start > end) return [];
+    const year = Number(end.slice(0, 4));
+    return year >= 2000 ? [year] : [];
+  });
+  const year = Math.max(...years);
+  return Number.isFinite(year)
+    ? [{ startDate: `${year}-01-01`, endDate: `${year}-12-31` }]
+    : dashboardCurrentYearDateWindows(now);
+}
+
 function shiftMonthYear(value, offset) {
   const match = /^(\d{4})-(\d{2})$/.exec(String(value || ''));
   return match ? `${Number(match[1]) + Number(offset || 0)}-${match[2]}` : null;

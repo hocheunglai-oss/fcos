@@ -13,7 +13,7 @@ import PageHeader from '@/components/common/PageHeader';
 import PageMethodology from '@/components/common/PageMethodology';
 import PaymentDataReliabilityBadge from '@/components/common/PaymentDataReliabilityBadge';
 import { DASHBOARD_METHODOLOGY } from '@/lib/pageMethodologyIndex';
-import { DASHBOARD_FILTER_STORAGE_KEY, dashboardFilterKey, getRecentYears, normalizeDashboardFilters, presetDashboardPeriod } from '@/lib/dashboardFilters';
+import { DASHBOARD_FILTER_STORAGE_KEY, dashboardFilterKey, dashboardPeriodYearOptions, normalizeDashboardFilters, presetDashboardPeriod } from '@/lib/dashboardFilters';
 import { useDashboardResource } from '@/hooks/useDashboardResource';
 
 const DashboardAnalytics = lazy(() => import('@/components/dashboard/DashboardAnalytics'));
@@ -93,7 +93,7 @@ export default function DashboardSettings() {
     country: filters.country || 'All',
     koreaDesk: filters.koreaDeskMode === 'include' ? 'Korea Desk' : filters.koreaDeskMode === 'exclude' ? 'Exclude Korea Desk' : 'All',
   }), [filters.company, filters.counterparty?.name, filters.country, filters.datePreset, filters.group, filters.koreaDeskMode, filters.port]);
-  const years = useMemo(() => getRecentYears(Math.max(new Date().getFullYear(), ...filters.selectedYears), 4), [filters.selectedYears]);
+  const years = dashboardPeriodYearOptions(filters.selectedYears);
   const productVolumeKpi = useMemo(() => ({ unitOfMeasure: summary?.productVolume?.unitOfMeasure || 'MT', quantity: summary?.productVolume?.quantity ?? null, packageMassMissing: summary?.productVolume?.packageMassMissing === true, breakdown: summary?.productVolume?.breakdown || [] }), [summary?.productVolume?.breakdown, summary?.productVolume?.packageMassMissing, summary?.productVolume?.quantity, summary?.productVolume?.unitOfMeasure]);
   const productVolumeUnit = productVolumeKpi.unitOfMeasure;
   const monthlyVolumeAxisUnit = productVolumeKpi.unitOfMeasure;
