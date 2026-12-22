@@ -27,6 +27,12 @@ export const outlookStartupScope = 'outlook-startup-nom-b';
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'nom-b-disabled-filing-client': [
+    ['api/_nominationPilotSalesforce.js', null, '7d878e95335a2ab81412b578e585a277f3702c7c'],
+    ['api/outlook/nomination-filing.js', '06db09870ea8c2b321fe87750582eb9755700a1f', '1a8087bf5afd4143796f0ab34527835fa82ca4c6'],
+    ['tests/outlookNominationPilotSalesforce.test.js', null, '484ba3078061ccc553c1b07533c3015695bdf59e'],
+    ['tests/outlookPilotMailbox.test.js', '3529a4f3dc375a34890ec1284be358a25efebf13', '9dfbc33581102c5b465e0401871198787ceb26bd'],
+  ],
   'nom-b-weekly-ken-ito': [
     ['api/_missingNomBWeekly.js', '83a914c078bd94e3e7283d7e94a83afe7cadb78c', '32e8f4a2d021381baa9f22e396e966a545837f57'],
     ['tests/missingNomBWeekly.test.js', '0b108d7a59188ed1940dba091a970bb8e1e1371a', '44cfd1a0651a47669f605eb485174fce679da361'],
