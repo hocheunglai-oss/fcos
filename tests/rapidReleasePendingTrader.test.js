@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
+import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, reviewedRoutineReporterBlobs } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
+import { readVerifiedReporterPredecessor } from '../scripts/lib/rapid-release/monthly-office-reporter-lineage.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { pendingTraderMigration, readPendingTraderCatalog } from '../scripts/lib/rapid-release/pending-trader-migration-adapter.mjs';
 import {
@@ -135,6 +137,35 @@ test('selected-year controller qualification preserves live Pending Trader and p
   assert.throws(() => assertHandoverLiveBaseline({ plan: { previousProductionId: previous.deploymentId }, manifest,
     current: { id: previous.deploymentId, sha: previous.sha, tradeFxRuntimeDigest: previous.tradeFxRuntimeDigest } }),
   /HANDOVER_PRODUCTION_REPORTER_CHANGED/);
+});
+
+test('selected-year recovery admits only the reviewed app on the post-Pending-Trader baseline', async () => {
+  const { isDashboardSelectedYearLineageRecovery, NOM_B_POST_PENDING_TRADER_LIVE: previous, tradeFxRuntimeProfileBinding } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const input = { ...options, previous, prerequisites: null, releaseId: dashboardSelectedYearLineageRecoveryId,
+    paths: reviewedRoutineReporterBlobs['dashboard-selected-year'].map(([path]) => path),
+    candidate: { sha: dashboardSelectedYearCandidate, sourceDigest: 'dc63919acc05b136a902c1528308a9c99f8f4ed77326352cb5fde7dccfe3b3b9',
+      lockDigest: PENDING_TRADER_RELEASE.candidate.lockDigest } };
+  const manifest = createManifest(input);
+  assert.equal(isDashboardSelectedYearLineageRecovery(manifest), true);
+  assert.equal(carriesTermsPilot(manifest), true);
+  const args = tradeFxRuntimeProfileArgs(manifest, digest(manifest));
+  assert.ok(args.includes('FCOS_TERMS_MODE=pilot'));
+  assertOutlookTermsPilotDeployment(manifest, { id: previous.deploymentId, env: ['FCOS_TERMS_MODE', 'FCOS_TERMS_MANAGER_SHA256'] });
+  assert.throws(() => assertOutlookTermsPilotDeployment(manifest, { id: previous.deploymentId, env: ['FCOS_TERMS_MODE'] }),
+    /OUTLOOK_TERMS_PILOT_DEPLOYMENT_MISMATCH/);
+  assert.throws(() => createManifest({ ...input, candidate: { ...input.candidate, sha: 'a'.repeat(40) } }),
+    /DASHBOARD_SELECTED_YEAR_LINEAGE_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...input, previous: { ...previous, schemaDigest: '0'.repeat(64) } }),
+    /DASHBOARD_SELECTED_YEAR_LINEAGE_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...input, paths: input.paths.slice(1) }), /DASHBOARD_SELECTED_YEAR_LINEAGE_SCOPE_INVALID/);
+  const seen = [];
+  const github = { pages: async route => { seen.push(route); return []; } };
+  const current = { ...previous, currentDeploymentId: previous.deploymentId, observedAt: new Date().toISOString(),
+    ...tradeFxRuntimeProfileBinding(manifest) };
+  await assert.rejects(readVerifiedReporterPredecessor({ github, manifest, current }), /ORDINARY_APP_REPORTER_PREDECESSOR_UNVERIFIED/);
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0].includes(previous.sha));
 });
 
 test('pending grant adapter digest and secret projection jointly bind only the new migration', async () => {
