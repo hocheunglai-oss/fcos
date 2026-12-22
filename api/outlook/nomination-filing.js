@@ -1,5 +1,6 @@
 // @ts-check
 import { authenticatedFunction } from '../_authenticatedFunction.js';
+import { deploymentRequestSafety } from '../_deploymentReadOnly.js';
 import { createNominationFilingService, filingError, filingHash, FILING_LIMITS } from '../_nominationFiling.js';
 import { createNominationGateway } from '../_nominationFilingGateway.js';
 import { createProductionNominationPilotTransport, productionNominationPilotConnection } from '../_nominationPilotSalesforce.js';
@@ -33,8 +34,12 @@ const authenticated = authenticatedFunction({
 });
 
 export default function handler(req, res) {
+  const explicitlyEnabled = process.env.FCOS_ENABLE_NOMINATION_FILING === 'true';
+  const readOnly = deploymentRequestSafety(req).readOnly;
+  // Preserve the protected staging response before authentication or a body read.
+  if (explicitlyEnabled && readOnly && req?.method === 'POST') return authenticated(req, res);
   // Fail closed before authentication, storage or provider calls.
-  if (process.env.FCOS_ENABLE_NOMINATION_FILING !== 'true'
+  if (!explicitlyEnabled || readOnly
     || (process.env.VERCEL_ENV === 'production' && process.env.FCOS_NOMINATION_FILING_ENVIRONMENT !== 'production')
     || (process.env.FCOS_NOMINATION_FILING_ENVIRONMENT === 'production'
       && (!outlookPilotBinding() || !productionNominationPilotConnection()))) {
