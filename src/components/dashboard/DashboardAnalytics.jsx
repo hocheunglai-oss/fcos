@@ -86,6 +86,9 @@ export default function DashboardAnalytics({ data, meta, loading, error, onLoad,
   if (failure && !data) return failure;
   const monthlyComparison = data?.trend?.monthlyComparison || null;
   const ranking = counterpartyMode === 'supplier' ? data?.rankings?.suppliersByNetPnl || [] : data?.rankings?.accountsByNetPnl || [];
-  if (!monthlyComparison?.rows?.length && !ranking.length) return failure || <StateBlock title="No analytics for this selection" description="Try a wider period or remove a filter." />;
+  if (!monthlyComparison?.rows?.length && !ranking.length) {
+    const year = monthlyComparison?.calendarYear;
+    return failure || <StateBlock title={year ? `No monthly data for ${year}` : 'No analytics for this selection'} description="Try a wider period or remove a filter." />;
+  }
   return <div className="space-y-4">{failure}{meta ? <DataStatus meta={meta} state={error ? 'stale_error' : loading ? 'refreshing' : undefined} label="Analytics" /> : null}<MonthlyPerformanceChart comparison={monthlyComparison} /><TopAccounts rows={ranking} counterpartyMode={counterpartyMode} onAccountClick={loading || error ? undefined : onAccountClick} /></div>;
 }

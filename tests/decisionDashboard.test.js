@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
+  dashboardChartYearDateWindows,
   dashboardCurrentYearDateWindows,
   dashboardStemStatusFields,
   dashboardFinancialBuckets,
@@ -63,6 +64,17 @@ test('Dashboard calendar-year analytics use the Hong Kong current year', () => {
   assert.deepEqual(dashboardCurrentYearDateWindows(new Date('2025-12-31T16:30:00.000Z')), [
     { startDate: '2026-01-01', endDate: '2026-12-31' },
   ]);
+});
+
+test('Dashboard monthly analytics follow the latest selected calendar year', () => {
+  const now = new Date('2026-12-20T02:00:00Z');
+  const december = [{ startDate: '2026-12-01', endDate: '2026-12-31' }];
+  const january = [{ startDate: '2027-01-01', endDate: '2027-01-31' }];
+  const chartYear = [{ startDate: '2027-01-01', endDate: '2027-12-31' }];
+  assert.deepEqual(dashboardChartYearDateWindows(january, now), chartYear);
+  assert.deepEqual(dashboardChartYearDateWindows([...january, ...december], now), chartYear);
+  assert.deepEqual(yearOverYearDateWindows(chartYear), [{ startDate: '2026-01-01', endDate: '2026-12-31' }]);
+  assert.deepEqual(dashboardChartYearDateWindows([], now), dashboardCurrentYearDateWindows(now));
 });
 
 test('keeps product suppliers aligned and shows only extra-cost-only suppliers', () => {
@@ -397,8 +409,8 @@ test('new dashboard handlers are authenticated, live-only, and supplier matching
   assert.doesNotMatch(loader, /monthlyCounterparties|dashboardMonthlyCounterpartySeries/);
   assert.match(loader, /monthlyVolumeYearOverYear/);
   assert.match(loader, /monthlyComparison/);
-  assert.match(loader, /dashboardCurrentYearDateWindows/);
-  assert.match(loader, /calendarYear: currentYear/);
+  assert.match(loader, /dashboardChartYearDateWindows\(body\.dateWindows\)/);
+  assert.match(loader, /calendarYear: chartYear/);
   assert.match(loader, /decisionDashboardInternalAccountIdentity/);
   assert.match(loader, /normalizedGroupIdentity/);
   assert.match(loader, /Group_Name__c/);
@@ -553,7 +565,7 @@ test('undelivered fallback uses calculated fixed charges while issued amounts in
 test('new invoice totals avoid older server caches and suppress incomplete chart scopes', async () => {
   const api = await readFile(new URL('../api/functions/[name].js', import.meta.url), 'utf8');
   assert.match(api, /decision-dashboard-v10-summary/);
-  assert.match(api, /decision-dashboard-v11-analytics-calendar-year/);
+  assert.match(api, /decision-dashboard-v12-analytics-selected-year/);
   assert.match(api, /const chartRows = calendarYear\.completeness\.complete\s*\? dashboardRowsInSelectedMonths\(calendarYear\.rows, body\.dateWindows\)\s*:\s*\[\]/);
   assert.match(api, /\.\.\.dashboardInvoiceSummary\(scope\)/);
   assert.match(api, /const currentSummary = dashboardInvoiceSummary\(current\)/);
