@@ -6,7 +6,8 @@ import { validateReviewedTradeFxRateDigests } from './trade-fx-reviewed-rates.mj
 import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx-canonical-activation.mjs';
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
-  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
+  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId,
+  outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
 export const TRADE_FX_SIGNED_RUNTIME_PROFILE = 'eur-hkd-signed-runtime-v1';
@@ -1033,9 +1034,10 @@ export const NOM_B_CURRENT_PILOT_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-cu
 export const NOM_B_SALESFORCE_PRODUCTION_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-salesforce-production-controller-qualification';
 export const NOM_B_DISABLED_FILING_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-disabled-filing-controller-qualification';
 export const NOM_B_FILING_SOURCE_ADMISSION_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-filing-source-admission-controller-qualification';
+export const NOM_B_FILING_LINEAGE_QUALIFICATION_ID = 'rapid-bdfa3d053388-nom-b-filing-lineage-controller-qualification';
 const nomBCurrentBaselineQualifications = [
   NOM_B_POST_PENDING_TRADER_QUALIFICATION_ID, NOM_B_CURRENT_PILOT_QUALIFICATION_ID, NOM_B_SALESFORCE_PRODUCTION_QUALIFICATION_ID,
-  NOM_B_DISABLED_FILING_QUALIFICATION_ID, NOM_B_FILING_SOURCE_ADMISSION_QUALIFICATION_ID,
+  NOM_B_DISABLED_FILING_QUALIFICATION_ID, NOM_B_FILING_SOURCE_ADMISSION_QUALIFICATION_ID, NOM_B_FILING_LINEAGE_QUALIFICATION_ID,
 ];
 export const isNomBCurrentBaselineQualification = releaseId => nomBCurrentBaselineQualifications.includes(releaseId);
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
@@ -1405,7 +1407,7 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     return;
   }
   if ([updatesRecoveryId, outlookTermsRecoveryId, decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId,
-    nomBDisabledFilingRecoveryId].includes(releaseId)
+    nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId].includes(releaseId)
     || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
     if ([decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId)) {
@@ -1420,7 +1422,8 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && Object.entries(OUTLOOK_DEVEE_PILOT_LIVE).every(([key,value]) => previous?.[key] === value)
         && selection?.modules.includes('terms_management'), 'OUTLOOK_TERMS_PILOT_BASELINE_INVALID');
     }
-    if (routineScope === 'nom-b-disabled-filing-client' || releaseId === nomBDisabledFilingRecoveryId) {
+    if (routineScope === 'nom-b-disabled-filing-client'
+      || [nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId].includes(releaseId)) {
       enforce(routineScope === 'nom-b-disabled-filing-client' && candidate.sha === nomBDisabledFilingCandidate
         && candidate.sourceDigest === '654fbd72b2ef9762fef1afbffe08792063da1b992ccaf88d9953a4ff1c822acd'
         && candidate.lockDigest === PENDING_TRADER_RELEASE.candidate.lockDigest

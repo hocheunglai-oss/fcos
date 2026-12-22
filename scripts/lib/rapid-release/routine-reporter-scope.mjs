@@ -215,10 +215,11 @@ export const decemberDashboardRecoveryId = routineReporterReleaseId(decemberDash
 export const decemberDashboardPilotRecoveryId = routineReporterReleaseId(decemberDashboardRecoveryCandidate) + '-terms-continuity';
 export const nomBDisabledFilingCandidate = '1326923df1f94ea0fc01cc230ac0ca72b2fa134c';
 export const nomBDisabledFilingRecoveryId = routineReporterReleaseId(nomBDisabledFilingCandidate) + '-source-admission';
+export const nomBDisabledFilingLineageRecoveryId = routineReporterReleaseId(nomBDisabledFilingCandidate) + '-pending-trader-lineage';
 export function matchesRoutineRelease(sha, releaseId) {
   return releaseId === routineReporterReleaseId(sha)
     || (sha === updatesRecoveryCandidate && releaseId === updatesRecoveryId)
-    || (sha === nomBDisabledFilingCandidate && releaseId === nomBDisabledFilingRecoveryId)
+    || (sha === nomBDisabledFilingCandidate && [nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId].includes(releaseId))
     || (sha === decemberDashboardRecoveryCandidate
       && [decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId));
 }

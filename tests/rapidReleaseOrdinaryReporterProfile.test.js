@@ -309,7 +309,7 @@ test('NOM B schema qualification preserves the unchanged live build and cannot p
 });
 
 test('dedicated NOM B client can stage with existing runtime and filing disabled', async () => {
-  const { nomBDisabledFilingRecoveryId } = await import('../scripts/lib/rapid-release/routine-reporter-scope.mjs');
+  const { nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId } = await import('../scripts/lib/rapid-release/routine-reporter-scope.mjs');
   const previous = {
     sha: 'bdfa3d053388bba5ddc9f11db32d8350966990ba',
     deploymentId: 'dpl_93HWiFQYk2ShcTTRUoRKinoc4Dhv',
@@ -336,10 +336,14 @@ test('dedicated NOM B client can stage with existing runtime and filing disabled
   for (const expected of ['FCOS_ENABLE_NOMINATION_FILING=false', 'FCOS_TERMS_MODE=pilot',
     'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true']) assert.ok(args.includes(expected));
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/);
-  const recovery = createManifest({ ...options, releaseId: nomBDisabledFilingRecoveryId });
-  assert.notEqual(validateManifest(recovery), validateManifest(manifest));
-  for (const phase of ['promote', 'rollback']) {
-    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: recovery, phase }), /NOM_B_FILING_CLIENT_STAGE_ONLY/);
+  for (const releaseId of [nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId]) {
+    const recovery = createManifest({ ...options, releaseId });
+    assert.notEqual(validateManifest(recovery), validateManifest(manifest));
+    for (const phase of ['promote', 'rollback']) {
+      await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: recovery, phase }), /NOM_B_FILING_CLIENT_STAGE_ONLY/);
+    }
+    assert.throws(() => createManifest({ ...options, releaseId, previous: { ...previous, schemaDigest: '0'.repeat(64) } }),
+      /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/);
   }
   assert.throws(() => createManifest({ ...options, previous: { ...previous, deploymentId: 'dpl_other' } }),
     /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/);
