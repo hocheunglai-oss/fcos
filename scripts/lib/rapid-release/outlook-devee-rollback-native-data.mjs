@@ -91,6 +91,33 @@ try {
 } finally { ContextManager.skipTriggers = originalSkip; }`;
 }
 
+// Describe can expose event streams and convenience views alongside actual
+// deletable records. The named views below are projections of the checked
+// underlying records. All other unqueryable relations keep deletion blocked.
+const fileViews = new Map([
+  ['AttachedContentDocument', [['ContentDocumentLink', 'LinkedEntityId']]],
+  ['AttachedContentNote', [['ContentDocumentLink', 'LinkedEntityId']]],
+  ['CombinedAttachment', [['ContentDocumentLink', 'LinkedEntityId'], ['Attachment', 'ParentId'], ['Note', 'ParentId']]],
+  ['NoteAndAttachment', [['Attachment', 'ParentId'], ['Note', 'ParentId']]],
+]);
+
+function dependencySelectors(relationship, type) {
+  const { childSObject: child, field, cascadeDelete, restrictedDelete, relationshipName } = relationship;
+  check(identifier(child) && identifier(field), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
+  if ((child.endsWith('ChangeEvent') || child === 'FlowExecutionErrorEvent')
+    && cascadeDelete === false && restrictedDelete === false && relationshipName === null) return [];
+  if (fileViews.has(child)) {
+    check(['LinkedEntityId', 'ParentId'].includes(field), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
+    return fileViews.get(child);
+  }
+  if (['ActivityHistory','OpenActivity'].includes(child)) {
+    const via = type === 'Account' && ['AccountId','PrimaryAccountId'].includes(field) ? 'AccountId' : field;
+    check(['AccountId','WhoId','WhatId'].includes(via), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
+    return [['Task', via], ['Event', via]];
+  }
+  return [[child, field]];
+}
+
 export async function assertNoRollbackFixtureDependencies(native, plan, ids) {
   const queries = [];
   const groupsByType = new Map();
@@ -107,15 +134,13 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids) {
     const description = native.describe(type);
     check(description?.name === type && Array.isArray(description.childRelationships), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
     for (const relationship of description.childRelationships) {
-      const { childSObject: child, field } = relationship;
-      // Deprecated relationships return no active child records. A null child
-      // or field cannot be queried and is not a usable dependency inventory.
       if (relationship.deprecatedAndHidden === true) continue;
-      check(identifier(child) && identifier(field), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
-      const own = groupsByType.get(child) ?? [];
-      const where = `${field} IN (${parentIds.map(apexString).join(',')})`
-        + (own.length ? ` AND Id NOT IN (${own.map(apexString).join(',')})` : '');
-      queries.push(`SELECT Id FROM ${child} WHERE ${where} LIMIT 1`);
+      for (const [child, field] of dependencySelectors(relationship, type)) {
+        const own = groupsByType.get(child) ?? [];
+        const where = `${field} IN (${parentIds.map(apexString).join(',')})`
+          + (own.length ? ` AND Id NOT IN (${own.map(apexString).join(',')})` : '');
+        queries.push(`SELECT Id FROM ${child} WHERE ${where} LIMIT 1`);
+      }
     }
   }
   if (typeof native.assertNoDependencies === 'function') {

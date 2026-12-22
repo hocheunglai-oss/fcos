@@ -46,3 +46,18 @@ test('unrelated rows never become enrolled merely by a matching name', () => {
   assert.deepEqual(inventoryRollbackFixture(native, plan).ids, {});
   assert.throws(() => inventoryRollbackFixture(native, plan, { persistedIds: { account: ids.account } }), /PERSISTED_ROW_MISSING/u);
 });
+
+test('event streams and query-only views retain concrete dependency checks', async () => {
+  const seen = [];
+  const queries = await assertNoRollbackFixtureDependencies({
+    describe: type => ({ name: type, childRelationships: type === 'Account' ? [
+      { childSObject: 'AccountChangeEvent', field: 'ParentId', cascadeDelete: false, restrictedDelete: false, relationshipName: null },
+      { childSObject: 'OrdinaryChild__c', field: 'ParentId', cascadeDelete: false, restrictedDelete: false, relationshipName: null },
+      { childSObject: 'AttachedContentDocument', field: 'LinkedEntityId', cascadeDelete: true, restrictedDelete: false },
+      { childSObject: 'OpenActivity', field: 'PrimaryAccountId' },
+    ] : [] }),
+    assertNoDependencies(rows) { seen.push(...rows); },
+  }, plan, { account: ids.account });
+  assert.equal(queries, undefined);
+  assert.deepEqual(seen.map(sql => sql.split(' ')[3]), ['OrdinaryChild__c', 'ContentDocumentLink', 'Task', 'Event']);
+});

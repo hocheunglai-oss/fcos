@@ -237,12 +237,12 @@ delete expected;`),
     const data = read(chain, 'data-on', 'result');
     if (data?.status !== 'enrolled') return;
     const plan = read(chain, 'fixture', 'plan');
-    return operate('data-off', { ids: data.ids }, async () => {
+    if (!read(chain, 'data-off', 'intent')) {
       inventoryRollbackFixture(native, plan, { persistedIds: data.ids });
       assertNoFileEffects(native, data.ids);
       await assertNoRollbackFixtureDependencies(native, plan, data.ids);
-      return native.executeApex(cleanupRollbackFixtureApex(plan, data.ids));
-    }, prior => {
+    }
+    return operate('data-off', { ids: data.ids }, () => native.executeApex(cleanupRollbackFixtureApex(plan, data.ids)), prior => {
       check(equal(prior.ids, data.ids), 'DEVEE_ROLLBACK_DELETE_IDS_CHANGED');
       if (Object.keys(inventoryRollbackFixture(native, plan).ids).length) return null;
       assertExactIdsAbsent(native, data.ids);
