@@ -8,7 +8,13 @@ const root = createRoot(document.getElementById('root'));
 function render({ file, message } = {}) {
   root.render(<main>
     <h1>Review NOM B filing</h1>
-    {file && <p><strong>{file.name}</strong> · {file.kind === 'body' ? 'Email body' : 'PDF attachment'}</p>}
+    {file && <>
+      <p><strong>{file.name}</strong> · {file.kind === 'body' ? 'Email body' : 'PDF attachment'}</p>
+      <dl>
+        <dt>Reviewed PDF SHA-256</dt>
+        <dd><code style={{ overflowWrap: 'anywhere' }}>{file.sha256}</code></dd>
+      </dl>
+    </>}
     <p role="status">NOM B filing is disabled in this environment.</p>
     {message && <p role="alert">{message}</p>}
   </main>);
