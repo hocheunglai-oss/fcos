@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 
+import { readHostedDeveeDiagnostic } from './outlook-devee-hosted-diagnostic.mjs';
+
 const ACTOR = '005HF000006agBlYAI';
 const USERNAME = 'fcos-nom-b-filing@cosulich.com.hk.devee';
 const ENDPOINT = '/services/apexrest/fcos/devee/nom-b-rollback/v1';
@@ -59,11 +61,15 @@ export async function runDeveeJwtRollback({ files, unrelatedNominationId, client
   let token;
   let failure;
   let receipt;
+  let stage = 'oauth-exchange';
+  let httpStatus;
+  let revocation = 'not-attempted';
   try {
     const auth = delegated
       ? await exchangeDeveeRollbackAssertion({ assertion: delegatedAssertion, clientId, fetchImpl, signal })
       : await requestSalesforceJwtToken({ clientId, username: USERNAME, privateKey,
         loginUrl: org.instanceUrl, fetchImpl, signal });
+    stage = 'token-identity';
     token = auth?.access_token;
     if (typeof token !== 'string' || token.length <= 10) fail('DEVEE_ROLLBACK_AUTH_INVALID');
     let identity;
@@ -75,7 +81,9 @@ export async function runDeveeJwtRollback({ files, unrelatedNominationId, client
       ...options, redirect: 'error', signal,
       headers: { Authorization: `Bearer ${token}`, ...options.headers },
     });
+    stage = 'userinfo';
     const infoResponse = await request('/services/oauth2/userinfo');
+    httpStatus = infoResponse.status;
     if (!infoResponse.ok) fail('DEVEE_ROLLBACK_IDENTITY_INVALID');
     const info = await infoResponse.json();
     if (info.organization_id !== org.orgId || info.user_id !== ACTOR || info.preferred_username !== USERNAME)
@@ -85,15 +93,22 @@ export async function runDeveeJwtRollback({ files, unrelatedNominationId, client
     const unrelated = [{ ...prepared[0], nominationId: unrelatedNominationId }, prepared[1]];
     const swapped = [{ ...prepared[0], nominationId: prepared[1].nominationId },
       { ...prepared[1], nominationId: prepared[0].nominationId }];
-    for (const negative of [unrelated, swapped]) {
+    for (const [denial, negative] of [['unrelated-denial', unrelated], ['swapped-denial', swapped]]) {
+      stage = denial;
+      httpStatus = undefined;
       const response = await post(negative);
+      httpStatus = response.status;
       if (response.status !== 403) fail('DEVEE_ROLLBACK_NEGATIVE_NOT_REFUSED');
       const body = await response.json();
       if (body?.code !== 'DEVEE_ROLLBACK_REFUSED' || Object.keys(body).length !== 1)
         fail('DEVEE_ROLLBACK_NEGATIVE_NOT_REFUSED');
     }
+    stage = 'filing';
+    httpStatus = undefined;
     const response = await post(prepared);
+    httpStatus = response.status;
     if (response.status !== 200) fail('DEVEE_ROLLBACK_UNVERIFIED');
+    stage = 'rollback-proof';
     const result = await response.json();
     if (result?.rolledBack !== true || !Array.isArray(result.cases) || result.cases.length !== 2
         || Object.keys(result).sort().join(',') !== 'cases,rolledBack') fail('DEVEE_ROLLBACK_UNVERIFIED');
@@ -116,11 +131,22 @@ export async function runDeveeJwtRollback({ files, unrelatedNominationId, client
         const response = await fetchImpl(`${org.instanceUrl}/services/oauth2/revoke`, { method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({ token }), redirect: 'error', signal: AbortSignal.timeout(12000) });
-        if (!response.ok) failure = 'DEVEE_ROLLBACK_REVOCATION_UNVERIFIED';
-      } catch { failure = 'DEVEE_ROLLBACK_REVOCATION_UNVERIFIED'; }
+        revocation = response.ok ? 'verified' : 'unverified';
+        if (!response.ok && !failure) httpStatus = response.status;
+      } catch {
+        revocation = 'unverified';
+        if (!failure) httpStatus = undefined;
+      }
       token = undefined;
     }
   }
-  if (failure) fail(failure);
+  if (!failure && revocation === 'unverified') {
+    failure = 'DEVEE_ROLLBACK_REVOCATION_UNVERIFIED';
+    stage = 'revocation';
+  }
+  if (failure) {
+    const diagnostic = readHostedDeveeDiagnostic({ stage, revocation, httpStatus });
+    throw Object.assign(new Error(failure), { diagnostic });
+  }
   return receipt;
 }

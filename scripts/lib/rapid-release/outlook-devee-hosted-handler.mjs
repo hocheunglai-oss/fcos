@@ -1,6 +1,8 @@
 import { canonical, digest, requireCondition as check } from './outlook-devee-wire.mjs';
 import { createHostedDeveeBinding, DEVEE_HOSTED_ENDPOINT, DEVEE_HOSTED_FILENAMES, verifyHostedDeveeReceipt } from './outlook-devee-hosted-request.mjs';
 
+import { readHostedDeveeDiagnostic } from './outlook-devee-hosted-diagnostic.mjs';
+
 const origin = new URL(DEVEE_HOSTED_ENDPOINT).origin;
 const isDigest = value => /^[a-f0-9]{64}$/u.test(value ?? '');
 const respond = (status, data) => Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
@@ -29,10 +31,12 @@ export async function readDeveeHostedJson(request, limit = 20000) {
 
 // The authenticated host uses the signed mailbox verifier and the durable
 // owner journal. A claim must be consumed atomically before invoking DEVEE.
-export function createHostedDeveeRehearsalHandler({ verifyMailbox, claim, rollback, readReceipt, readReadiness, now = Date.now }) {
+export function createHostedDeveeRehearsalHandler({ verifyMailbox, claim, rollback, readReceipt, readReadiness, recordFailure, now = Date.now }) {
   check([verifyMailbox, claim, rollback, readReceipt, readReadiness].every(dependency => typeof dependency === 'function'),
     'DEVEE_HOSTED_ADAPTER_REQUIRED');
   return async request => {
+    let claimed;
+    let stage = 'execution';
     try {
       if (request.url === DEVEE_HOSTED_ENDPOINT && request.method === 'GET') {
         const observed = await readReadiness();
@@ -67,12 +71,14 @@ export function createHostedDeveeRehearsalHandler({ verifyMailbox, claim, rollba
       const expiresAt = Math.min(binding.expiresAt, validUntil);
       check(now() < expiresAt, 'DEVEE_HOSTED_LEASE_REFUSED');
       const lease = await claim(binding, expiresAt);
-      check(lease?.claimed === true && isDigest(lease.traceDigest) && now() < expiresAt, 'DEVEE_HOSTED_LEASE_REFUSED');
+      check(lease?.claimed === true && isDigest(lease.traceDigest), 'DEVEE_HOSTED_LEASE_REFUSED');
+      claimed = { binding, traceDigest: lease.traceDigest };
       const executionExpiry = Math.min(expiresAt, lease.expiresAt ?? expiresAt);
       check(executionExpiry > now(), 'DEVEE_HOSTED_LEASE_REFUSED');
       const proof = await rollback({ binding, files,
         delegatedAssertion: request.headers.get('x-fcos-devee-oauth-assertion'),
         signal: AbortSignal.timeout(Math.max(1, executionExpiry - now())) });
+      stage = 'receipt';
       check(proof?.orgId === binding.orgId && proof.actorId === binding.actorId, 'DEVEE_HOSTED_OUTCOME_UNKNOWN');
       const cases = binding.nominationIds.map(id => proof.cases?.find(item => item.nominationId === id));
       const { applicationSha, scopeHash, orgId, actorId, isSandbox, unrelatedNominationId, operationDigest } = binding;
@@ -85,7 +91,15 @@ export function createHostedDeveeRehearsalHandler({ verifyMailbox, claim, rollba
       const body = { ...result, receiptDigest: receipt };
       verifyHostedDeveeReceipt(binding, body, files.map(file => file.bytes.length));
       return respond(200, body);
-    } catch {
+    } catch (error) {
+      if (claimed && recordFailure) {
+        const diagnostic = stage === 'execution' && readHostedDeveeDiagnostic(error?.diagnostic);
+        try {
+          await recordFailure({
+            ...claimed, diagnostic: diagnostic || { stage, revocation: stage === 'receipt' ? 'verified' : 'unverified' },
+          });
+        } catch { /* Preserve the original claim when its diagnostic write is uncertain. */ }
+      }
       return respond(409, { code: 'DEVEE_HOSTED_REHEARSAL_UNVERIFIED' });
     }
   };

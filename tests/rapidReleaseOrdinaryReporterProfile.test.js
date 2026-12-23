@@ -14,7 +14,7 @@ import {
   ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, ELEKTRA_BDN_LIVE, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
   VARIABLE_CHARGE_PAIRED_GM_RELEASE, VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES,
   ELEKTRA_POST_DOLPHIN_LIVE, NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID,
-  NOM_B_DEVEE_POST_HK_QUALIFICATION_ID, NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE,
+  NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID, NOM_B_DEVEE_POST_HK_QUALIFICATION_ID, NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE,
   NOM_B_DEVEE_FILING_DIAGNOSTICS_QUALIFICATION_ID, NOM_B_DEVEE_PR542_GM_LIVE_ID, NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
@@ -347,6 +347,13 @@ test('post-Hong Kong DEVEE rehearsal admits the new live build for qualification
     /NOM_B_DEVEE_POST_HK/u);
   assert.throws(() => createManifest({ ...options, previous: NOM_B_DEVEE_PR542_GM_LIVE }),
     /NOM_B_DEVEE_POST_HK/u);
+
+  const workerDiagnostic = createManifest({ ...options, releaseId: NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID });
+  assert.notEqual(workerDiagnostic.releaseId, manifest.releaseId);
+  await requireTradeFxRuntimeAdmission({ manifest: workerDiagnostic, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: workerDiagnostic, phase: 'promote' }), /QUALIFICATION_ONLY/u);
+  assert.throws(() => createManifest({ ...options, releaseId: workerDiagnostic.releaseId, previous: NOM_B_DEVEE_PR542_GM_LIVE }),
+    /NOM_B_DEVEE_WORKER_409/u);
 });
 
 test('dedicated NOM B client can stage with existing runtime and filing disabled', async () => {
