@@ -15,13 +15,14 @@ const respond = (status, body) => Response.json(body, { status, headers: { 'cach
 const exact = (value, keys) => value && typeof value === 'object' && Object.keys(value).length === keys.length
   && keys.every(key => Object.hasOwn(value, key));
 
-export function createOutlookDeveeHostedWorker({ env, getBlob, putBlob,
+export function createOutlookDeveeHostedWorker({ env, oidcToken, getBlob, putBlob,
   verifyPilot = verifyOutlookPilotToken, execute = runDeveeJwtRollback, now = Date.now } = {}) {
   check(env.BLOB_STORE_ID === storeId && (!env.VERCEL_PROJECT_ID || env.VERCEL_PROJECT_ID === projectId)
     && ['production','preview'].includes(env.VERCEL_ENV) && /^dpl_[A-Za-z0-9]+$/u.test(env.VERCEL_DEPLOYMENT_ID)
     && /^[a-f0-9]{40}$/u.test(env.FCOS_DEVEE_WORKER_CONTROLLER_SHA ?? '')
     && /^[a-f0-9]{64}$/u.test(env.FCOS_DEVEE_WORKER_OAUTH_CLIENT_SHA ?? '')
-    && env.FCOS_DEVEE_WORKER_OPERATOR_CERT && env.VERCEL_OIDC_TOKEN,
+    && env.FCOS_DEVEE_WORKER_OPERATOR_CERT && typeof oidcToken === 'string'
+    && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(oidcToken) && oidcToken.length <= 8192,
   'DEVEE_WORKER_WRONG_DEPLOYMENT');
   check(typeof getBlob === 'function' && typeof putBlob === 'function', 'DEVEE_WORKER_STORAGE_REQUIRED');
   const pilot = outlookPilotBinding({ ...env, FCOS_OUTLOOK_PILOT_SCOPE: 'NomB.PreviewIdentity' });
@@ -30,11 +31,8 @@ export function createOutlookDeveeHostedWorker({ env, getBlob, putBlob,
   const descriptorPath = prefix + '/readiness.json';
   const mailboxPath = prefix + '/mailbox.json';
   const scoped = { access: 'private', storeId };
-  // Explicit credentials keep SDK operations on OIDC even when the project has a legacy token.
-  const oidc = options => {
-    check(env.VERCEL_OIDC_TOKEN, 'DEVEE_WORKER_OIDC_REQUIRED');
-    return { ...options, oidcToken: env.VERCEL_OIDC_TOKEN };
-  };
+  // Vercel supplies a fresh runtime token per invocation. Blob verifies it against the pinned store.
+  const oidc = options => ({ ...options, oidcToken });
   const readBlob = (path, options) => getBlob(path, oidc(options));
   const writeBlob = (path, data, options) => putBlob(path, data, oidc(options));
   const verifyMailbox = token => verifyPilot({ token, binding: pilot, now: now() });
@@ -116,7 +114,7 @@ export function createOutlookDeveeHostedWorker({ env, getBlob, putBlob,
         const proof = { leaseReceipt: descriptor.leaseReceipt, mailboxDigest: digest(pilot), expiresAt };
         try { await writeBlob(mailboxPath, canonical(proof), options); } catch { /* Existing exact scope proof is retained. */ }
         const observed = await readMailbox();
-        return respond(200, { ok: true, expiresAt: observed.expiresAt });
+        return respond(200, { ok: true, expiresAt: Math.min(observed.expiresAt, now() + 15 * 60_000) });
       }
       const action = url.searchParams.get('action');
       if (!action) return handle(request);
@@ -173,7 +171,8 @@ export function createOutlookDeveeHostedWorker({ env, getBlob, putBlob,
 
 export async function runOutlookDeveeHostedWorker(request, dependencies) {
   try {
-    return await createOutlookDeveeHostedWorker(dependencies)(request);
+    const oidcToken = request.headers.get('x-vercel-oidc-token');
+    return await createOutlookDeveeHostedWorker({ ...dependencies, oidcToken })(request);
   } catch {
     return respond(503, { code: 'DEVEE_WORKER_CONFIGURATION_REQUIRED' });
   }

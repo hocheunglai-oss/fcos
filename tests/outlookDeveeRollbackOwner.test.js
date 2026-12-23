@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advanceProtectedDeveeRollback, rollbackScopeHash } from '../scripts/lib/rapid-release/outlook-devee-rollback-owner.mjs';
+import { advanceProtectedDeveeRollback, assertPriorDeveeRehearsalClean, rollbackScopeHash } from '../scripts/lib/rapid-release/outlook-devee-rollback-owner.mjs';
 import { deveeRollbackMetadata } from '../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs';
 import { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope } from '../scripts/lib/rapid-release/outlook-devee-wire.mjs';
 import { pr542DeveeRehearsalLive } from '../scripts/lib/rapid-release/outlook-devee-rehearsal-baseline.mjs';
@@ -9,7 +9,8 @@ test('the GM baseline preserves the hosted and historical cleanup identities', (
   assert.notEqual(pr542DeveeRehearsalLive.sha, rollbackOwnerScope.candidateSha);
   assert.notEqual(pr542DeveeRehearsalLive.sha, pr542DeveeRehearsal.applicationSha);
   assert.equal(rollbackScopeHash, 'fc160c8fe77fa4fe21491efaccde5b328d67e5ad0e8b97a6642c95b6d45b2b3a');
-  assert.equal(pr542DeveeRehearsalScopeHash, '1a12e72a2c77adade175c2ea9df35bf4be259739917e645e968b9fcc601df8b5');
+  assert.equal(pr542DeveeRehearsal.priorRehearsal.scopeHash, '1a12e72a2c77adade175c2ea9df35bf4be259739917e645e968b9fcc601df8b5');
+  assert.notEqual(pr542DeveeRehearsalScopeHash, pr542DeveeRehearsal.priorRehearsal.scopeHash);
 });
 
 const rehearsal = 'outlook_devee_rollback_rehearsal';
@@ -97,4 +98,25 @@ test('an interruption before the durable fixture plan verifies the clean pilot w
   assert.deepEqual(await fixtures.readEnrollment({ cleanupOnly: true }), {
     terminal: true, result: { status: 'not_started' },
   });
+});
+
+
+test('the one successor cannot start if the prior rehearsal has filing evidence or incomplete cleanup', () => {
+  const prior = pr542DeveeRehearsal.priorRehearsal;
+  const start = { id: prior.startReceipt, payload: { event: rehearsal + '.started',
+    data: { applicationSha: pr542DeveeRehearsal.applicationSha } } };
+  const cleanup = { id: prior.fixtureCleanupReceipt, payload: { event: rehearsal + '.result',
+    data: { operationId: prior.scopeHash + ':scenario:fixtures-cleanup', result: {
+      exactFixtureIdsRemoved: true, noResidualFiles: true, noResidualScopes: true, pilotInactive: true,
+      noResidualGrants: true, noResidualLicenses: true, noOpenSession: true,
+    } } } };
+  const removal = { id: prior.metadataRemovalReceipt, payload: { event: 'outlook_devee_rollback_metadata.result',
+    recordHash: prior.metadataRemovalHash, data: { operationId: prior.scopeHash + ':remove',
+      jobId: prior.metadataRemovalJob, outcome: 'verified' } } };
+  assert.doesNotThrow(() => assertPriorDeveeRehearsalClean([start, cleanup, removal]));
+  const jwt = { payload: { event: rehearsal + '.intent', data: { operationId: prior.scopeHash + ':scenario:jwt' } } };
+  assert.throws(() => assertPriorDeveeRehearsalClean([start, jwt, cleanup, removal]), /PREVIOUS_REHEARSAL_CLEANUP_REQUIRED/);
+  assert.throws(() => assertPriorDeveeRehearsalClean([start, cleanup]), /PREVIOUS_REHEARSAL_CLEANUP_REQUIRED/);
+  cleanup.payload.data.result.noResidualGrants = false;
+  assert.throws(() => assertPriorDeveeRehearsalClean([start, cleanup, removal]), /PREVIOUS_REHEARSAL_CLEANUP_REQUIRED/);
 });

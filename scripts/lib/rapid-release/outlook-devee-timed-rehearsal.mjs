@@ -1,3 +1,20 @@
+import { githubRequestDiagnostic } from './github-request-diagnostic.mjs';
+
+const diagnosticStages = new Set([
+  'advance', 'owner-admission', 'resume-journal-read', 'preservation-check', 'metadata-install',
+  'removal-validation', 'fixture-enrollment', 'fixture-verify', 'filing-recovery-read',
+  'filing-intent-read', 'filing-owner-check', 'filing-deadline-check', 'filing-intent-append',
+  'filing-submit', 'filing-witness-append', 'filing-original-readback', 'cleanup',
+]);
+const diagnosticCodes = new Set([
+  'GITHUB_REQUEST_REFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ABORT_ERR',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'TimeoutError', 'AbortError',
+  'DEVEE_ROLLBACK_OWNER_CHANGED', 'DEVEE_ROLLBACK_HANDOVER_SCOPE_MISMATCH',
+  'DEVEE_ROLLBACK_REHEARSAL_WINDOW_CLOSED', 'DEVEE_ROLLBACK_EXACT_ENROLLMENT_REQUIRED',
+  'DEVEE_TIMED_REHEARSAL_INVALID_CHECKPOINT', 'JOURNAL_ADVANCED', 'JOURNAL_WRITE_UNCERTAIN',
+  'JOURNAL_FORK_OR_GAP', 'JOURNAL_ACTOR_MISMATCH', 'GITHUB_PAGINATION_INCOMPLETE',
+]);
+
 // Timing controls apply between calls. The protected owner must independently
 // enforce the preparation deadline before each new submission within a call.
 const MAX_PREPARE_MS = 20 * 60_000;
@@ -24,10 +41,19 @@ export async function runTimedDeveeRehearsal({
   let checkpoint = null;
   let mode = 'preflight';
   let cause = null;
+  const failures = {};
+  let stage = 'advance';
+  const setStage = next => { stage = diagnosticStages.has(next) ? next : 'advance'; };
+  const recordFailure = error => {
+    const code = [error?.code, error?.cause?.code, error?.name, error?.message].find(value => diagnosticCodes.has(value));
+    const github = githubRequestDiagnostic(error);
+    failures[mode] ??= { stage, code: code ?? 'DEVEE_OPERATION_FAILED', ...(github && { github }) };
+    emit({ phase: mode, failure: failures[mode] });
+  };
   const emit = event => progress({ ...event, elapsedMs: Math.max(0, now() - start), prepareUntil, deadline });
   const result = (status, extra = {}) => ({ status, checkpoint, cause, elapsedMs: Math.max(0, now() - start),
     liveJwtVerified: checkpoint?.liveJwtVerified === true, cleanupVerified: checkpoint?.cleanupVerified === true,
-    withinDeadline: now() <= originalDeadline, ...extra });
+    withinDeadline: now() <= originalDeadline, ...(Object.keys(failures).length && { failures }), ...extra });
   try {
     emit({ phase: mode });
     await preflight({ startedAt: start, prepareDeadline: prepareUntil, deadline });
@@ -43,10 +69,13 @@ export async function runTimedDeveeRehearsal({
     if (now() >= deadline) return result('cleanup_unverified', { reason: 'overall_deadline', mode });
     try {
       emit({ phase: mode, checkpoint });
-      checkpoint = await advance(mode, { startedAt: start, prepareDeadline: prepareUntil, deadline });
+      setStage(mode === 'cleanup' ? 'cleanup' : 'advance');
+      checkpoint = await advance(mode, { startedAt: start, prepareDeadline: prepareUntil, deadline },
+        { setStage, recordFailure });
       if (!checkpoint || typeof checkpoint.state !== 'string') throw new Error('DEVEE_TIMED_REHEARSAL_INVALID_CHECKPOINT');
       emit({ phase: mode, checkpoint });
     } catch (error) {
+      recordFailure(error);
       cause = cause ?? 'advance_error';
       if (mode === 'cleanup') return result('cleanup_unverified', { reason: 'cleanup_error', mode });
       mode = 'cleanup';
