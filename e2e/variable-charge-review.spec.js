@@ -64,6 +64,28 @@ test.describe('variable charge review draft transitions', () => {
     }));
   });
 
+  test('GM unlocks both legs inside the read-only charge editor without approving', async ({ page }) => {
+    await page.goto('/e2e/fixtures/variable-charge-review.html');
+    await edit(page);
+    const dialog = page.getByRole('dialog', { name: 'Edit charges and review notes' });
+    const supplier = dialog.getByRole('group', { name: 'BASIC CALLING COST supplier review' });
+    const buyer = dialog.getByRole('group', { name: 'BASIC CALLING COST buyer review' });
+    const editCost = supplier.getByRole('button', { name: 'Edit Cost', exact: true });
+    const chargeBuyer = buyer.getByRole('button', { name: 'Charge Buyer', exact: true });
+    const supplierNote = dialog.locator('#supplier-review-note-0012x0000000001AAA');
+    const buyerNote = dialog.locator('#buyer-review-note-0012x0000000001AAA');
+    for (const control of [editCost, chargeBuyer, supplierNote, buyerNote]) await expect(control).toBeDisabled();
+
+    await dialog.getByRole('textbox', { name: 'Reason for both legs (optional)' }).fill('Review both legs');
+    await dialog.getByRole('button', { name: 'Review Both Legs as GM' }).click();
+    await expect(dialog.getByRole('status')).toHaveText('GM review active for both legs.');
+    for (const control of [editCost, chargeBuyer, supplierNote, buyerNote]) await expect(control).toBeEnabled();
+    const { requests, statutorySaves, gmReviews } = await page.evaluate(() => window.variableChargeFixture);
+    expect(gmReviews).toEqual([expect.objectContaining({ gmOverrideReason: 'Review both legs' })]);
+    expect(requests).toEqual([]);
+    expect(statutorySaves).toEqual([]);
+  });
+
   test('Approve Both defaults the description and keeps an unchanged buyer price', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html');
     await gmBoth(page);
