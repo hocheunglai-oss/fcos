@@ -9,6 +9,7 @@ import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-
 import { NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE } from './trade-fx-runtime-profile.mjs';
 import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
 import { runDeveeJwtRollback } from './outlook-devee-jwt-rollback-client.mjs';
+import { historicalDeveeFixture } from './outlook-devee-rollback-historical-fixture.mjs';
 
 const ownerId = 265701760;
 const botId = 41898282;
@@ -77,15 +78,18 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run })
           path: '.github/workflows/fcos-outlook-devee-pilot.yml' }),
       ]);
       return { receiptId, orgId: deveeRollbackMetadata.orgId, planHash: rollbackScopeHash,
+        historicalCleanup: parent.deploymentId === historicalDeveeFixture.controllerReceipt
+          && parent.controllerSha === historicalDeveeFixture.controllerSha
+          && parent.handoverId === rollbackHandoverId(historicalDeveeFixture.controllerSha),
         mode: kind === 'install' ? 'install' : 'cleanup',
         adoptOriginalInstall: kind === 'install' && parent.deploymentId === originalDeveeRollbackInstall.handoverReceiptId
           && parent.controllerSha === originalDeveeRollbackInstall.controllerSha
           && parent.handoverId === rollbackHandoverId(originalDeveeRollbackInstall.controllerSha) };
     };
-    await assertOwner({ kind: 'admission', planHash: rollbackScopeHash });
+    const admission = await assertOwner({ kind: 'admission', planHash: rollbackScopeHash });
     await journal.assertNoUnresolvedOtherRelease();
     return run({
-      journal, assertOwner,
+      journal, assertOwner, historicalCleanup: admission.historicalCleanup,
       assertFilingOff: () => verifyNomBProductionFilingOff(rollbackOwnerScope.candidateSha),
     });
   });
@@ -108,6 +112,7 @@ export async function advanceProtectedDeveeRollback({
 }) {
   check(['rehearse', 'cleanup'].includes(mode) && typeof assertFilingOff === 'function',
     'DEVEE_ROLLBACK_BAD_MODE');
+  check(!owner.historicalCleanup || mode === 'cleanup', 'DEVEE_ROLLBACK_HISTORICAL_CLEANUP_ONLY');
   const { journal, assertOwner } = owner;
   const planHash = rollbackScopeHash;
   const operation = planHash + ':scenario';

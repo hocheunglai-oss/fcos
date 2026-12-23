@@ -3,6 +3,7 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, requireCondition as check } from './contract.mjs';
 import { planDeveeRollbackFixture } from './outlook-devee-rollback-fixture.mjs';
 import { readRollbackPilotAccess, runRollbackPilotAccess } from './outlook-devee-rollback-native-access.mjs';
+import { readHistoricalDeveeFixture } from './outlook-devee-rollback-historical-fixture.mjs';
 import { assertNoRollbackFixtureDependencies, cleanupRollbackFixtureApex, enrollRollbackFixtureApex,
   inventoryRollbackFixture, readRollbackFixtureRecordTypes } from './outlook-devee-rollback-native-data.mjs';
 
@@ -51,7 +52,7 @@ function assertExactIdsAbsent(native, ids) {
   }
 }
 
-export function createRollbackFixtureOperations({ native, journal, planHash, assertOwner, now = Date.now }) {
+export function createRollbackFixtureOperations({ native, journal, planHash, assertOwner, now = Date.now, historicalCleanup = false }) {
   const operationId = name => planHash + ':native:' + name;
   const rows = () => journal.read();
   const read = (chain, name, phase) => chain.find(row => row.payload.event === event + '.' + phase
@@ -60,6 +61,13 @@ export function createRollbackFixtureOperations({ native, journal, planHash, ass
     { operationId: operationId(name), planHash, name, detail },
     { expectedPreviousHash: chain.at(-1)?.payload.recordHash ?? null, idempotent: true });
   const owned = () => assertOwner({ kind: 'scenario', planHash });
+  const inventory = (plan, options = {}) => {
+    if (!historicalCleanup) return inventoryRollbackFixture(native, plan, options);
+    const result = readHistoricalDeveeFixture(native, plan);
+    check(!options.persistedIds || equal(result.ids, options.persistedIds),
+      'DEVEE_ROLLBACK_HISTORICAL_POSTIMAGE_MISMATCH');
+    return result;
+  };
 
   async function planForEnrollment() {
     const chain = await rows();
@@ -118,15 +126,14 @@ export function createRollbackFixtureOperations({ native, journal, planHash, ass
     const chain = await rows();
     const saved = read(chain, 'data-on', 'result');
     if (saved) return saved;
-    const inventory = inventoryRollbackFixture(native, plan);
     if (!read(chain, 'data-on', 'intent')) {
       if (!allowSubmit || now() >= plan.expiresAt) return { status: 'not_started', ids: {} };
-      check(Object.keys(inventory.ids).length === 0, 'DEVEE_ROLLBACK_DIRTY_FIXTURE_PREIMAGE');
+      check(Object.keys(inventory(plan).ids).length === 0, 'DEVEE_ROLLBACK_DIRTY_FIXTURE_PREIMAGE');
     }
     return operate('data-on', { fixturePlanHash: plan.hash }, () => native.executeApex(enrollRollbackFixtureApex(plan)),
       (prior, result) => {
         check(prior.fixturePlanHash === plan.hash, 'DEVEE_ROLLBACK_FIXTURE_PLAN_CHANGED');
-        const after = inventoryRollbackFixture(native, plan);
+        const after = inventory(plan);
         if (after.complete) return { status: 'enrolled', ids: after.ids };
         if (result?.outcome === 'rolled-back' && Object.keys(after.ids).length === 0) {
           return { status: 'rolled_back', ids: {} };
@@ -229,7 +236,7 @@ delete expected;`),
     const licenses = native.query(`SELECT Id FROM PermissionSetLicenseAssign WHERE AssigneeId='${actorId}' LIMIT 1`);
     const sessions = native.query(`SELECT Id FROM AuthSession WHERE UsersId='${actorId}' LIMIT 1`);
     if (users[0].IsActive !== false || assignments.length || licenses.length || sessions.length) return { terminal: false };
-    if (plan && Object.keys(inventoryRollbackFixture(native, plan).ids).length) return { terminal: false };
+    if (plan && Object.keys(inventory(plan).ids).length) return { terminal: false };
     assertExactIdsAbsent(native, ids);
     assertNoFileEffects(native, ids);
     return { terminal: true, result: { exactFixtureIdsRemoved: true, noResidualFiles: true, noResidualScopes: true,
@@ -238,18 +245,20 @@ delete expected;`),
 
   async function cleanup() {
     const chain = await rows();
-    check(await revokeAccess(accessConfig(native), chain), 'DEVEE_ROLLBACK_REVOCATION_UNVERIFIED');
+    const config = accessConfig(native);
+    const accessClean = historicalCleanup ? isClean(await readRollbackPilotAccess(native, config)) : await revokeAccess(config, chain);
+    check(accessClean, 'DEVEE_ROLLBACK_REVOCATION_UNVERIFIED');
     const data = read(chain, 'data-on', 'result');
     if (data?.status !== 'enrolled') return;
     const plan = read(chain, 'fixture', 'plan');
     if (!read(chain, 'data-off', 'intent')) {
-      inventoryRollbackFixture(native, plan, { persistedIds: data.ids });
+      inventory(plan, { persistedIds: data.ids });
       assertNoFileEffects(native, data.ids);
-      await assertNoRollbackFixtureDependencies(native, plan, data.ids);
+      await assertNoRollbackFixtureDependencies(native, plan, data.ids, { historicalCleanup });
     }
-    return operate('data-off', { ids: data.ids }, () => native.executeApex(cleanupRollbackFixtureApex(plan, data.ids)), prior => {
+    return operate('data-off', { ids: data.ids }, () => native.executeApex(cleanupRollbackFixtureApex(plan, data.ids, { historicalCleanup })), prior => {
       check(equal(prior.ids, data.ids), 'DEVEE_ROLLBACK_DELETE_IDS_CHANGED');
-      if (Object.keys(inventoryRollbackFixture(native, plan).ids).length) return null;
+      if (Object.keys(inventory(plan).ids).length) return null;
       assertExactIdsAbsent(native, data.ids);
       return { status: 'deleted' };
     });
