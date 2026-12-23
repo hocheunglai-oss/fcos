@@ -45,6 +45,43 @@ test('unchanged costs and buyer-only drafts do not create supplier writes', () =
   assert.equal(ui.supplierCostReviewState(basic, { outcome: '' }, { ...ui.initialExtraDraft(basic.item), supplierCost: 1888 }).valid, false);
 });
 
+test('paired reviews can record an edited cost and an exclusion without manual notes', () => {
+  const rows = [{ Id: extraId, Supplier__c: supplierId }];
+  const cost = variableChargeInternals.normalizeSupplierReviewPayload({
+    rowOutcomes: [{ sourceId: extraId, outcome: 'changed' }],
+    extraCostUpdates: [{ extraCostId: extraId, supplierCost: 486.48 }],
+  }, rows, { optionalNote: true });
+  assert.match(cost.supplierReviewNote, /No review note provided/);
+  assert.equal(cost.reviews[0].referenceOrNote, cost.supplierReviewNote);
+  assert.equal(cost.extraCostUpdates[0].supplierCost, 486.48);
+  const buyer = variableChargeInternals.normalizeBuyerSide({
+    rowChargeDecisions: [{ sourceId: extraId, decision: 'exclude' }],
+  }, rows);
+  assert.match(buyer.buyerReviewNote, /No review note provided/);
+  assert.equal(buyer.reviews[0].referenceOrNote, buyer.buyerReviewNote);
+  assert.equal(buyer.reviews[0].buyerChargeDecision, 'exclude');
+});
+
+test('buyer-only Basic Calling requires four active role links for the same Hong Kong parent and supplier', () => {
+  const parent = { Id: extraId, Supplier__c: supplierId, Product2Id__r: { Name: 'BASIC CALLING COST' }, Lumpsum_Cost__c: 1220 };
+  const support = ['AGENCY FEE', 'PORT CLEARANCE EXTENSION', 'LIGHT DUES', 'ANCHORAGE DUES'].map((Name, index) => ({
+    Id: 'support-' + index, Supplier__c: supplierId, Product2Id__r: { Name }, Hong_Kong_Bundle_Source__c: extraId,
+  }));
+  const live = { stem: { Port__r: { Country__c: 'Hong Kong', Name: 'Hong Kong' } }, extraCosts: [parent, ...support] };
+  const eligible = variableChargeInternals.buyerOnlyBasicCallingIds;
+  assert.deepEqual([...eligible(live)], [extraId]);
+  assert.equal(eligible({ ...live, extraCosts: [parent, ...support.slice(1)] }).size, 0);
+  assert.equal(eligible({ ...live, extraCosts: [parent, ...support.slice(1), { ...support[0], Supplier__c: 'other' }] }).size, 0);
+  assert.equal(eligible({ ...live, extraCosts: [...live.extraCosts, { ...support[0], Id: 'duplicate-role' }] }).size, 0);
+  assert.equal(eligible({ ...live, stem: { Port__r: { Country__c: 'Singapore', Name: 'Singapore' } } }).size, 0);
+  const assertReview = variableChargeInternals.assertBuyerOnlyBasicCallingReview;
+  assert.throws(() => assertReview({}, live, supplierId), { code: 'BUYER_ONLY_BASIC_CALLING_REVIEW_REQUIRED' });
+  assert.doesNotThrow(() => assertReview({ extraCostUpdates: [{ extraCostId: extraId, supplierCost: 0 }] }, live, supplierId));
+  assert.throws(() => assertReview({ extraCostUpdates: [{ extraCostId: extraId, supplierCost: 0 }] }, {
+    ...live, extraCosts: [{ ...parent, Supplier_Invoice__c: 'issued' }, ...support],
+  }, supplierId), { code: 'BUYER_ONLY_BASIC_CALLING_COST_PROTECTED' });
+});
+
 test('Correct cannot hide invalid edited amounts or incomplete per-unit costs', () => {
   for (const supplierCost of ['', 'invalid', -1]) {
     assert.equal(ui.supplierCostReviewState(basic, { outcome: 'correct' }, { ...ui.initialExtraDraft(basic.item), supplierCost }).valid, false);

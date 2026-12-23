@@ -134,6 +134,51 @@ function isBasicCallingBundleSupportRow(row, supplierIds) {
   return Boolean(row?.Supplier__c && supplierIds?.has(row.Supplier__c) && isBasicCallingSupport(rowProductName(row)));
 }
 
+function buyerOnlyBasicCallingIds(live) {
+  if (!isHongKongStem(live?.stem)) return new Set();
+  const activeRows = (live.extraCosts || []).filter((row) => row.Cancelled__c !== true && row.Product2Id__r?.IsActive !== false);
+  const ids = activeRows.filter((parent) => {
+    if (!parent.Id || !parent.Supplier__c || normalizedChargeProduct(rowProductName(parent)) !== BASIC_CALLING_COST) return false;
+    const roles = activeRows
+      .filter((row) => row.Supplier__c === parent.Supplier__c && row.Hong_Kong_Bundle_Source__c === parent.Id)
+      .map((row) => basicCallingSequence(rowProductName(row)))
+      .filter(Boolean);
+    return roles.length === 4 && new Set(roles).size === 4;
+  }).map((parent) => parent.Id);
+  return new Set(ids);
+}
+
+function hasBasicCallingSupplierCost(row) {
+  return [row.Lumpsum_Cost__c, row.Unit_Cost__c, row.Line_Total_Buy__c, row.Supplier_Cost_Input_Value__c]
+    .some((value) => (finiteAmount(value) ?? 0) !== 0);
+}
+
+function rowHasProtectedBasicCallingCost(row) {
+  return Boolean(row.Supplier_Invoice__c || row.Buy_Currency__c === 'HKD' || (finiteAmount(row.Minimum_Buy_At__c) ?? 0) !== 0);
+}
+
+function assertBuyerOnlyBasicCallingReview(body, live, supplierId) {
+  const parentIds = buyerOnlyBasicCallingIds(live);
+  const supplierRows = live.extraCosts.filter((row) => row.Supplier__c === supplierId);
+  const cancellations = new Set((body.cancellations || []).map((row) => text(row?.extraCostId || row?.id || row, 18)));
+  const updates = new Map((body.extraCostUpdates || []).map((update) => [text(update?.extraCostId || update?.id, 18), update]));
+  for (const row of supplierRows.filter((item) => parentIds.has(item.Id))) {
+    if (cancellations.has(row.Id) || supplierRows.some((child) => child.Hong_Kong_Bundle_Source__c === row.Id
+      && isBasicCallingSupport(rowProductName(child)) && cancellations.has(child.Id))) {
+      throw httpError('Change the Basic Calling bundle in Salesforce before approving its supplier costs.', 409, 'BUYER_ONLY_BUNDLE_CANCELLATION');
+    }
+    const update = updates.get(row.Id);
+    if (update || hasBasicCallingSupplierCost(row)) {
+      if (!update || finiteAmount(update.supplierCost) !== 0) {
+        throw httpError('Refresh and review the zero supplier cost on the buyer-only Basic Calling row.', 409, 'BUYER_ONLY_BASIC_CALLING_REVIEW_REQUIRED');
+      }
+      if (rowHasProtectedBasicCallingCost(row)) {
+        throw httpError('Reconcile the Basic Calling supplier invoice or protected pricing before approving.', 409, 'BUYER_ONLY_BASIC_CALLING_COST_PROTECTED');
+      }
+    }
+  }
+}
+
 function isAgencyFeeRow(row) {
   return isAgencyFee(rowProductName(row));
 }
@@ -811,7 +856,8 @@ async function loadVariableChargeSourceSchema() {
         currencySupport: buyerInvoiceCurrencySupport(describes),
         invoiceFxFields: optionalTradingFxFields(describes.Invoice__c, buyerInvoiceApprovalFxFields.invoice),
         lineFxFields: optionalTradingFxFields(describes.STEM_Line_Item__c),
-        extraFxFields: optionalTradingFxFields(describes.STEM_Extra_Cost__c),
+        extraFxFields: optionalTradingFxFields(describes.STEM_Extra_Cost__c)
+          + optionalTradingFxFields(describes.STEM_Extra_Cost__c, ['Minimum_Buy_At__c']),
       };
     },
   });
@@ -1025,6 +1071,7 @@ function serializeLiveRow(row, kind, settings = { usdHkdRate: null, revision: nu
   const agentCurrency = hongKongDelivery ? configuredAgentCurrency(supplierAccount) : null;
   const basicCallingBundleSupport = hongKongDelivery && kind === 'extra_cost'
     && isBasicCallingBundleSupportRow(row, options.basicCallingSupplierIds);
+  const buyerOnlyBasicCalling = kind === 'extra_cost' && options.buyerOnlyBasicCallingIds?.has(row.Id) === true;
   const accountAgencyFee = basicCallingBundleSupport && productKey === AGENCY_FEE
     ? agencyFeeAccountDefault(options.accountsById?.get(supplierId), settings)
     : null;
@@ -1116,7 +1163,9 @@ function serializeLiveRow(row, kind, settings = { usdHkdRate: null, revision: nu
     basicCallingBundleSupport,
     bundleSequence: kind === 'extra_cost' ? row.Hong_Kong_Bundle_Sequence__c ?? basicCallingSequence(productName) : null,
     bundleSourceId: kind === 'extra_cost' ? row.Hong_Kong_Bundle_Source__c || null : null,
-    supplierCostLocked: basicCallingBundleSupport && (isAgencyFeeRow(row) || isPortClearanceRow(row)),
+    buyerOnlyBasicCalling,
+    buyerOnlySupplierCostPending: buyerOnlyBasicCalling && hasBasicCallingSupplierCost(row),
+    supplierCostLocked: buyerOnlyBasicCalling || basicCallingBundleSupport && (isAgencyFeeRow(row) || isPortClearanceRow(row)),
     buyerDefault,
     portClearance,
     supplierCurrency: {
@@ -1888,6 +1937,7 @@ export async function getVariableChargeDetail(body, context) {
   const serializeOptions = {
     hongKongDelivery: isHongKongStem(live.stem),
     basicCallingSupplierIds: bundleSupplierIds,
+    buyerOnlyBasicCallingIds: buyerOnlyBasicCallingIds(live),
     accountsById: new Map((live.accounts || []).map((row) => [row.Id, row])),
   };
   const history = await assignmentHistory(context.client, cases[0]);
@@ -2269,9 +2319,11 @@ function reviewEvidence(review) {
   return { reference, evidenceDocumentIds };
 }
 
-function normalizeSupplierReviewPayload(body, supplierRows) {
+function normalizeSupplierReviewPayload(body, supplierRows, { optionalNote = false } = {}) {
   if (!Array.isArray(body?.rowOutcomes)) return body;
-  const supplierReviewNote = text(body?.supplierReviewNote, 1000) || routineReviewNote(body, 'cost', supplierRows.map((row) => row.Id));
+  const supplierReviewNote = text(body?.supplierReviewNote, 1000)
+    || routineReviewNote(body, 'cost', supplierRows.map((row) => row.Id))
+    || (optionalNote ? 'System record: supplier cost outcomes captured. No review note provided.' : '');
   if (!supplierReviewNote) {
     throw httpError('Add one supplier reference or note before confirming the costs.', 400, 'SUPPLIER_REVIEW_NOTE_REQUIRED');
   }
@@ -2306,7 +2358,7 @@ function normalizeSupplierReviewPayload(body, supplierRows) {
       evidenceDocumentIds: selected.evidenceDocumentIds,
     };
   });
-  return { ...body, reviews };
+  return { ...body, ...(optionalNote ? { supplierReviewNote } : {}), reviews };
 }
 
 function normalizeBuyerReviewPayload(body, live) {
@@ -2518,6 +2570,7 @@ async function salesforceSupplierChargeWrites(body, live, supplierId, context, {
   const hongKongDelivery = isHongKongStem(live.stem);
   const agentCurrency = requiredAgentCurrency(live, supplierId);
   const bundleSupplierIds = basicCallingSupplierIds(live);
+  const buyerOnlyParentIds = buyerOnlyBasicCallingIds(live);
   const settings = hongKongDelivery || agentCurrency ? await variableChargeSettings(context.client) : null;
   const apiVersion = getApiVersion();
   let reference = 0;
@@ -2595,6 +2648,28 @@ async function salesforceSupplierChargeWrites(body, live, supplierId, context, {
       });
       continue;
     }
+    if (buyerOnlyParentIds.has(id)) {
+      if (finiteAmount(update.supplierCost) !== 0 || rowHasProtectedBasicCallingCost(current)
+        || mode !== storedExtraCostPricing(current)) {
+        throw httpError('The buyer-only Basic Calling supplier cost must be zero using the existing pricing basis.', 409, 'BUYER_ONLY_BASIC_CALLING_COST_PROTECTED');
+      }
+      const input = supplierInputForPort(update, { hongKongDelivery, settings, requiredCurrency: agentCurrency }, 'Basic Calling supplier cost');
+      const fields = mode === 'fixed'
+        ? { Lumpsum_Cost__c: 0, Unit_Cost__c: null }
+        : { Unit_Cost__c: 0, Lumpsum_Cost__c: null };
+      if (buyerEditRequested) {
+        if (mode === 'fixed') fields.Lumpsum_Price__c = numeric(update.buyerPrice ?? update.price ?? update.fixedBuyerAmount, 'Fixed buyer price');
+        else fields.Unit_Price__c = numeric(update.buyerPrice ?? update.price ?? update.buyerUnitPrice, 'Buyer unit price');
+      }
+      requests.push({
+        method: 'PATCH',
+        url: `/services/data/${apiVersion}/sobjects/STEM_Extra_Cost__c/${id}`,
+        referenceId: `supplierUpdate${reference++}`,
+        httpHeaders: lastModifiedHeaders(current.LastModifiedDate),
+        body: { ...input.fields, ...fields },
+      });
+      continue;
+    }
     const bodyPatch = { Description__c: text(update.description, 32_000) || null };
     const supplierInput = supplierInputForPort(update, { hongKongDelivery, settings, requiredCurrency: agentCurrency }, mode === 'fixed' ? 'Fixed supplier cost' : 'Supplier unit cost');
     if (supplierInput) Object.assign(bodyPatch, supplierInput.fields);
@@ -2615,7 +2690,7 @@ async function salesforceSupplierChargeWrites(body, live, supplierId, context, {
     const id = text(typeof cancel === 'string' ? cancel : cancel?.extraCostId || cancel?.id, 18);
     const current = findExtra(live, id, text(typeof cancel === 'string' ? '' : cancel?.expectedLastModifiedDate || cancel?.lastModifiedDate, 80));
     if (current.Supplier__c !== supplierId) throw httpError('A Supplier Trader may cancel only their exact supplier rows.', 403, 'SUPPLIER_SCOPE_MISMATCH');
-    if (isManagedBasicCallingRow(current)) throw httpError('A Basic Calling Cost support row is managed automatically and cannot be cancelled here.', 409, 'BASIC_CALLING_ROW_MANAGED');
+    if (isManagedBasicCallingRow(current) || buyerOnlyParentIds.has(id)) throw httpError('A managed Basic Calling bundle row cannot be cancelled here.', 409, 'BASIC_CALLING_ROW_MANAGED');
     explicitlyCancelledIds.add(id);
     requests.push({ method: 'PATCH', url: `/services/data/${apiVersion}/sobjects/STEM_Extra_Cost__c/${id}`, referenceId: `supplierCancel${reference++}`, httpHeaders: lastModifiedHeaders(current.LastModifiedDate), body: { Cancelled__c: true } });
   }
@@ -2992,7 +3067,7 @@ function portClearanceWriteApplicationCount(update, current) {
 }
 
 async function validateCostSide(body, supplierRows) {
-  const normalized = normalizeSupplierReviewPayload(body, supplierRows);
+  const normalized = normalizeSupplierReviewPayload(body, supplierRows, { optionalNote: true });
   const reviews = Array.isArray(normalized?.reviews) ? normalized.reviews : [];
   const byId = new Map(reviews.map((row) => [text(row?.sourceId || row?.id, 64), row]));
   for (const row of supplierRows) {
@@ -3013,14 +3088,16 @@ async function validateCostSide(body, supplierRows) {
 
 function normalizeBuyerSide(body, supplierRows) {
   if (!Array.isArray(body?.rowChargeDecisions)) return body;
-  const note = text(body?.buyerReviewNote || body?.note, 1000) || routineReviewNote(body, 'buyer_charge', supplierRows.map((row) => row.Id));
-  if (!note) throw httpError('Add a buyer-charge note before confirmation.', 400, 'BUYER_NOTE_REQUIRED');
+  const note = text(body?.buyerReviewNote || body?.note, 1000)
+    || routineReviewNote(body, 'buyer_charge', supplierRows.map((row) => row.Id))
+    || 'System record: buyer charge decisions captured. No review note provided.';
   const decisions = new Map(body.rowChargeDecisions.map((row) => [
     text(row?.sourceId || row?.id, 64),
     { decision: text(row?.decision || row?.buyerChargeDecision, 32).toLowerCase(), evidenceDocumentIds: row?.evidenceDocumentIds || [] },
   ]));
   return {
     ...body,
+    buyerReviewNote: note,
     reviews: supplierRows.map((row) => {
       const selected = decisions.get(row.Id);
       return {
@@ -3233,6 +3310,10 @@ async function assertBasicCallingApprovalReady(live, supplierId, context, side) 
   const rows = supplierRows.filter((row) => isBasicCallingSupport(rowProductName(row)));
   const settings = await variableChargeSettings(context.client);
   if (side === 'cost') {
+    const buyerOnlyParentIds = buyerOnlyBasicCallingIds(live);
+    if (supplierRows.some((row) => buyerOnlyParentIds.has(row.Id) && hasBasicCallingSupplierCost(row))) {
+      throw httpError('The buyer-only Basic Calling row still has a supplier cost in Salesforce.', 409, 'BUYER_ONLY_BASIC_CALLING_READBACK_MISMATCH');
+    }
     const expectedAgencyFee = agencyFeeAccountDefault(
       (live.accounts || []).find((row) => row.Id === supplierId),
       settings,
@@ -3455,6 +3536,7 @@ export async function confirmVariableChargeSides(body, context) {
       }
     }
   }
+  if (costReview) assertBuyerOnlyBasicCallingReview(costReview.body, liveBefore, supplierId);
   const expectedFingerprints = body?.expectedFingerprints || {};
   const expectedCostFingerprint = text(expectedFingerprints.cost || body?.expectedCostFingerprint, 128);
   const expectedBuyerFingerprint = text(expectedFingerprints.buyer_charge || expectedFingerprints.buyerCharge || body?.expectedBuyerFingerprint, 128);
@@ -3884,6 +3966,8 @@ export const variableChargeInternals = {
   applyAnchorageBuyerDefaults,
   applyHongKongBuyerDefaults,
   basicCallingSupplierIds,
+  buyerOnlyBasicCallingIds,
+  assertBuyerOnlyBasicCallingReview,
   buyerAggregateFingerprint,
   buyerChargeLiveFingerprint,
   deriveStatus,
@@ -3900,6 +3984,7 @@ export const variableChargeInternals = {
   normalizedEmail,
   normalizedName,
   normalizeBuyerReviewPayload,
+  normalizeBuyerSide,
   normalizeSupplierReviewPayload,
   portClearanceWriteApplicationCount,
   nextHongKongBusinessDay,

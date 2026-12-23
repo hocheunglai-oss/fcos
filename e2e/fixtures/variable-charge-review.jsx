@@ -24,11 +24,13 @@ const detail = {
   variableChargeSettings: { usdHkdRate: 7.84, revision: 1 },
   extraCosts: [{ id: extraId, supplierId, productName: 'BASIC CALLING COST', description: '', fixed: true, fixedCost: 1771, fixedPrice: 2150, buyerChargeDecision: 'include', lastModifiedDate: '2026-09-11T01:00:00.000Z' }],
 };
-const dolphin = new URLSearchParams(window.location.search).get('scenario') === 'dolphin';
+const scenario = new URLSearchParams(window.location.search).get('scenario');
+const completeBundle = scenario === 'dolphin-complete-bundle';
+const dolphin = scenario === 'dolphin' || completeBundle;
 const lightDuesId = 'a042x0000000003AAA';
 if (dolphin) {
   const anchorageId = 'a042x0000000002AAA';
-  const nrt = 7321;
+  const nrt = completeBundle ? 4112 : 7321;
   const arrival = '2026-12-04T15:52:00.000Z';
   const departure = '2026-12-04T23:26:00.000Z';
   const location = ANCHORAGE_LOCATION_ELSEWHERE;
@@ -51,6 +53,25 @@ if (dolphin) {
     { id: anchorageId, supplierId, productName: 'ANCHORAGE DUES', fixed: true, fixedCost: 0, fixedPrice: null },
     { id: lightDuesId, supplierId, productName: 'LIGHT DUES', fixed: true, fixedCost: 0, fixedPrice: 0, buyerChargeDecision: 'exclude' },
   );
+  if (completeBundle) {
+    caseRow.financialSummary = {
+      supplierCostTotal: 1220, buyerChargeTotal: 1720,
+      bySupplier: [{ supplierId, supplierCostTotal: 1220, buyerChargeTotal: 1720, currency: 'USD' }],
+    };
+    caseRow.supplierRequirements[0].supplierName = 'LEAGUER SHIPPING LTD';
+    caseRow.supplierAccounts[0].name = 'LEAGUER SHIPPING LTD';
+    for (const row of detail.extraCosts) {
+      row.hongKongVariableCharges = true;
+      row.supplierCurrency = { inputCurrency: 'HKD', requiredInputCurrency: 'HKD', usdHkdRate: 7.84 };
+    }
+    Object.assign(detail.extraCosts[0], { fixedPrice: 1720, buyerOnlyBasicCalling: true, buyerOnlySupplierCostPending: true, supplierCostLocked: true });
+    detail.extraCosts.push(
+      { id: 'a042x0000000004AAA', supplierId, productName: 'AGENCY FEE', fixed: true, fixedPrice: 0, hongKongVariableCharges: true,
+        supplierCurrency: { inputCurrency: 'HKD', inputAmount: 1950, usdHkdRate: 7.84 } },
+      { id: 'a042x0000000005AAA', supplierId, productName: 'PORT CLEARANCE EXTENSION', fixed: true, fixedPrice: 0,
+        hongKongVariableCharges: true, quantity: 1, supplierCurrency: { inputCurrency: 'HKD', inputAmount: 58, usdHkdRate: 7.84 } },
+    );
+  }
 }
 window.variableChargeFixture = { requests: [], statutorySaves: [], gmReviews: [] };
 appClient.functions.invoke = async (name, body) => {
