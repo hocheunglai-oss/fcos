@@ -29,14 +29,15 @@ function resultFor(traceDigest) {
 function storage() {
   let body = JSON.stringify(createDeveeBlobLease({ binding, expiresAt: 2500 }));
   let version = 1, written = 0, attempts = 0, remainingLostAcks = 0, now = 1100;
+  let representationTag = value => value;
   let concurrentReads, finishReads;
   const etag = () => String(version).padStart(4, '0');
 
   const get = async (path, options) => {
     assert.equal(path, pathname);
-    assert.deepEqual(options, { access: 'private', storeId, useCache: false });
+    assert.deepEqual(options, { access: 'private', storeId, useCache: false, headers: { 'accept-encoding': 'identity' } });
     const observed = body === null ? null : {
-      statusCode: 200, stream: new Response(body).body, blob: { pathname, etag: '"' + etag() + '"' },
+      statusCode: 200, stream: new Response(body).body, blob: { pathname, etag: representationTag('"' + etag() + '"', JSON.parse(body)) },
     };
     if (concurrentReads) {
       const barrier = concurrentReads;
@@ -74,6 +75,7 @@ function storage() {
   const factory = () => createHostedDeveeBlobJournal({ get, put, remove, storeId, pathname, now: () => now });
   return {
     get, put, factory, setNow: value => { now = value; }, replaceBody: value => { body = value; },
+    setRepresentationTag: transform => { representationTag = transform; },
     loseAcks: count => { remainingLostAcks = count; },
     syncFirstReads: () => {
       let release;
@@ -114,6 +116,43 @@ test('lost claim and completion acknowledgements are reconciled by reading the o
   assert.equal(await independent.complete({ binding, traceDigest: claim.traceDigest, result }), digest(result));
   assert.equal(provider.stats().attempts, 2);
   await assert.rejects(independent.claim(binding, 2200), /CLAIM_REFUSED/u);
+});
+
+test('a committed receipt remains readable when its response lacks a strong mutation ETag', async () => {
+  const provider = storage();
+  provider.setRepresentationTag((tag, record) => record.state === 'complete' ? 'W/' + tag : tag);
+  const worker = provider.factory();
+  const { traceDigest } = await worker.claim(binding, 2200);
+  const result = resultFor(traceDigest);
+  provider.loseAcks(1);
+  assert.equal(await worker.complete({ binding, traceDigest, result }), digest(result));
+  assert.deepEqual(await provider.factory().readResult(binding), { ...result, receiptDigest: digest(result) });
+  assert.equal(await provider.factory().readFailure(binding), null);
+  provider.setRepresentationTag(() => undefined);
+  assert.equal(await worker.complete({ binding, traceDigest, result }), digest(result));
+  assert.deepEqual(await worker.readResult(binding), { ...result, receiptDigest: digest(result) });
+  assert.equal(provider.stats().attempts, 2);
+});
+
+test('weak or missing ETags cannot authorize a conditional journal mutation', async () => {
+  const provider = storage();
+  const worker = provider.factory();
+  provider.setRepresentationTag(tag => 'W/' + tag);
+  await assert.rejects(worker.claim(binding, 2200), /ETAG_REFUSED/u);
+  assert.equal(provider.stats().attempts, 0);
+  provider.setRepresentationTag(tag => tag);
+  const { traceDigest } = await worker.claim(binding, 2200);
+  const result = resultFor(traceDigest);
+  provider.setRepresentationTag(() => undefined);
+  await assert.rejects(worker.complete({ binding, traceDigest, result }), /ETAG_REFUSED/u);
+  await assert.rejects(worker.recordFailure({ binding, traceDigest, diagnostic: { stage: 'filing', revocation: 'verified' } }), /ETAG_REFUSED/u);
+  assert.equal(provider.stats().attempts, 1);
+  provider.setRepresentationTag(tag => tag);
+  const receipt = await worker.complete({ binding, traceDigest, result });
+  provider.setNow(3000);
+  provider.setRepresentationTag(tag => 'W/' + tag);
+  await assert.rejects(worker.removeCompleted(binding, receipt), /ETAG_REFUSED/u);
+  assert.equal(JSON.parse(provider.stats().body).state, 'complete');
 });
 
 test('journal rejects foreign or expired leases, missing rows, and invalid receipt data without a write', async () => {

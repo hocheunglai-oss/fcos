@@ -12,6 +12,12 @@ const exact = (value, keys) => value && typeof value === 'object' && !Array.isAr
   && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const validTime = value => Number.isSafeInteger(value) && value > 0;
 
+function assertStrongEtag(etag) {
+  // Conditional mutations must use the provider's actual strong validator.
+  check(typeof etag === 'string' && etag.length <= 256 && /^"[^"\s]+"$/u.test(etag),
+    'DEVEE_HOSTED_JOURNAL_ETAG_REFUSED');
+}
+
 function verifiedBinding(binding) {
   check(validTime(binding?.expiresAt), 'DEVEE_HOSTED_JOURNAL_BINDING_REFUSED');
   const pinned = createHostedDeveeBinding(binding, binding.expiresAt - 1);
@@ -61,14 +67,14 @@ export function createHostedDeveeBlobJournal({ get, put, remove, storeId, pathna
     && /^(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*\.json$/u.test(pathname),
   'DEVEE_HOSTED_JOURNAL_CONFIGURATION_REFUSED');
   const scope = { access: 'private', storeId };
+  const readOptions = { ...scope, useCache: false, headers: { 'accept-encoding': 'identity' } };
 
   async function read(binding) {
     let value, etag;
     try {
-      const native = await get(pathname, { ...scope, useCache: false });
+      const native = await get(pathname, readOptions);
       etag = native?.blob?.etag;
-      check(native?.statusCode === 200 && native.blob.pathname === pathname && typeof etag === 'string'
-        && etag.length <= 256 && /^"[^"\s]+"$/u.test(etag) && native.stream,
+      check(native?.statusCode === 200 && native.blob.pathname === pathname && native.stream,
       'DEVEE_HOSTED_JOURNAL_RECORD_REFUSED');
       value = await readRecord(native.stream);
     } catch {
@@ -88,6 +94,7 @@ export function createHostedDeveeBlobJournal({ get, put, remove, storeId, pathna
   }
 
   async function replace(binding, etag, next) {
+    assertStrongEtag(etag);
     try {
       await put(pathname, canonical(next), {
         ...scope, contentType: 'application/json', addRandomSuffix: false, allowOverwrite: true, ifMatch: etag,
@@ -157,12 +164,13 @@ export function createHostedDeveeBlobJournal({ get, put, remove, storeId, pathna
       const { value, etag } = await read(pinned);
       check(typeof remove === 'function' && value.state === 'complete' && value.receiptDigest === receiptDigest
         && now() >= pinned.expiresAt, 'DEVEE_HOSTED_JOURNAL_REMOVAL_REFUSED');
+      assertStrongEtag(etag);
       try {
         await remove(pathname, { storeId, ifMatch: etag });
       } catch {
         // Confirm deletion without repeating the conditional operation.
       }
-      const observed = await get(pathname, { ...scope, useCache: false });
+      const observed = await get(pathname, readOptions);
       check(observed === null, 'DEVEE_HOSTED_JOURNAL_REMOVAL_REFUSED');
       return { removed: true };
     },
