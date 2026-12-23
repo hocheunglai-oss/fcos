@@ -1,5 +1,7 @@
 import { githubRequestDiagnostic } from './github-request-diagnostic.mjs';
 
+import { readHostedDeveeDiagnostic } from './outlook-devee-hosted-diagnostic.mjs';
+
 const diagnosticStages = new Set([
   'advance', 'owner-admission', 'resume-journal-read', 'preservation-check', 'metadata-install',
   'removal-validation', 'fixture-enrollment', 'fixture-verify', 'filing-recovery-read',
@@ -11,7 +13,8 @@ const diagnosticCodes = new Set([
   'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'TimeoutError', 'AbortError',
   'DEVEE_ROLLBACK_OWNER_CHANGED', 'DEVEE_ROLLBACK_HANDOVER_SCOPE_MISMATCH',
   'DEVEE_ROLLBACK_REHEARSAL_WINDOW_CLOSED', 'DEVEE_ROLLBACK_EXACT_ENROLLMENT_REQUIRED',
-  'DEVEE_TIMED_REHEARSAL_INVALID_CHECKPOINT', 'JOURNAL_ADVANCED', 'JOURNAL_WRITE_UNCERTAIN',
+  'DEVEE_HOSTED_OUTCOME_UNKNOWN', 'DEVEE_HOSTED_LEASE_UNVERIFIED', 'DEVEE_HOSTED_REQUEST_INVALID',
+  'DEVEE_HOSTED_RESPONSE_UNVERIFIED', 'DEVEE_TIMED_REHEARSAL_INVALID_CHECKPOINT', 'JOURNAL_ADVANCED', 'JOURNAL_WRITE_UNCERTAIN',
   'JOURNAL_FORK_OR_GAP', 'JOURNAL_ACTOR_MISMATCH', 'GITHUB_PAGINATION_INCOMPLETE',
 ]);
 
@@ -47,7 +50,8 @@ export async function runTimedDeveeRehearsal({
   const recordFailure = error => {
     const code = [error?.code, error?.cause?.code, error?.name, error?.message].find(value => diagnosticCodes.has(value));
     const github = githubRequestDiagnostic(error);
-    failures[mode] ??= { stage, code: code ?? 'DEVEE_OPERATION_FAILED', ...(github && { github }) };
+    const hosted = readHostedDeveeDiagnostic(error?.diagnostic);
+    failures[mode] ??= { stage, code: code ?? 'DEVEE_OPERATION_FAILED', ...(github && { github }), ...(hosted && { hosted }) };
     emit({ phase: mode, failure: failures[mode] });
   };
   const emit = event => progress({ ...event, elapsedMs: Math.max(0, now() - start), prepareUntil, deadline });

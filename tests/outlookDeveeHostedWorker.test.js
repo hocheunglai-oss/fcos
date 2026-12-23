@@ -46,3 +46,15 @@ test('hosted worker uses the current Vercel request credential on each private r
     ['rotated.runtime.fixture', 'private', undefined],
   ]);
 });
+
+test('does not expose an operation diagnostic without its exact signed operator action', async () => {
+  const response = await runOutlookDeveeHostedWorker(new Request(DEVEE_HOSTED_ENDPOINT + '?action=read-diagnostic', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-vercel-oidc-token': 'fresh.test.fixture' },
+    body: JSON.stringify({ operationDigest: 'a'.repeat(64) }),
+  }), {
+    env, getBlob: async () => assert.fail('No journal access before operator authentication'),
+    putBlob: async () => assert.fail('Diagnostic read cannot write to the journal'),
+  });
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { code: 'DEVEE_HOSTED_REHEARSAL_UNVERIFIED' });
+});

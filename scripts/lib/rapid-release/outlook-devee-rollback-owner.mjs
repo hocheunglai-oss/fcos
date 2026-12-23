@@ -8,7 +8,7 @@ import { advanceDeveeRollbackMetadata, deveeRollbackMetadata, originalDeveeRollb
   originalDeveeQuickRemoval } from './outlook-devee-rollback-metadata.mjs';
 import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
 import { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope, rollbackScopeHash } from './outlook-devee-wire.mjs';
-import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
+import { pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 export { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope, rollbackScopeHash } from './outlook-devee-wire.mjs';
 import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
 import { runDeveeJwtRollback } from './outlook-devee-jwt-rollback-client.mjs';
@@ -27,6 +27,8 @@ export function assertPriorDeveeRehearsalClean(chain, prior = pr542DeveeRehearsa
   const start = chain.find(row => row.id === prior.startReceipt);
   const fixture = chain.find(row => row.id === prior.fixtureCleanupReceipt)?.payload;
   const clean = fixture?.data?.result;
+  const jwt = chain.filter(row => row.payload.data.operationId === prior.scopeHash + ':scenario:jwt');
+  const [intent, result] = jwt;
   check(start?.payload.event === eventRoot + '.started'
     && start.payload.data.applicationSha === pr542DeveeRehearsal.applicationSha
     && removal?.id === prior.metadataRemovalReceipt && removal.payload.recordHash === prior.metadataRemovalHash
@@ -37,7 +39,10 @@ export function assertPriorDeveeRehearsalClean(chain, prior = pr542DeveeRehearsa
     && clean?.exactFixtureIdsRemoved === true && clean.noResidualFiles === true && clean.noResidualScopes === true
     && clean.pilotInactive === true && clean.noResidualGrants === true && clean.noResidualLicenses === true
     && clean.noOpenSession === true
-    && !chain.some(row => row.payload.data.operationId === prior.scopeHash + ':scenario:jwt'),
+    && jwt.length === 2 && intent.id === prior.jwtIntentReceipt && intent.payload.event === eventRoot + '.intent'
+    && result.id === prior.jwtResultReceipt && result.payload.recordHash === prior.jwtResultHash
+    && result.payload.event === eventRoot + '.result' && result.payload.data.result?.passed === false
+    && chain.indexOf(intent) > chain.indexOf(start) && chain.indexOf(result) < chain.findIndex(row => row.id === prior.fixtureCleanupReceipt),
   'DEVEE_PR542_PREVIOUS_REHEARSAL_CLEANUP_REQUIRED');
 }
 
@@ -90,7 +95,7 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
       'DEVEE_ROLLBACK_HANDOVER_SCOPE_MISMATCH');
       if (pr542) {
         check(parent.controllerSha === pr542DeveeRehearsal.predecessorController
-          || parent.controllerSha === pr542DeveeRehearsal.interveningController,
+          && parent.deploymentId === pr542DeveeRehearsal.predecessorReceipt,
         'DEVEE_PR542_REHEARSAL_EXACT_PREDECESSOR_REQUIRED');
       }
       if (verifiedParentDigest !== digest(parent)) {
@@ -105,17 +110,9 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
         }
         const previous = await verifyLinkedHandover(parent);
         if (pr542) {
-          const intervening = parent.controllerSha === pr542DeveeRehearsal.interveningController;
-          const originalLink = intervening ? previous.plan.supersedes : parent;
-          check(originalLink?.deploymentId === pr542DeveeRehearsal.predecessorReceipt
-            && originalLink.controllerSha === pr542DeveeRehearsal.predecessorController
-            && (!intervening || (previous.plan.candidateSha === pr542DeveeRehearsalGmBaseline.sha
-              && previous.plan.previousProductionId === pr542DeveeRehearsalGmBaseline.deploymentId
-              && originalLink.deploymentId < parent.deploymentId)),
-          'DEVEE_PR542_REHEARSAL_EXACT_PREDECESSOR_REQUIRED');
-          const originalRehearsal = intervening ? await verifyLinkedHandover(originalLink) : previous;
-          check(originalRehearsal.plan.supersedes?.deploymentId === pr542DeveeRehearsal.cleanupControllerReceipt
-            && originalRehearsal.plan.supersedes.controllerSha === pr542DeveeRehearsal.cleanupController,
+          check(previous.plan.candidateSha === live.sha && previous.plan.previousProductionId === live.deploymentId
+            && previous.plan.supersedes?.deploymentId === pr542DeveeRehearsal.cleanupControllerReceipt
+            && previous.plan.supersedes.controllerSha === pr542DeveeRehearsal.cleanupController,
           'DEVEE_PR542_CLEANUP_CONTROLLER_LINEAGE_REQUIRED');
         }
         verifiedParentDigest = digest(parent);

@@ -1,3 +1,4 @@
+import { readHostedDeveeDiagnostic } from './lib/rapid-release/outlook-devee-hosted-diagnostic.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -143,20 +144,33 @@ async function main() {
     });
     if (pr542) {
       const files = mode === 'timed-pr542' ? readExactDeveeRollbackPdfs(inputs.pdfs) : undefined;
-      const hosted = ({ enrollment, files, operationDigest, deadline }) => requestHostedDeveeRehearsal({
-        enrollment: { ...enrollment, isSandbox: true, operationDigest, expiresAt: Date.parse(enrollment.expiresAt) },
-        files, delegatedAssertion: signDeveeRollbackAssertion(localSigner),
-        getOperatorAssertion: binding => signHostedDeveeOperator({ action: 'file', value: binding, privateKey: localSigner.privateKey }),
-        verifyLease: async binding => {
-          await assertOwner({ kind: 'scenario', planHash: scopeHash });
-          const fresh = await hostedLease({ github, cwd, inputs });
-          check(digest(fresh) === digest(lease) && binding.applicationSha === pr542DeveeRehearsal.applicationSha
-            && binding.scopeHash === scopeHash && binding.expiresAt <= lease.expiresAt && Date.now() < deadline,
-          'DEVEE_PR542_HOSTED_LEASE_UNVERIFIED');
-          const seed = await callHostedDeveeOperator({ action: 'seed', value: binding, privateKey: localSigner.privateKey });
-          return seed.seeded === true && Date.now() < deadline;
-        },
-      });
+      const hosted = ({ enrollment, files, operationDigest, deadline }) => {
+        const scope = { ...enrollment, isSandbox: true, operationDigest, expiresAt: Date.parse(enrollment.expiresAt) };
+        return requestHostedDeveeRehearsal({
+          enrollment: scope,
+          files, delegatedAssertion: signDeveeRollbackAssertion(localSigner),
+          getOperatorAssertion: binding => signHostedDeveeOperator({ action: 'file', value: binding, privateKey: localSigner.privateKey }),
+          verifyLease: async binding => {
+            await assertOwner({ kind: 'scenario', planHash: scopeHash });
+            const fresh = await hostedLease({ github, cwd, inputs });
+            check(digest(fresh) === digest(lease) && binding.applicationSha === pr542DeveeRehearsal.applicationSha
+              && binding.scopeHash === scopeHash && binding.expiresAt <= lease.expiresAt && Date.now() < deadline,
+            'DEVEE_PR542_HOSTED_LEASE_UNVERIFIED');
+            const seed = await callHostedDeveeOperator({ action: 'seed', value: binding, privateKey: localSigner.privateKey });
+            return seed.seeded === true && Date.now() < deadline;
+          },
+        }).catch(async error => {
+          if (error.message !== 'DEVEE_HOSTED_OUTCOME_UNKNOWN') throw error;
+          try {
+            const binding = createHostedDeveeBinding(scope, scope.expiresAt - 1);
+            const diagnostic = readHostedDeveeDiagnostic(await callHostedDeveeOperator({
+              action: 'read-diagnostic', value: binding, privateKey: localSigner.privateKey,
+            }));
+            if (diagnostic) error.diagnostic = diagnostic;
+          } catch { /* No protected diagnostic was verified. Reconcile the original result. */ }
+          throw error;
+        });
+      };
       const hostedRead = async ({ enrollment, operationDigest }) => {
         const expiresAt = Date.parse(enrollment.expiresAt);
         const binding = createHostedDeveeBinding({ ...enrollment, isSandbox: true, operationDigest, expiresAt }, expiresAt - 1);

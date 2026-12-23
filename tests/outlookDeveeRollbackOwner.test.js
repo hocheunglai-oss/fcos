@@ -9,7 +9,7 @@ test('the GM baseline preserves the hosted and historical cleanup identities', (
   assert.notEqual(pr542DeveeRehearsalLive.sha, rollbackOwnerScope.candidateSha);
   assert.notEqual(pr542DeveeRehearsalLive.sha, pr542DeveeRehearsal.applicationSha);
   assert.equal(rollbackScopeHash, 'fc160c8fe77fa4fe21491efaccde5b328d67e5ad0e8b97a6642c95b6d45b2b3a');
-  assert.equal(pr542DeveeRehearsal.priorRehearsal.scopeHash, '1a12e72a2c77adade175c2ea9df35bf4be259739917e645e968b9fcc601df8b5');
+  assert.equal(pr542DeveeRehearsal.priorRehearsal.scopeHash, '18e04e1f4167d58406b1c8ba980b3f279b7447492c64d44f31ec8d3b015b4b84');
   assert.notEqual(pr542DeveeRehearsalScopeHash, pr542DeveeRehearsal.priorRehearsal.scopeHash);
 });
 
@@ -113,10 +113,17 @@ test('the one successor cannot start if the prior rehearsal has filing evidence 
   const removal = { id: prior.metadataRemovalReceipt, payload: { event: 'outlook_devee_rollback_metadata.result',
     recordHash: prior.metadataRemovalHash, data: { operationId: prior.scopeHash + ':remove',
       jobId: prior.metadataRemovalJob, outcome: 'verified' } } };
-  assert.doesNotThrow(() => assertPriorDeveeRehearsalClean([start, cleanup, removal]));
-  const jwt = { payload: { event: rehearsal + '.intent', data: { operationId: prior.scopeHash + ':scenario:jwt' } } };
+  const operationId = prior.scopeHash + ':scenario:jwt';
+  const jwt = { id: prior.jwtIntentReceipt, payload: { event: rehearsal + '.intent', data: { operationId } } };
+  const result = { id: prior.jwtResultReceipt, payload: { event: rehearsal + '.result', recordHash: prior.jwtResultHash,
+    data: { operationId, result: { passed: false } } } };
+  const complete = [start, jwt, result, cleanup, removal];
+  assert.doesNotThrow(() => assertPriorDeveeRehearsalClean(complete));
   assert.throws(() => assertPriorDeveeRehearsalClean([start, jwt, cleanup, removal]), /PREVIOUS_REHEARSAL_CLEANUP_REQUIRED/);
-  assert.throws(() => assertPriorDeveeRehearsalClean([start, cleanup]), /PREVIOUS_REHEARSAL_CLEANUP_REQUIRED/);
+  assert.throws(() => assertPriorDeveeRehearsalClean(complete.slice(0, -1)), /PREVIOUS_REHEARSAL_CLEANUP_REQUIRED/);
+  result.payload.data.result.passed = true;
+  assert.throws(() => assertPriorDeveeRehearsalClean(complete), /PREVIOUS_REHEARSAL_CLEANUP_REQUIRED/);
+  result.payload.data.result.passed = false;
   cleanup.payload.data.result.noResidualGrants = false;
-  assert.throws(() => assertPriorDeveeRehearsalClean([start, cleanup, removal]), /PREVIOUS_REHEARSAL_CLEANUP_REQUIRED/);
+  assert.throws(() => assertPriorDeveeRehearsalClean(complete), /PREVIOUS_REHEARSAL_CLEANUP_REQUIRED/);
 });
