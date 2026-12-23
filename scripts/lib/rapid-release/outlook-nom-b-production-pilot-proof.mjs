@@ -40,6 +40,11 @@ export async function verifyNomBProductionOutlook(github) {
 }
 
 export async function assertNomBProductionFilingDisabled(scope) {
+  check(scope.liveAppSha === nomBProductionEvidence.liveAppSha, 'SALESFORCE_NOM_B_PRODUCTION_FILING_MUST_REMAIN_DISABLED');
+  return verifyNomBProductionFilingOff(scope.liveAppSha);
+}
+
+export async function verifyNomBProductionFilingOff(liveAppSha) {
   const origin = targets().origin;
   const previews = [
     'https://fcos-hgo4knxz9-hocheunglai-6535s-projects.vercel.app',
@@ -50,8 +55,7 @@ export async function assertNomBProductionFilingDisabled(scope) {
     get(origin + '/app-version.json'), get(origin + '/api/outlook/nomination-filing'),
     ...previews.map(url => get(url + '/outlook/nom-b.html')),
   ]);
-  check(scope.liveAppSha === nomBProductionEvidence.liveAppSha
-    && identity.ok && (await identity.json()).commit === scope.liveAppSha
+  check(identity.ok && (await identity.json()).commit === liveAppSha
     && filing.status === 503 && (await filing.json()).code === 'NOMINATION_FILING_NOT_ACTIVATED'
     && protectedResponses.every(response => response.status === 302
       && response.headers.get('location')?.startsWith('https://vercel.com/sso-api')),

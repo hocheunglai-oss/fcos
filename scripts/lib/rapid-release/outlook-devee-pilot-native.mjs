@@ -55,9 +55,9 @@ export function verifyOutlookPilotNativeReport(report, id, { phase, checkOnly, s
   return { reportDigest: digest({ id, checkOnly, written, removed, methods, createdDate: report.createdDate }) };
 }
 
-export function createOutlookPilotNative({ root, cwd, commandEnvironment }) {
+export function createOutlookPilotNative({ root, cwd, commandEnvironment, command = 'sf' }) {
   function sf(args, timeout = 60000) {
-    const raw = execFileSync('sf', [...args, '--target-org', org.alias, '--json'], {
+    const raw = execFileSync(command, [...args, '--target-org', org.alias, '--json'], {
       cwd, env: commandEnvironment, timeout, maxBuffer: 8 * 1024 * 1024,
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     });

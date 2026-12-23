@@ -217,3 +217,19 @@ test('pending Trader catalog measures PostgreSQL volatility along with function 
   };
   assert.equal((await readPendingTraderCatalog(db)).state, 'baseline');
 });
+
+test('DEVEE rollback owner handover qualifies only the verified Dashboard baseline', async () => {
+  const { NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE: candidate, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE: previous,
+    NOM_B_DEVEE_ROLLBACK_AFTER_DASHBOARD_QUALIFICATION_ID: releaseId } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const input = { candidate, previous, publicEnvironment, moduleInventory, paths: [], releaseId,
+    controllerSha: 'c'.repeat(40) };
+  const manifest = createManifest(input);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  for (const phase of ['stage', 'promote']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase }), /CONTROLLER_QUALIFICATION_ONLY/);
+  }
+  assert.throws(() => createManifest({ ...input, candidate: PENDING_TRADER_RELEASE.candidate }), /QUALIFICATION_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...input, previous: { ...previous, deploymentId: 'dpl_Different' } }),
+    /QUALIFICATION_SCOPE_INVALID/);
+});
