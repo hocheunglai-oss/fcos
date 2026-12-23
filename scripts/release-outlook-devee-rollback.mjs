@@ -20,6 +20,7 @@ const signDeveeRollbackAssertion = signer => createJwtBearerAssertion({
 import { runTimedDeveeRehearsal } from './lib/rapid-release/outlook-devee-timed-rehearsal.mjs';
 import { providerRuntime } from './fcos-connections.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
+import { pr542DeveeRehearsalLive } from './lib/rapid-release/outlook-devee-rehearsal-baseline.mjs';
 
 const readPrivate = path => {
   check(isAbsolute(path ?? ''), 'DEVEE_ROLLBACK_PRIVATE_INPUT_REQUIRED');
@@ -93,7 +94,7 @@ async function main() {
   const github = githubClient({ token, candidateSha: rollbackOwnerScope.candidateSha, actions: false });
   const cwd = process.cwd();
   if (mode === 'initialize-pr542') {
-    await verifyNomBProductionFilingOff(rollbackOwnerScope.candidateSha);
+    await verifyNomBProductionFilingOff(pr542DeveeRehearsalLive.sha);
     const identity = await github.identity();
     check(identity.user?.id === 265701760 && identity.repo?.id === 1278654816, 'DEVEE_PR542_GITHUB_IDENTITY_REQUIRED');
     const lease = await hostedLease({ github, cwd, inputs, initialize: true });
@@ -105,7 +106,7 @@ async function main() {
     return { state: 'isolated_worker_initialized', deploymentId: descriptor.deploymentId, leaseReceipt: descriptor.leaseReceipt };
   }
   if (mode === 'preflight-pr542') {
-    await verifyNomBProductionFilingOff(rollbackOwnerScope.candidateSha);
+    await verifyNomBProductionFilingOff(pr542DeveeRehearsalLive.sha);
     const identity = await github.identity();
     check(identity.user?.id === 265701760 && identity.repo?.id === 1278654816, 'DEVEE_PR542_GITHUB_IDENTITY_REQUIRED');
     const response = await fetch(DEVEE_HOSTED_ENDPOINT, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000) });
@@ -121,7 +122,7 @@ async function main() {
   if (mode === 'timed-pr542') {
     const identity = await github.identity();
     check(identity.user?.id === 265701760 && identity.repo?.id === 1278654816, 'DEVEE_PR542_GITHUB_IDENTITY_REQUIRED');
-    await verifyNomBProductionFilingOff(rollbackOwnerScope.candidateSha);
+    await verifyNomBProductionFilingOff(pr542DeveeRehearsalLive.sha);
     lease = await hostedLease({ github, cwd, inputs });
     const proof = await callHostedDeveeOperator({
       action: 'mailbox', value: { leaseReceipt: inputs.hosted.leaseReceipt }, privateKey: localSigner.privateKey,

@@ -8,6 +8,7 @@ import { advanceDeveeRollbackMetadata, deveeRollbackMetadata, originalDeveeRollb
   originalDeveeQuickRemoval } from './outlook-devee-rollback-metadata.mjs';
 import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
 import { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope, rollbackScopeHash } from './outlook-devee-wire.mjs';
+import { pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 export { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope, rollbackScopeHash } from './outlook-devee-wire.mjs';
 import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
 import { runDeveeJwtRollback } from './outlook-devee-jwt-rollback-client.mjs';
@@ -42,6 +43,7 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
       && cleanup.payload.data.jobId === originalDeveeQuickRemoval.jobId, 'DEVEE_PR542_PRIOR_CLEANUP_UNVERIFIED');
   }
   const scopeHash = pr542 ? pr542DeveeRehearsalScopeHash : rollbackScopeHash;
+  const live = pr542 ? pr542DeveeRehearsalLive : { sha: rollbackOwnerScope.candidateSha, deploymentId: rollbackOwnerScope.liveDeployment };
   const expectedHandoverId = pr542 ? pr542DeveeRehearsalHandoverId(controllerSha) : rollbackHandoverId(controllerSha);
   const journal = new DeploymentJournal({
     github, releaseId: 'outlook-devee-rollback-' + scopeHash.slice(0, 24),
@@ -64,8 +66,8 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
       check(active.plan.handoverId === expectedHandoverId
         && Number.isSafeInteger(parent?.deploymentId) && parent.deploymentId >= rollbackOwnerScope.reviewedPredecessor
         && parent.deploymentId < receiptId && isSha(parent.controllerSha) && isDigest(parent.planHash)
-        && active.plan.candidateSha === rollbackOwnerScope.candidateSha
-        && active.plan.previousProductionId === rollbackOwnerScope.liveDeployment,
+        && active.plan.candidateSha === live.sha
+        && active.plan.previousProductionId === live.deploymentId,
       'DEVEE_ROLLBACK_HANDOVER_SCOPE_MISMATCH');
       if (pr542) {
         check(parent.deploymentId === pr542DeveeRehearsal.predecessorReceipt
@@ -108,7 +110,7 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
     await journal.assertNoUnresolvedOtherRelease();
     return run({
       journal, assertOwner, scopeHash, pr542, historicalCleanup: admission.historicalCleanup,
-      assertFilingOff: () => verifyNomBProductionFilingOff(rollbackOwnerScope.candidateSha),
+      assertFilingOff: () => verifyNomBProductionFilingOff(live.sha),
     });
   });
 }
