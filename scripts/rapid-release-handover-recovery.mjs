@@ -349,6 +349,39 @@ function nativeGithub(token, fetchImpl = fetch) {
   } };
 }
 
+const closureIntentDiagnostics = new Set([
+  'DATABASE_AUTH_REQUEST_REFUSED',
+  'DATABASE_AUTH_NATIVE_READ_UNAVAILABLE',
+  'DATABASE_AUTH_NATIVE_REF_INVALID',
+  'DATABASE_AUTH_NATIVE_STATE_INVALID',
+  'DATABASE_AUTH_NATIVE_CLOSURE_INVALID',
+  'DATABASE_AUTH_ORIGINAL_OPERATION_UNCERTAIN',
+  'DATABASE_AUTH_ROLE_PREFLIGHT_UNAVAILABLE',
+  'DATABASE_AUTH_ROLE_PREFLIGHT_INVALID',
+  'DATABASE_AUTH_COMMIT_ACK_UNKNOWN',
+  'DATABASE_AUTH_NATIVE_COMMIT_INVALID',
+  'DATABASE_AUTH_CLAIM_ACK_UNKNOWN',
+  'DATABASE_AUTH_JOURNAL_INVALID',
+  'DATABASE_AUTH_JOURNAL_CLOSURE_INVALID',
+  'DATABASE_AUTH_JOURNAL_ACK_REQUIRED',
+  'DATABASE_AUTH_JOURNAL_ACK_UNKNOWN',
+]);
+
+export function reportClosureCredentialIntentFailure(intentStore, report = console.error) {
+  return {
+    ...intentStore,
+    async begin(request) {
+      try {
+        return await intentStore.begin(request);
+      } catch (error) {
+        const code = error?.code || error?.message;
+        report(closureIntentDiagnostics.has(code) ? code : 'HANDOVER_RECOVERY_DATABASE_INTENT_UNCLASSIFIED');
+        throw error;
+      }
+    },
+  };
+}
+
 async function openNativeDatabase(env) {
   const caFile = env.FCOS_HANDOVER_DATABASE_CA;
   check(caFile && Boolean(env.FCOS_HANDOVER_DATABASE_URL) !== Boolean(env.FCOS_RAPID_SUPABASE_ACCESS_TOKEN),
@@ -357,7 +390,7 @@ async function openNativeDatabase(env) {
     const credential = { kind: 'supabase_management', token: env.FCOS_RAPID_SUPABASE_ACCESS_TOKEN };
     const source = { sha: git(root, ['rev-parse', 'HEAD']) };
     const intentStore = await createDatabaseCredentialIntentStore({ credential, directory: root, source, purpose: 'rapid_handover_recovery' });
-    return openPinnedDatabase({ credential, caFile, intentStore });
+    return openPinnedDatabase({ credential, caFile, intentStore: reportClosureCredentialIntentFailure(intentStore) });
   }
   const url = new URL(env.FCOS_HANDOVER_DATABASE_URL);
   check(url.protocol === 'postgresql:' && !url.search && !url.hash, 'HANDOVER_RECOVERY_PRIVATE_TLS_CONNECTION_REQUIRED');
