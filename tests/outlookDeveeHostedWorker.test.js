@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createOutlookDeveeHostedWorker } from '../scripts/lib/rapid-release/outlook-devee-hosted-worker.mjs';
+import { createOutlookDeveeHostedWorker, runOutlookDeveeHostedWorker } from '../scripts/lib/rapid-release/outlook-devee-hosted-worker.mjs';
 import { DEVEE_HOSTED_ENDPOINT } from '../scripts/lib/rapid-release/outlook-devee-hosted-request.mjs';
 
 const origin = new URL(DEVEE_HOSTED_ENDPOINT).origin;
@@ -24,20 +24,25 @@ test('hosted worker fails closed without OIDC despite a legacy Blob token', () =
   assert.throws(() => createOutlookDeveeHostedWorker({ env }), /DEVEE_WORKER_WRONG_DEPLOYMENT/);
 });
 
-test('hosted worker uses the current OIDC credential on each private read', async () => {
-  const runtime = { ...env, VERCEL_OIDC_TOKEN: 'first-fixture' };
+test('hosted worker requires request-bound OIDC even when a build-time credential exists', async () => {
+  const response = await runOutlookDeveeHostedWorker(new Request(identity), {
+    env: { ...env, VERCEL_OIDC_TOKEN: 'build.time.fixture' },
+  });
+  assert.equal(response.status, 503);
+});
+
+test('hosted worker uses the current Vercel request credential on each private read', async () => {
   const options = [];
-  const worker = createOutlookDeveeHostedWorker({
-    env: runtime,
+  const dependencies = {
+    env,
     getBlob: async (_path, config) => { options.push(config); return null; },
     putBlob: async () => assert.fail('No write expected'),
-  });
-  const request = () => new Request(identity, { method: 'POST', headers: { origin } });
-  assert.equal((await worker(request())).status, 409);
-  runtime.VERCEL_OIDC_TOKEN = 'rotated-fixture';
-  assert.equal((await worker(request())).status, 409);
+  };
+  const request = oidcToken => new Request(identity, { method: 'POST', headers: { origin, 'x-vercel-oidc-token': oidcToken } });
+  assert.equal((await runOutlookDeveeHostedWorker(request('first.runtime.fixture'), dependencies)).status, 409);
+  assert.equal((await runOutlookDeveeHostedWorker(request('rotated.runtime.fixture'), dependencies)).status, 409);
   assert.deepEqual(options.map(config => [config.oidcToken, config.access, config.token]), [
-    ['first-fixture', 'private', undefined],
-    ['rotated-fixture', 'private', undefined],
+    ['first.runtime.fixture', 'private', undefined],
+    ['rotated.runtime.fixture', 'private', undefined],
   ]);
 });
