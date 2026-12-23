@@ -1058,9 +1058,10 @@ const currentPendingTraderBaselineQualifications = [
 ];
 export const NOM_B_DEVEE_ROLLBACK_AFTER_DASHBOARD_QUALIFICATION_ID = 'rapid-8ea9afa2c2f7-nom-b-devee-rollback-owner-qualification';
 export const NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID = 'rapid-8ea9afa2c2f7-nom-b-devee-install-readback-recovery';
+export const NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID = 'rapid-8ea9afa2c2f7-nom-b-devee-install-stage-recovery';
 export const isCurrentPendingTraderBaselineQualification = releaseId => currentPendingTraderBaselineQualifications.includes(releaseId)
   || releaseId === NOM_B_DEVEE_ROLLBACK_AFTER_DASHBOARD_QUALIFICATION_ID
-  || releaseId === NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID;
+  || releaseId === NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID || releaseId === NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID;
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
   ...PENDING_TRADER_LIVE,
   sha: PENDING_TRADER_RELEASE.candidate.sha,
@@ -1088,6 +1089,8 @@ reporterHandoverAnchors.set(NOM_B_DEVEE_ROLLBACK_AFTER_DASHBOARD_QUALIFICATION_I
   [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'NOM_B_DEVEE_ROLLBACK_AFTER_DASHBOARD']);
 reporterHandoverAnchors.set(NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID,
   [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'NOM_B_DEVEE_INSTALL_READBACK_RECOVERY']);
+reporterHandoverAnchors.set(NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID,
+  [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'NOM_B_DEVEE_INSTALL_STAGE_RECOVERY']);
 
 export function isPendingTraderContinuation(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, PENDING_TRADER_RELEASE));

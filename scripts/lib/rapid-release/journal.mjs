@@ -1,4 +1,6 @@
 import { canonical, digest, isSha, requireCondition, targets } from './contract.mjs';
+import { isOriginalDeveeRollbackInstallChain } from './outlook-devee-rollback-metadata.mjs';
+import { NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID } from './trade-fx-runtime-profile.mjs';
 
 export const EVENT_TYPES = Object.freeze(['release.prepared', 'quality.passed', 'build.passed', 'stage.intent', 'stage.result',
   'smoke.passed', 'stage.pre_bootstrap_passed', 'approval.accepted', 'approval.reconfirmed', 'prerequisites.intent', 'prerequisites.database_submitting',
@@ -47,8 +49,8 @@ export function validateChain(records, manifestHash, releaseId) {
   return chain;
 }
 export class DeploymentJournal {
-  constructor({ github, releaseId, manifestHash, actorIds, otherReleaseActorIds = actorIds }) {
-    Object.assign(this, { github, releaseId, manifestHash, actorIds, otherReleaseActorIds });
+  constructor({ github, releaseId, manifestHash, actorIds, otherReleaseActorIds = actorIds, handoverQualification = false }) {
+    Object.assign(this, { github, releaseId, manifestHash, actorIds, otherReleaseActorIds, handoverQualification });
   }
   async read() {
     const records = await this.github.pages(`/repos/${targets().repository}/deployments?environment=fcos-release-journal-v1&sha=${this.github.candidateSha}&per_page=100`);
@@ -221,6 +223,8 @@ export class DeploymentJournal {
     }
     for (const [id, group] of releases) {
       const chain = validateChain(group, group[0].payload.manifestHash, id);
+      if (this.handoverQualification && this.releaseId === NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID
+        && isOriginalDeveeRollbackInstallChain(chain)) continue;
       requireCondition(!pendingOperations(chain).length, 'EARLIER_RELEASE_OUTCOME_UNRESOLVED');
     }
   }

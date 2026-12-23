@@ -42,6 +42,14 @@ export const originalDeveeRollbackInstall = Object.freeze({
   jobId: '0AfHF000007Rgn70AC',
 });
 
+export function isOriginalDeveeRollbackInstallChain(chain) {
+  if (chain.length !== 2) return false;
+  const [intent, submission] = chain;
+  const original = originalDeveeRollbackInstall;
+  return intent.id === original.intentId && intent.payload.recordHash === original.intentHash
+    && submission.id === original.submissionId && submission.payload.recordHash === original.submissionHash;
+}
+
 export function originalInstallOwnerReceipt(intentRecord, submissionRecord) {
   const original = originalDeveeRollbackInstall;
   check(intentRecord?.id === original.intentId && submissionRecord?.id === original.submissionId
