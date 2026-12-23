@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { digest } from './contract.mjs';
+import { digest } from './outlook-devee-wire.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
-import { rollbackOwnerScope, pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash } from './outlook-devee-rollback-owner.mjs';
+import { rollbackOwnerScope, pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash } from './outlook-devee-wire.mjs';
 
 export const DEVEE_HOSTED_ENDPOINT = 'https://fcos-outlook-startup-pilot.vercel.app/api/outlook/nom-b-devee-rehearsal';
 export const DEVEE_HOSTED_FILENAMES = Object.freeze(['NOM B email body.pdf', 'FCOS-DEVEE-synthetic-NOM-B.pdf']);
@@ -31,10 +31,14 @@ export function createHostedDeveeBinding(enrollment, timestamp) {
   return binding;
 }
 
-export async function requestHostedDeveeRehearsal({ enrollment, files, signedAssertion, verifyLease, fetchImpl = fetch, now = Date.now } = {}) {
+export async function requestHostedDeveeRehearsal({ enrollment, files, signedAssertion, getOperatorAssertion, delegatedAssertion, verifyLease, fetchImpl = fetch, now = Date.now } = {}) {
   const binding = createHostedDeveeBinding(enrollment, now());
-  if (typeof signedAssertion !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(signedAssertion)
-    || signedAssertion.length > 8192 || typeof verifyLease !== 'function' || typeof fetchImpl !== 'function'
+  const validAssertion = value => typeof value === 'string' && value.length <= 8192
+    && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(value);
+  if (!(validAssertion(signedAssertion) || typeof getOperatorAssertion === 'function') || (delegatedAssertion !== undefined
+      && (typeof delegatedAssertion !== 'string' || delegatedAssertion.length > 8192
+        || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(delegatedAssertion)))
+    || typeof verifyLease !== 'function' || typeof fetchImpl !== 'function'
     || !Array.isArray(files) || files.length !== 2) fail('DEVEE_HOSTED_REQUEST_INVALID');
   const payloadFiles = files.map((file, index) => {
     if (file?.filename !== DEVEE_HOSTED_FILENAMES[index] || !Buffer.isBuffer(file.bytes)
@@ -48,8 +52,11 @@ export async function requestHostedDeveeRehearsal({ enrollment, files, signedAss
   if (verified !== true || now() >= binding.expiresAt) fail('DEVEE_HOSTED_LEASE_UNVERIFIED');
   let response, body;
   try {
+    const assertion = getOperatorAssertion ? await getOperatorAssertion(binding) : signedAssertion;
+    if (!validAssertion(assertion)) fail('DEVEE_HOSTED_REQUEST_INVALID');
     response = await fetchImpl(endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(Math.max(1, Math.min(60000, binding.expiresAt - now()))),
-      headers: { origin: new URL(endpoint).origin, 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${signedAssertion}` },
+      headers: { origin: new URL(endpoint).origin, 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${assertion}`,
+        ...(delegatedAssertion && { 'x-fcos-devee-oauth-assertion': delegatedAssertion }) },
       body: JSON.stringify({ binding, files: payloadFiles }) });
     if (!response.ok || response.redirected || (response.url && response.url !== endpoint)) fail('DEVEE_HOSTED_OUTCOME_UNKNOWN');
     body = await response.json();

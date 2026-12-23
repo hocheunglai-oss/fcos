@@ -1,4 +1,4 @@
-import { canonical, digest, requireCondition as check } from './contract.mjs';
+import { canonical, digest, requireCondition as check } from './outlook-devee-wire.mjs';
 import { createHostedDeveeBinding, DEVEE_HOSTED_ENDPOINT, DEVEE_HOSTED_FILENAMES, verifyHostedDeveeReceipt } from './outlook-devee-hosted-request.mjs';
 
 const origin = new URL(DEVEE_HOSTED_ENDPOINT).origin;
@@ -7,7 +7,7 @@ const respond = (status, data) => Response.json(data, { status, headers: { 'cach
 const exact = (record, keys) => record && Object.keys(record).length === keys.length
   && keys.every(key => Object.hasOwn(record, key));
 
-async function readBody(request) {
+export async function readDeveeHostedJson(request, limit = 20000) {
   const body = request.body?.getReader();
   check(body, 'DEVEE_HOSTED_BODY_REFUSED');
   const chunks = [];
@@ -17,7 +17,7 @@ async function readBody(request) {
       const { done, value } = await body.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > 20000) {
+      if (bytes > limit) {
         await body.cancel();
         check(false, 'DEVEE_HOSTED_BODY_REFUSED');
       }
@@ -48,13 +48,13 @@ export function createHostedDeveeRehearsalHandler({ verifyMailbox, claim, rollba
       check(request.url === DEVEE_HOSTED_ENDPOINT && request.method === 'POST'
         && request.headers.get('origin') === origin && request.headers.get('content-type') === 'application/json'
         && assertion, 'DEVEE_HOSTED_REQUEST_REFUSED');
-      const validUntil = await verifyMailbox(assertion);
-      check(Number.isSafeInteger(validUntil) && validUntil > now(), 'DEVEE_HOSTED_MAILBOX_REFUSED');
-      const parsed = await readBody(request);
+      const parsed = await readDeveeHostedJson(request);
       check(exact(parsed, ['binding', 'files']) && Array.isArray(parsed.files) && parsed.files.length === 2,
         'DEVEE_HOSTED_REQUEST_REFUSED');
       const binding = createHostedDeveeBinding(parsed.binding, now());
       check(canonical(binding) === canonical(parsed.binding), 'DEVEE_HOSTED_REQUEST_REFUSED');
+      const validUntil = await verifyMailbox(assertion, binding);
+      check(Number.isSafeInteger(validUntil) && validUntil > now(), 'DEVEE_HOSTED_MAILBOX_REFUSED');
       const files = parsed.files.map((file, index) => {
         check(exact(file, ['filename', 'nominationId', 'sha256', 'base64'])
           && file.filename === DEVEE_HOSTED_FILENAMES[index] && file.nominationId === binding.nominationIds[index]
@@ -68,7 +68,11 @@ export function createHostedDeveeRehearsalHandler({ verifyMailbox, claim, rollba
       check(now() < expiresAt, 'DEVEE_HOSTED_LEASE_REFUSED');
       const lease = await claim(binding, expiresAt);
       check(lease?.claimed === true && isDigest(lease.traceDigest) && now() < expiresAt, 'DEVEE_HOSTED_LEASE_REFUSED');
-      const proof = await rollback({ binding, files, signal: AbortSignal.timeout(Math.max(1, expiresAt - now())) });
+      const executionExpiry = Math.min(expiresAt, lease.expiresAt ?? expiresAt);
+      check(executionExpiry > now(), 'DEVEE_HOSTED_LEASE_REFUSED');
+      const proof = await rollback({ binding, files,
+        delegatedAssertion: request.headers.get('x-fcos-devee-oauth-assertion'),
+        signal: AbortSignal.timeout(Math.max(1, executionExpiry - now())) });
       check(proof?.orgId === binding.orgId && proof.actorId === binding.actorId, 'DEVEE_HOSTED_OUTCOME_UNKNOWN');
       const cases = binding.nominationIds.map(id => proof.cases?.find(item => item.nominationId === id));
       const { applicationSha, scopeHash, orgId, actorId, isSandbox, unrelatedNominationId, operationDigest } = binding;

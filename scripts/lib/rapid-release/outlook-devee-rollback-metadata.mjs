@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, requireCondition as check } from './contract.mjs';
+import { deveeRollbackMetadata } from './outlook-devee-wire.mjs';
+export { deveeRollbackMetadata } from './outlook-devee-wire.mjs';
 
 const org = fcosSalesforceEnvironment('devee');
 const endpoint = 'FCOSDeveeNomBRollback';
@@ -13,12 +15,6 @@ const permanentTest = 'FCOSNominationFilingRestTest';
 const expectedMembers = ['ApexClass:' + endpoint, 'ApexClass:' + endpointTest, 'PermissionSet:' + access];
 const jobId = /^0Af[A-Za-z0-9]{15}$/u;
 
-export const deveeRollbackMetadata = Object.freeze({
-  orgId: org.orgId,
-  qualifiedInstallJob: '0AfHF000007RVF40AO',
-  installSha256: 'd4d1660b69b91b5177d87b17df1bfe35359b43507070aad9b7b4d6771e47ee20',
-  removeSha256: 'c0e1a01585cc2130c43d344d8dcce40b388c3a40736c4564af653ae4c3b274f3',
-});
 const classHashes = {
   [endpoint]: 'ac7cc0e1db6dba6718575eda8a5a965e2ecedc5ce64477af7265a45bc0f3d3d3',
   [endpointTest]: 'a1c7f90ca0d1ad62710fc3ba6c139d12d675d580efffcbe89351cc779c7592f8',

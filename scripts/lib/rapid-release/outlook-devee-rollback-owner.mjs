@@ -7,35 +7,14 @@ import { verifyProformaDateDeveeGithub } from './proforma-date-devee-owner.mjs';
 import { advanceDeveeRollbackMetadata, deveeRollbackMetadata, originalDeveeRollbackInstall,
   originalDeveeQuickRemoval } from './outlook-devee-rollback-metadata.mjs';
 import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
-import { NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE } from './trade-fx-runtime-profile.mjs';
+import { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope, rollbackScopeHash } from './outlook-devee-wire.mjs';
+export { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope, rollbackScopeHash } from './outlook-devee-wire.mjs';
 import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
 import { runDeveeJwtRollback } from './outlook-devee-jwt-rollback-client.mjs';
 import { historicalDeveeFixture } from './outlook-devee-rollback-historical-fixture.mjs';
 
 const ownerId = 265701760;
 const botId = 41898282;
-export const rollbackOwnerScope = Object.freeze({
-  reviewedScope: '6bc454a5a90ba8848748888334923b8db2c37d3a9da3bb80fca2c7dcbafd86d1',
-  candidateSha: NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE.sha,
-  liveDeployment: NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE.deploymentId,
-  reviewedPredecessor: 8751188271,
-  actorId: '005HF000006agBlYAI',
-  cases: Object.freeze([
-    '09699b78814238ed457859edd937e000ae4e5aa1d945466cfab612bb9bb74adf',
-    '93739d082cacc9e4e82354188ea4dc0f276555e5da9d364297a8825b46f3fc2f',
-  ]),
-});
-export const rollbackScopeHash = digest({ scope: rollbackOwnerScope, metadata: deveeRollbackMetadata });
-export const pr542DeveeRehearsal = Object.freeze({
-  applicationSha: '305c034b57f953001d2c338afb15d0669ee4a5c7',
-  predecessorReceipt: 8781573042,
-  predecessorController: '02cbdb804b933c8f48a7bd801b403474d9adbb4e',
-  cleanupReceipt: 8781657478,
-  mailbox: 'fcos-outlook-pilot@cosulich.com.hk',
-});
-export const pr542DeveeRehearsalScopeHash = digest({
-  scope: rollbackOwnerScope, metadata: deveeRollbackMetadata, pilot: pr542DeveeRehearsal,
-});
 export const pr542DeveeRehearsalHandoverId = controllerSha =>
   'fcos-devee-nom-b-pr542-rehearsal-' + controllerSha.slice(0, 12);
 
@@ -96,6 +75,11 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
       if (verifiedParentDigest !== digest(parent)) {
         const parentRecord = await github.read(api + '/deployments/' + parent.deploymentId);
         const previous = assertPermanentHandover(parentRecord, { controllerSha: parent.controllerSha }, ownerId);
+        if (pr542) {
+          check(previous.plan.supersedes?.deploymentId === pr542DeveeRehearsal.cleanupControllerReceipt
+            && previous.plan.supersedes.controllerSha === pr542DeveeRehearsal.cleanupController,
+          'DEVEE_PR542_CLEANUP_CONTROLLER_LINEAGE_REQUIRED');
+        }
         check(parentRecord.id === parent.deploymentId && previous.planHash === parent.planHash
           && previous.handoverId === parent.handoverId && previous.databaseReceiptId === parent.databaseReceiptId
           && previous.nativeCoordinatorReadbackDigest === parent.nativeCoordinatorReadbackDigest,
@@ -142,7 +126,7 @@ function verifyEnrollment(enrollment, { now }) {
 
 export async function advanceProtectedDeveeRollback({
   mode, owner, metadata, fixtures, archives, files, jwtCredentials, jwtRequester, assertFilingOff = owner?.assertFilingOff, now = Date.now,
-  jwt = runDeveeJwtRollback, hosted, prepareDeadline = Infinity, filingDeadline = Infinity,
+  jwt = runDeveeJwtRollback, hosted, hostedRead, prepareDeadline = Infinity, filingDeadline = Infinity,
 }) {
   check(['rehearse', 'cleanup'].includes(mode) && typeof assertFilingOff === 'function',
     'DEVEE_ROLLBACK_BAD_MODE');
@@ -184,6 +168,9 @@ export async function advanceProtectedDeveeRollback({
       }
     }
     if (!intent && options.reconcileOnly) return null;
+    if (owner.pr542 && name === 'jwt' && !submitted && intent && options.recover) {
+      try { submitted = await options.recover(intent); } catch { /* No verified hosted receipt yet. */ }
+    }
     const readback = await options.observe({ submitted, inRecovery: Boolean(intent) });
     if (!readback?.terminal) return null;
     const after = await journal.read();
@@ -223,6 +210,7 @@ export async function advanceProtectedDeveeRollback({
             unrelatedNominationId: enrolled.unrelatedNominationId, clientId: jwtCredentials.clientId, privateKey: jwtCredentials.privateKey,
             requestSalesforceJwtToken: jwtRequester ?? requestSalesforceJwtToken,
           }),
+          recover: sent => hostedRead?.({ enrollment: enrolled, operationDigest: sent.payload.recordHash }),
           observe: args => fixtures.readJwtOutcome(enrolled, {
             ...args, cleanupOnly: args.inRecovery && now() >= Date.parse(enrolled.expiresAt),
           }),
@@ -270,7 +258,9 @@ export async function advanceProtectedDeveeRollback({
     }
     if (exists('jwt')) {
       check(enrolled?.status === 'complete', 'DEVEE_ROLLBACK_EXACT_ENROLLMENT_REQUIRED');
-      jwtResult = await step('jwt', { reconcileOnly: true, observe: args => fixtures.readJwtOutcome(enrolled, { ...args, cleanupOnly: true }) });
+      jwtResult = await step('jwt', { reconcileOnly: true,
+        recover: sent => hostedRead?.({ enrollment: enrolled, operationDigest: sent.payload.recordHash }),
+        observe: args => fixtures.readJwtOutcome(enrolled, { ...args, cleanupOnly: true }) });
       if (!jwtResult) return { state: 'reconcile_jwt' };
     }
   }

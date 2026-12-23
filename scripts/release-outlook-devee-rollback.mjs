@@ -9,7 +9,14 @@ import { readDeveeRollbackArchives } from './lib/rapid-release/outlook-devee-rol
 import { readExactDeveeRollbackPdfs, readDeveeRollbackJwt } from './lib/rapid-release/outlook-devee-rollback-inputs.mjs';
 import { createDeveeRollbackNative } from './lib/rapid-release/outlook-devee-rollback-native.mjs';
 import { createRollbackFixtureOperations } from './lib/rapid-release/outlook-devee-rollback-operations.mjs';
-import { DEVEE_HOSTED_ENDPOINT, requestHostedDeveeRehearsal } from './lib/rapid-release/outlook-devee-hosted-request.mjs';
+import { createHostedDeveeBinding, DEVEE_HOSTED_ENDPOINT, requestHostedDeveeRehearsal, verifyHostedDeveeReceipt } from './lib/rapid-release/outlook-devee-hosted-request.mjs';
+import { callHostedDeveeOperator, signHostedDeveeOperator } from './lib/rapid-release/outlook-devee-hosted-operator.mjs';
+import { createJwtBearerAssertion } from '../api/_salesforce.js';
+import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
+const devee = fcosSalesforceEnvironment('devee');
+const signDeveeRollbackAssertion = signer => createJwtBearerAssertion({
+  ...signer, username: 'fcos-nom-b-filing@cosulich.com.hk.devee', loginUrl: devee.instanceUrl,
+});
 import { runTimedDeveeRehearsal } from './lib/rapid-release/outlook-devee-timed-rehearsal.mjs';
 import { providerRuntime } from './fcos-connections.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
@@ -21,7 +28,7 @@ const readPrivate = path => {
   return readFileSync(path, 'utf8');
 };
 
-async function hostedLease({ github, cwd, inputs }) {
+async function hostedLease({ github, cwd, inputs, initialize = false }) {
   const leaseId = inputs.hosted?.leaseReceipt;
   check(Number.isSafeInteger(leaseId) && leaseId > 0, 'DEVEE_PR542_HOSTED_LEASE_REQUIRED');
   const base = '/repos/' + targets().repository;
@@ -60,6 +67,7 @@ async function hostedLease({ github, cwd, inputs }) {
     && alias.deploymentId === lease.vercelDeployment && alias.projectId === project.id
     && deployment.id === lease.vercelDeployment && deployment.projectId === project.id
     && deployment.readyState === 'READY', 'DEVEE_PR542_HOSTED_DEPLOYMENT_UNVERIFIED');
+  if (initialize) return lease;
   const response = await fetch(probe, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000) });
   check(response.ok, 'DEVEE_PR542_HOSTED_ADAPTER_NOT_READY');
   const observed = await response.json();
@@ -69,22 +77,9 @@ async function hostedLease({ github, cwd, inputs }) {
   return lease;
 }
 
-async function checkHostedMailbox(assertion) {
-  const url = new URL('/api/outlook/nom-b-startup-identity', DEVEE_HOSTED_ENDPOINT);
-  const response = await fetch(url, {
-    method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
-    headers: { origin: url.origin, authorization: 'Bearer ' + assertion },
-  });
-  check(response.ok, 'DEVEE_PR542_SIGNED_MAILBOX_REQUIRED');
-  const proof = await response.json();
-  check(proof?.ok === true && Number.isSafeInteger(proof.expiresAt)
-    && proof.expiresAt > Date.now(), 'DEVEE_PR542_SIGNED_MAILBOX_REQUIRED');
-  return proof.expiresAt;
-}
-
 async function main() {
   const [mode, path] = process.argv.slice(2);
-  check(process.argv.length === 4 && ['rehearse', 'cleanup', 'timed-pr542', 'cleanup-pr542', 'preflight-pr542'].includes(mode),
+  check(process.argv.length === 4 && ['rehearse', 'cleanup', 'timed-pr542', 'cleanup-pr542', 'preflight-pr542', 'initialize-pr542'].includes(mode),
     'DEVEE_ROLLBACK_COMMAND_INVALID');
   const inputs = JSON.parse(readPrivate(path));
   const pr542 = mode.endsWith('-pr542');
@@ -97,6 +92,18 @@ async function main() {
   }).trim();
   const github = githubClient({ token, candidateSha: rollbackOwnerScope.candidateSha, actions: false });
   const cwd = process.cwd();
+  if (mode === 'initialize-pr542') {
+    await verifyNomBProductionFilingOff(rollbackOwnerScope.candidateSha);
+    const identity = await github.identity();
+    check(identity.user?.id === 265701760 && identity.repo?.id === 1278654816, 'DEVEE_PR542_GITHUB_IDENTITY_REQUIRED');
+    const lease = await hostedLease({ github, cwd, inputs, initialize: true });
+    const { privateKey } = readDeveeRollbackJwt(inputs.jwt);
+    const descriptor = { leaseReceipt: inputs.hosted.leaseReceipt, deploymentId: lease.vercelDeployment,
+      applicationSha: pr542DeveeRehearsal.applicationSha, controllerSha: lease.controllerSha, expiresAt: lease.expiresAt };
+    const result = await callHostedDeveeOperator({ action: 'initialize', value: descriptor, privateKey });
+    check(result.initialized === true, 'DEVEE_PR542_HOSTED_ADAPTER_NOT_READY');
+    return { state: 'isolated_worker_initialized', deploymentId: descriptor.deploymentId, leaseReceipt: descriptor.leaseReceipt };
+  }
   if (mode === 'preflight-pr542') {
     await verifyNomBProductionFilingOff(rollbackOwnerScope.candidateSha);
     const identity = await github.identity();
@@ -109,17 +116,19 @@ async function main() {
     } });
   }
   let lease;
-  let assertion;
   let assertionUntil;
+  const localSigner = pr542 ? readDeveeRollbackJwt(inputs.jwt) : undefined;
   if (mode === 'timed-pr542') {
     const identity = await github.identity();
     check(identity.user?.id === 265701760 && identity.repo?.id === 1278654816, 'DEVEE_PR542_GITHUB_IDENTITY_REQUIRED');
     await verifyNomBProductionFilingOff(rollbackOwnerScope.candidateSha);
     lease = await hostedLease({ github, cwd, inputs });
-    assertion = readPrivate(inputs.hosted.assertionPath).trim();
-    check(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(assertion) && assertion.length <= 8192,
-      'DEVEE_PR542_SIGNED_MAILBOX_REQUIRED');
-    assertionUntil = await checkHostedMailbox(assertion);
+    const proof = await callHostedDeveeOperator({
+      action: 'mailbox', value: { leaseReceipt: inputs.hosted.leaseReceipt }, privateKey: localSigner.privateKey,
+    });
+    check(proof?.ok === true && Number.isSafeInteger(proof.expiresAt)
+      && proof.expiresAt > Date.now(), 'DEVEE_PR542_SIGNED_MAILBOX_REQUIRED');
+    assertionUntil = proof.expiresAt;
   }
   return withProtectedDeveeRollbackOwner({ env, cwd, github, pr542, async run(owner) {
     const metadata = createDeveeRollbackNative({ cwd, env });
@@ -135,14 +144,24 @@ async function main() {
       const files = mode === 'timed-pr542' ? readExactDeveeRollbackPdfs(inputs.pdfs) : undefined;
       const hosted = ({ enrollment, files, operationDigest, deadline }) => requestHostedDeveeRehearsal({
         enrollment: { ...enrollment, isSandbox: true, operationDigest, expiresAt: Date.parse(enrollment.expiresAt) },
-        files, signedAssertion: assertion,
+        files, delegatedAssertion: signDeveeRollbackAssertion(localSigner),
+        getOperatorAssertion: binding => signHostedDeveeOperator({ action: 'file', value: binding, privateKey: localSigner.privateKey }),
         verifyLease: async binding => {
           await assertOwner({ kind: 'scenario', planHash: scopeHash });
           const fresh = await hostedLease({ github, cwd, inputs });
-          return digest(fresh) === digest(lease) && binding.applicationSha === pr542DeveeRehearsal.applicationSha
-            && binding.scopeHash === scopeHash && binding.expiresAt <= lease.expiresAt && Date.now() < deadline;
+          check(digest(fresh) === digest(lease) && binding.applicationSha === pr542DeveeRehearsal.applicationSha
+            && binding.scopeHash === scopeHash && binding.expiresAt <= lease.expiresAt && Date.now() < deadline,
+          'DEVEE_PR542_HOSTED_LEASE_UNVERIFIED');
+          const seed = await callHostedDeveeOperator({ action: 'seed', value: binding, privateKey: localSigner.privateKey });
+          return seed.seeded === true && Date.now() < deadline;
         },
       });
+      const hostedRead = async ({ enrollment, operationDigest }) => {
+        const expiresAt = Date.parse(enrollment.expiresAt);
+        const binding = createHostedDeveeBinding({ ...enrollment, isSandbox: true, operationDigest, expiresAt }, expiresAt - 1);
+        const receipt = await callHostedDeveeOperator({ action: 'read', value: binding, privateKey: localSigner.privateKey });
+        return verifyHostedDeveeReceipt(binding, receipt, [3454, 618]);
+      };
       const event = 'outlook_devee_rollback_rehearsal.started';
       const current = await journal.read();
       const original = current.find(record => record.payload.event === event);
@@ -169,7 +188,7 @@ async function main() {
           prepareDeadline = mode === 'timed-pr542'
             ? Math.min(timing.prepareDeadline, assertionUntil - 300000, lease.expiresAt - 300000) : timing.prepareDeadline;
           return advanceProtectedDeveeRollback({
-            mode: phase, owner, metadata, fixtures, archives, files, hosted, prepareDeadline,
+            mode: phase, owner, metadata, fixtures, archives, files, hosted, hostedRead, prepareDeadline,
             filingDeadline: mode === 'timed-pr542'
               ? Math.min(timing.prepareDeadline + 300000, assertionUntil, lease.expiresAt) : timing.deadline,
           });
