@@ -10,8 +10,9 @@ import { stageRelease } from './engine.mjs';
 import { runStagedSmoke } from './smoke.mjs';
 import { qualifyDownloadedArtifact } from '../../rapid-release-artifact.mjs';
 import { isCurrentPendingTraderBaselineQualification, NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID,
-  NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID } from './trade-fx-runtime-profile.mjs';
-import { isOriginalDeveeRollbackInstallChain } from './outlook-devee-rollback-metadata.mjs';
+  NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
+  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID } from './trade-fx-runtime-profile.mjs';
+import { isOriginalDeveeRollbackInstallChain, isOriginalDeveeQuickRemovalChain } from './outlook-devee-rollback-metadata.mjs';
 import { isHistoricalDeveeFixtureCleanupChain } from './outlook-devee-rollback-historical-fixture.mjs';
 
 
@@ -69,7 +70,9 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
       .includes(ignoredQualification.releaseId) && isOriginalDeveeRollbackInstallChain(chain);
     const recoveringDeveeFixture = ignoredQualification.releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID
       && isHistoricalDeveeFixtureCleanupChain(chain);
-    if (!recoveringDeveeInstall && !recoveringDeveeFixture) unresolvedProduction += pendingOperations(chain).length;
+    const closingDeveeQuickRemoval = ignoredQualification.releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID
+      && isOriginalDeveeQuickRemovalChain(chain);
+    if (!recoveringDeveeInstall && !recoveringDeveeFixture && !closingDeveeQuickRemoval) unresolvedProduction += pendingOperations(chain).length;
     evidence.push(...chain.map(row => row.payload));
   }
   evidence.sort((a,b) => a.releaseId.localeCompare(b.releaseId) || a.sequence - b.sequence);

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { assertDeveeDependencyQueries, verifyDeveeRollbackMetadataReport, advanceDeveeRollbackMetadata,
   isTerminalRemovalValidationFailure, matchesDeveeRollbackClassBody, originalInstallOwnerReceipt,
-  originalDeveeRollbackInstall } from '../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs';
+  originalDeveeRollbackInstall, originalDeveeQuickRemoval, verifyOriginalDeveeQuickRemoval,
+  isOriginalDeveeQuickRemovalChain } from '../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs';
 
 test('temporary class readback accepts Tooling API omitting exactly one final newline', () => {
   const source = 'class Fixture {\n}\n';
@@ -61,6 +62,45 @@ test('removal requires native deletion of all three pinned members and existing 
   extra.details.componentSuccesses.push({ componentType: 'ApexClass', fullName: 'FCOSNominationFilingRest', success: true, deleted: true });
   assert.throws(() => verifyDeveeRollbackMetadataReport(extra, options), /SCOPE_MISMATCH/u);
   assert.throws(() => verifyDeveeRollbackMetadataReport(report(true, false), options), /SCOPE_MISMATCH/u);
+});
+
+test('the original Quick Deploy can use its exact passing validation without requiring repeated tests', () => {
+  const original = originalDeveeQuickRemoval;
+  const submittedAt = '2026-12-23T04:30:21.519Z', validationSubmittedAt = '2026-12-23T03:20:27Z';
+  const validation = {
+    ...report(false, true), id: original.validationId, createdDate: '2026-12-23T03:20:38.000Z',
+    runTestsEnabled: true, numberTestsTotal: 14, numberTestsCompleted: 14,
+  };
+  validation.details.runTestResult.successes = Array.from({ length: 14 }, (_, index) => ({
+    name: 'FCOSNominationFilingRestTest', methodName: 'method' + index,
+  }));
+  const quick = {
+    ...report(false, false), id: original.jobId, createdDate: submittedAt, runTestsEnabled: false,
+    numberTestsTotal: 0, numberTestsCompleted: 0, numberComponentsTotal: 3, numberComponentsDeployed: 3,
+  };
+  quick.details.runTestResult.successes = [];
+  const timing = { submittedAt, validationSubmittedAt };
+  assert.match(verifyOriginalDeveeQuickRemoval(quick, validation, timing), /^[a-f0-9]{64}$/u);
+  assert.throws(() => verifyDeveeRollbackMetadataReport(quick, { id: original.jobId, kind: 'remove', submittedAt }),
+    /DEVEE_ROLLBACK_TEST_MISSING/u);
+  assert.throws(() => verifyOriginalDeveeQuickRemoval(quick, { ...validation, id }, timing),
+    /DEVEE_ROLLBACK_REPORT_INVALID/u);
+  assert.throws(() => verifyOriginalDeveeQuickRemoval({ ...quick, numberComponentsDeployed: 2 }, validation, timing),
+    /DEVEE_ROLLBACK_QUICK_REMOVAL_UNVERIFIED/u);
+  const incomplete = { ...validation, numberTestsCompleted: 13 };
+  assert.throws(() => verifyOriginalDeveeQuickRemoval(quick, incomplete, timing),
+    /DEVEE_ROLLBACK_QUICK_REMOVAL_UNVERIFIED/u);
+});
+
+test('Quick Deploy closure accepts only the original pending removal chain head', () => {
+  const original = originalDeveeQuickRemoval;
+  const chain = Array.from({ length: 21 }, () => ({}));
+  chain[19] = { id: original.intentId };
+  chain[20] = { id: original.submissionId, payload: { recordHash: original.submissionHash } };
+  assert.equal(isOriginalDeveeQuickRemovalChain(chain), true);
+  assert.equal(isOriginalDeveeQuickRemovalChain(chain.slice(0, -1)), false);
+  chain[20].payload.recordHash = '0'.repeat(64);
+  assert.equal(isOriginalDeveeQuickRemovalChain(chain), false);
 });
 test('archive tampering stops before asserting ownership or making any provider call', async () => {
   let called = false;
