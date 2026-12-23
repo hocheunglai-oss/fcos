@@ -185,11 +185,11 @@ async function main() {
               'DEVEE_PR542_HOSTED_WINDOW_TOO_SHORT');
           }
         },
-        advance: (phase, timing) => {
+        advance: (phase, timing, diagnostics) => {
           prepareDeadline = mode === 'timed-pr542'
             ? Math.min(timing.prepareDeadline, assertionUntil - 300000, lease.expiresAt - 300000) : timing.prepareDeadline;
           return advanceProtectedDeveeRollback({
-            mode: phase, owner, metadata, fixtures, archives, files, hosted, hostedRead, prepareDeadline,
+            mode: phase, owner, metadata, fixtures, archives, files, hosted, hostedRead, prepareDeadline, diagnostics,
             filingDeadline: mode === 'timed-pr542'
               ? Math.min(timing.prepareDeadline + 300000, assertionUntil, lease.expiresAt) : timing.deadline,
           });
