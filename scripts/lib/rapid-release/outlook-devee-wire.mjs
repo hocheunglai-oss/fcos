@@ -28,11 +28,20 @@ export const rollbackOwnerScope = Object.freeze({
 export const rollbackScopeHash = digest({ scope: rollbackOwnerScope, metadata: deveeRollbackMetadata });
 export const pr542DeveeRehearsal = Object.freeze({
   applicationSha: '305c034b57f953001d2c338afb15d0669ee4a5c7',
-  predecessorReceipt: 8784094693,
-  predecessorController: '71b20dc9a9dfbe7e632d2883a5cc592e53dd15ec',
-  cleanupControllerReceipt: 8781573042,
-  cleanupController: '02cbdb804b933c8f48a7bd801b403474d9adbb4e',
+  predecessorReceipt: 8785985255,
+  predecessorController: 'bf06a58866561b332fa8a50f4d79e0dd7a068451',
+  interveningController: '2969bd0c100746eb04f9a53d017664b52c36ec75',
+  cleanupControllerReceipt: 8784094693,
+  cleanupController: '71b20dc9a9dfbe7e632d2883a5cc592e53dd15ec',
   cleanupReceipt: 8781657478,
+  priorRehearsal: Object.freeze({
+    scopeHash: '1a12e72a2c77adade175c2ea9df35bf4be259739917e645e968b9fcc601df8b5',
+    startReceipt: 8786652004,
+    fixtureCleanupReceipt: 8786957595,
+    metadataRemovalReceipt: 8787034707,
+    metadataRemovalJob: '0AfHF000007Rq6X0AS',
+    metadataRemovalHash: '09d68b6ebe8a2715bdcd5c7895621167cd0ba174afce8455715006b117c1ff79',
+  }),
   mailbox: 'fcos-outlook-pilot@cosulich.com.hk',
 });
 export const pr542DeveeRehearsalScopeHash = digest({

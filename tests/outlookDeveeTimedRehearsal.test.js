@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { GitHubRequestRefused } from '../scripts/lib/rapid-release/github-request-diagnostic.mjs';
 import { runTimedDeveeRehearsal } from '../scripts/lib/rapid-release/outlook-devee-timed-rehearsal.mjs';
 
 function clock() {
@@ -58,4 +59,46 @@ test('failed preflight performs no owner operation', async () => {
   const result = await runTimedDeveeRehearsal({ preflight: async () => { throw Error('bad artifact'); },
     advance: async () => { called = true; } });
   assert.equal(result.status, 'preflight_failed'); assert.equal(called, false);
+});
+
+
+test('retains the exact safe filing failure through verified cleanup without another advance', async () => {
+  const modes = [];
+  const progress = [];
+  const result = await runTimedDeveeRehearsal({
+    ...clock(), preflight: async () => {}, progress: event => progress.push(event),
+    advance: async (mode, timing, diagnostics) => {
+      modes.push(mode);
+      if (mode === 'cleanup') return { state: 'complete', cleanupVerified: true, liveJwtVerified: false };
+      diagnostics.setStage('filing-intent-append');
+      const error = new GitHubRequestRefused({
+        path: '/repos/owner/repo/deployments?private=omitted', repository: 'owner/repo', method: 'POST',
+        response: { status: 503, headers: new Headers({ 'x-github-request-id': 'F123:ABCD:0000:0000:CDEF' }) },
+      });
+      error.cause = new Error('EXAMPLE_PRIVATE_VALUE');
+      throw error;
+    },
+  });
+  assert.deepEqual(modes, ['rehearse', 'cleanup']);
+  assert.equal(result.status, 'cases_unverified');
+  assert.equal(result.cleanupVerified, true);
+  assert.deepEqual(result.failures.rehearse, {
+    stage: 'filing-intent-append', code: 'GITHUB_REQUEST_REFUSED',
+    github: { route: 'deployment-journal', method: 'POST', status: 503, requestId: 'F123:ABCD:0000:0000:CDEF' },
+  });
+  assert.deepEqual(progress.find(event => event.failure).failure, result.failures.rehearse);
+  assert.doesNotMatch(JSON.stringify({ result, progress }), /EXAMPLE_PRIVATE_VALUE|private=omitted/);
+});
+
+test('unknown errors and stage labels are reduced to fixed diagnostic values', async () => {
+  const result = await runTimedDeveeRehearsal({
+    ...clock(), preflight: async () => {},
+    advance: async (mode, timing, diagnostics) => {
+      diagnostics.setStage('PRIVATE_PATH_OR_PAYLOAD');
+      throw new Error('PRIVATE_MESSAGE_WITHOUT_SPACES');
+    },
+  });
+  const sanitized = { stage: 'advance', code: 'DEVEE_OPERATION_FAILED' };
+  assert.deepEqual(result.failures, { rehearse: sanitized, cleanup: sanitized });
+  assert.equal(result.cleanupVerified, false);
 });
