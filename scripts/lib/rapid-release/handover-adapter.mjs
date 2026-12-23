@@ -9,8 +9,9 @@ import { DeploymentJournal, validateChain, pendingOperations } from './journal.m
 import { stageRelease } from './engine.mjs';
 import { runStagedSmoke } from './smoke.mjs';
 import { qualifyDownloadedArtifact } from '../../rapid-release-artifact.mjs';
-import { isCurrentPendingTraderBaselineQualification, NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID } from './trade-fx-runtime-profile.mjs';
-import { originalDeveeRollbackInstall } from './outlook-devee-rollback-metadata.mjs';
+import { isCurrentPendingTraderBaselineQualification, NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID,
+  NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID } from './trade-fx-runtime-profile.mjs';
+import { isOriginalDeveeRollbackInstallChain } from './outlook-devee-rollback-metadata.mjs';
 
 
 export function assertHandoverLiveBaseline({ plan, manifest, current }) {
@@ -61,14 +62,10 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
       requireCondition(!manifest || sameManifest, 'HANDOVER_QUALIFICATION_RELEASE_ID_ALREADY_BOUND');
       if (sameManifest) continue;
     }
-    const [intent, submission] = chain;
-    const original = originalDeveeRollbackInstall;
     // This one DEVEE install already succeeded natively. Retain both records
     // in the audit digest and let the successor verify and close the intent.
-    const recoveringDeveeInstall = ignoredQualification.releaseId === NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID
-      && chain.length === 2
-      && intent.id === original.intentId && intent.payload.recordHash === original.intentHash
-      && submission.id === original.submissionId && submission.payload.recordHash === original.submissionHash;
+    const recoveringDeveeInstall = [NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID]
+      .includes(ignoredQualification.releaseId) && isOriginalDeveeRollbackInstallChain(chain);
     if (!recoveringDeveeInstall) unresolvedProduction += pendingOperations(chain).length;
     evidence.push(...chain.map(row => row.payload));
   }
@@ -261,7 +258,7 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
       const stagedProvider = providerFactory({ manifest, github: client, env, outputDirectory: resolve(directory, 'candidate'),
         ownershipVerifier, handoverPlanHash: planHash });
       const journal = new DeploymentJournal({ github: client, releaseId: manifest.releaseId, manifestHash: digest(manifest),
-        actorIds: [operator.id], otherReleaseActorIds: [operator.id, bot.id] });
+        actorIds: [operator.id], otherReleaseActorIds: [operator.id, bot.id], handoverQualification: true });
       const verifyStageBaseline = async () => {
         await journal.assertNoUnresolvedOtherRelease();
         await stagedProvider.assertOwnership({ phase: 'stage' });
