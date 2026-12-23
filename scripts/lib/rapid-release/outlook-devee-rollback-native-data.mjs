@@ -1,6 +1,7 @@
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { requireCondition as check } from './contract.mjs';
 import { deveeRollbackFixtureFields, reconcileDeveeRollbackFixture } from './outlook-devee-rollback-fixture.mjs';
+import { historicalDeveePostimage, verifyHistoricalDeveeCascade } from './outlook-devee-rollback-historical-fixture.mjs';
 
 const org = fcosSalesforceEnvironment('devee');
 const groups = ['Body', 'Pdf', 'Other'];
@@ -129,7 +130,7 @@ function dependencySelectors(relationship, type) {
   return [[child, field]];
 }
 
-export async function assertNoRollbackFixtureDependencies(native, plan, ids, { preflight = false } = {}) {
+export async function assertNoRollbackFixtureDependencies(native, plan, ids, { preflight = false, historicalCleanup = false } = {}) {
   const queries = [];
   const groupsByType = new Map();
   for (const key of fixtureKeys) {
@@ -146,6 +147,7 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids, { p
     check(description?.name === type && Array.isArray(description.childRelationships), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
     for (const relationship of description.childRelationships) {
       if (relationship.deprecatedAndHidden === true) continue;
+      if (historicalCleanup && verifyHistoricalDeveeCascade(native, plan, type, relationship, parentIds)) continue;
       const named = [
         ['RecordAction', 'RecordId', 'RecordActions'],
         ...(type === 'Account' ? [['SocialPersona', 'ParentId', 'Personas']] : []),
@@ -180,10 +182,12 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids, { p
   }
 }
 
-export function cleanupRollbackFixtureApex(plan, ids) {
+export function cleanupRollbackFixtureApex(plan, ids, { historicalCleanup = false } = {}) {
   check(Object.values(ids).every(id), 'DEVEE_ROLLBACK_INVALID_DELETE_ID');
   const actions = [...fixtureKeys].reverse().filter(key => ids[key]).map(key => {
-    const { type, fields } = expectedSpec(plan, key, ids);
+    const spec = historicalCleanup ? historicalDeveePostimage(plan, key) : expectedSpec(plan, key, ids);
+    check(!historicalCleanup || ids[key] === spec.id, 'DEVEE_ROLLBACK_HISTORICAL_FIXTURE_SCOPE_MISMATCH');
+    const { type, fields } = spec;
     check(id(ids[key]), 'DEVEE_ROLLBACK_INVALID_DELETE_ID');
     const constraints = Object.entries(fields).filter(([field]) =>
       ['Name', 'STEM__c', 'Account__c', 'Port__c', 'Actor_Id__c', 'Organization_Id__c',

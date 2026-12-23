@@ -31,7 +31,8 @@ async function main() {
     metadata.verifyIdentity();
     const archives = readDeveeRollbackArchives(inputs.archives);
     const { journal, assertOwner } = owner;
-    const fixtures = createRollbackFixtureOperations({ native: metadata, journal, planHash: rollbackScopeHash, assertOwner });
+    const fixtures = createRollbackFixtureOperations({ native: metadata, journal, planHash: rollbackScopeHash,
+      assertOwner, historicalCleanup: owner.historicalCleanup });
     const files = mode === 'rehearse' ? readExactDeveeRollbackPdfs(inputs.pdfs) : undefined;
     const jwtCredentials = mode === 'rehearse' ? readDeveeRollbackJwt(inputs.jwt) : undefined;
     return advanceProtectedDeveeRollback({ mode, owner, metadata, fixtures, archives, files, jwtCredentials });
