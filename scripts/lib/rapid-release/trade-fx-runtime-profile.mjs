@@ -7,7 +7,7 @@ import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
-  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId,
+  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong,
   outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
@@ -807,7 +807,8 @@ function isKenNomBWeeklyContinuation(manifest) {
 }
 
 function isDisabledNomBFilingClient(manifest) {
-  return routineReporterScope(manifest?.paths) === 'nom-b-disabled-filing-client';
+  const scope = routineReporterScope(manifest?.paths);
+  return scope === 'nom-b-disabled-filing-client' || scope === nomBDisabledFilingHongKong.scope;
 }
 
 function isHkItemizedVariableCharges(manifest) {
@@ -1520,6 +1521,12 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, dashboardSelectedYearLineageRecoveryId].includes(releaseId)
     || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
+    if (routineScope === nomBDisabledFilingHongKong.scope || candidate.sha === nomBDisabledFilingHongKong.candidate.sha) {
+      enforce(routineScope === nomBDisabledFilingHongKong.scope
+        && Object.entries(nomBDisabledFilingHongKong.candidate).every(([key, value]) => candidate[key] === value)
+        && Object.entries(NOM_B_DEVEE_POST_HK_LIVE).every(([key, value]) => previous?.[key] === value)
+        && selection?.modules.includes('terms_management'), 'NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID');
+    }
     if ([decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId)) {
       enforce(routineScope === 'dashboard-december-reconciliation'
         && Object.entries(ELEKTRA_POST_DOLPHIN_LIVE).every(([key, value]) => previous?.[key] === value)

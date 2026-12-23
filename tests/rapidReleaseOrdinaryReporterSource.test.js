@@ -241,6 +241,20 @@ test('NOM B source admission accepts an added helper alongside the reviewed exis
   assert.equal(matchesRoutineRelease(sha, nomBDisabledFilingRecoveryId), false);
 });
 
+test('the eight-file disabled filing scope requires its reviewed source PR and exact blobs', async () => {
+  const { nomBDisabledFilingHongKong } = await import('../scripts/lib/rapid-release/routine-reporter-scope.mjs');
+  const f = reviewedBlobFixture(reviewedRoutineReporterBlobs[nomBDisabledFilingHongKong.scope]);
+  f.data.pr.number = nomBDisabledFilingHongKong.prNumber;
+  const read = f.github.read;
+  f.github.read = path => path.endsWith('/pulls/' + f.data.pr.number) ? f.data.pr : read(path);
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  f.data.pr.number++;
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+  f.data.pr.number = nomBDisabledFilingHongKong.prNumber;
+  f.data.newTree.tree.find(row => row.path === 'src/outlook/hostedSources.js').sha = '0'.repeat(40);
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+
 test('December Dashboard admits the exact six files and requires Dashboard desktop smoke', async () => {
   const scope = 'dashboard-december-reconciliation';
   const f = reviewedBlobFixture(reviewedRoutineReporterBlobs[scope]);
