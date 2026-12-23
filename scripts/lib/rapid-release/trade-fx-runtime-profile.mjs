@@ -1065,6 +1065,7 @@ export const NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID = 'rapid-8ea9afa2c2f7-nom-
 export const NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID = 'rapid-8ea9afa2c2f7-nom-b-devee-install-stage-recovery';
 export const NOM_B_DEVEE_HISTORICAL_CLEANUP_ID = 'rapid-8ea9afa2c2f7-nom-b-devee-historical-fixture-cleanup';
 export const NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID = 'rapid-8ea9afa2c2f7-nom-b-devee-quick-removal-closure';
+export const NOM_B_DEVEE_PR542_REHEARSAL_ID = 'rapid-8ea9afa2c2f7-nom-b-pr542-devee-rehearsal';
 export const VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID = 'rapid-8ea9afa2c2f7-variable-charge-gm-editor-qualification';
 export const isCurrentPendingTraderBaselineQualification = releaseId => currentPendingTraderBaselineQualifications.includes(releaseId)
   || releaseId === NOM_B_DEVEE_ROLLBACK_AFTER_DASHBOARD_QUALIFICATION_ID
@@ -1072,6 +1073,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID
   || releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID
   || releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID
+  || releaseId === NOM_B_DEVEE_PR542_REHEARSAL_ID
   || releaseId === VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID;
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
   ...PENDING_TRADER_LIVE,
@@ -1106,6 +1108,8 @@ reporterHandoverAnchors.set(NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
   [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'NOM_B_DEVEE_HISTORICAL_CLEANUP']);
 reporterHandoverAnchors.set(NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID,
   [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE']);
+reporterHandoverAnchors.set(NOM_B_DEVEE_PR542_REHEARSAL_ID,
+  [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'NOM_B_DEVEE_PR542_REHEARSAL']);
 
 reporterHandoverAnchors.set(VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID,
   [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'VARIABLE_CHARGE_GM_EDITOR']);

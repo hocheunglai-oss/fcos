@@ -1,7 +1,7 @@
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { requireCondition as check } from './contract.mjs';
 import { deveeRollbackFixtureFields, reconcileDeveeRollbackFixture } from './outlook-devee-rollback-fixture.mjs';
-import { historicalDeveePostimage, verifyHistoricalDeveeCascade } from './outlook-devee-rollback-historical-fixture.mjs';
+import { historicalDeveePostimage, verifyFreshDeveeCascade, verifyHistoricalDeveeCascade } from './outlook-devee-rollback-historical-fixture.mjs';
 
 const org = fcosSalesforceEnvironment('devee');
 const groups = ['Body', 'Pdf', 'Other'];
@@ -59,6 +59,75 @@ export function inventoryRollbackFixture(native, plan, { persistedIds = {}, dele
     if (records.length === 1) ids[key] = records[0].Id;
   }
   return reconcileDeveeRollbackFixture({ plan, inventories, persistedIds, deletedIds });
+}
+
+// DEVEE renames newly inserted ports and STEMs. Locate them through the
+// nonce-bearing Account and exact relationships instead of their input names.
+export function readFreshDeveeFixture(native, plan, { submittedAt, persistedIds = {} } = {}) {
+  native.verifyIdentity();
+  const exact = (rows, count) => {
+    check(rows.length === count && rows.every(row => id(row.Id))
+      && new Set(rows.map(row => row.Id)).size === count, 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+    return rows;
+  };
+  const accountSpec = expectedSpec(plan, 'account', {});
+  const [account, duplicate] = native.query(
+    `SELECT Id,CreatedById,CreatedDate,Name,RecordTypeId,Inactive_Suspended__c FROM Account WHERE Name=${apexString(accountSpec.fields.Name)} LIMIT 2`);
+  check(!duplicate, 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+  if (!account) {
+    check(!Object.keys(persistedIds).length, 'DEVEE_FIXTURE_PERSISTED_ROW_MISSING');
+    return { ids: {}, complete: false };
+  }
+  const from = Math.floor(Date.parse(submittedAt) / 1000) * 1000;
+  check(Number.isFinite(from) && from >= Math.floor(plan.issuedAt / 1000) * 1000 && from < plan.expiresAt,
+    'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+  const [creator] = exact(native.query(`SELECT Id FROM User WHERE Username=${apexString(org.username)} AND IsActive=true LIMIT 2`), 1);
+  const created = Date.parse(account.CreatedDate);
+  const belongs = row => row.CreatedById === creator.Id && Date.parse(row.CreatedDate) >= created
+    && Date.parse(row.CreatedDate) < plan.expiresAt;
+  check(created >= from && belongs(account) && id(account.Id), 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+  const audit = 'Id,CreatedById,CreatedDate';
+  const stems = exact(native.query(`SELECT ${audit},Name,Account__c,Port__c,RecordTypeId,Delivery_Date__c FROM STEM__c WHERE Account__c=${apexString(account.Id)} LIMIT 4`), 3);
+  const portId = stems[0].Port__c;
+  check(id(portId) && stems.every(stem => stem.Port__c === portId), 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+  const [port] = exact(native.query(`SELECT ${audit},Name,Port_Area__c,Country__c FROM Port__c WHERE Id=${apexString(portId)} LIMIT 2`), 1);
+  const nominations = exact(native.query(`SELECT ${audit},Name,Account__c,Port__c,STEM__c,RecordTypeId,Expected_Delivery_Date__c,Received__c,Deprecated__c FROM Nomination__c WHERE STEM__c IN (${stems.map(stem => apexString(stem.Id)).join(',')}) LIMIT 4`), 3);
+  check(new Set(nominations.map(row => row.STEM__c)).size === 3, 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+  const scopes = exact(native.query(`SELECT ${audit},Organization_Id__c,Actor_Id__c,OwnerId,Nomination_Id__c,File_SHA256__c,Expires_At__c FROM FCOS_NomB_Pilot_Scope__c WHERE Actor_Id__c=${apexString(plan.actorId)} LIMIT 3`), 2);
+  const grantBody = scopes.find(row => row.File_SHA256__c === plan.hashes[0]);
+  const grantPdf = scopes.find(row => row.File_SHA256__c === plan.hashes[1]);
+  check(grantBody && grantPdf && grantBody.Nomination_Id__c !== grantPdf.Nomination_Id__c,
+    'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+  const mapped = { account, port, grantBody, grantPdf };
+  for (const label of groups) {
+    const nomination = nominations.find(row => label === 'Other'
+      ? !scopes.some(scope => scope.Nomination_Id__c === row.Id) : row.Id === mapped['grant' + label].Nomination_Id__c);
+    const stem = stems.find(row => row.Id === nomination?.STEM__c);
+    check(nomination && stem, 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+    mapped['nom' + label] = nomination;
+    mapped['stem' + label] = stem;
+  }
+  const ids = Object.fromEntries(fixtureKeys.map(key => [key, mapped[key].Id]));
+  check(new Set(Object.values(ids)).size === fixtureKeys.length
+    && Object.entries(persistedIds).every(([key, value]) => ids[key] === value), 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+  const fields = {};
+  for (const key of fixtureKeys) {
+    const row = mapped[key];
+    const spec = expectedSpec(plan, key, ids);
+    const expected = { ...spec.fields };
+    check(belongs(row), 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+    if (key === 'port') expected.Name = expected.Port_Area__c;
+    if (key.startsWith('stem')) {
+      check(/^HK[0-9]{7}T -  - SINGAPORE$/u.test(row.Name), 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+      expected.Name = row.Name;
+    }
+    if (key.startsWith('grant')) expected.Expires_At__c = new Date(Math.floor(plan.expiresAt / 1000) * 1000).toISOString();
+    check(Object.entries(expected).every(([field, value]) =>
+      field === 'Expires_At__c' ? Date.parse(row[field]) === Date.parse(value) : row[field] === value),
+    'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
+    fields[key] = expected;
+  }
+  return { ids, fields, complete: true, creatorId: creator.Id, createdAt: account.CreatedDate };
 }
 
 export function enrollRollbackFixtureApex(plan) {
@@ -130,7 +199,7 @@ function dependencySelectors(relationship, type) {
   return [[child, field]];
 }
 
-export async function assertNoRollbackFixtureDependencies(native, plan, ids, { preflight = false, historicalCleanup = false } = {}) {
+export async function assertNoRollbackFixtureDependencies(native, plan, ids, { preflight = false, historicalCleanup = false, postimage } = {}) {
   const queries = [];
   const groupsByType = new Map();
   for (const key of fixtureKeys) {
@@ -148,6 +217,7 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids, { p
     for (const relationship of description.childRelationships) {
       if (relationship.deprecatedAndHidden === true) continue;
       if (historicalCleanup && verifyHistoricalDeveeCascade(native, plan, type, relationship, parentIds)) continue;
+      if (postimage && verifyFreshDeveeCascade(native, plan, type, relationship, parentIds, postimage)) continue;
       const named = [
         ['RecordAction', 'RecordId', 'RecordActions'],
         ...(type === 'Account' ? [['SocialPersona', 'ParentId', 'Personas']] : []),
@@ -182,16 +252,19 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids, { p
   }
 }
 
-export function cleanupRollbackFixtureApex(plan, ids, { historicalCleanup = false } = {}) {
+export function cleanupRollbackFixtureApex(plan, ids, { historicalCleanup = false, postimage } = {}) {
   check(Object.values(ids).every(id), 'DEVEE_ROLLBACK_INVALID_DELETE_ID');
   const actions = [...fixtureKeys].reverse().filter(key => ids[key]).map(key => {
     const spec = historicalCleanup ? historicalDeveePostimage(plan, key) : expectedSpec(plan, key, ids);
     check(!historicalCleanup || ids[key] === spec.id, 'DEVEE_ROLLBACK_HISTORICAL_FIXTURE_SCOPE_MISMATCH');
-    const { type, fields } = spec;
+    const { type } = spec;
+    const fields = postimage ? { ...spec.fields, ...postimage.fields[key], CreatedById: postimage.creatorId } : spec.fields;
+    check(!postimage || (postimage.complete === true && id(postimage.creatorId) && postimage.ids[key] === ids[key]),
+      'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
     check(id(ids[key]), 'DEVEE_ROLLBACK_INVALID_DELETE_ID');
     const constraints = Object.entries(fields).filter(([field]) =>
       ['Name', 'STEM__c', 'Account__c', 'Port__c', 'Actor_Id__c', 'Organization_Id__c',
-        'Nomination_Id__c', 'File_SHA256__c', 'OwnerId'].includes(field))
+        'Nomination_Id__c', 'File_SHA256__c', 'OwnerId', 'CreatedById'].includes(field))
       .map(([field, value]) => field + '=' + apexString(value));
     return `List<${type}> ${key} = [SELECT Id FROM ${type} WHERE Id='${ids[key]}' AND ${constraints.join(' AND ')} FOR UPDATE];
 System.assertEquals(1,${key}.size()); delete ${key};`;
