@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planDeveeRollbackFixture } from '../scripts/lib/rapid-release/outlook-devee-rollback-fixture.mjs';
+import { deveeRollbackFixtureFields, planDeveeRollbackFixture } from '../scripts/lib/rapid-release/outlook-devee-rollback-fixture.mjs';
 import { assertNoRollbackFixtureDependencies, cleanupRollbackFixtureApex, enrollRollbackFixtureApex,
-  inventoryRollbackFixture } from '../scripts/lib/rapid-release/outlook-devee-rollback-native-data.mjs';
+  inventoryRollbackFixture, readFreshDeveeFixture } from '../scripts/lib/rapid-release/outlook-devee-rollback-native-data.mjs';
 
 const makeId = value => String(value).padStart(18, '0');
 const keys = ['account', 'port', 'stemBody', 'stemPdf', 'stemOther', 'nomBody', 'nomPdf', 'nomOther', 'grantBody', 'grantPdf'];
@@ -121,4 +121,47 @@ test('Account social personas remain a required read and index-free event rows d
   await assertNoRollbackFixtureDependencies(native, plan, { account: ids.account });
   await assert.rejects(assertNoRollbackFixtureDependencies({ ...native, query: () => [{ Id: ids.account }] },
     plan, { account: ids.account }), /FOREIGN_FIXTURE_DEPENDENCY/u);
+});
+
+test('fresh DEVEE inventory follows the owned graph through provider-generated names and expiry', () => {
+  const actor = makeId(96);
+  const fresh = planDeveeRollbackFixture({ ...plan, issuedAt: plan.issuedAt + 345, expiresAt: plan.expiresAt + 345 });
+  const submittedAt = new Date(fresh.issuedAt + 30).toISOString();
+  const createdAt = new Date(plan.issuedAt + 1000).toISOString();
+  const data = {};
+  for (const [key, Id] of Object.entries(ids)) {
+    const { fields } = deveeRollbackFixtureFields({ plan: fresh, key, ids, now: fresh.issuedAt });
+    data[key] = { ...fields, Id, CreatedById: actor, CreatedDate: createdAt };
+  }
+  data.port.Name = 'SINGAPORE';
+  for (const [index, label] of ['Body', 'Pdf', 'Other'].entries()) data['stem' + label].Name = `HK262108${index}T -  - SINGAPORE`;
+  for (const key of ['grantBody','grantPdf']) data[key].Expires_At__c = new Date(plan.expiresAt).toISOString();
+  const native = {
+    verifyIdentity() {},
+    query(sql) {
+      const type = / FROM ([A-Za-z_]+)/u.exec(sql)[1];
+      if (type === 'User') return [{ Id: actor }];
+      if (type === 'Account') return [data.account];
+      if (type === 'Port__c') {
+        assert.match(sql, new RegExp("WHERE Id='" + ids.port + "'"));
+        return [data.port];
+      }
+      if (type === 'STEM__c') return [data.stemOther, data.stemBody, data.stemPdf];
+      if (type === 'Nomination__c') return [data.nomPdf, data.nomOther, data.nomBody];
+      assert.equal(type, 'FCOS_NomB_Pilot_Scope__c');
+      return [data.grantPdf, data.grantBody];
+    },
+  };
+  const result = readFreshDeveeFixture(native, fresh, { submittedAt });
+  assert.deepEqual(result.ids, ids);
+  assert.equal(result.complete, true);
+  assert.equal(result.fields.port.Name, 'SINGAPORE');
+  assert.equal(result.fields.grantBody.Expires_At__c, data.grantBody.Expires_At__c);
+  const cleanup = cleanupRollbackFixtureApex(fresh, ids, { postimage: result });
+  assert.ok(cleanup.includes("Name='HK2621080T -  - SINGAPORE'"));
+  assert.ok(cleanup.includes("CreatedById='" + actor + "'"));
+  assert.throws(() => readFreshDeveeFixture(native, fresh, { submittedAt, persistedIds: { ...ids, nomBody: ids.nomOther } }),
+    /FRESH_POSTIMAGE_MISMATCH/u);
+  data.nomOther.CreatedById = makeId(92);
+  assert.throws(() => readFreshDeveeFixture(native, fresh, { submittedAt }), /FRESH_POSTIMAGE_MISMATCH/u);
 });
