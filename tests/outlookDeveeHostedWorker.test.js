@@ -30,6 +30,7 @@ test('hosted worker uses the current OIDC credential on each private read', asyn
   const worker = createOutlookDeveeHostedWorker({
     env: runtime,
     getBlob: async (_path, config) => { options.push(config); return null; },
+    putBlob: async () => assert.fail('No write expected'),
   });
   const request = () => new Request(identity, { method: 'POST', headers: { origin } });
   assert.equal((await worker(request())).status, 409);

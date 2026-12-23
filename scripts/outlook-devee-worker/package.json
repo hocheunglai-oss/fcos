@@ -1,0 +1,8 @@
+{
+  "name": "fcos-outlook-devee-worker",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@vercel/blob": "3.0.1"
+  }
+}

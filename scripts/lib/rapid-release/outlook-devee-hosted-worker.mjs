@@ -1,4 +1,3 @@
-import { get, put } from '@vercel/blob';
 import { outlookPilotBinding, verifyOutlookPilotToken } from '../../../api/_outlookPilotMailbox.js';
 import { canonical, digest, requireCondition as check } from './outlook-devee-wire.mjs';
 import { createDeveeBlobLease, createHostedDeveeBlobJournal } from './outlook-devee-blob-journal.mjs';
@@ -16,7 +15,7 @@ const respond = (status, body) => Response.json(body, { status, headers: { 'cach
 const exact = (value, keys) => value && typeof value === 'object' && Object.keys(value).length === keys.length
   && keys.every(key => Object.hasOwn(value, key));
 
-export function createOutlookDeveeHostedWorker({ env, getBlob = get, putBlob = put,
+export function createOutlookDeveeHostedWorker({ env, getBlob, putBlob,
   verifyPilot = verifyOutlookPilotToken, execute = runDeveeJwtRollback, now = Date.now } = {}) {
   check(env.BLOB_STORE_ID === storeId && (!env.VERCEL_PROJECT_ID || env.VERCEL_PROJECT_ID === projectId)
     && ['production','preview'].includes(env.VERCEL_ENV) && /^dpl_[A-Za-z0-9]+$/u.test(env.VERCEL_DEPLOYMENT_ID)
@@ -24,6 +23,7 @@ export function createOutlookDeveeHostedWorker({ env, getBlob = get, putBlob = p
     && /^[a-f0-9]{64}$/u.test(env.FCOS_DEVEE_WORKER_OAUTH_CLIENT_SHA ?? '')
     && env.FCOS_DEVEE_WORKER_OPERATOR_CERT && env.VERCEL_OIDC_TOKEN,
   'DEVEE_WORKER_WRONG_DEPLOYMENT');
+  check(typeof getBlob === 'function' && typeof putBlob === 'function', 'DEVEE_WORKER_STORAGE_REQUIRED');
   const pilot = outlookPilotBinding({ ...env, FCOS_OUTLOOK_PILOT_SCOPE: 'NomB.PreviewIdentity' });
   check(pilot, 'DEVEE_WORKER_MAILBOX_BINDING_REQUIRED');
   const prefix = 'pr542/' + env.VERCEL_DEPLOYMENT_ID.toLowerCase();
@@ -171,9 +171,9 @@ export function createOutlookDeveeHostedWorker({ env, getBlob = get, putBlob = p
   };
 }
 
-export default async function worker(request) {
+export async function runOutlookDeveeHostedWorker(request, dependencies) {
   try {
-    return await createOutlookDeveeHostedWorker({ env: process.env })(request);
+    return await createOutlookDeveeHostedWorker(dependencies)(request);
   } catch {
     return respond(503, { code: 'DEVEE_WORKER_CONFIGURATION_REQUIRED' });
   }

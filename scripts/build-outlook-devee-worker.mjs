@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const dependencies = join(root, 'scripts/outlook-devee-worker');
 const destination = process.argv[2];
 const reviewer = process.argv[3];
 assert((process.argv.length === 3 || process.argv.length === 4) && destination && isAbsolute(destination)
@@ -43,8 +44,9 @@ await json(join(func, '.vc-config.json'), { runtime: 'nodejs24.x', handler: 'ind
 const result = await build({
   absWorkingDir: root, bundle: true, platform: 'node', format: 'cjs', target: 'node24',
   legalComments: 'none', metafile: true, write: false,
-  stdin: { resolveDir: root, sourcefile: 'outlook-devee-vercel-adapter.mjs', contents: `
-    import worker from ${JSON.stringify(entry)};
+  stdin: { resolveDir: dependencies, sourcefile: 'outlook-devee-vercel-adapter.mjs', contents: `
+    import { get, put } from '@vercel/blob';
+    import { runOutlookDeveeHostedWorker } from ${JSON.stringify(entry)};
     import { Readable } from 'node:stream';
     async function handler(req, res) {
       try {
@@ -57,7 +59,7 @@ const result = await build({
         const url = new URL(req.url, 'https://' + (headers.get('host') || 'invalid'));
         const init = { method, headers };
         if (method !== 'GET' && method !== 'HEAD') { init.body = Readable.toWeb(req); init.duplex = 'half'; }
-        const response = await worker(new Request(url, init));
+        const response = await runOutlookDeveeHostedWorker(new Request(url, init), { env: process.env, getBlob: get, putBlob: put });
         if (!(response instanceof Response)) throw new Error('Invalid worker response');
         res.statusCode = response.status;
         response.headers.forEach((value, key) => res.setHeader(key, value));
@@ -68,7 +70,8 @@ const result = await build({
     export default handler;
   ` }
 });
-const inputs = Object.keys(result.metafile.inputs).filter(p => p !== 'outlook-devee-vercel-adapter.mjs').sort();
+const adapterPath = relative(root, join(dependencies, 'outlook-devee-vercel-adapter.mjs')).split(sep).join('/');
+const inputs = Object.keys(result.metafile.inputs).filter(path => path !== adapterPath).sort();
 assert(inputs.length > 0, 'No source inputs');
 const source = [];
 for (const input of inputs) {
@@ -78,7 +81,10 @@ for (const input of inputs) {
   assert(!/(^|[\\/])\.env(?:[.\\/]|$)|\.(?:pdf|pem|key|p12|pfx)$/i.test(rel), 'Sensitive file cannot be bundled');
   source.push([rel.split(sep).join('/'), hash(await readFile(path))]);
 }
-for (const name of ['package.json', 'package-lock.json', 'scripts/build-outlook-devee-worker.mjs']) source.push([name, hash(await readFile(join(root, name)))]);
+for (const name of ['package.json', 'package-lock.json', 'scripts/build-outlook-devee-worker.mjs',
+  'scripts/outlook-devee-worker/package.json', 'scripts/outlook-devee-worker/package-lock.json']) {
+  source.push([name, hash(await readFile(join(root, name)))]);
+}
 source.sort((a, b) => a[0].localeCompare(b[0], 'en'));
 const sourceDigest = hash(JSON.stringify(source));
 assert.equal(result.outputFiles.length, 1, 'Expected one bundle');
