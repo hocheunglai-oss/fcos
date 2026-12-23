@@ -14,7 +14,7 @@ import {
   ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, ELEKTRA_BDN_LIVE, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
   VARIABLE_CHARGE_PAIRED_GM_RELEASE, VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES,
   ELEKTRA_POST_DOLPHIN_LIVE, NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID,
-  NOM_B_DEVEE_PR542_GM_LIVE_ID, NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE,
+  NOM_B_DEVEE_FILING_DIAGNOSTICS_QUALIFICATION_ID, NOM_B_DEVEE_PR542_GM_LIVE_ID, NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
@@ -320,6 +320,15 @@ test('post-GM DEVEE rehearsal qualifies only against the exact live GM build', a
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /QUALIFICATION_ONLY/u);
   assert.throws(() => createManifest({ ...options, previous: { ...options.previous, deploymentId: 'dpl_other' } }),
     /NOM_B_DEVEE_PR542_GM_LIVE/u);
+
+  const diagnostics = createManifest({ ...options, releaseId: NOM_B_DEVEE_FILING_DIAGNOSTICS_QUALIFICATION_ID });
+  assert.notEqual(diagnostics.releaseId, manifest.releaseId);
+  assert.equal(diagnostics.build.buildId, manifest.build.buildId);
+  await requireTradeFxRuntimeAdmission({ manifest: diagnostics, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: diagnostics, phase: 'promote' }), /QUALIFICATION_ONLY/u);
+  assert.throws(() => createManifest({
+    ...options, releaseId: diagnostics.releaseId, previous: { ...options.previous, deploymentId: 'dpl_other' },
+  }), /NOM_B_DEVEE_FILING_DIAGNOSTICS/u);
 });
 
 test('dedicated NOM B client can stage with existing runtime and filing disabled', async () => {
