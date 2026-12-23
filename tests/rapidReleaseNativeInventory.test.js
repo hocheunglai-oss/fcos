@@ -117,6 +117,37 @@ test('handover audits pending rapid chains, preserves staged decisions, and igno
   await assert.rejects(collectRapidJournalState(input), /ACTOR_OR_RECORD_INVALID/);
 });
 
+test('only the recovery handover can preserve the exact succeeded DEVEE install intent', async () => {
+  const { collectRapidJournalState } = await import('../scripts/lib/rapid-release/handover-adapter.mjs');
+  const { digest } = await import('../scripts/lib/rapid-release/contract.mjs');
+  const { NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID } = await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const { deveeRollbackMetadata, originalDeveeRollbackInstall } = await import('../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs');
+  const original = originalDeveeRollbackInstall;
+  const manifestHash = 'fc160c8fe77fa4fe21491efaccde5b328d67e5ad0e8b97a6642c95b6d45b2b3a';
+  const releaseId = 'outlook-devee-rollback-' + manifestHash.slice(0, 24);
+  const common = { schemaVersion: 1, kind: 'fcos_rapid_release_event', releaseId, manifestHash };
+  const data = { operationId: manifestHash + ':install', planHash: manifestHash, kind: 'install',
+    archiveSha256: deveeRollbackMetadata.installSha256, ownerReceiptId: original.handoverReceiptId };
+  const intent = { ...common, event: 'outlook_devee_rollback_metadata.intent', sequence: 0, previousHash: null,
+    data: { ...data, submittedAt: '2026-12-23T01:24:16.004Z', validationId: null } };
+  const submission = { ...common, event: 'outlook_devee_rollback_metadata.submitted', sequence: 1,
+    previousHash: digest(intent), data: { ...data, jobId: original.jobId } };
+  const record = (id, payload) => ({ id, creator: { id: 265701760 }, payload: { ...payload, recordHash: digest(payload) } });
+  const rows = [record(original.intentId, intent), record(original.submissionId, submission)];
+  const read = (id, records) => collectRapidJournalState({
+    manifest: { releaseId: id }, actorIds: [265701760], pages: async () => records,
+  });
+  const recovery = await read(NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, rows);
+  const routine = await read('unrelated-qualification', rows);
+  assert.equal(recovery.unresolvedProduction, 0);
+  assert.equal(routine.unresolvedProduction, 1);
+  assert.equal(recovery.digest, routine.digest);
+  assert.equal((await read(NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, rows.slice(0, 1))).unresolvedProduction, 1);
+  const otherJob = { ...submission, data: { ...submission.data, jobId: '0AfHF000007RVF40AO' } };
+  assert.equal((await read(NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, [rows[0], record(original.submissionId, otherJob)]))
+    .unresolvedProduction, 1);
+});
+
 test('native active handover requires complete pinned receipt and unambiguous activation variables', async () => {
   const { readActiveHandover } = await import('../scripts/lib/rapid-release/handover-adapter.mjs');
   let enabled = 'true', pointer = '200';

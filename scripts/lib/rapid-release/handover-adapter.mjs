@@ -9,7 +9,8 @@ import { DeploymentJournal, validateChain, pendingOperations } from './journal.m
 import { stageRelease } from './engine.mjs';
 import { runStagedSmoke } from './smoke.mjs';
 import { qualifyDownloadedArtifact } from '../../rapid-release-artifact.mjs';
-import { isCurrentPendingTraderBaselineQualification } from './trade-fx-runtime-profile.mjs';
+import { isCurrentPendingTraderBaselineQualification, NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID } from './trade-fx-runtime-profile.mjs';
+import { originalDeveeRollbackInstall } from './outlook-devee-rollback-metadata.mjs';
 
 
 export function assertHandoverLiveBaseline({ plan, manifest, current }) {
@@ -60,7 +61,15 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
       requireCondition(!manifest || sameManifest, 'HANDOVER_QUALIFICATION_RELEASE_ID_ALREADY_BOUND');
       if (sameManifest) continue;
     }
-    unresolvedProduction += pendingOperations(chain).length;
+    const [intent, submission] = chain;
+    const original = originalDeveeRollbackInstall;
+    // This one DEVEE install already succeeded natively. Retain both records
+    // in the audit digest and let the successor verify and close the intent.
+    const recoveringDeveeInstall = ignoredQualification.releaseId === NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID
+      && chain.length === 2
+      && intent.id === original.intentId && intent.payload.recordHash === original.intentHash
+      && submission.id === original.submissionId && submission.payload.recordHash === original.submissionHash;
+    if (!recoveringDeveeInstall) unresolvedProduction += pendingOperations(chain).length;
     evidence.push(...chain.map(row => row.payload));
   }
   evidence.sort((a,b) => a.releaseId.localeCompare(b.releaseId) || a.sequence - b.sequence);
