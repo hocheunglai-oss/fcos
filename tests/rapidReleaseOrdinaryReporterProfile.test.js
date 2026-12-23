@@ -332,6 +332,23 @@ test('post-GM DEVEE rehearsal qualifies only against the exact live GM build', a
   }), /NOM_B_DEVEE_FILING_DIAGNOSTICS/u);
 });
 
+test('post-Hong Kong DEVEE rehearsal admits the new live build for qualification only', async () => {
+  const options = {
+    controllerSha, candidate: NOM_B_DEVEE_POST_HK_SOURCE, previous: NOM_B_DEVEE_POST_HK_LIVE,
+    publicEnvironment, paths: [], releaseId: NOM_B_DEVEE_POST_HK_QUALIFICATION_ID,
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+      { id: 'terms_management', path: '/terms-management' }],
+  };
+  const manifest = createManifest(options);
+  validateManifest(manifest);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /QUALIFICATION_ONLY/u);
+  assert.throws(() => createManifest({ ...options, candidate: NOM_B_DEVEE_PR542_GM_SOURCE }),
+    /NOM_B_DEVEE_POST_HK/u);
+  assert.throws(() => createManifest({ ...options, previous: NOM_B_DEVEE_PR542_GM_LIVE }),
+    /NOM_B_DEVEE_POST_HK/u);
+});
+
 test('dedicated NOM B client can stage with existing runtime and filing disabled', async () => {
   const { nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId } = await import('../scripts/lib/rapid-release/routine-reporter-scope.mjs');
   const previous = {
