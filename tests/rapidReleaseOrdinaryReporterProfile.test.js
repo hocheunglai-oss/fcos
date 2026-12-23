@@ -354,6 +354,19 @@ test('post-Hong Kong DEVEE rehearsal admits the new live build for qualification
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: workerDiagnostic, phase: 'promote' }), /QUALIFICATION_ONLY/u);
   assert.throws(() => createManifest({ ...options, releaseId: workerDiagnostic.releaseId, previous: NOM_B_DEVEE_PR542_GM_LIVE }),
     /NOM_B_DEVEE_WORKER_409/u);
+
+  const { NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID: releaseId } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  assert.ok(![manifest.releaseId, workerDiagnostic.releaseId].includes(releaseId));
+  const stageAdmission = createManifest({ ...options, releaseId });
+  await requireTradeFxRuntimeAdmission({ manifest: stageAdmission, phase: 'handover-qualification' });
+  for (const phase of ['stage', 'promote', 'rollback']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: stageAdmission, phase }), /QUALIFICATION_ONLY/u);
+  }
+  assert.throws(() => createManifest({ ...options, releaseId, previous: NOM_B_DEVEE_PR542_GM_LIVE }),
+    /NOM_B_DISABLED_FILING_STAGE_ADMISSION/u);
+  assert.throws(() => createManifest({ ...options, releaseId, candidate: NOM_B_DEVEE_PR542_GM_SOURCE }),
+    /NOM_B_DISABLED_FILING_STAGE_ADMISSION/u);
 });
 
 test('dedicated NOM B client can stage with existing runtime and filing disabled', async () => {
