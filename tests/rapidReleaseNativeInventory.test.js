@@ -120,7 +120,8 @@ test('handover audits pending rapid chains, preserves staged decisions, and igno
 test('only the recovery handover can preserve the exact succeeded DEVEE install intent', async () => {
   const { collectRapidJournalState } = await import('../scripts/lib/rapid-release/handover-adapter.mjs');
   const { digest } = await import('../scripts/lib/rapid-release/contract.mjs');
-  const { NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID } = await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const { DeploymentJournal } = await import('../scripts/lib/rapid-release/journal.mjs');
+  const { NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID } = await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
   const { deveeRollbackMetadata, originalDeveeRollbackInstall } = await import('../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs');
   const original = originalDeveeRollbackInstall;
   const manifestHash = 'fc160c8fe77fa4fe21491efaccde5b328d67e5ad0e8b97a6642c95b6d45b2b3a';
@@ -138,14 +139,29 @@ test('only the recovery handover can preserve the exact succeeded DEVEE install 
     manifest: { releaseId: id }, actorIds: [265701760], pages: async () => records,
   });
   const recovery = await read(NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, rows);
+  const corrected = await read(NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, rows);
   const routine = await read('unrelated-qualification', rows);
   assert.equal(recovery.unresolvedProduction, 0);
+  assert.equal(corrected.unresolvedProduction, 0);
   assert.equal(routine.unresolvedProduction, 1);
   assert.equal(recovery.digest, routine.digest);
   assert.equal((await read(NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, rows.slice(0, 1))).unresolvedProduction, 1);
   const otherJob = { ...submission, data: { ...submission.data, jobId: '0AfHF000007RVF40AO' } };
   assert.equal((await read(NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, [rows[0], record(original.submissionId, otherJob)]))
     .unresolvedProduction, 1);
+  const checkStage = (releaseId, handoverQualification, records) => new DeploymentJournal({
+    github: { pages: async () => records }, actorIds: [265701760], manifestHash: 'a'.repeat(64), releaseId, handoverQualification,
+  }).assertNoUnresolvedOtherRelease();
+  // The protected stage's pre-intent and post-smoke reads use this same journal.
+  await checkStage(NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, true, rows);
+  await assert.rejects(checkStage(NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, false, rows), /EARLIER_RELEASE_OUTCOME_UNRESOLVED/);
+  await assert.rejects(checkStage(NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, true, rows), /EARLIER_RELEASE_OUTCOME_UNRESOLVED/);
+  await assert.rejects(checkStage(NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, true,
+    [rows[0], record(original.submissionId, otherJob)]), /EARLIER_RELEASE_OUTCOME_UNRESOLVED/);
+  const production = { ...common, releaseId: 'other-production', event: 'promote.intent', sequence: 0, previousHash: null,
+    data: { operationId: 'other-production-promote' } };
+  await assert.rejects(checkStage(NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, true,
+    [...rows, record(999, production)]), /EARLIER_RELEASE_OUTCOME_UNRESOLVED/);
 });
 
 test('native active handover requires complete pinned receipt and unambiguous activation variables', async () => {
