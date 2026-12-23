@@ -27,6 +27,14 @@ export const outlookStartupScope = 'outlook-startup-nom-b';
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'hk-itemized-variable-charges': [
+    ['api/_variableCharges.js', 'e708ebea51af8082266a87d41b91c3004b01ccb4', '7aec1c552ddbbe18a51a7a4cd5a081ccc6f3a4d4'],
+    ['e2e/fixtures/variable-charge-review.jsx', '5f1156a8a51f333dc24f3c510532d93cacc92eca', '2d031b11acca9808b98ee31bdf9b088a312fbc5b'],
+    ['e2e/variable-charge-review.spec.js', '6733cc28d90a170484be99ff8a7229dbc2e2f923', 'c676b664f7f7e480c1249f6930513a40054e87e3'],
+    ['src/components/payments/VariableCharges.jsx', '525552ec329a0e0995e639c3e08181eff740201b', '7c0f715288c1765bc5eb18028bb80467bf94eb49'],
+    ['tests/variableChargePairedWrites.test.js', 'aa15d328460c7e9cf783652d38179239d870116e', '24b5d2d66fbdb476f2767cb7c3204b3c990be349'],
+    ['tests/variableChargeReviewToggle.test.js', '30dc69d5981e7bc106d22365fb87a244a52f5e3b', 'b5643f6a7129625d8d16257b484daf034fefade1'],
+  ],
   'variable-charge-gm-editor': [
     ['e2e/variable-charge-review.spec.js', 'e05328456af379e0f405127c881953b531f3ed0c', '6733cc28d90a170484be99ff8a7229dbc2e2f923'],
     ['src/components/payments/VariableCharges.jsx', '977b40c36864accef8fc2f6ea4ad1218e61f6073', '525552ec329a0e0995e639c3e08181eff740201b'],
