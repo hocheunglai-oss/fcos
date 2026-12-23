@@ -8,7 +8,7 @@ import { advanceDeveeRollbackMetadata, deveeRollbackMetadata, originalDeveeRollb
   originalDeveeQuickRemoval } from './outlook-devee-rollback-metadata.mjs';
 import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
 import { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope, rollbackScopeHash } from './outlook-devee-wire.mjs';
-import { pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
+import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 export { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope, rollbackScopeHash } from './outlook-devee-wire.mjs';
 import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
 import { runDeveeJwtRollback } from './outlook-devee-jwt-rollback-client.mjs';
@@ -109,8 +109,8 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
           const originalLink = intervening ? previous.plan.supersedes : parent;
           check(originalLink?.deploymentId === pr542DeveeRehearsal.predecessorReceipt
             && originalLink.controllerSha === pr542DeveeRehearsal.predecessorController
-            && (!intervening || (previous.plan.candidateSha === live.sha
-              && previous.plan.previousProductionId === live.deploymentId
+            && (!intervening || (previous.plan.candidateSha === pr542DeveeRehearsalGmBaseline.sha
+              && previous.plan.previousProductionId === pr542DeveeRehearsalGmBaseline.deploymentId
               && originalLink.deploymentId < parent.deploymentId)),
           'DEVEE_PR542_REHEARSAL_EXACT_PREDECESSOR_REQUIRED');
           const originalRehearsal = intervening ? await verifyLinkedHandover(originalLink) : previous;

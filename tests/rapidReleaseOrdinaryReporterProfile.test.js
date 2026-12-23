@@ -14,6 +14,7 @@ import {
   ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, ELEKTRA_BDN_LIVE, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
   VARIABLE_CHARGE_PAIRED_GM_RELEASE, VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES,
   ELEKTRA_POST_DOLPHIN_LIVE, NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID,
+  NOM_B_DEVEE_POST_HK_QUALIFICATION_ID, NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE,
   NOM_B_DEVEE_FILING_DIAGNOSTICS_QUALIFICATION_ID, NOM_B_DEVEE_PR542_GM_LIVE_ID, NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
@@ -329,6 +330,23 @@ test('post-GM DEVEE rehearsal qualifies only against the exact live GM build', a
   assert.throws(() => createManifest({
     ...options, releaseId: diagnostics.releaseId, previous: { ...options.previous, deploymentId: 'dpl_other' },
   }), /NOM_B_DEVEE_FILING_DIAGNOSTICS/u);
+});
+
+test('post-Hong Kong DEVEE rehearsal admits the new live build for qualification only', async () => {
+  const options = {
+    controllerSha, candidate: NOM_B_DEVEE_POST_HK_SOURCE, previous: NOM_B_DEVEE_POST_HK_LIVE,
+    publicEnvironment, paths: [], releaseId: NOM_B_DEVEE_POST_HK_QUALIFICATION_ID,
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+      { id: 'terms_management', path: '/terms-management' }],
+  };
+  const manifest = createManifest(options);
+  validateManifest(manifest);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /QUALIFICATION_ONLY/u);
+  assert.throws(() => createManifest({ ...options, candidate: NOM_B_DEVEE_PR542_GM_SOURCE }),
+    /NOM_B_DEVEE_POST_HK/u);
+  assert.throws(() => createManifest({ ...options, previous: NOM_B_DEVEE_PR542_GM_LIVE }),
+    /NOM_B_DEVEE_POST_HK/u);
 });
 
 test('dedicated NOM B client can stage with existing runtime and filing disabled', async () => {
