@@ -4,12 +4,35 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { load } from 'js-yaml';
 import { PGlite } from '@electric-sql/pglite';
-import { closePreparedHandover } from '../scripts/rapid-release-handover-recovery.mjs';
+import { closePreparedHandover, reportClosureCredentialIntentFailure } from '../scripts/rapid-release-handover-recovery.mjs';
 import { bootstrapRequest, claimBootstrap, createBootstrapPlan, readBootstrapDatabase } from '../scripts/lib/rapid-release/bootstrap.mjs';
 import { verifyLockedBootstrap } from '../scripts/lib/rapid-release/bootstrap-admission.mjs';
 import { bootstrapSuccessorRef, bootstrapSuccessorRequest, createBootstrapSuccessorPlan } from '../scripts/lib/rapid-release/bootstrap-successor.mjs';
 import { canonical, createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { handoverDigest, handoverPins, readHandoverSnapshot } from '../scripts/lib/rapid-release/handover.mjs';
+
+test('closure credential-intent diagnostics report fixed signals without retrying or exposing provider text', async () => {
+  const request = Object.freeze({ input: 'unchanged' });
+  const result = Object.freeze({ state: 'fresh' });
+  const logged = [];
+  let calls = 0;
+  let failure;
+  const receiver = { async begin(value) {
+    calls++;
+    assert.equal(value, request);
+    if (failure) throw failure;
+    return result;
+  } };
+  const wrapped = reportClosureCredentialIntentFailure(receiver, value => logged.push(value));
+  assert.equal(await wrapped.begin(request), result);
+  assert.deepEqual(logged, []);
+  failure = new Error('DATABASE_AUTH_ROLE_PREFLIGHT_UNAVAILABLE');
+  await assert.rejects(wrapped.begin(request), error => error === failure);
+  failure = new Error('Raw provider diagnostics and private context');
+  await assert.rejects(wrapped.begin(request), error => error === failure);
+  assert.equal(calls, 3);
+  assert.deepEqual(logged, ['DATABASE_AUTH_ROLE_PREFLIGHT_UNAVAILABLE', 'HANDOVER_RECOVERY_DATABASE_INTENT_UNCLASSIFIED']);
+});
 
 const path = '.github/workflows/fcos-rapid-handover-recovery.yml';
 const originalPath = '.github/workflows/fcos-rapid-handover.yml';
