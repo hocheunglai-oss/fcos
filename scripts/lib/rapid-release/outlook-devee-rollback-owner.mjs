@@ -4,7 +4,8 @@ import { DeploymentJournal } from './journal.mjs';
 import { assertFrozenWorkflow, assertPermanentHandover } from './providers.mjs';
 import { lockOutlookDeveePilot, verifyOutlookDeveePilotCredentials } from './outlook-devee-pilot-owner.mjs';
 import { verifyProformaDateDeveeGithub } from './proforma-date-devee-owner.mjs';
-import { advanceDeveeRollbackMetadata, deveeRollbackMetadata, originalDeveeRollbackInstall } from './outlook-devee-rollback-metadata.mjs';
+import { advanceDeveeRollbackMetadata, deveeRollbackMetadata, originalDeveeRollbackInstall,
+  originalDeveeQuickRemoval } from './outlook-devee-rollback-metadata.mjs';
 import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
 import { NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE } from './trade-fx-runtime-profile.mjs';
 import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
@@ -77,10 +78,14 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run })
         assertFrozenWorkflow({ github, controllerSha, dispatcherSha: branch.commit.sha,
           path: '.github/workflows/fcos-outlook-devee-pilot.yml' }),
       ]);
+      const quickRemovalOwner = parent.deploymentId === originalDeveeQuickRemoval.ownerReceiptId
+        && parent.controllerSha === originalDeveeQuickRemoval.controllerSha
+        && parent.handoverId === rollbackHandoverId(originalDeveeQuickRemoval.controllerSha);
       return { receiptId, orgId: deveeRollbackMetadata.orgId, planHash: rollbackScopeHash,
-        historicalCleanup: parent.deploymentId === historicalDeveeFixture.controllerReceipt
+        historicalCleanup: quickRemovalOwner || (parent.deploymentId === historicalDeveeFixture.controllerReceipt
           && parent.controllerSha === historicalDeveeFixture.controllerSha
-          && parent.handoverId === rollbackHandoverId(historicalDeveeFixture.controllerSha),
+          && parent.handoverId === rollbackHandoverId(historicalDeveeFixture.controllerSha)),
+        adoptOriginalRemoval: kind === 'remove' && quickRemovalOwner,
         mode: kind === 'install' ? 'install' : 'cleanup',
         adoptOriginalInstall: kind === 'install' && parent.deploymentId === originalDeveeRollbackInstall.handoverReceiptId
           && parent.controllerSha === originalDeveeRollbackInstall.controllerSha
