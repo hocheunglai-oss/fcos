@@ -30,6 +30,7 @@ export const pr542DeveeRehearsal = Object.freeze({
   applicationSha: '305c034b57f953001d2c338afb15d0669ee4a5c7',
   predecessorReceipt: 8785985255,
   predecessorController: 'bf06a58866561b332fa8a50f4d79e0dd7a068451',
+  interveningController: '2969bd0c100746eb04f9a53d017664b52c36ec75',
   cleanupControllerReceipt: 8784094693,
   cleanupController: '71b20dc9a9dfbe7e632d2883a5cc592e53dd15ec',
   cleanupReceipt: 8781657478,

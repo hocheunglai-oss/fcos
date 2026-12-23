@@ -89,22 +89,35 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
         && active.plan.previousProductionId === live.deploymentId,
       'DEVEE_ROLLBACK_HANDOVER_SCOPE_MISMATCH');
       if (pr542) {
-        check(parent.deploymentId === pr542DeveeRehearsal.predecessorReceipt
-          && parent.controllerSha === pr542DeveeRehearsal.predecessorController,
+        check(parent.controllerSha === pr542DeveeRehearsal.predecessorController
+          || parent.controllerSha === pr542DeveeRehearsal.interveningController,
         'DEVEE_PR542_REHEARSAL_EXACT_PREDECESSOR_REQUIRED');
       }
       if (verifiedParentDigest !== digest(parent)) {
-        const parentRecord = await github.read(api + '/deployments/' + parent.deploymentId);
-        const previous = assertPermanentHandover(parentRecord, { controllerSha: parent.controllerSha }, ownerId);
+        async function verifyLinkedHandover(link) {
+          const record = await github.read(api + '/deployments/' + link.deploymentId);
+          const verified = assertPermanentHandover(record, { controllerSha: link.controllerSha }, ownerId);
+          check(record.id === link.deploymentId && verified.planHash === link.planHash
+            && verified.handoverId === link.handoverId && verified.databaseReceiptId === link.databaseReceiptId
+            && verified.nativeCoordinatorReadbackDigest === link.nativeCoordinatorReadbackDigest,
+          'DEVEE_ROLLBACK_NATIVE_PARENT_MISMATCH');
+          return verified;
+        }
+        const previous = await verifyLinkedHandover(parent);
         if (pr542) {
-          check(previous.plan.supersedes?.deploymentId === pr542DeveeRehearsal.cleanupControllerReceipt
-            && previous.plan.supersedes.controllerSha === pr542DeveeRehearsal.cleanupController,
+          const intervening = parent.controllerSha === pr542DeveeRehearsal.interveningController;
+          const originalLink = intervening ? previous.plan.supersedes : parent;
+          check(originalLink?.deploymentId === pr542DeveeRehearsal.predecessorReceipt
+            && originalLink.controllerSha === pr542DeveeRehearsal.predecessorController
+            && (!intervening || (previous.plan.candidateSha === live.sha
+              && previous.plan.previousProductionId === live.deploymentId
+              && originalLink.deploymentId < parent.deploymentId)),
+          'DEVEE_PR542_REHEARSAL_EXACT_PREDECESSOR_REQUIRED');
+          const originalRehearsal = intervening ? await verifyLinkedHandover(originalLink) : previous;
+          check(originalRehearsal.plan.supersedes?.deploymentId === pr542DeveeRehearsal.cleanupControllerReceipt
+            && originalRehearsal.plan.supersedes.controllerSha === pr542DeveeRehearsal.cleanupController,
           'DEVEE_PR542_CLEANUP_CONTROLLER_LINEAGE_REQUIRED');
         }
-        check(parentRecord.id === parent.deploymentId && previous.planHash === parent.planHash
-          && previous.handoverId === parent.handoverId && previous.databaseReceiptId === parent.databaseReceiptId
-          && previous.nativeCoordinatorReadbackDigest === parent.nativeCoordinatorReadbackDigest,
-        'DEVEE_ROLLBACK_NATIVE_PARENT_MISMATCH');
         verifiedParentDigest = digest(parent);
       }
       await Promise.all([
