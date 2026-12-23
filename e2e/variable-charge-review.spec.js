@@ -22,6 +22,23 @@ test.describe('variable charge review draft transitions', () => {
 
   test.skip(process.env.FCOS_E2E_VARIABLE_CHARGE_FIXTURE !== '1', 'Opt-in local fixture with all operations stubbed.');
 
+  test('DOLPHIN 09 complete bundle shows the same itemized supplier total on both screens', async ({ page }) => {
+    await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=dolphin-complete-bundle');
+    await expect(page.getByText(/USD 486\.48/)).toBeVisible();
+    await expect(page.getByRole('row', { name: /BASIC CALLING COST.*USD 0\.00.*USD 1,720\.00/ })).toBeVisible();
+    await edit(page);
+    const dialog = page.getByRole('dialog', { name: 'Edit charges and review notes' });
+    for (const id of ['supplier-review-note', 'buyer-review-note']) {
+      await expect(dialog.locator(`label[for="${id}-0012x0000000001AAA"]`)).toContainText('(optional)');
+    }
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await review(page);
+    await expect(page.getByText('Supplier leg · LEAGUER SHIPPING LTD', { exact: true })).toBeVisible();
+    await expect(page.getByText('USD 486.48', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.variableChargeFixture.requests)).toEqual([]);
+    expect(await page.evaluate(() => window.variableChargeFixture.statutorySaves)).toEqual([]);
+  });
+
   test('DOLPHIN 09 approves both legs with zero Anchorage Dues after saving Light Dues', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=dolphin');
     const approveBoth = page.getByRole('button', { name: 'Approve Both', exact: true });
@@ -93,19 +110,19 @@ test.describe('variable charge review draft transitions', () => {
     await expect(page.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue('BASIC CALLING COST');
     await expect(page.locator('label').filter({ hasText: /^Description/ })).toContainText('*');
     await expect(page.locator('label').filter({ hasText: /^Supplier Fixed Cost/ })).toContainText('*');
-    await expect(page.locator('label[for="supplier-review-note-0012x0000000001AAA"]')).toContainText('*');
+    await expect(page.locator('label[for="supplier-review-note-0012x0000000001AAA"]')).toContainText('(optional)');
     await expect(page.locator('label[for="buyer-review-note-0012x0000000001AAA"]')).toContainText('(optional)');
     await page.getByRole('textbox', { name: 'Supplier Fixed Cost (USD)', exact: true }).fill('1809.25');
     await page.getByRole('button', { name: 'Correct', exact: true }).click();
-    await page.locator('#supplier-review-note-0012x0000000001AAA').fill('Supplier invoice reviewed');
     const approveBoth = page.getByRole('button', { name: 'Approve Both', exact: true });
     await toApproval(page);
-    // An unchanged, included buyer charge gets the standard review note.
+    // Neither leg requires a manually entered audit note.
     await expect(approveBoth).toBeEnabled();
     await approveBoth.click();
     await expect.poll(() => page.evaluate(() => window.variableChargeFixture.requests.length)).toBe(1);
     const payload = await page.evaluate(() => window.variableChargeFixture.requests[0]);
     expect(payload.cost.extraCostUpdates[0]).toMatchObject({ supplierCost: 1809.25, description: 'BASIC CALLING COST' });
+    expect(payload.cost.supplierReviewNote).toBe('');
     expect(payload.buyerCharge.extraCostUpdates).toEqual([]);
     expect(payload.gmReviewId).toBe('synthetic-paired-review');
     expect(payload.gmOverrideReason).toBeNull();

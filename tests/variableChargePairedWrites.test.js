@@ -59,7 +59,7 @@ function update({ mode, buyerPrice, supplierCost }) {
   return payload;
 }
 
-async function write({ mode, includeBuyerFields, buyerPrice, supplierCost, omitQuantity = false }) {
+async function write({ mode, includeBuyerFields, buyerPrice, supplierCost, omitQuantity = false, buyerOnly = false }) {
   const requests = [];
   const context = vm.createContext({
     Object,
@@ -79,6 +79,10 @@ async function write({ mode, includeBuyerFields, buyerPrice, supplierCost, omitQ
     isHongKongStem: () => false,
     requiredAgentCurrency: () => null,
     basicCallingSupplierIds: () => new Set(),
+    buyerOnlyBasicCallingIds: () => new Set(buyerOnly ? [extraId] : []),
+    rowHasProtectedBasicCallingCost: () => false,
+    storedExtraCostPricing: () => mode,
+    finiteAmount: (value) => value == null ? null : Number(value),
     getApiVersion: () => 'vTEST',
     findExtra: (live, id, expectedLastModifiedDate) => {
       const row = live.extraCosts.find((candidate) => candidate.Id === id);
@@ -148,4 +152,15 @@ for (const mode of ['fixed', 'per_unit']) {
 test('a missing per-unit quantity identifies the charge and the supplier leg', async () => {
   await assert.rejects(write({ mode: 'per_unit', includeBuyerFields: true, supplierCost: 180, omitQuantity: true }),
     /Supplier Leg · LAUNCH SERVICE: quantity is required/);
+});
+
+test('a qualifying parent clears only supplier fields unless an explicit buyer update is included', async () => {
+  const cost = await write({ mode: 'fixed', includeBuyerFields: false, supplierCost: 0, buyerOnly: true });
+  assert.equal(cost.Lumpsum_Cost__c, 0);
+  assert.equal(cost.Supplier_Cost_Input_Value__c, 0);
+  assert.equal(Object.hasOwn(cost, 'Lumpsum_Price__c'), false);
+  assert.equal(Object.hasOwn(cost, 'Description__c'), false);
+  const paired = await write({ mode: 'fixed', includeBuyerFields: true, supplierCost: 0, buyerPrice: 1720, buyerOnly: true });
+  assert.equal(paired.Lumpsum_Price__c, 1720);
+  await assert.rejects(write({ mode: 'fixed', includeBuyerFields: false, supplierCost: 1220, buyerOnly: true }), /supplier cost must be zero/);
 });
