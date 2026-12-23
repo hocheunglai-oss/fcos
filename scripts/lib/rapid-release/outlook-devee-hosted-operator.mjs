@@ -5,7 +5,7 @@ import { DEVEE_HOSTED_ENDPOINT } from './outlook-devee-hosted-request.mjs';
 
 const issuer = 'fcos-pr542-devee-release-owner';
 const audience = DEVEE_HOSTED_ENDPOINT + ':operator';
-const actions = new Set(['initialize', 'seed', 'read', 'mailbox', 'file']);
+const actions = new Set(['initialize', 'seed', 'read', 'read-diagnostic', 'mailbox', 'file']);
 
 export async function signHostedDeveeOperator({ action, value, privateKey, now = Date.now }) {
   check(actions.has(action), 'DEVEE_WORKER_OPERATOR_ACTION_REFUSED');

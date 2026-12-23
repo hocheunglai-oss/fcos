@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { canonical, digest, isDigest, requireCondition as check } from './outlook-devee-wire.mjs';
 import { createHostedDeveeBinding, verifyHostedDeveeReceipt } from './outlook-devee-hosted-request.mjs';
 
+import { readHostedDeveeDiagnostic } from './outlook-devee-hosted-diagnostic.mjs';
+
 const kind = 'fcos-outlook-devee-blob-journal/v1';
 const commonKeys = ['kind', 'binding', 'expiresAt', 'state'];
 const fileSizes = [3454, 618];
@@ -78,7 +80,9 @@ export function createHostedDeveeBlobJournal({ get, put, remove, storeId, pathna
     const ready = value.state === 'ready' && exact(value, commonKeys);
     const claimed = value.state === 'claimed' && exact(value, [...commonKeys, 'traceDigest']) && isDigest(value.traceDigest);
     const complete = value.state === 'complete' && exact(value, [...commonKeys, 'traceDigest', 'result', 'receiptDigest']);
-    check(ready || claimed || complete, 'DEVEE_HOSTED_JOURNAL_RECORD_REFUSED');
+    const failed = value.state === 'failed' && exact(value, [...commonKeys, 'traceDigest', 'diagnostic'])
+      && isDigest(value.traceDigest) && readHostedDeveeDiagnostic(value.diagnostic);
+    check(ready || claimed || complete || failed, 'DEVEE_HOSTED_JOURNAL_RECORD_REFUSED');
     if (complete) verifyCompletion(binding, value.traceDigest, value.result, value.receiptDigest);
     return { value, etag };
   }
@@ -124,6 +128,22 @@ export function createHostedDeveeBlobJournal({ get, put, remove, storeId, pathna
       const observed = await replace(pinned, etag, next);
       check(canonical(observed) === canonical(next), 'DEVEE_HOSTED_JOURNAL_RECEIPT_REFUSED');
       return receiptDigest;
+    },
+
+    async recordFailure({ binding, traceDigest, diagnostic }) {
+      const pinned = verifiedBinding(binding);
+      const safe = readHostedDeveeDiagnostic(diagnostic);
+      const { value, etag } = await read(pinned);
+      check(safe && value.traceDigest === traceDigest && value.state === 'claimed',
+        'DEVEE_HOSTED_JOURNAL_DIAGNOSTIC_REFUSED');
+      const next = { ...value, state: 'failed', diagnostic: safe };
+      const observed = await replace(pinned, etag, next);
+      check(canonical(observed) === canonical(next), 'DEVEE_HOSTED_JOURNAL_DIAGNOSTIC_REFUSED');
+    },
+
+    async readFailure(binding) {
+      const { value } = await read(verifiedBinding(binding));
+      return value.state === 'failed' ? readHostedDeveeDiagnostic(value.diagnostic) : null;
     },
 
     async readResult(binding) {

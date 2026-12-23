@@ -153,3 +153,22 @@ test('owner removal requires the exact retained receipt and an expired binding',
   assert.deepEqual(await worker.removeCompleted(binding, receipt), { removed: true });
   assert.equal(provider.stats().body, null);
 });
+
+test('a post-claim diagnostic survives a lost acknowledgement and does not allow another filing', async () => {
+  const provider = storage();
+  const worker = provider.factory();
+  const { traceDigest } = await worker.claim(binding, 2200);
+  const diagnostic = { stage: 'filing', httpStatus: 403, revocation: 'verified' };
+  await assert.rejects(worker.recordFailure({ binding, traceDigest, diagnostic: { ...diagnostic, rawBody: 'private' } }));
+  await assert.rejects(worker.recordFailure({ binding, traceDigest: 'f'.repeat(64), diagnostic }));
+  assert.equal(provider.stats().written, 1);
+
+  provider.setNow(3000);
+  provider.loseAcks(1);
+  await worker.recordFailure({ binding, traceDigest, diagnostic });
+  assert.deepEqual(await provider.factory().readFailure(binding), diagnostic);
+  assert.equal(await worker.readResult(binding), null);
+  await assert.rejects(worker.claim(binding, 2300));
+  await assert.rejects(worker.complete({ binding, traceDigest, result: resultFor(traceDigest) }));
+  assert.equal(provider.stats().attempts, 2);
+});

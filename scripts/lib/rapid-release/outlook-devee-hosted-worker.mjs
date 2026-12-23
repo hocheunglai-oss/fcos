@@ -95,6 +95,7 @@ export function createOutlookDeveeHostedWorker({ env, oidcToken, getBlob, putBlo
         'DEVEE_WORKER_DELEGATION_REQUIRED');
       return execute({ files, unrelatedNominationId: binding.unrelatedNominationId, clientId, delegatedAssertion, signal });
     },
+    recordFailure: failure => journal(failure.binding).recordFailure(failure),
     readReceipt: proof => journal(proof.binding).complete(proof),
   });
   const bearer = request => /^Bearer ([A-Za-z0-9_.-]{1,8192})$/u.exec(request.headers.get('authorization') ?? '')?.[1];
@@ -119,7 +120,7 @@ export function createOutlookDeveeHostedWorker({ env, oidcToken, getBlob, putBlo
       const action = url.searchParams.get('action');
       if (!action) return handle(request);
       if (url.href !== DEVEE_HOSTED_ENDPOINT + '?action=' + action || request.method !== 'POST'
-        || !['initialize','seed','read','mailbox'].includes(action) || Number(request.headers.get('content-length')) > 8192) {
+        || !['initialize','seed','read','read-diagnostic','mailbox'].includes(action) || Number(request.headers.get('content-length')) > 8192) {
         return respond(404, { ok: false });
       }
       const assertion = bearer(request);
@@ -143,6 +144,11 @@ export function createOutlookDeveeHostedWorker({ env, oidcToken, getBlob, putBlo
         const observed = await readMailbox();
         check(observed.leaseReceipt === value.leaseReceipt, 'DEVEE_WORKER_BINDING_REFUSED');
         return respond(200, { ok: true, expiresAt: observed.expiresAt });
+      }
+      if (action === 'read-diagnostic') {
+        await readDescriptor();
+        const diagnostic = await journal(value).readFailure(value);
+        return diagnostic ? respond(200, diagnostic) : respond(404, { ok: false });
       }
       if (action === 'read') {
         const receipt = await journal(value).readResult(value);
