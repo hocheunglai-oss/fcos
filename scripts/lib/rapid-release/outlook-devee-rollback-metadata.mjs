@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, requireCondition as check } from './contract.mjs';
+import { deveeRollbackMetadata } from './outlook-devee-wire.mjs';
+export { deveeRollbackMetadata } from './outlook-devee-wire.mjs';
 
 const org = fcosSalesforceEnvironment('devee');
 const endpoint = 'FCOSDeveeNomBRollback';
@@ -13,12 +15,6 @@ const permanentTest = 'FCOSNominationFilingRestTest';
 const expectedMembers = ['ApexClass:' + endpoint, 'ApexClass:' + endpointTest, 'PermissionSet:' + access];
 const jobId = /^0Af[A-Za-z0-9]{15}$/u;
 
-export const deveeRollbackMetadata = Object.freeze({
-  orgId: org.orgId,
-  qualifiedInstallJob: '0AfHF000007RVF40AO',
-  installSha256: 'd4d1660b69b91b5177d87b17df1bfe35359b43507070aad9b7b4d6771e47ee20',
-  removeSha256: 'c0e1a01585cc2130c43d344d8dcce40b388c3a40736c4564af653ae4c3b274f3',
-});
 const classHashes = {
   [endpoint]: 'ac7cc0e1db6dba6718575eda8a5a965e2ecedc5ce64477af7265a45bc0f3d3d3',
   [endpointTest]: 'a1c7f90ca0d1ad62710fc3ba6c139d12d675d580efffcbe89351cc779c7592f8',
@@ -114,23 +110,32 @@ export function verifyDeveeRollbackMetadataReport(report, scope) {
   return reportDigest;
 }
 
-export function verifyOriginalDeveeQuickRemoval(report, validation, { submittedAt, validationSubmittedAt }) {
-  const original = originalDeveeQuickRemoval;
+export function verifyDeveeQuickRemoval(report, validation, {
+  submittedAt, validationSubmittedAt, validationId, expectedValidationDigest, removalId,
+}) {
   const validationDigest = verifyDeveeRollbackMetadataReport(validation, {
-    id: original.validationId, kind: 'remove-validation', submittedAt: validationSubmittedAt,
+    id: validationId, kind: 'remove-validation', submittedAt: validationSubmittedAt,
   });
-  const removeDigest = verifyDeveeRollbackMetadataPostimage(report, { id: original.jobId, kind: 'remove', submittedAt });
+  const removeDigest = verifyDeveeRollbackMetadataPostimage(report, { id: removalId, kind: 'remove', submittedAt });
   const methods = toArray(validation.details?.runTestResult?.successes);
-  check(validationDigest === original.validationDigest && validation.runTestsEnabled === true
-    && validation.numberTestsTotal === 14 && validation.numberTestsCompleted === 14
-    && methods.length === 14 && methods.every(row => row.name === permanentTest && typeof row.methodName === 'string')
-    && new Set(methods.map(row => row.methodName)).size === 14
+  check(removalId !== validationId && Date.parse(validation.createdDate) <= Date.parse(report.createdDate)
+    && validationDigest === expectedValidationDigest && validation.runTestsEnabled === true
+    && methods.length > 0 && validation.numberTestsTotal === methods.length && validation.numberTestsCompleted === methods.length && methods.every(row => row.name === permanentTest && typeof row.methodName === 'string')
+    && new Set(methods.map(row => row.methodName)).size === methods.length
     && report.runTestsEnabled === false && report.numberTestsTotal === 0 && report.numberTestsCompleted === 0
     && toArray(report.details?.runTestResult?.successes).length === 0
     && report.numberComponentsTotal === 3 && report.numberComponentsDeployed === 3,
   'DEVEE_ROLLBACK_QUICK_REMOVAL_UNVERIFIED');
-  return digest({ removeDigest, validationDigest, validationId: original.validationId, jobId: original.jobId,
+  return digest({ removeDigest, validationDigest, validationId: validationId, jobId: removalId,
     validationMethods: methods.map(row => row.methodName).sort(), deployedComponents: report.numberComponentsDeployed });
+}
+
+export function verifyOriginalDeveeQuickRemoval(report, validation, timing) {
+  const original = originalDeveeQuickRemoval;
+  check(validation.numberTestsTotal === 14, 'DEVEE_ROLLBACK_QUICK_REMOVAL_UNVERIFIED');
+  return verifyDeveeQuickRemoval(report, validation, {
+    ...timing, validationId: original.validationId, expectedValidationDigest: original.validationDigest, removalId: original.jobId,
+  });
 }
 
 export async function assertDeveeDependencyQueries({ queries, submitBatch }) {
@@ -278,7 +283,7 @@ export function isTerminalRemovalValidationFailure(report, { id, submittedAt }) 
 }
 
 export async function advanceDeveeRollbackMetadata({
-  kind, planHash, archives, journal, provider, assertOwner, assertCleanup, eligibleInstallValidation, now = Date.now,
+  kind, planHash, archives, journal, provider, assertOwner, assertCleanup, eligibleInstallValidation, beforeNewSubmission, now = Date.now,
 }) {
   check(kinds.includes(kind) && typeof planHash === 'string' && /^[a-f0-9]{64}$/u.test(planHash)
     && typeof assertOwner === 'function', 'DEVEE_ROLLBACK_METADATA_OWNER_REQUIRED');
@@ -375,6 +380,16 @@ export async function advanceDeveeRollbackMetadata({
       reportDigest = verifyOriginalDeveeQuickRemoval(report, await provider.report(validation.jobId), {
         submittedAt: existingIntent.submittedAt, validationSubmittedAt: priorIntent.payload.data.submittedAt,
       });
+    } else if (kind === 'remove') {
+      const validationIntent = rows.find(row => row.payload.event === event + '.intent'
+        && row.payload.data.operationId === planHash + ':remove-validation')?.payload.data;
+      check(validationIntent?.ownerReceiptId === ownerReceiptId && validation.ownerReceiptId === ownerReceiptId
+        && validationIntent.archiveSha256 === archiveSha256 && existingIntent.validationId === validation.jobId,
+      'DEVEE_ROLLBACK_REMOVAL_VALIDATION_REQUIRED');
+      reportDigest = verifyDeveeQuickRemoval(report, await provider.report(validation.jobId), {
+        submittedAt: existingIntent.submittedAt, validationSubmittedAt: validationIntent.submittedAt,
+        validationId: validation.jobId, expectedValidationDigest: validation.reportDigest, removalId: submitted.jobId,
+      });
     } else {
       reportDigest = verifyDeveeRollbackMetadataReport(report, { id: submitted.jobId, kind, submittedAt: existingIntent.submittedAt });
     }
@@ -390,6 +405,7 @@ export async function advanceDeveeRollbackMetadata({
       && outcome.payload.data.operationId === row.payload.data.operationId)),
   'DEVEE_ROLLBACK_PRIOR_METADATA_UNRESOLVED');
   await provider.assertInstalled(kind !== 'install');
+  await beforeNewSubmission?.();
   const validationId = kind === 'remove' ? validation.jobId : kind === 'install' && eligibleInstallValidation === true
     ? deveeRollbackMetadata.qualifiedInstallJob : null;
   const submittedAt = new Date(now()).toISOString();

@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { advanceProtectedDeveeRollback, rollbackScopeHash } from '../scripts/lib/rapid-release/outlook-devee-rollback-owner.mjs';
 import { deveeRollbackMetadata } from '../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs';
+import { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope } from '../scripts/lib/rapid-release/outlook-devee-wire.mjs';
+import { pr542DeveeRehearsalLive } from '../scripts/lib/rapid-release/outlook-devee-rehearsal-baseline.mjs';
+
+test('the GM baseline preserves the hosted and historical cleanup identities', () => {
+  assert.notEqual(pr542DeveeRehearsalLive.sha, rollbackOwnerScope.candidateSha);
+  assert.notEqual(pr542DeveeRehearsalLive.sha, pr542DeveeRehearsal.applicationSha);
+  assert.equal(rollbackScopeHash, 'fc160c8fe77fa4fe21491efaccde5b328d67e5ad0e8b97a6642c95b6d45b2b3a');
+  assert.equal(pr542DeveeRehearsalScopeHash, '1a12e72a2c77adade175c2ea9df35bf4be259739917e645e968b9fcc601df8b5');
+});
 
 const rehearsal = 'outlook_devee_rollback_rehearsal';
 const installed = {

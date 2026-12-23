@@ -140,7 +140,7 @@ function cacheSalesforceToken(data = {}) {
   cachedTokenExpiresAt = baseTime + 50 * 60 * 1000;
 }
 
-function createJwtBearerAssertion({ clientId, username, privateKey, loginUrl }) {
+export function createJwtBearerAssertion({ clientId, username, privateKey, loginUrl }) {
   const header = { alg: 'RS256', typ: 'JWT' };
   const payload = {
     iss: clientId,

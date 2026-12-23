@@ -5,7 +5,7 @@ import { planDeveeRollbackFixture } from './outlook-devee-rollback-fixture.mjs';
 import { readRollbackPilotAccess, runRollbackPilotAccess } from './outlook-devee-rollback-native-access.mjs';
 import { readHistoricalDeveeFixture } from './outlook-devee-rollback-historical-fixture.mjs';
 import { assertNoRollbackFixtureDependencies, cleanupRollbackFixtureApex, enrollRollbackFixtureApex,
-  inventoryRollbackFixture, readRollbackFixtureRecordTypes } from './outlook-devee-rollback-native-data.mjs';
+  inventoryRollbackFixture, readFreshDeveeFixture, readRollbackFixtureRecordTypes } from './outlook-devee-rollback-native-data.mjs';
 
 const org = fcosSalesforceEnvironment('devee');
 const actorId = '005HF000006agBlYAI';
@@ -33,11 +33,12 @@ function accessConfig(native) {
 
 function assertNoFileEffects(native, ids) {
   const names = ['nomBody', 'nomPdf', 'nomOther'].map(key => ids[key]).filter(Boolean);
-  if (!names.length) return;
-  check(names.every(id), 'DEVEE_ROLLBACK_INVALID_NOMINATION_ID');
-  const soql = names.map(value => "'" + value + "'").join(',');
-  check(native.query(`SELECT Id FROM ContentDocumentLink WHERE LinkedEntityId IN (${soql}) LIMIT 1`).length === 0,
-    'DEVEE_ROLLBACK_FILES_REMAIN');
+  if (names.length) {
+    check(names.every(id), 'DEVEE_ROLLBACK_INVALID_NOMINATION_ID');
+    const soql = names.map(value => "'" + value + "'").join(',');
+    check(native.query(`SELECT Id FROM ContentDocumentLink WHERE LinkedEntityId IN (${soql}) LIMIT 1`).length === 0,
+      'DEVEE_ROLLBACK_FILES_REMAIN');
+  }
   const selection = ["FCOS DEVEE JWT ROLLBACK BODY - NOM B", "FCOS DEVEE JWT ROLLBACK PDF - NOM B"].join("','");
   check(native.query(`SELECT Id FROM ContentVersion WHERE CreatedById='${actorId}' AND Title IN ('${selection}') LIMIT 1`).length === 0,
     'DEVEE_ROLLBACK_FILE_VERSION_REMAINS');
@@ -52,7 +53,7 @@ function assertExactIdsAbsent(native, ids) {
   }
 }
 
-export function createRollbackFixtureOperations({ native, journal, planHash, assertOwner, now = Date.now, historicalCleanup = false }) {
+export function createRollbackFixtureOperations({ native, journal, planHash, assertOwner, now = Date.now, historicalCleanup = false, freshFixture = false, beforePreparationWrite }) {
   const operationId = name => planHash + ':native:' + name;
   const rows = () => journal.read();
   const read = (chain, name, phase) => chain.find(row => row.payload.event === event + '.' + phase
@@ -62,6 +63,10 @@ export function createRollbackFixtureOperations({ native, journal, planHash, ass
     { expectedPreviousHash: chain.at(-1)?.payload.recordHash ?? null, idempotent: true });
   const owned = () => assertOwner({ kind: 'scenario', planHash });
   const inventory = (plan, options = {}) => {
+    if (freshFixture) {
+      check(!historicalCleanup, 'DEVEE_ROLLBACK_FIXTURE_SCOPE_CONFLICT');
+      return readFreshDeveeFixture(native, plan, options);
+    }
     if (!historicalCleanup) return inventoryRollbackFixture(native, plan, options);
     const result = readHistoricalDeveeFixture(native, plan);
     check(!options.persistedIds || equal(result.ids, options.persistedIds),
@@ -92,6 +97,7 @@ export function createRollbackFixtureOperations({ native, journal, planHash, ass
     let submission = null;
     if (!intent) {
       await owned();
+      if (name === 'access-on' || name === 'data-on') await beforePreparationWrite?.();
       await append(chain, name, 'intent', preimage);
       try { submission = await submit(); } catch { /* Reconcile the original native outcome. */ }
     }
@@ -130,11 +136,19 @@ export function createRollbackFixtureOperations({ native, journal, planHash, ass
       if (!allowSubmit || now() >= plan.expiresAt) return { status: 'not_started', ids: {} };
       check(Object.keys(inventory(plan).ids).length === 0, 'DEVEE_ROLLBACK_DIRTY_FIXTURE_PREIMAGE');
     }
-    return operate('data-on', { fixturePlanHash: plan.hash }, () => native.executeApex(enrollRollbackFixtureApex(plan)),
+    const preimage = { fixturePlanHash: plan.hash };
+    if (freshFixture) {
+      preimage.submittedAt = new Date(now()).toISOString();
+      if (!read(chain, 'data-on', 'intent')) {
+        check(native.query(`SELECT Id FROM FCOS_NomB_Pilot_Scope__c WHERE Actor_Id__c='${actorId}' LIMIT 1`).length === 0,
+          'DEVEE_ROLLBACK_DIRTY_FIXTURE_PREIMAGE');
+      }
+    }
+    return operate('data-on', preimage, () => native.executeApex(enrollRollbackFixtureApex(plan)),
       (prior, result) => {
         check(prior.fixturePlanHash === plan.hash, 'DEVEE_ROLLBACK_FIXTURE_PLAN_CHANGED');
-        const after = inventory(plan);
-        if (after.complete) return { status: 'enrolled', ids: after.ids };
+        const after = inventory(plan, { submittedAt: prior.submittedAt });
+        if (after.complete) return { status: 'enrolled', ids: after.ids, ...(freshFixture && { postimage: after }) };
         if (result?.outcome === 'rolled-back' && Object.keys(after.ids).length === 0) {
           return { status: 'rolled_back', ids: {} };
         }
@@ -178,7 +192,8 @@ export function createRollbackFixtureOperations({ native, journal, planHash, ass
     const data = read(chain, 'data-on', 'result');
     check(data?.status === 'enrolled', 'DEVEE_ROLLBACK_FIXTURES_REQUIRED');
     const plan = read(chain, 'fixture', 'plan');
-    inventoryRollbackFixture(native, plan, { persistedIds: data.ids });
+    const observed = inventory(plan, { persistedIds: data.ids, submittedAt: read(chain, 'data-on', 'intent')?.submittedAt });
+    if (freshFixture) check(equal(observed, data.postimage), 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
     assertNoFileEffects(native, data.ids);
     const config = accessConfig(native);
     const access = await readRollbackPilotAccess(native, config);
@@ -199,13 +214,21 @@ delete expected;`),
         ? null : { status: 'revoked' });
       if (!recovered) return { terminal: false };
     }
+    const cases = enrolled.nominationIds.map((nominationId, index) => ({
+      nominationId, sha256: plan.hashes[index],
+    }));
     const passed = submitted?.rolledBack === true && submitted.unrelatedRefused === true && submitted.swappedRefused === true
       && submitted.orgId === org.orgId && submitted.actorId === actorId
-      && equal(submitted.cases?.map(item => item.nominationId).sort(), [...enrolled.nominationIds].sort());
+      && Array.isArray(submitted.cases) && submitted.cases.length === cases.length
+      && cases.every(expected => submitted.cases.filter(item => item?.nominationId === expected.nominationId
+        && item.sha256 === expected.sha256 && item.receivedVerified === true
+        && Number.isSafeInteger(item.bytes) && item.bytes > 0 && item.bytes <= 524288).length === 1);
     // Give an unknown request the original window to settle. The later
     // native readback permits cleanup without resubmitting the signed files.
     if (!passed && now() < Date.parse(enrolled.expiresAt)) return { terminal: false };
-    return { terminal: true, result: { passed } };
+    return { terminal: true, result: { passed, ...(passed && {
+      cases, rolledBack: true, unrelatedRefused: true, swappedRefused: true,
+    }) } };
   }
 
   async function revokeAccess(config, chain) {
@@ -236,8 +259,12 @@ delete expected;`),
     const licenses = native.query(`SELECT Id FROM PermissionSetLicenseAssign WHERE AssigneeId='${actorId}' LIMIT 1`);
     const sessions = native.query(`SELECT Id FROM AuthSession WHERE UsersId='${actorId}' LIMIT 1`);
     if (users[0].IsActive !== false || assignments.length || licenses.length || sessions.length) return { terminal: false };
-    if (plan && Object.keys(inventory(plan).ids).length) return { terminal: false };
+    if (plan && Object.keys(inventory(plan, { submittedAt: read(chain, 'data-on', 'intent')?.submittedAt }).ids).length) {
+      return { terminal: false };
+    }
     assertExactIdsAbsent(native, ids);
+    check(native.query(`SELECT Id FROM FCOS_NomB_Pilot_Scope__c WHERE Actor_Id__c='${actorId}' LIMIT 1`).length === 0,
+      'DEVEE_ROLLBACK_SCOPES_REMAIN');
     assertNoFileEffects(native, ids);
     return { terminal: true, result: { exactFixtureIdsRemoved: true, noResidualFiles: true, noResidualScopes: true,
       pilotInactive: true, noResidualGrants: true, noResidualLicenses: true, noOpenSession: true } };
@@ -251,14 +278,17 @@ delete expected;`),
     const data = read(chain, 'data-on', 'result');
     if (data?.status !== 'enrolled') return;
     const plan = read(chain, 'fixture', 'plan');
+    const submittedAt = read(chain, 'data-on', 'intent')?.submittedAt;
+    const postimage = freshFixture ? data.postimage : undefined;
     if (!read(chain, 'data-off', 'intent')) {
-      inventory(plan, { persistedIds: data.ids });
+      const observed = inventory(plan, { persistedIds: data.ids, submittedAt });
+      if (freshFixture) check(equal(observed, postimage), 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH');
       assertNoFileEffects(native, data.ids);
-      await assertNoRollbackFixtureDependencies(native, plan, data.ids, { historicalCleanup });
+      await assertNoRollbackFixtureDependencies(native, plan, data.ids, { historicalCleanup, postimage });
     }
-    return operate('data-off', { ids: data.ids }, () => native.executeApex(cleanupRollbackFixtureApex(plan, data.ids, { historicalCleanup })), prior => {
+    return operate('data-off', { ids: data.ids }, () => native.executeApex(cleanupRollbackFixtureApex(plan, data.ids, { historicalCleanup, postimage })), prior => {
       check(equal(prior.ids, data.ids), 'DEVEE_ROLLBACK_DELETE_IDS_CHANGED');
-      if (Object.keys(inventory(plan).ids).length) return null;
+      if (Object.keys(inventory(plan, { submittedAt }).ids).length) return null;
       assertExactIdsAbsent(native, data.ids);
       return { status: 'deleted' };
     });
@@ -273,6 +303,10 @@ delete expected;`),
       if (access?.status === 'enrolled') await completeData(plan, true);
     },
     readEnrollment,
+    async revokeKnownAccess() {
+      const chain = await rows();
+      check(await revokeAccess(accessConfig(native), chain), 'DEVEE_ROLLBACK_REVOCATION_UNVERIFIED');
+    },
     readJwtOutcome,
     cleanup,
     resumeCleanup: cleanup,

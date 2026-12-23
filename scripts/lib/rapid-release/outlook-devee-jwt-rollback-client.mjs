@@ -8,13 +8,38 @@ const NAMES = ['NOM B email body.pdf', 'FCOS-DEVEE-synthetic-NOM-B.pdf'];
 const hash = value => createHash('sha256').update(value).digest('hex');
 const fail = code => { throw new Error(code); };
 
+export async function exchangeDeveeRollbackAssertion({ assertion, clientId, fetchImpl = fetch,
+  signal = AbortSignal.timeout(15000), now = Date.now } = {}) {
+  const org = fcosSalesforceEnvironment('devee');
+  if (typeof assertion !== 'string' || assertion.length > 8192
+    || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(assertion)
+    || !org.isSandbox || typeof clientId !== 'string' || !clientId) fail('DEVEE_ROLLBACK_AUTH_INVALID');
+  try {
+    const [encodedHeader, encodedClaims] = assertion.split('.');
+    const header = JSON.parse(Buffer.from(encodedHeader, 'base64url').toString('utf8'));
+    const claims = JSON.parse(Buffer.from(encodedClaims, 'base64url').toString('utf8'));
+    const seconds = Math.floor(now() / 1000);
+    if (header.alg !== 'RS256' || claims.sub !== USERNAME || claims.iss !== clientId
+      || claims.aud !== org.instanceUrl || !Number.isSafeInteger(claims.exp)
+      || claims.exp <= seconds || claims.exp > seconds + 180) fail('DEVEE_ROLLBACK_AUTH_INVALID');
+    const response = await fetchImpl(org.instanceUrl + '/services/oauth2/token', {
+      method: 'POST', redirect: 'error', signal, headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
+    });
+    if (!response.ok) fail('DEVEE_ROLLBACK_AUTH_INVALID');
+    return await response.json();
+  } catch { fail('DEVEE_ROLLBACK_AUTH_INVALID'); }
+}
+
 // Credentials and the existing JWT requester are supplied by the protected owner;
 // this module neither reads credentials nor caches tokens.
 export async function runDeveeJwtRollback({ files, unrelatedNominationId, clientId, privateKey,
-  requestSalesforceJwtToken, fetchImpl = fetch, signal = AbortSignal.timeout(60000) } = {}) {
+  requestSalesforceJwtToken, delegatedAssertion, fetchImpl = fetch, signal = AbortSignal.timeout(60000) } = {}) {
   const org = fcosSalesforceEnvironment('devee');
-  if (!Array.isArray(files) || files.length !== 2 || typeof requestSalesforceJwtToken !== 'function'
-      || typeof clientId !== 'string' || !clientId || typeof privateKey !== 'string' || !privateKey
+  const locallySigned = typeof requestSalesforceJwtToken === 'function' && typeof privateKey === 'string' && privateKey;
+  const delegated = typeof delegatedAssertion === 'string' && delegatedAssertion && !privateKey;
+  if (!Array.isArray(files) || files.length !== 2 || Boolean(locallySigned) === Boolean(delegated)
+      || typeof clientId !== 'string' || !clientId
       || typeof fetchImpl !== 'function') fail('DEVEE_ROLLBACK_INPUT_INVALID');
   const idPattern = /^[a-zA-Z0-9]{18}$/;
   if (!idPattern.test(unrelatedNominationId ?? '')) fail('DEVEE_ROLLBACK_INPUT_INVALID');
@@ -35,8 +60,10 @@ export async function runDeveeJwtRollback({ files, unrelatedNominationId, client
   let failure;
   let receipt;
   try {
-    const auth = await requestSalesforceJwtToken({ clientId, username: USERNAME, privateKey,
-      loginUrl: org.instanceUrl, fetchImpl, signal });
+    const auth = delegated
+      ? await exchangeDeveeRollbackAssertion({ assertion: delegatedAssertion, clientId, fetchImpl, signal })
+      : await requestSalesforceJwtToken({ clientId, username: USERNAME, privateKey,
+        loginUrl: org.instanceUrl, fetchImpl, signal });
     token = auth?.access_token;
     if (typeof token !== 'string' || token.length <= 10) fail('DEVEE_ROLLBACK_AUTH_INVALID');
     let identity;

@@ -68,17 +68,17 @@ const treatedAsCascade = {
   FCOS_NomB_Pilot_Scope__c: ['FCOS_NomB_Pilot_Scope__Share', 'ParentId', 'Shares', ['grantBody', 'grantPdf']],
 };
 
-export function verifyHistoricalDeveeCascade(native, plan, type, relationship, parentIds) {
+function verifyDeveeFixtureCascade(native, plan, type, relationship, parentIds, evidence) {
   const cascade = treatedAsCascade[type];
   if (!cascade || cascade[0] !== relationship.childSObject) return false;
   const [object, field, name, keys] = cascade;
-  check(plan.hash === historicalDeveeFixture.planHash && relationship.field === field
-    && relationship.relationshipName === name && relationship.cascadeDelete === true
-    && relationship.restrictedDelete === false, 'DEVEE_ROLLBACK_HISTORICAL_CASCADE_MISMATCH');
-  const allowedIds = keys.map(key => historicalDeveeFixture.ids[key]);
+  check(relationship.field === field && relationship.relationshipName === name
+    && relationship.cascadeDelete === true && relationship.restrictedDelete === false,
+  evidence.error);
+  const allowedIds = keys.map(key => evidence.ids[key]);
   check(parentIds.length === allowedIds.length && new Set(parentIds).size === allowedIds.length
-    && parentIds.every(id => allowedIds.includes(id)),
-    'DEVEE_ROLLBACK_HISTORICAL_CASCADE_MISMATCH');
+    && parentIds.every(id => /^[A-Za-z0-9]{18}$/u.test(id) && allowedIds.includes(id)),
+  evidence.error);
   const selector = parentIds.map(id => `'${id}'`).join(',');
   const share = name === 'Shares';
   const fields = share ? 'RowCause,UserOrGroupId,AccessLevel' : 'CreatedById,CreatedDate';
@@ -86,7 +86,25 @@ export function verifyHistoricalDeveeCascade(native, plan, type, relationship, p
   check(rows.length === parentIds.length && new Set(rows.map(row => row[field])).size === parentIds.length
     && rows.every(row => parentIds.includes(row[field]) && (share
       ? row.RowCause === 'Owner' && row.UserOrGroupId === plan.actorId && row.AccessLevel === 'All'
-      : row.CreatedById === creator && Date.parse(row.CreatedDate) >= submittedAt && Date.parse(row.CreatedDate) < plan.expiresAt)),
-  'DEVEE_ROLLBACK_HISTORICAL_CASCADE_MISMATCH');
+      : row.CreatedById === evidence.creatorId && Date.parse(row.CreatedDate) >= evidence.created
+        && Date.parse(row.CreatedDate) < plan.expiresAt)),
+  evidence.error);
   return true;
+}
+
+export function verifyHistoricalDeveeCascade(native, plan, type, relationship, parentIds) {
+  if (treatedAsCascade[type]?.[0] !== relationship.childSObject) return false;
+  check(plan.hash === historicalDeveeFixture.planHash, 'DEVEE_ROLLBACK_HISTORICAL_CASCADE_MISMATCH');
+  return verifyDeveeFixtureCascade(native, plan, type, relationship, parentIds, {
+    ids: historicalDeveeFixture.ids, creatorId: creator, created: submittedAt, error: 'DEVEE_ROLLBACK_HISTORICAL_CASCADE_MISMATCH',
+  });
+}
+
+export function verifyFreshDeveeCascade(native, plan, type, relationship, parentIds, postimage) {
+  if (treatedAsCascade[type]?.[0] !== relationship.childSObject) return false;
+  const created = Date.parse(postimage.createdAt);
+  check(postimage.complete === true && /^[A-Za-z0-9]{18}$/u.test(postimage.creatorId)
+    && created >= Math.floor(plan.issuedAt / 1000) * 1000 && created < plan.expiresAt,
+  'DEVEE_ROLLBACK_FIXTURE_CASCADE_MISMATCH');
+  return verifyDeveeFixtureCascade(native, plan, type, relationship, parentIds, { ...postimage, created, error: 'DEVEE_ROLLBACK_FIXTURE_CASCADE_MISMATCH' });
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { assertDeveeDependencyQueries, verifyDeveeRollbackMetadataReport, advanceDeveeRollbackMetadata,
   isTerminalRemovalValidationFailure, matchesDeveeRollbackClassBody, originalInstallOwnerReceipt,
-  originalDeveeRollbackInstall, originalDeveeQuickRemoval, verifyOriginalDeveeQuickRemoval,
+  originalDeveeRollbackInstall, originalDeveeQuickRemoval, verifyDeveeQuickRemoval, verifyOriginalDeveeQuickRemoval,
   isOriginalDeveeQuickRemovalChain } from '../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs';
 
 test('temporary class readback accepts Tooling API omitting exactly one final newline', () => {
@@ -139,4 +139,21 @@ test('DEVEE dependency scan submits only exact GET queries and refuses partial o
   await assert.rejects(check(request(response({ done: true, totalSize: 1, records: [{ Id: 'example' }] }))),
     /FOREIGN_FIXTURE_DEPENDENCY/u);
   await assert.rejects(check(request({ hasErrors: true, results: [] })), /DEPENDENCY_INCOMPLETE/u);
+});
+
+test('a fresh zero-test Quick Deploy requires the exact successful same-archive native validation', () => {
+  const validation = { ...report(false, true), runTestsEnabled: true, numberTestsTotal: 1, numberTestsCompleted: 1 };
+  const removalId = '0AfHF000007RVF43AO';
+  const removed = { ...report(false, false), id: removalId, runTestsEnabled: false,
+    numberTestsTotal: 0, numberTestsCompleted: 0, numberComponentsTotal: 3, numberComponentsDeployed: 3 };
+  removed.details.runTestResult.successes = [];
+  const timing = { validationId: id, removalId, submittedAt: createdDate, validationSubmittedAt: createdDate };
+  const expectedValidationDigest = verifyDeveeRollbackMetadataReport(validation, {
+    id, kind: 'remove-validation', submittedAt: createdDate,
+  });
+  assert.match(verifyDeveeQuickRemoval(removed, validation, { ...timing, expectedValidationDigest }), /^[a-f0-9]{64}$/u);
+  assert.throws(() => verifyDeveeQuickRemoval(removed, validation, { ...timing, expectedValidationDigest: 'a'.repeat(64) }),
+    /QUICK_REMOVAL_UNVERIFIED/u);
+  assert.throws(() => verifyDeveeQuickRemoval(removed, { ...validation, numberTestsCompleted: 0 },
+    { ...timing, expectedValidationDigest }), /QUICK_REMOVAL_UNVERIFIED/u);
 });

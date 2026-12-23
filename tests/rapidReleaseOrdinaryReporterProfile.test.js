@@ -14,6 +14,7 @@ import {
   ELEKTRA_BDN_CONTROLLER_QUALIFICATION_ID, ELEKTRA_BDN_LIVE, OUTLOOK_DEVEE_BASELINE_QUALIFICATION_ID,
   VARIABLE_CHARGE_PAIRED_GM_RELEASE, VARIABLE_CHARGE_PAIRED_GM_PREREQUISITES,
   ELEKTRA_POST_DOLPHIN_LIVE, NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID,
+  NOM_B_DEVEE_PR542_GM_LIVE_ID, NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { outlookTermsRecoveryCandidate, outlookTermsRecoveryId, reviewedRoutineReporterBlobs, routineReporterReleaseId } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
@@ -306,6 +307,19 @@ test('NOM B schema qualification preserves the unchanged live build and cannot p
   assert.throws(() => createManifest({ ...options, paths: ['api/outlook/nomination-filing.js'] }), /NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
   assert.throws(() => createManifest({ ...options, previous: { ...options.previous, deploymentId: 'dpl_other' } }),
     /NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+});
+
+test('post-GM DEVEE rehearsal qualifies only against the exact live GM build', async () => {
+  const options = { controllerSha, candidate: NOM_B_DEVEE_PR542_GM_SOURCE,
+    previous: NOM_B_DEVEE_PR542_GM_LIVE, publicEnvironment, paths: [], releaseId: NOM_B_DEVEE_PR542_GM_LIVE_ID,
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+      { id: 'terms_management', path: '/terms-management' }] };
+  const manifest = createManifest(options);
+  validateManifest(manifest);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /QUALIFICATION_ONLY/u);
+  assert.throws(() => createManifest({ ...options, previous: { ...options.previous, deploymentId: 'dpl_other' } }),
+    /NOM_B_DEVEE_PR542_GM_LIVE/u);
 });
 
 test('dedicated NOM B client can stage with existing runtime and filing disabled', async () => {
