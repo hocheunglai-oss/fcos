@@ -1,6 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertDeveeDependencyQueries, verifyDeveeRollbackMetadataReport, advanceDeveeRollbackMetadata, isTerminalRemovalValidationFailure } from '../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs';
+import { createHash } from 'node:crypto';
+import { assertDeveeDependencyQueries, verifyDeveeRollbackMetadataReport, advanceDeveeRollbackMetadata,
+  isTerminalRemovalValidationFailure, matchesDeveeRollbackClassBody, originalInstallOwnerReceipt,
+  originalDeveeRollbackInstall } from '../scripts/lib/rapid-release/outlook-devee-rollback-metadata.mjs';
+
+test('temporary class readback accepts Tooling API omitting exactly one final newline', () => {
+  const source = 'class Fixture {\n}\n';
+  const expected = createHash('sha256').update(source).digest('hex');
+  assert.equal(matchesDeveeRollbackClassBody(source, expected), true);
+  assert.equal(matchesDeveeRollbackClassBody(source.slice(0, -1), expected), true);
+  assert.equal(matchesDeveeRollbackClassBody(source.replaceAll('\n', '\r\n'), expected), true);
+  assert.equal(matchesDeveeRollbackClassBody(source + '\n', expected), false);
+  assert.equal(matchesDeveeRollbackClassBody(source.replace('Fixture', 'Different'), expected), false);
+});
+
+test('install recovery accepts only the original journal intent and native submission', () => {
+  const { handoverReceiptId, intentId, submissionId, jobId } = originalDeveeRollbackInstall;
+  const intent = { id: intentId, payload: { data: { ownerReceiptId: handoverReceiptId, validationId: null } } };
+  const submission = { id: submissionId, payload: { data: { jobId } } };
+  assert.equal(originalInstallOwnerReceipt(intent, submission), handoverReceiptId);
+  assert.throws(() => originalInstallOwnerReceipt(undefined, submission), /ADOPTION_REFUSED/u);
+  assert.throws(() => originalInstallOwnerReceipt(intent, undefined), /ADOPTION_REFUSED/u);
+  assert.throws(() => originalInstallOwnerReceipt({ ...intent, id: intentId + 1 }, submission), /ADOPTION_REFUSED/u);
+  assert.throws(() => originalInstallOwnerReceipt(intent, { ...submission, payload: { data: { jobId: '0AfHF000007RVF40AO' } } }),
+    /ADOPTION_REFUSED/u);
+});
 
 const id = '0AfHF000007RVF40AO';
 const members = [

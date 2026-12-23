@@ -4,7 +4,7 @@ import { DeploymentJournal } from './journal.mjs';
 import { assertFrozenWorkflow, assertPermanentHandover } from './providers.mjs';
 import { lockOutlookDeveePilot, verifyOutlookDeveePilotCredentials } from './outlook-devee-pilot-owner.mjs';
 import { verifyProformaDateDeveeGithub } from './proforma-date-devee-owner.mjs';
-import { advanceDeveeRollbackMetadata, deveeRollbackMetadata } from './outlook-devee-rollback-metadata.mjs';
+import { advanceDeveeRollbackMetadata, deveeRollbackMetadata, originalDeveeRollbackInstall } from './outlook-devee-rollback-metadata.mjs';
 import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
 import { NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE } from './trade-fx-runtime-profile.mjs';
 import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
@@ -77,7 +77,10 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run })
           path: '.github/workflows/fcos-outlook-devee-pilot.yml' }),
       ]);
       return { receiptId, orgId: deveeRollbackMetadata.orgId, planHash: rollbackScopeHash,
-        mode: kind === 'install' ? 'install' : 'cleanup' };
+        mode: kind === 'install' ? 'install' : 'cleanup',
+        adoptOriginalInstall: kind === 'install' && parent.deploymentId === originalDeveeRollbackInstall.handoverReceiptId
+          && parent.controllerSha === originalDeveeRollbackInstall.controllerSha
+          && parent.handoverId === rollbackHandoverId(originalDeveeRollbackInstall.controllerSha) };
     };
     await assertOwner({ kind: 'admission', planHash: rollbackScopeHash });
     await journal.assertNoUnresolvedOtherRelease();

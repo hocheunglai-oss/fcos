@@ -26,6 +26,29 @@ const classHashes = {
 const bridgeDigest = '72a47e3436da6af30ccfef453748ffeab0a3678c1698311d690a03249fde9909';
 const guardDigest = 'e2aec16077255d47491e7d99c3508b5c9a6292e1103a1fa4a3b92bc44492b60b';
 const hashSource = source => digest(Buffer.from(source.replace(/\r\n/g, '\n')));
+export function matchesDeveeRollbackClassBody(source, expected) {
+  if (typeof source !== 'string') return false;
+  return hashSource(source) === expected
+    || (!source.endsWith('\n') && hashSource(source + '\n') === expected);
+}
+
+export const originalDeveeRollbackInstall = Object.freeze({
+  controllerSha: '75581655a56ceb7bcd6ce0d27c94bb8629808ced',
+  handoverReceiptId: 8777302029,
+  intentId: 8777360322,
+  submissionId: 8777363814,
+  jobId: '0AfHF000007Rgn70AC',
+});
+
+export function originalInstallOwnerReceipt(intentRecord, submissionRecord) {
+  const original = originalDeveeRollbackInstall;
+  check(intentRecord?.id === original.intentId && submissionRecord?.id === original.submissionId
+    && submissionRecord.payload.data.jobId === original.jobId
+    && intentRecord.payload.data.ownerReceiptId === original.handoverReceiptId
+    && intentRecord.payload.data.validationId === null, 'DEVEE_ROLLBACK_ORIGINAL_INSTALL_ADOPTION_REFUSED');
+  return original.handoverReceiptId;
+}
+
 const toArray = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const sameMembers = members => [...members].sort().join(',') === [...expectedMembers].sort().join(',');
 
@@ -141,7 +164,7 @@ export function createDeveeRollbackMetadataClient({ command = 'sf', env, cwd }) 
       check(own.length === 0 && sets.length === 0, 'DEVEE_ROLLBACK_COMPONENTS_PRESENT');
       return;
     }
-    check(own.length === 2 && own.every(row => classHashes[row.Name] === hashSource(row.Body)
+    check(own.length === 2 && own.every(row => matchesDeveeRollbackClassBody(row.Body, classHashes[row.Name])
       && row.Status === 'Active' && row.ApiVersion === 67) && sets.length === 1, 'DEVEE_ROLLBACK_INSTALLED_BODY_MISMATCH');
     const permissions = query(`SELECT SetupEntityId FROM SetupEntityAccess WHERE ParentId='${sets[0].Id}'`);
     check(permissions.length === 1 && permissions[0].SetupEntityId === own.find(row => row.Name === endpoint)?.Id
@@ -216,8 +239,12 @@ export async function advanceDeveeRollbackMetadata({
   const rows = await journal.read();
   const operationId = planHash + ':' + kind;
   const events = rows.filter(row => row.payload.data.operationId === operationId);
-  const existingIntent = events.find(row => row.payload.event === event + '.intent')?.payload.data;
-  const binding = { operationId, planHash, kind, archiveSha256, ownerReceiptId: owner.receiptId };
+  const intentRecord = events.find(row => row.payload.event === event + '.intent');
+  const submissionRecord = events.find(row => row.payload.event === event + '.submitted');
+  const existingIntent = intentRecord?.payload.data;
+  const ownerReceiptId = kind === 'install' && owner.adoptOriginalInstall === true
+    ? originalInstallOwnerReceipt(intentRecord, submissionRecord) : owner.receiptId;
+  const binding = { operationId, planHash, kind, archiveSha256, ownerReceiptId };
   if (existingIntent) {
     check(Object.entries(binding).every(([key, value]) => existingIntent[key] === value),
       'DEVEE_ROLLBACK_ORIGINAL_INTENT_MISMATCH');
@@ -236,7 +263,7 @@ export async function advanceDeveeRollbackMetadata({
   const previousHash = chain => chain.at(-1)?.payload.recordHash ?? null;
   const verified = events.find(row => row.payload.event === event + '.result')?.payload.data;
   if (verified) {
-    const originalSubmission = events.find(row => row.payload.event === event + '.submitted')?.payload.data;
+    const originalSubmission = submissionRecord?.payload.data;
     check(existingIntent && originalSubmission && verified.jobId === originalSubmission.jobId
       && Object.entries(binding).every(([key, value]) => originalSubmission[key] === value && verified[key] === value),
     'DEVEE_ROLLBACK_JOURNAL_SEQUENCE_INVALID');
@@ -250,7 +277,7 @@ export async function advanceDeveeRollbackMetadata({
     if (kind !== 'remove-validation') await provider.assertInstalled(kind === 'install');
     return { state: 'verified', jobId: verified.jobId };
   }
-  const submitted = events.find(row => row.payload.event === event + '.submitted')?.payload.data;
+  const submitted = submissionRecord?.payload.data;
   if (submitted) {
     check(existingIntent && jobId.test(submitted.jobId ?? '') && submitted.jobId !== existingIntent.validationId,
       'DEVEE_ROLLBACK_JOURNAL_SEQUENCE_INVALID');
