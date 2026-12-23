@@ -10,8 +10,9 @@ import { stageRelease } from './engine.mjs';
 import { runStagedSmoke } from './smoke.mjs';
 import { qualifyDownloadedArtifact } from '../../rapid-release-artifact.mjs';
 import { isCurrentPendingTraderBaselineQualification, NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID,
-  NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID } from './trade-fx-runtime-profile.mjs';
+  NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID } from './trade-fx-runtime-profile.mjs';
 import { isOriginalDeveeRollbackInstallChain } from './outlook-devee-rollback-metadata.mjs';
+import { isHistoricalDeveeFixtureCleanupChain } from './outlook-devee-rollback-historical-fixture.mjs';
 
 
 export function assertHandoverLiveBaseline({ plan, manifest, current }) {
@@ -66,7 +67,9 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
     // in the audit digest and let the successor verify and close the intent.
     const recoveringDeveeInstall = [NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID, NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID]
       .includes(ignoredQualification.releaseId) && isOriginalDeveeRollbackInstallChain(chain);
-    if (!recoveringDeveeInstall) unresolvedProduction += pendingOperations(chain).length;
+    const recoveringDeveeFixture = ignoredQualification.releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID
+      && isHistoricalDeveeFixtureCleanupChain(chain);
+    if (!recoveringDeveeInstall && !recoveringDeveeFixture) unresolvedProduction += pendingOperations(chain).length;
     evidence.push(...chain.map(row => row.payload));
   }
   evidence.sort((a,b) => a.releaseId.localeCompare(b.releaseId) || a.sequence - b.sequence);
