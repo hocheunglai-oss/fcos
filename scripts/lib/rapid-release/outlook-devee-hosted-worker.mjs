@@ -22,7 +22,7 @@ export function createOutlookDeveeHostedWorker({ env, getBlob = get, putBlob = p
     && ['production','preview'].includes(env.VERCEL_ENV) && /^dpl_[A-Za-z0-9]+$/u.test(env.VERCEL_DEPLOYMENT_ID)
     && /^[a-f0-9]{40}$/u.test(env.FCOS_DEVEE_WORKER_CONTROLLER_SHA ?? '')
     && /^[a-f0-9]{64}$/u.test(env.FCOS_DEVEE_WORKER_OAUTH_CLIENT_SHA ?? '')
-    && env.FCOS_DEVEE_WORKER_OPERATOR_CERT && !env.BLOB_READ_WRITE_TOKEN,
+    && env.FCOS_DEVEE_WORKER_OPERATOR_CERT && env.VERCEL_OIDC_TOKEN,
   'DEVEE_WORKER_WRONG_DEPLOYMENT');
   const pilot = outlookPilotBinding({ ...env, FCOS_OUTLOOK_PILOT_SCOPE: 'NomB.PreviewIdentity' });
   check(pilot, 'DEVEE_WORKER_MAILBOX_BINDING_REQUIRED');
@@ -30,11 +30,18 @@ export function createOutlookDeveeHostedWorker({ env, getBlob = get, putBlob = p
   const descriptorPath = prefix + '/readiness.json';
   const mailboxPath = prefix + '/mailbox.json';
   const scoped = { access: 'private', storeId };
+  // Explicit credentials keep SDK operations on OIDC even when the project has a legacy token.
+  const oidc = options => {
+    check(env.VERCEL_OIDC_TOKEN, 'DEVEE_WORKER_OIDC_REQUIRED');
+    return { ...options, oidcToken: env.VERCEL_OIDC_TOKEN };
+  };
+  const readBlob = (path, options) => getBlob(path, oidc(options));
+  const writeBlob = (path, data, options) => putBlob(path, data, oidc(options));
   const verifyMailbox = token => verifyPilot({ token, binding: pilot, now: now() });
   const options = { ...scoped, contentType: 'application/json', addRandomSuffix: false, allowOverwrite: false };
 
   async function readDescriptor() {
-    const existing = await getBlob(descriptorPath, { ...scoped, useCache: false });
+    const existing = await readBlob(descriptorPath, { ...scoped, useCache: false });
     check(existing?.statusCode === 200 && existing.blob.pathname === descriptorPath && existing.blob.size <= 4096,
       'DEVEE_WORKER_NOT_INITIALIZED');
     const value = await new Response(existing.stream).json();
@@ -48,13 +55,13 @@ export function createOutlookDeveeHostedWorker({ env, getBlob = get, putBlob = p
 
   function journal(binding) {
     check(/^[a-f0-9]{64}$/u.test(binding?.operationDigest), 'DEVEE_WORKER_BINDING_REFUSED');
-    return createHostedDeveeBlobJournal({ get: getBlob, put: putBlob, storeId,
+    return createHostedDeveeBlobJournal({ get: readBlob, put: writeBlob, storeId,
       pathname: prefix + '/' + binding.operationDigest + '.json', now });
   }
 
   async function readMailbox() {
     const descriptor = await readDescriptor();
-    const existing = await getBlob(mailboxPath, { ...scoped, useCache: false });
+    const existing = await readBlob(mailboxPath, { ...scoped, useCache: false });
     check(existing?.statusCode === 200 && existing.blob.pathname === mailboxPath && existing.blob.size <= 2048,
       'DEVEE_WORKER_MAILBOX_PROOF_REQUIRED');
     const proof = await new Response(existing.stream).json();
@@ -107,7 +114,7 @@ export function createOutlookDeveeHostedWorker({ env, getBlob = get, putBlob = p
         const expiresAt = Math.min(descriptor.expiresAt, await verifyMailbox(bearer(request)));
         check(expiresAt > now(), 'DEVEE_WORKER_MAILBOX_PROOF_REQUIRED');
         const proof = { leaseReceipt: descriptor.leaseReceipt, mailboxDigest: digest(pilot), expiresAt };
-        try { await putBlob(mailboxPath, canonical(proof), options); } catch { /* Existing exact scope proof is retained. */ }
+        try { await writeBlob(mailboxPath, canonical(proof), options); } catch { /* Existing exact scope proof is retained. */ }
         const observed = await readMailbox();
         return respond(200, { ok: true, expiresAt: observed.expiresAt });
       }
@@ -129,7 +136,7 @@ export function createOutlookDeveeHostedWorker({ env, getBlob = get, putBlob = p
           && value.deploymentId === env.VERCEL_DEPLOYMENT_ID && value.applicationSha === app
           && value.controllerSha === env.FCOS_DEVEE_WORKER_CONTROLLER_SHA && Number.isSafeInteger(value.expiresAt)
           && value.expiresAt > now() && value.expiresAt <= now() + 3600000, 'DEVEE_WORKER_DESCRIPTOR_REFUSED');
-        try { await putBlob(descriptorPath, canonical(value), options); } catch { /* Reconcile existing exact write. */ }
+        try { await writeBlob(descriptorPath, canonical(value), options); } catch { /* Reconcile existing exact write. */ }
         check(canonical(await readDescriptor()) === canonical(value), 'DEVEE_WORKER_DESCRIPTOR_REFUSED');
         return respond(200, { initialized: true });
       }
@@ -150,8 +157,8 @@ export function createOutlookDeveeHostedWorker({ env, getBlob = get, putBlob = p
       if (action === 'seed') {
         check(value.expiresAt > now() && value.expiresAt <= now() + 300000, 'DEVEE_WORKER_BINDING_REFUSED');
         const path = prefix + '/' + value.operationDigest + '.json';
-        try { await putBlob(path, canonical(lease), options); } catch { /* Reconcile original exact seed. */ }
-        const stored = await getBlob(path, { ...scoped, useCache: false });
+        try { await writeBlob(path, canonical(lease), options); } catch { /* Reconcile original exact seed. */ }
+        const stored = await readBlob(path, { ...scoped, useCache: false });
         check(stored?.statusCode === 200 && stored.blob.pathname === path && stored.blob.size <= 8192
           && canonical(await new Response(stored.stream).json()) === canonical(lease),
         'DEVEE_WORKER_SEED_UNVERIFIED');
