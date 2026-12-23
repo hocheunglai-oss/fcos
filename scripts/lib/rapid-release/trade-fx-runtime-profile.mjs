@@ -809,8 +809,12 @@ function isDisabledNomBFilingClient(manifest) {
   return routineReporterScope(manifest?.paths) === 'nom-b-disabled-filing-client';
 }
 
+function isVariableChargeGmEditor(manifest) {
+  return routineReporterScope(manifest?.paths) === 'variable-charge-gm-editor' && isRoutineAppReporterContinuation(manifest);
+}
+
 export function carriesTermsPilot(manifest) {
-  return isDisabledNomBFilingClient(manifest) || isDashboardSelectedYearLineageRecovery(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
+  return isVariableChargeGmEditor(manifest) || isDisabledNomBFilingClient(manifest) || isDashboardSelectedYearLineageRecovery(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
     || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
     || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest)
@@ -818,7 +822,7 @@ export function carriesTermsPilot(manifest) {
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if ((!isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
+  if ((!isVariableChargeGmEditor(manifest) && !isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest)
     && !isDecemberDashboardPilotRecovery(manifest) && !isOutlookStartupContinuation(manifest) && !isKenNomBWeeklyContinuation(manifest) && !isPendingTraderContinuation(manifest))
     || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
@@ -1061,10 +1065,14 @@ export const NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID = 'rapid-8ea9afa2c2f7-nom-
 export const NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID = 'rapid-8ea9afa2c2f7-nom-b-devee-install-stage-recovery';
 export const NOM_B_DEVEE_HISTORICAL_CLEANUP_ID = 'rapid-8ea9afa2c2f7-nom-b-devee-historical-fixture-cleanup';
 export const NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID = 'rapid-8ea9afa2c2f7-nom-b-devee-quick-removal-closure';
+export const VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID = 'rapid-8ea9afa2c2f7-variable-charge-gm-editor-qualification';
 export const isCurrentPendingTraderBaselineQualification = releaseId => currentPendingTraderBaselineQualifications.includes(releaseId)
   || releaseId === NOM_B_DEVEE_ROLLBACK_AFTER_DASHBOARD_QUALIFICATION_ID
-  || releaseId === NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID || releaseId === NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID
-  || releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID || releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID;
+  || releaseId === NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID
+  || releaseId === NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID
+  || releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID
+  || releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID
+  || releaseId === VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID;
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
   ...PENDING_TRADER_LIVE,
   sha: PENDING_TRADER_RELEASE.candidate.sha,
@@ -1098,6 +1106,9 @@ reporterHandoverAnchors.set(NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
   [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'NOM_B_DEVEE_HISTORICAL_CLEANUP']);
 reporterHandoverAnchors.set(NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID,
   [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE']);
+
+reporterHandoverAnchors.set(VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID,
+  [NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE, NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE, 'VARIABLE_CHARGE_GM_EDITOR']);
 
 export function isPendingTraderContinuation(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, PENDING_TRADER_RELEASE));
@@ -1502,6 +1513,14 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && Object.entries(BIMCO_PREFILL_BASELINE).every(([key, value]) => previous?.[key] === value)
         && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
         && selection?.modules.includes('terms_management'), 'BIMCO_PREFILL_BASELINE_INVALID');
+    }
+    if (routineScope === 'variable-charge-gm-editor') {
+      enforce(candidate.sha === 'ca5386a4a9d8a1f1ca5c0ff80357fcbad2915034'
+        && candidate.sourceDigest === 'c84c849f9c990ceb8f6f6354bd522f2b4f54c45b891104b4d94dddacf629a227'
+        && candidate.lockDigest === NOM_B_DEVEE_ROLLBACK_DASHBOARD_SOURCE.lockDigest
+        && Object.entries(NOM_B_DEVEE_ROLLBACK_DASHBOARD_LIVE).every(([key, value]) => previous?.[key] === value)
+        && selection.modules.includes('terms_management') && selection.modules.includes('buyer_invoices'),
+      'VARIABLE_CHARGE_GM_EDITOR_BASELINE_INVALID');
     }
     if (routineScope === 'variable-charge-bdn-delivery') {
       enforce(['terms_management', 'buyer_invoices'].every(id => selection?.modules.includes(id)),
