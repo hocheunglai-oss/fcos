@@ -280,6 +280,16 @@ test('selected-year Dashboard witness accepts empty 2027 and rejects stale KPI o
   assert.throws(() => assertDashboardSelectedYearDesktopReceipt({ year: '2027' }), /RECEIPT_INVALID/);
 });
 
+test('GM editor admits only the reviewed desktop editor and regression test', async () => {
+  const scope = 'variable-charge-gm-editor';
+  const f = reviewedBlobFixture(reviewedRoutineReporterBlobs[scope]);
+  assert.equal(routineReporterScope(f.manifest.paths), scope);
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  assert.equal(routineReporterScope([...f.manifest.paths, 'api/_variableCharges.js']), null);
+  f.data.newTree.tree.find(row => row.path === 'src/components/payments/VariableCharges.jsx').sha = '9'.repeat(40);
+  await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+});
+
 test('Email Router requires the exact workspace and a genuinely new regression test', async () => {
   const pins = [
     ['src/components/email-router/EmailRouterWorkspace.jsx', 'e41d0bd1c03a3cd57ce75622ddd5ba016b8b6b4e', '79d7b37c61b6e9650e71ce76a5f9b73a559b2ef7'],

@@ -27,6 +27,10 @@ export const outlookStartupScope = 'outlook-startup-nom-b';
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'variable-charge-gm-editor': [
+    ['e2e/variable-charge-review.spec.js', 'e05328456af379e0f405127c881953b531f3ed0c', '6733cc28d90a170484be99ff8a7229dbc2e2f923'],
+    ['src/components/payments/VariableCharges.jsx', '977b40c36864accef8fc2f6ea4ad1218e61f6073', '525552ec329a0e0995e639c3e08181eff740201b'],
+  ],
   'dashboard-selected-year': [
     ['api/_decisionDashboard.js', 'a4d7bf2360d2624a30649e5f691e3bffd7ddba21', '8bdcbbc3851102e498200da9e032b041ae3fefc0'],
     ['api/functions/[name].js', '167b2573fdd83b3b120e460d2daeda86185d1ffc', '4d38547c5e10baa0ae6b4d9e1493d977a3843bcb'],
