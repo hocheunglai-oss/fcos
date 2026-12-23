@@ -1,7 +1,8 @@
 import { canonical, digest, isSha, requireCondition, targets } from './contract.mjs';
-import { isOriginalDeveeRollbackInstallChain } from './outlook-devee-rollback-metadata.mjs';
+import { isOriginalDeveeRollbackInstallChain, isOriginalDeveeQuickRemovalChain } from './outlook-devee-rollback-metadata.mjs';
 import { isHistoricalDeveeFixtureCleanupChain } from './outlook-devee-rollback-historical-fixture.mjs';
-import { NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID } from './trade-fx-runtime-profile.mjs';
+import { NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
+  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID } from './trade-fx-runtime-profile.mjs';
 
 export const EVENT_TYPES = Object.freeze(['release.prepared', 'quality.passed', 'build.passed', 'stage.intent', 'stage.result',
   'smoke.passed', 'stage.pre_bootstrap_passed', 'approval.accepted', 'approval.reconfirmed', 'prerequisites.intent', 'prerequisites.database_submitting',
@@ -226,7 +227,8 @@ export class DeploymentJournal {
       const chain = validateChain(group, group[0].payload.manifestHash, id);
       if (this.handoverQualification
         && (this.releaseId === NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID && isOriginalDeveeRollbackInstallChain(chain)
-          || this.releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID && isHistoricalDeveeFixtureCleanupChain(chain))) continue;
+          || this.releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID && isHistoricalDeveeFixtureCleanupChain(chain)
+          || this.releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID && isOriginalDeveeQuickRemovalChain(chain))) continue;
       requireCondition(!pendingOperations(chain).length, 'EARLIER_RELEASE_OUTCOME_UNRESOLVED');
     }
   }
