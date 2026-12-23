@@ -54,6 +54,16 @@ export const reviewedRoutineReporterBlobs = Object.freeze({
     ['tests/outlookNominationPilotSalesforce.test.js', null, '484ba3078061ccc553c1b07533c3015695bdf59e'],
     ['tests/outlookPilotMailbox.test.js', '3529a4f3dc375a34890ec1284be358a25efebf13', '9dfbc33581102c5b465e0401871198787ceb26bd'],
   ],
+  'nom-b-disabled-filing-hong-kong': [
+    ['api/_nominationPilotSalesforce.js', null, '7d878e95335a2ab81412b578e585a277f3702c7c'],
+    ['api/outlook/nomination-filing.js', '06db09870ea8c2b321fe87750582eb9755700a1f', '1a8087bf5afd4143796f0ab34527835fa82ca4c6'],
+    ['src/outlook/hostedSources.js', 'f6ff30314ddfe119b8d348c2ab0b05cff7f5d8c3', '8da52d713ab4164555af30acca7be92ea132834e'],
+    ['src/outlookFiling/startupReview.jsx', '038b480fa23abb8b803ea2e9ef7cd25e04a04ce3', '947c92c238c7129cb775e049526fef6c8d3143b7'],
+    ['tests/outlookHostedSources.test.js', '4ab56e2a1a343f48515a06027bd4367d6bb713d4', '1ed8ffd0b6a67442999e398b5b4d9b345fc49927'],
+    ['tests/outlookNominationPilotSalesforce.test.js', null, '484ba3078061ccc553c1b07533c3015695bdf59e'],
+    ['tests/outlookPilotMailbox.test.js', '3529a4f3dc375a34890ec1284be358a25efebf13', '9dfbc33581102c5b465e0401871198787ceb26bd'],
+    ['tests/outlookStartupIdentity.test.js', '946e22f8f3b2aca4c6b6c63e193abab9e1ba1956', '437eae6599dc3dd222401fd08000d6a9d1c18332'],
+  ],
   'nom-b-weekly-ken-ito': [
     ['api/_missingNomBWeekly.js', '83a914c078bd94e3e7283d7e94a83afe7cadb78c', '32e8f4a2d021381baa9f22e396e966a545837f57'],
     ['tests/missingNomBWeekly.test.js', '0b108d7a59188ed1940dba091a970bb8e1e1371a', '44cfd1a0651a47669f605eb485174fce679da361'],
@@ -237,6 +247,15 @@ export const decemberDashboardPilotRecoveryId = routineReporterReleaseId(decembe
 export const nomBDisabledFilingCandidate = '1326923df1f94ea0fc01cc230ac0ca72b2fa134c';
 export const nomBDisabledFilingRecoveryId = routineReporterReleaseId(nomBDisabledFilingCandidate) + '-source-admission';
 export const nomBDisabledFilingLineageRecoveryId = routineReporterReleaseId(nomBDisabledFilingCandidate) + '-pending-trader-lineage';
+export const nomBDisabledFilingHongKong = Object.freeze({
+  scope: 'nom-b-disabled-filing-hong-kong',
+  prNumber: 551,
+  candidate: Object.freeze({
+    sha: '40c3ef9063ef4b0d48cc5ef42829d50a7b367e76',
+    sourceDigest: 'c8cbb2319ea7b37ca763e891849eea79dd6a570943cdfa3b400418e48200a08d',
+    lockDigest: '8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5',
+  }),
+});
 // The original Dashboard staging journal contains only its preflight failure.
 export const dashboardSelectedYearCandidate = '8ea9afa2c2f7303931a18af2e8a27cdf643dccc9';
 export const dashboardSelectedYearLineageRecoveryId = routineReporterReleaseId(dashboardSelectedYearCandidate) + '-pending-trader-lineage';
