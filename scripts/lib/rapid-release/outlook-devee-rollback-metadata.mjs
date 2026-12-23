@@ -36,7 +36,9 @@ export const originalDeveeRollbackInstall = Object.freeze({
   controllerSha: '75581655a56ceb7bcd6ce0d27c94bb8629808ced',
   handoverReceiptId: 8777302029,
   intentId: 8777360322,
+  intentHash: '56567cca1191d973ab8e5dd2e7fb696ec7c4f766927b7c11d904eeb6dd0d86f9',
   submissionId: 8777363814,
+  submissionHash: '683efa03c207031ff4d10bf52b4d3beb54a67b7970049037c68e014ea181719f',
   jobId: '0AfHF000007Rgn70AC',
 });
 
