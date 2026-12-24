@@ -27,6 +27,13 @@ export const outlookStartupScope = 'outlook-startup-nom-b';
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  'port-clearance-currency-evidence': [
+    ['api/_variableCharges.js', '7aec1c552ddbbe18a51a7a4cd5a081ccc6f3a4d4', 'e11bbd804854571df81b691713961a14950b34ac'],
+    ['e2e/fixtures/variable-charge-review.jsx', '2d031b11acca9808b98ee31bdf9b088a312fbc5b', 'c8569a1e0f68591dd0c426e4b44cb9543a23aee7'],
+    ['e2e/variable-charge-review.spec.js', 'c676b664f7f7e480c1249f6930513a40054e87e3', 'be5f22f237ae36f146a711586e31322714e017e3'],
+    ['src/components/payments/VariableCharges.jsx', '7c0f715288c1765bc5eb18028bb80467bf94eb49', '5f16d957ac6e5eefa078bd01739e6e1f2b3606a1'],
+    ['tests/variableChargeReviewToggle.test.js', 'b5643f6a7129625d8d16257b484daf034fefade1', 'd8292b94a58f48120330d3e98b78e2b588a3e62e'],
+  ],
   'hk-itemized-variable-charges': [
     ['api/_variableCharges.js', 'e708ebea51af8082266a87d41b91c3004b01ccb4', '7aec1c552ddbbe18a51a7a4cd5a081ccc6f3a4d4'],
     ['e2e/fixtures/variable-charge-review.jsx', '5f1156a8a51f333dc24f3c510532d93cacc92eca', '2d031b11acca9808b98ee31bdf9b088a312fbc5b'],
