@@ -8,6 +8,7 @@ import { assertReviewedJobReport, assertReviewedMirror, reviewedCheckpointInvent
 import { assertSharedMirrorHead, executeSharedMirror, preflightSharedMirrorPublication } from './sync-salesforce-shared-repository.mjs';
 import { applyExactReviewedMetadata, sameReviewedComponents } from './lib/rapid-release/exact-reviewed-metadata-operations.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
+import { isOriginalNomBOAuthRelease, verifyOriginalNomBOAuthRun } from './lib/rapid-release/outlook-nom-b-oauth-journal-recovery.mjs';
 import { isMayshenOriginal, assertMayshenOriginalRun } from './lib/rapid-release/mayshen-original-journal.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { assertFrozenWorkflow, githubClient, nativeWorkflowPath } from './lib/rapid-release/providers.mjs';
@@ -52,7 +53,8 @@ function readInputs(env, cwd) {
   const activeController = git(cwd, ['rev-parse', 'HEAD']);
   const original = { ...manifest, manifestHash, candidateSha };
   const nomBRecovery = isOriginalNomBSchemaRelease(original) && activeController !== manifest.controllerSha;
-  const anchored = isMayshenOriginal(original) || nomBRecovery;
+  const nomBOAuthRecovery = isOriginalNomBOAuthRelease(original) && activeController !== manifest.controllerSha;
+  const anchored = isMayshenOriginal(original) || nomBRecovery || nomBOAuthRecovery;
   if (anchored && activeController !== manifest.controllerSha) {
     // Only a descendant of the frozen original may recover its journal.
     execFileSync('git', ['merge-base', '--is-ancestor', manifest.controllerSha, activeController], { cwd, stdio: 'ignore' });
@@ -65,7 +67,7 @@ function readInputs(env, cwd) {
     'SALESFORCE_METADATA_SANDBOX_PREFLIGHT_SCOPE_REQUIRED');
   assertNomBSchemaSandboxPhase(binding, phase, sandboxReceiptId);
   const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
-  return { ...binding, phase, sandboxReceiptId, decision, ...(nomBRecovery && { nomBRecovery }),
+  return { ...binding, phase, sandboxReceiptId, decision, ...(nomBRecovery && { nomBRecovery }), ...(nomBOAuthRecovery && { nomBOAuthRecovery }),
     ...(anchored && activeController !== binding.controllerSha ? { executorControllerSha: activeController } : {}) };
 }
 
@@ -204,6 +206,16 @@ async function readProductionSandbox(github, scope, chain, source) {
   await assertFrozenWorkflow({ github, controllerSha: recovery.controllerSha, dispatcherSha: failedRun.head_sha,
     path: salesforceMetadataWorkflow });
   return readSandbox(github, legacyScope, original, source);
+}
+
+async function assertRoutineExecutorRecovery({ github, scope, chain }) {
+  if (!scope.executorControllerSha) return;
+  const proof = { github, scope, chain, workflow: salesforceMetadataWorkflow };
+  if (scope.nomBOAuthRecovery) {
+    await verifyOriginalNomBOAuthRun({ ...proof, requireClosure: true });
+  } else {
+    await assertMayshenOriginalRun({ ...proof, requireClosure: true });
+  }
 }
 
 function reviewStageChain(journal, chain, scope) {
@@ -346,7 +358,7 @@ async function verifySandboxForProduction({ env, scope, cwd, source }) {
   if (scope.nomBProduction) return runNomBProductionHosted({ env, cwd, source, ownership, scope, journal,
     evidenceOnly: true, verifyInventories: verifyInParallel });
   await reviewStageChain(journal, chain, scope);
-  if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
+  await assertRoutineExecutorRecovery({ github, scope, chain });
   const sandbox = await readProductionSandbox(github, scope, chain, source);
   const directory = mkdtempSync(join(env.RUNNER_TEMP, 'fcos-salesforce-evidence-'));
   try {
@@ -393,7 +405,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
     check(chain.length === 0, 'SALESFORCE_METADATA_SANDBOX_PREFLIGHT_ALREADY_JOURNALED');
     console.error('SALESFORCE_METADATA_SANDBOX_PREFLIGHT_OWNER_VERIFIED');
   }
-  if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
+  await assertRoutineExecutorRecovery({ github, scope, chain });
   const sandbox = scope.phase === 'production' ? await readProductionSandbox(github, scope, chain, source) : null;
   if (sandbox) check(env.FCOS_METADATA_SANDBOX_EVIDENCE === salesforceSandboxEvidenceProof({ scope, sandbox, ownership }),
     'SALESFORCE_METADATA_RELEASE_SANDBOX_EVIDENCE_CHANGED');
@@ -573,7 +585,7 @@ async function main(args, env, cwd) {
       await journal.assertNoUnresolvedOtherRelease();
     } else {
       await reviewStageChain(journal, chain, scope);
-      if (scope.executorControllerSha) await assertMayshenOriginalRun({ github, scope, chain, workflow: salesforceMetadataWorkflow, requireClosure: true });
+      await assertRoutineExecutorRecovery({ github, scope, chain });
     }
     if (scope.phase === 'production') await readProductionSandbox(github, scope, chain, source);
     return { phase: scope.phase, manifestHash: scope.manifestHash, candidateSha: scope.candidateSha, decision: scope.decision };
