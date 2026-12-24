@@ -25,6 +25,15 @@ const detail = {
   extraCosts: [{ id: extraId, supplierId, productName: 'BASIC CALLING COST', description: '', fixed: true, fixedCost: 1771, fixedPrice: 2150, buyerChargeDecision: 'include', lastModifiedDate: '2026-09-11T01:00:00.000Z' }],
 };
 const scenario = new URLSearchParams(window.location.search).get('scenario');
+if (scenario === 'post-invoice-gm' || scenario === 'post-invoice-trader') {
+  const gm = scenario === 'post-invoice-gm';
+  Object.assign(caseRow, {
+    stemName: 'NEW GLOBAL test fixture',
+    status: 'post_invoice_changes',
+    canGmOverride: gm,
+    capabilities: { canEdit: !gm, canGmOverride: gm, canResolvePostInvoice: true },
+  });
+}
 const completeBundle = scenario === 'dolphin-complete-bundle';
 const dolphin = scenario === 'dolphin' || completeBundle;
 const lightDuesId = 'a042x0000000003AAA';
@@ -73,10 +82,14 @@ if (dolphin) {
     );
   }
 }
-window.variableChargeFixture = { requests: [], statutorySaves: [], gmReviews: [] };
+window.variableChargeFixture = { requests: [], statutorySaves: [], gmReviews: [], resolutions: [] };
 appClient.functions.invoke = async (name, body) => {
   if (name === 'variableChargesList') return { data: { cases: [caseRow], capabilities: caseRow.capabilities } };
   if (name === 'variableChargesDetail') return { data: detail };
+  if (name === 'variableChargesPostInvoiceResolve') {
+    window.variableChargeFixture.resolutions.push(structuredClone(body));
+    return { data: { error: 'Synthetic resolution captured; no external write performed.' } };
+  }
   if (name === 'variableChargesGmReviewBoth') {
     window.variableChargeFixture.gmReviews.push(structuredClone(body));
     return { data: { gmReviewId: 'synthetic-paired-review' } };

@@ -22,6 +22,35 @@ test.describe('variable charge review draft transitions', () => {
 
   test.skip(process.env.FCOS_E2E_VARIABLE_CHARGE_FIXTURE !== '1', 'Opt-in local fixture with all operations stubbed.');
 
+  test('post-invoice resolution sends the GM override reason separately from the optional note', async ({ page }) => {
+    await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=post-invoice-gm');
+    const save = page.getByRole('button', { name: 'Save Resolution', exact: true });
+    const reason = page.getByRole('textbox', { name: /General Manager override reason/ });
+    await page.getByRole('textbox', { name: 'Resolution Note (Optional)', exact: true }).fill('The issued invoice matches the reconciliation.');
+    await expect(save).toBeDisabled();
+    await reason.fill('  four  ');
+    await expect(save).toBeDisabled();
+    await reason.fill('  Reviewing as acting General Manager.  ');
+    await save.click();
+    await expect(page.getByText('Synthetic resolution captured; no external write performed.')).toBeVisible();
+    const requests = await page.evaluate(() => window.variableChargeFixture);
+    expect(requests.resolutions).toHaveLength(1);
+    expect(requests.resolutions[0]).toMatchObject({
+      reason: 'Reviewing as acting General Manager.',
+      note: 'The issued invoice matches the reconciliation.',
+    });
+    expect(requests.gmReviews).toEqual([]);
+    expect(requests.requests).toEqual([]);
+  });
+
+  test('assigned traders can resolve a post-invoice change without an override reason', async ({ page }) => {
+    await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=post-invoice-trader');
+    await expect(page.getByRole('textbox', { name: /General Manager override reason/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Save Resolution', exact: true }).click();
+    await expect(page.getByText('Synthetic resolution captured; no external write performed.')).toBeVisible();
+    expect(await page.evaluate(() => window.variableChargeFixture.resolutions[0])).toMatchObject({ reason: null, note: null });
+  });
+
   test('DOLPHIN 09 complete bundle shows the same itemized supplier total on both screens', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=dolphin-complete-bundle');
     await expect(page.getByText(/USD 486\.48/)).toBeVisible();

@@ -789,6 +789,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
   const canResolvePostInvoice = effectiveCapabilities.canResolvePostInvoice === true
     || effectiveCapabilities.canPostInvoiceResolve === true
     || activeCase.canResolvePostInvoice === true;
+  const requiresPostInvoiceOverrideReason = canGmOverride && !canEditNormally;
   const reviewRows = useMemo(() => normalizeReviewRows(detail?.lineItems, detail?.extraCosts), [detail]);
   const products = Array.isArray(detail?.products) ? detail.products : [];
   const salesforceFiles = Array.isArray(detail?.salesforceFiles) ? detail.salesforceFiles : [];
@@ -1173,7 +1174,8 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
   };
 
   const savePostInvoiceResolution = async () => {
-    if (!canResolvePostInvoice) return;
+    const reason = requiresPostInvoiceOverrideReason ? text(postResolution.overrideReason) : null;
+    if (!canResolvePostInvoice || postSaving || (requiresPostInvoiceOverrideReason && reason.length < 5)) return;
     setPostSaving(true);
     setSaveError('');
     const response = await appClient.functions.invoke('variableChargesPostInvoiceResolve', {
@@ -1183,7 +1185,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
       expectedRevision: valueOf(activeCase, ['revision'], null),
       expectedFingerprint: valueOf(activeCase, ['fingerprint', 'currentFingerprint', 'current_fingerprint'], null),
       operationId: operationId('variable_charge_post_invoice'),
-      reason: canGmOverride && !canEditNormally ? text(gmActionReason) : null,
+      reason,
     }, { force: true });
     if (response.data?.error) {
       setSaveError(response.data.error);
@@ -1325,7 +1327,14 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
           {saveError && <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{saveError}</div>}
 
           {valueOf(activeCase, ['status']) === 'post_invoice_changes' && (
-            <PostInvoiceResolution value={postResolution} disabled={!canResolvePostInvoice} saving={postSaving} onChange={(patch) => setPostResolution((current) => ({ ...current, ...patch }))} onSave={savePostInvoiceResolution} />
+            <PostInvoiceResolution
+              value={postResolution}
+              disabled={!canResolvePostInvoice}
+              saving={postSaving}
+              requiresOverrideReason={requiresPostInvoiceOverrideReason}
+              onChange={(patch) => setPostResolution((current) => ({ ...current, ...patch }))}
+              onSave={savePostInvoiceResolution}
+            />
           )}
 
           {pairedWorkflow ? (
@@ -2018,7 +2027,48 @@ function ExtraCostFields({ id, value, disabled, supplierStage = false, buyerStag
   return <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-6"><div className="space-y-2"><Label htmlFor={`${id}-term`}>Payment term</Label><Input id={`${id}-term`} value={value.paymentTerm || ''} onChange={(event) => onChange({ paymentTerm: event.target.value })} disabled={disabled || paymentTermReadOnly || buyerStage} /></div><div className="space-y-2"><RequiredLabel>Pricing</RequiredLabel><Select value={value.pricingType} onValueChange={(pricingType) => onChange({ pricingType })} disabled={disabled || buyerStage}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="fixed">Fixed</SelectItem><SelectItem value="per_unit">Per unit</SelectItem></SelectContent></Select></div>{supplierStage && ui.showCurrencySelector && <div className="space-y-2"><RequiredLabel>Input Currency</RequiredLabel><Select value={value.inputCurrency || 'USD'} onValueChange={(inputCurrency) => onChange({ inputCurrency })} disabled={disabled || buyerStage}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="HKD">HKD</SelectItem><SelectItem value="USD">USD</SelectItem></SelectContent></Select></div>}<div className="space-y-2"><RequiredLabel htmlFor={`${id}-supplier-cost`}>{value.pricingType === 'fixed' ? 'Fixed supplier cost' : 'Supplier cost / unit'} ({ui.hongKongVariableCharges ? value.inputCurrency || 'USD' : 'USD'})</RequiredLabel><Input id={`${id}-supplier-cost`} inputMode="decimal" value={value.supplierCost ?? ''} onChange={(event) => onChange({ supplierCost: event.target.value })} disabled={disabled || buyerStage} /></div>{!supplierStage && <div className="space-y-2"><RequiredLabel htmlFor={`${id}-buyer-price`}>{value.pricingType === 'fixed' ? 'Fixed buyer price' : 'Buyer price / unit'} (USD)</RequiredLabel><Input id={`${id}-buyer-price`} inputMode="decimal" value={value.buyerPrice ?? ''} onChange={(event) => onChange({ buyerPrice: event.target.value })} disabled={disabled} /></div>}{value.pricingType === 'per_unit' && <><div className="space-y-2"><RequiredLabel htmlFor={`${id}-quantity`}>Quantity</RequiredLabel><Input id={`${id}-quantity`} aria-required="true" inputMode="decimal" value={value.quantity ?? ''} onChange={(event) => onChange({ quantity: event.target.value })} disabled={disabled || buyerStage} /></div><div className="space-y-2"><RequiredLabel htmlFor={`${id}-uom`}>Unit of measure</RequiredLabel><Input id={`${id}-uom`} aria-required="true" value={value.unitOfMeasure || ''} onChange={(event) => onChange({ unitOfMeasure: event.target.value })} disabled={disabled || buyerStage} /></div></>}</div>;
 }
 
-function PostInvoiceResolution({ value, disabled, saving, onChange, onSave }) { return <section className="space-y-3 rounded-lg border border-rose-300 bg-rose-50 p-4"><h2 className="text-sm font-semibold text-rose-950">Invoice already issued—action required</h2><div className="space-y-2"><RequiredLabel>Resolution</RequiredLabel><Select value={value.resolution} onValueChange={(resolution) => onChange({ resolution })} disabled={disabled || saving}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{POST_INVOICE_RESOLUTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><Label htmlFor="post-invoice-note">Resolution Note (Optional)</Label><Textarea id="post-invoice-note" value={value.note} onChange={(event) => onChange({ note: event.target.value })} disabled={disabled || saving} /></div><Button type="button" variant="outline" onClick={onSave} disabled={disabled || saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save Resolution</Button></section>; }
+function PostInvoiceResolution({ value, disabled, saving, requiresOverrideReason, onChange, onSave }) {
+  const reasonTooShort = requiresOverrideReason && text(value.overrideReason).length < 5;
+  return (
+    <section className="space-y-3 rounded-lg border border-rose-300 bg-rose-50 p-4">
+      <h2 className="text-sm font-semibold text-rose-950">Invoice already issued—action required</h2>
+      <div className="space-y-2">
+        <RequiredLabel>Resolution</RequiredLabel>
+        <Select value={value.resolution} onValueChange={(resolution) => onChange({ resolution })} disabled={disabled || saving}>
+          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {POST_INVOICE_RESOLUTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="post-invoice-note">Resolution Note (Optional)</Label>
+        <Textarea id="post-invoice-note" value={value.note} onChange={(event) => onChange({ note: event.target.value })} disabled={disabled || saving} />
+      </div>
+      {requiresOverrideReason && (
+        <div className="space-y-2">
+          <RequiredLabel htmlFor="post-invoice-override-reason">General Manager override reason</RequiredLabel>
+          <Textarea
+            id="post-invoice-override-reason"
+            value={value.overrideReason || ''}
+            onChange={(event) => onChange({ overrideReason: event.target.value })}
+            aria-required="true"
+            aria-describedby="post-invoice-override-hint"
+            maxLength={1000}
+            disabled={disabled || saving}
+          />
+          <p id="post-invoice-override-hint" className="text-sm text-muted-foreground">
+            Enter at least 5 characters explaining why you are resolving this case as General Manager.
+          </p>
+        </div>
+      )}
+      <Button type="button" variant="outline" onClick={onSave} disabled={disabled || saving || reasonTooShort}>
+        {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        Save Resolution
+      </Button>
+    </section>
+  );
+}
 
 export const variableChargeUiInternals = Object.freeze({
   initialAddDraft,
