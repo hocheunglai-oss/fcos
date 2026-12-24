@@ -2284,13 +2284,13 @@ function currentCaseRow(rows, stemId) {
   return row;
 }
 
-async function requireCaseAuthority(context, stored, body, { allowGeneralManager = true } = {}) {
+async function requireCaseAuthority(context, stored, body, { allowGeneralManager = true, requireOverrideReason = true } = {}) {
   const gm = await activeGeneralManager(context.client, context.profile.id);
   const assignee = effectiveAssignee(stored);
   const normal = assignee.id === context.profile.id && !VIEW_ONLY_USER_TYPES.has(text(context.profile.user_type).toLowerCase());
   if (normal) return { generalManagerOverride: false, reason: null };
-  const reason = text(body?.gmOverrideReason || body?.reason, 1000);
-  if (allowGeneralManager && gm.isGeneralManager && reason.length >= 5) return { generalManagerOverride: true, reason };
+  const reason = requireOverrideReason ? text(body?.gmOverrideReason || body?.reason, 1000) : null;
+  if (allowGeneralManager && gm.isGeneralManager && (!requireOverrideReason || reason.length >= 5)) return { generalManagerOverride: true, reason };
   if (gm.isGeneralManager) throw httpError('A General Manager override reason of at least 5 characters is required.', 400, 'GM_REASON_REQUIRED');
   throw httpError('Only the assigned Buyer Trader may change or confirm this case.', 403, 'ASSIGNED_TRADER_REQUIRED');
 }
@@ -3816,7 +3816,7 @@ export async function resolveVariableChargePostInvoiceChange(body, context) {
   const stored = currentCaseRow(await storedCases(context.client, [stemId]), stemId);
   const currentFingerprint = pairedWorkflowEnabled() ? live.buyerFingerprint : live.fingerprint;
   if (text(body?.expectedFingerprint, 128) !== currentFingerprint) throw httpError('Salesforce buyer-charge data changed after this case was opened. Refresh before resolving it.', 409, 'LIVE_DATA_CONFLICT');
-  await requireCaseAuthority(context, stored, body);
+  await requireCaseAuthority(context, stored, body, { requireOverrideReason: false });
   expectedRevision(body, stored);
   if (!live.invoices.some(finalInvoice)) throw httpError('A final buyer invoice is required before post-invoice resolution.', 409, 'FINAL_INVOICE_REQUIRED');
   const requestFingerprint = sha256({ stemId, resolution, reference, note, revision: body?.expectedRevision, live: currentFingerprint });
@@ -3824,7 +3824,7 @@ export async function resolveVariableChargePostInvoiceChange(body, context) {
     p_stem_id: stemId, p_resolution: resolution, p_reference: reference, p_note: note,
     p_expected_revision: Number(stored.revision || 0), p_operation_id: operationId,
     p_request_fingerprint: requestFingerprint, p_actor_user_id: context.profile.id,
-    p_actor_email: context.profile.email, p_override_reason: text(body?.reason, 1000) || null,
+    p_actor_email: context.profile.email,
   });
   if (error) {
     if (/changed after it was opened|revision/i.test(error.message || '')) throw httpError(error.message, 409, 'CASE_REVISION_CONFLICT');
