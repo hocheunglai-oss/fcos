@@ -22,6 +22,22 @@ test.describe('variable charge review draft transitions', () => {
 
   test.skip(process.env.FCOS_E2E_VARIABLE_CHARGE_FIXTURE !== '1', 'Opt-in local fixture with all operations stubbed.');
 
+  for (const scenario of ['post-invoice-gm', 'post-invoice-trader']) {
+    test(`${scenario} can save with no override reason or resolution note`, async ({ page }) => {
+      await page.goto(`/e2e/fixtures/variable-charge-review.html?scenario=${scenario}`);
+      await expect(page.getByRole('textbox', { name: /General Manager override reason/ })).toHaveCount(0);
+      await expect(page.getByRole('textbox', { name: 'Resolution Note (Optional)', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Save Resolution', exact: true }).click();
+      await expect(page.getByText('Synthetic resolution captured; no external write performed.')).toBeVisible();
+      const requests = await page.evaluate(() => window.variableChargeFixture);
+      expect(requests.resolutions).toHaveLength(1);
+      expect(requests.resolutions[0]).toMatchObject({ note: null });
+      expect(requests.resolutions[0]).not.toHaveProperty('reason');
+      expect(requests.gmReviews).toEqual([]);
+      expect(requests.requests).toEqual([]);
+    });
+  }
+
   test('DOLPHIN 09 complete bundle shows the same itemized supplier total on both screens', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=dolphin-complete-bundle');
     await expect(page.getByText(/USD 486\.48/)).toBeVisible();
