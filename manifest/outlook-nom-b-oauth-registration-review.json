@@ -55,22 +55,14 @@
   "dependencyReview": {
     "complete": true,
     "reviewer": "FCOS protected release preparation",
-    "evidence": "Exact four public metadata dependencies; DEVEE check-only job 0AfHF000007S2PR0A0; native catalog absence verified across the pinned orgs. No authorization grant."
+    "evidence": "Exact four public metadata dependencies; DEVEE check-only job 0AfHF000007S2PR0A0; native catalog absence verified across the pinned orgs. No authorization grant. Native readback after run 51509326982 reproved raw profile bytes with two explicit Apex denials; no Profile component added to the package."
   },
   "inventoryManifests": {
-    "15594ff2e668825eb8458bf11bacf6fbd5f10ed9584f14d5ac587757d21bce5b": {
+    "f9fef067d37a307549b1c413e3da9dbdaafc8a5aabe905bacb8b0ea17035dd77": {
       "path": "manifest/outlook-nom-b-oauth-registration-inventory.xml",
       "sha256": "4d7011848076be47aabbdb334472263a0b5632d070969fc821ad164cccae5f13"
     },
-    "b703f93fb9da8ae46af7513ecf4f8913b5da2f2d59f7b01fe6aaeefa1aae0145": {
-      "path": "manifest/outlook-nom-b-oauth-registration-inventory.xml",
-      "sha256": "4d7011848076be47aabbdb334472263a0b5632d070969fc821ad164cccae5f13"
-    },
-    "24a586166eb5ab409b1fd009d4b1b69f5ccb982edd46e51562d8c37db3a0897e": {
-      "path": "manifest/outlook-nom-b-oauth-registration-inventory.xml",
-      "sha256": "4d7011848076be47aabbdb334472263a0b5632d070969fc821ad164cccae5f13"
-    },
-    "d8981b3136c0e47e26d26d8063d1174e7159e78239b9af50dd48852b00190b1d": {
+    "af9f64f8ed54f6bb5f47d34981f3f6328deff998ace8977034c82996e5fa9494": {
       "path": "manifest/outlook-nom-b-oauth-registration-inventory.xml",
       "sha256": "4d7011848076be47aabbdb334472263a0b5632d070969fc821ad164cccae5f13",
       "metadata": {
@@ -78,7 +70,11 @@
         "sha256": "80cf760b8e5a195f32ccf1de548f260557fccfef7c2ad442f62f55361a1f3c07"
       }
     },
-    "cf788cf0c0900a4d2decfd1d72788ca655fd06b5b8c9367459ecb340429e4e46": {
+    "5f503d9c9eff1c48961929873bdaf47112233ec052d264624adac257df884b7e": {
+      "path": "manifest/outlook-nom-b-oauth-registration-inventory.xml",
+      "sha256": "4d7011848076be47aabbdb334472263a0b5632d070969fc821ad164cccae5f13"
+    },
+    "7968d75ee5e733ee23cf369173f2dbeb9b2a5437e603683299c60fa21bad531a": {
       "path": "manifest/outlook-nom-b-oauth-registration-inventory.xml",
       "sha256": "4d7011848076be47aabbdb334472263a0b5632d070969fc821ad164cccae5f13",
       "metadata": {
@@ -86,7 +82,11 @@
         "sha256": "80cf760b8e5a195f32ccf1de548f260557fccfef7c2ad442f62f55361a1f3c07"
       }
     },
-    "dfa0b8e18a24d2092a3647f1ca1d8da5353cb0e48eeb3c55103d553eb118fde2": {
+    "e0d65af72d4502181cfd6794472ddc633185f6ac137010a448f3db634fd111f8": {
+      "path": "manifest/outlook-nom-b-oauth-registration-inventory.xml",
+      "sha256": "4d7011848076be47aabbdb334472263a0b5632d070969fc821ad164cccae5f13"
+    },
+    "7ca01884e86514b793d8713ef2ae025e7b55ff84e1faf3b3d9bfbed928c76a1b": {
       "path": "manifest/outlook-nom-b-oauth-registration-inventory.xml",
       "sha256": "4d7011848076be47aabbdb334472263a0b5632d070969fc821ad164cccae5f13",
       "metadata": {
@@ -6006,8 +6006,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "a2fed5240fac98ee4a9944c3cf29a7653375f573e1c2d596ce582ef1da273316",
-            "size": 172933
+            "sha256": "172ebf65d0ef8b23cfbfd8bbf2ce932d0cd23f004cc12dca4a4fbc2f5eb79ee5",
+            "size": 173197
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -6406,10 +6406,10 @@
             "size": 178
           }
         },
-        "inventoryHash": "15594ff2e668825eb8458bf11bacf6fbd5f10ed9584f14d5ac587757d21bce5b"
+        "inventoryHash": "f9fef067d37a307549b1c413e3da9dbdaafc8a5aabe905bacb8b0ea17035dd77"
       },
       "final": {
-        "inventoryHash": "d8981b3136c0e47e26d26d8063d1174e7159e78239b9af50dd48852b00190b1d",
+        "inventoryHash": "af9f64f8ed54f6bb5f47d34981f3f6328deff998ace8977034c82996e5fa9494",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -12316,8 +12316,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "a2fed5240fac98ee4a9944c3cf29a7653375f573e1c2d596ce582ef1da273316",
-            "size": 172933
+            "sha256": "172ebf65d0ef8b23cfbfd8bbf2ce932d0cd23f004cc12dca4a4fbc2f5eb79ee5",
+            "size": 173197
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -18625,8 +18625,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "bc408ab80f473a8f711bc2b6c1e91c11ddf6d2f52bacad4643bd640711dc12c5",
-            "size": 172570
+            "sha256": "66142dd70d4b8da06c451117c5da216f7103a71a45cbf0cf8638f881bf73cfb6",
+            "size": 172834
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -19025,10 +19025,10 @@
             "size": 178
           }
         },
-        "inventoryHash": "b703f93fb9da8ae46af7513ecf4f8913b5da2f2d59f7b01fe6aaeefa1aae0145"
+        "inventoryHash": "5f503d9c9eff1c48961929873bdaf47112233ec052d264624adac257df884b7e"
       },
       "final": {
-        "inventoryHash": "cf788cf0c0900a4d2decfd1d72788ca655fd06b5b8c9367459ecb340429e4e46",
+        "inventoryHash": "7968d75ee5e733ee23cf369173f2dbeb9b2a5437e603683299c60fa21bad531a",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -24931,8 +24931,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "bc408ab80f473a8f711bc2b6c1e91c11ddf6d2f52bacad4643bd640711dc12c5",
-            "size": 172570
+            "sha256": "66142dd70d4b8da06c451117c5da216f7103a71a45cbf0cf8638f881bf73cfb6",
+            "size": 172834
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -31252,8 +31252,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "d832ac40a9d7e810a095732c98a90a82ee0293b90d5763b89f778db1383062e2",
-            "size": 173229
+            "sha256": "b30b548777d46d6c7268d0099784d43e24471ab5a984bce51befa18a41034106",
+            "size": 173493
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -31652,10 +31652,10 @@
             "size": 178
           }
         },
-        "inventoryHash": "24a586166eb5ab409b1fd009d4b1b69f5ccb982edd46e51562d8c37db3a0897e"
+        "inventoryHash": "e0d65af72d4502181cfd6794472ddc633185f6ac137010a448f3db634fd111f8"
       },
       "final": {
-        "inventoryHash": "dfa0b8e18a24d2092a3647f1ca1d8da5353cb0e48eeb3c55103d553eb118fde2",
+        "inventoryHash": "7ca01884e86514b793d8713ef2ae025e7b55ff84e1faf3b3d9bfbed928c76a1b",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -37570,8 +37570,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "d832ac40a9d7e810a095732c98a90a82ee0293b90d5763b89f778db1383062e2",
-            "size": 173229
+            "sha256": "b30b548777d46d6c7268d0099784d43e24471ab5a984bce51befa18a41034106",
+            "size": 173493
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
