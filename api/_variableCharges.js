@@ -1060,6 +1060,21 @@ function agencyFeeAccountDefault(account, settings) {
   };
 }
 
+function portClearanceConversionPending(row, calculation, currency) {
+  return currency === 'HKD'
+    && row.Fixed__c === true
+    && !row.Supplier_Invoice__c
+    && calculation?.complete === true
+    && row.Port_Clearance_Calculation_Version__c === PORT_CLEARANCE_CALCULATION_VERSION
+    && finiteAmount(row.Port_Clearance_Rate_HKD__c) === PORT_CLEARANCE_RATE_HKD
+    && text(row.Supplier_Cost_Input_Currency__c, 3).toUpperCase() === currency
+    && finiteAmount(row.Supplier_Cost_Input_Value__c) === calculation.supplierHkd
+    && finiteAmount(row.Lumpsum_Cost__c) == null
+    && finiteAmount(row.Unit_Cost__c) == null
+    && finiteAmount(row.Supplier_Cost_USD_HKD_Rate__c) == null
+    && finiteAmount(row.Lumpsum_Price__c) === calculation.buyerTotalUsd;
+}
+
 function serializeLiveRow(row, kind, settings = { usdHkdRate: null, revision: null }, options = {}) {
   const hongKongDelivery = options.hongKongDelivery === true;
   const supplierId = kind === 'line_item' ? row.Original_Supplier__c : row.Supplier__c;
@@ -1167,7 +1182,10 @@ function serializeLiveRow(row, kind, settings = { usdHkdRate: null, revision: nu
     buyerOnlySupplierCostPending: buyerOnlyBasicCalling && hasBasicCallingSupplierCost(row),
     supplierCostLocked: buyerOnlyBasicCalling || basicCallingBundleSupport && (isAgencyFeeRow(row) || isPortClearanceRow(row)),
     buyerDefault,
-    portClearance,
+    portClearance: portClearance ? {
+      ...portClearance,
+      supplierConversionPending: basicCallingBundleSupport && portClearanceConversionPending(row, portClearance, agentCurrency),
+    } : null,
     supplierCurrency: {
       inputCurrency: hongKongDelivery ? supplierInputCurrency || 'USD' : 'USD',
       inputAmount: hongKongDelivery ? supplierInputValue : supplierRateUsd,
@@ -3536,7 +3554,20 @@ export async function confirmVariableChargeSides(body, context) {
       }
     }
   }
-  if (costReview) assertBuyerOnlyBasicCallingReview(costReview.body, liveBefore, supplierId);
+  if (costReview) {
+    assertBuyerOnlyBasicCallingReview(costReview.body, liveBefore, supplierId);
+    const bundleSupplierIds = basicCallingSupplierIds(liveBefore);
+    const supplierAccount = (liveBefore.accounts || []).find((item) => item.Id === supplierId);
+    const costUpdates = costReview.body.extraCostUpdates || [];
+    for (const row of supplierRows) {
+      if (!isBasicCallingBundleSupportRow(row, bundleSupplierIds) || !isPortClearanceRow(row)) continue;
+      const calculation = calculatePortClearance({ applicationCount: row.Quantity__c, usdHkdRate: hongKongSettings?.usdHkdRate });
+      if (portClearanceConversionPending(row, calculation, configuredAgentCurrency(supplierAccount))
+        && !costUpdates.some((update) => text(update.extraCostId || update.id, 18) === row.Id)) {
+        throw httpError('Open Review Setup for Port Clearance Extension and confirm the existing application count before approval.', 409, 'PORT_CLEARANCE_EVIDENCE_INCOMPLETE');
+      }
+    }
+  }
   const expectedFingerprints = body?.expectedFingerprints || {};
   const expectedCostFingerprint = text(expectedFingerprints.cost || body?.expectedCostFingerprint, 128);
   const expectedBuyerFingerprint = text(expectedFingerprints.buyer_charge || expectedFingerprints.buyerCharge || body?.expectedBuyerFingerprint, 128);

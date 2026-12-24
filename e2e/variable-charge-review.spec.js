@@ -22,6 +22,29 @@ test.describe('variable charge review draft transitions', () => {
 
   test.skip(process.env.FCOS_E2E_VARIABLE_CHARGE_FIXTURE !== '1', 'Opt-in local fixture with all operations stubbed.');
 
+  test('Approve Both records the missing HKD conversion when Port Clearance is marked Correct', async ({ page }) => {
+    await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=port-clearance-conversion');
+    await edit(page);
+    const dialog = page.getByRole('dialog', { name: 'Edit charges and review notes' });
+    for (const product of ['BASIC CALLING COST', 'Port Clearance Fee']) {
+      await dialog.getByRole('group', { name: new RegExp(`${product} supplier review`, 'i') })
+        .getByRole('button', { name: 'Correct', exact: true }).click();
+    }
+    await dialog.getByRole('group', { name: 'BASIC CALLING COST buyer review' })
+      .getByRole('button', { name: 'Charge Buyer', exact: true }).click();
+    await toApproval(page);
+    await page.getByRole('button', { name: 'Approve Both', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.variableChargeFixture.requests.length)).toBe(1);
+    const payload = await page.evaluate(() => window.variableChargeFixture.requests[0]);
+    expect(payload.cost.rowOutcomes).toContainEqual(expect.objectContaining({
+      sourceId: 'a042x0000000005AAA', outcome: 'changed',
+    }));
+    expect(payload.cost.extraCostUpdates).toEqual([expect.objectContaining({
+      extraCostId: 'a042x0000000005AAA', inputCurrency: 'HKD', supplierCost: 58, quantity: 1,
+    })]);
+    expect(payload.buyerCharge.extraCostUpdates).toEqual([]);
+  });
+
   test('DOLPHIN 09 complete bundle shows the same itemized supplier total on both screens', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=dolphin-complete-bundle');
     await expect(page.getByText(/USD 486\.48/)).toBeVisible();
