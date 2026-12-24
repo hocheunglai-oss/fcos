@@ -27,7 +27,7 @@ const handoverId = 8811534557;
 const databaseReceiptId = 384;
 const mainRef = 'refs/heads/main';
 const workflow = '.github/workflows/fcos-nom-b-oauth-devee-readback-closure.yml';
-const title = 'Close FCOS NomBOAuth DEVEE deployment ' + original.deploymentJob;
+export const nomBOAuthClosureRunName = 'Close FCOS NOM B OAuth DEVEE deployment ' + original.deploymentJob;
 const gateName = 'fcos-salesforce-sandbox-release';
 const journalEnvironment = 'fcos-release-journal-v1';
 const components = Object.keys(nomBOAuthRegistration).sort();
@@ -57,7 +57,7 @@ const manifest = Object.freeze({
 export function verifyNomBOAuthClosureNativeRun({ run, jobs, branch, gate, reviews, contents, revision, commitBlob, runId }) {
   check(run?.id === runId && run.repository?.id === repositoryId && run.repository.full_name === targets().repository
     && run.head_sha === revision && run.head_branch === 'main' && run.run_attempt === 1 && run.event === 'workflow_dispatch'
-    && run.status === 'in_progress' && run.conclusion == null && run.display_title === title
+    && run.status === 'in_progress' && run.conclusion == null && run.display_title === nomBOAuthClosureRunName
     && nativeWorkflowPath(run) === workflow && owner(run.actor) && owner(run.triggering_actor),
   'NOM_B_OAUTH_DEVEE_CLOSURE_NATIVE_RUN_CHANGED');
   const job = jobs?.jobs?.[0];
