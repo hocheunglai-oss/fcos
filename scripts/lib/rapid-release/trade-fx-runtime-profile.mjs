@@ -811,6 +811,10 @@ function isDisabledNomBFilingClient(manifest) {
   return scope === 'nom-b-disabled-filing-client' || scope === nomBDisabledFilingHongKong.scope;
 }
 
+function isPortClearanceCurrencyEvidence(manifest) {
+  return routineReporterScope(manifest?.paths) === 'port-clearance-currency-evidence' && isRoutineAppReporterContinuation(manifest);
+}
+
 function isHkItemizedVariableCharges(manifest) {
   return routineReporterScope(manifest?.paths) === 'hk-itemized-variable-charges' && isRoutineAppReporterContinuation(manifest);
 }
@@ -820,7 +824,7 @@ function isVariableChargeGmEditor(manifest) {
 }
 
 export function carriesTermsPilot(manifest) {
-  return isHkItemizedVariableCharges(manifest) || isVariableChargeGmEditor(manifest) || isDisabledNomBFilingClient(manifest) || isDashboardSelectedYearLineageRecovery(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
+  return isPortClearanceCurrencyEvidence(manifest) || isHkItemizedVariableCharges(manifest) || isVariableChargeGmEditor(manifest) || isDisabledNomBFilingClient(manifest) || isDashboardSelectedYearLineageRecovery(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
     || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
     || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest)
@@ -828,7 +832,7 @@ export function carriesTermsPilot(manifest) {
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if ((!isHkItemizedVariableCharges(manifest) && !isVariableChargeGmEditor(manifest) && !isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
+  if ((!isPortClearanceCurrencyEvidence(manifest) && !isHkItemizedVariableCharges(manifest) && !isVariableChargeGmEditor(manifest) && !isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest)
     && !isDecemberDashboardPilotRecovery(manifest) && !isOutlookStartupContinuation(manifest) && !isKenNomBWeeklyContinuation(manifest) && !isPendingTraderContinuation(manifest))
     || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
@@ -1077,6 +1081,8 @@ export const NOM_B_DEVEE_FILING_DIAGNOSTICS_QUALIFICATION_ID = 'rapid-ca5386a4a9
 export const NOM_B_DEVEE_POST_HK_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-filing-diagnostics';
 export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-worker-409';
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
+export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
+export const PORT_CLEARANCE_CURRENCY_QUALIFICATION_ID = 'rapid-d560fd92788e-port-clearance-fx-qualification';
 export const HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID = 'rapid-ca5386a4a9d8-hk-itemized-variable-charges-qualification';
 export const VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID = 'rapid-8ea9afa2c2f7-variable-charge-gm-editor-qualification';
 export const isCurrentPendingTraderBaselineQualification = releaseId => currentPendingTraderBaselineQualifications.includes(releaseId)
@@ -1091,7 +1097,9 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_POST_HK_QUALIFICATION_ID
   || releaseId === NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID
   || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
+  || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
   || releaseId === VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID
+  || releaseId === PORT_CLEARANCE_CURRENCY_QUALIFICATION_ID
   || releaseId === HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID;
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
   ...PENDING_TRADER_LIVE,
@@ -1153,12 +1161,17 @@ reporterHandoverAnchors.set(NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID,
   [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_DEVEE_WORKER_409']);
 reporterHandoverAnchors.set(NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID,
   [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_DISABLED_FILING_STAGE_ADMISSION']);
+reporterHandoverAnchors.set(NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID,
+  [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_OAUTH_REGISTRATION']);
 
 reporterHandoverAnchors.set(NOM_B_DEVEE_PR542_GM_LIVE_ID,
   [NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE, 'NOM_B_DEVEE_PR542_GM_LIVE']);
 
 reporterHandoverAnchors.set(NOM_B_DEVEE_FILING_DIAGNOSTICS_QUALIFICATION_ID,
   [NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE, 'NOM_B_DEVEE_FILING_DIAGNOSTICS']);
+
+reporterHandoverAnchors.set(PORT_CLEARANCE_CURRENCY_QUALIFICATION_ID,
+  [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'PORT_CLEARANCE_CURRENCY']);
 
 reporterHandoverAnchors.set(HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID,
   [NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE, 'HK_ITEMIZED_VARIABLE_CHARGES']);
@@ -1575,6 +1588,14 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
         && Object.entries(BIMCO_PREFILL_BASELINE).every(([key, value]) => previous?.[key] === value)
         && candidate.lockDigest === AI_MODEL_CATALOG_RELEASE.candidate.lockDigest
         && selection?.modules.includes('terms_management'), 'BIMCO_PREFILL_BASELINE_INVALID');
+    }
+    if (routineScope === 'port-clearance-currency-evidence') {
+      enforce(candidate.sha === '3fe4ba1ff2ec5fefb94c9bd6c00811ff52a7dda9'
+        && candidate.sourceDigest === 'daf5f5cc90d625e29b1c5dd319a2dd721f34802c27b661df1d85f5b9e3fa0aa2'
+        && candidate.lockDigest === NOM_B_DEVEE_POST_HK_SOURCE.lockDigest
+        && Object.entries(NOM_B_DEVEE_POST_HK_LIVE).every(([key, value]) => previous?.[key] === value)
+        && selection.modules.includes('terms_management') && selection.modules.includes('buyer_invoices'),
+      'PORT_CLEARANCE_CURRENCY_BASELINE_INVALID');
     }
     if (routineScope === 'hk-itemized-variable-charges') {
       enforce(candidate.sha === 'd560fd92788e25e1483edd7848074ece1641b6a0'

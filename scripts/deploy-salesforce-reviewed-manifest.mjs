@@ -10,6 +10,7 @@ import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { openSalesforcePromotionJournal, salesforcePromotionHash } from './lib/salesforce-promotion-journal.mjs';
 import { INVENTORY_BASELINE_MODE, NATIVE_CUSTOM_OBJECT_DEFAULTS, createReviewedSalesforcePlan, inventoryFromFiles, matchesProjectedNativeInventory, parseReviewedPackage, projectedNativeInventoryHash, readReviewedInventory, runReviewedSalesforceRelease, safeProjectFile } from './lib/salesforce-reviewed-release.mjs';
 import { proveSalesforceInventoryAbsence } from './lib/salesforce-inventory-absence.mjs';
+import { nomBOAuthRegistration } from './lib/salesforce-nom-b-oauth-registration.mjs';
 import { assertLegacySalesforceDocumentAdmission } from './lib/salesforce-legacy-document-admission.mjs';
 import { comparePermissionSetDefinition, verifyPermissionSetCatalog } from './lib/salesforce-permission-projection.mjs';
 import { normalizeTradingFxDeniedProfile, tradingFxProductionInventoryScope, tradingFxSalesSupportPath } from './lib/rapid-release/trading-fx-production-inventory.mjs';
@@ -516,13 +517,15 @@ export function assertConvertedPackage(converted, roundTrip, members, files, sou
   }
   const expectedPackageFiles = new Set(['package.xml']);
   const allowedShells = new Set();
+  const oauthFiles = new Set(Object.values(nomBOAuthRegistration).map(({ path: file }) => file));
   for (const file of files) {
     const [directory, object] = file.split('/');
     if (directory === 'objects') {
       expectedPackageFiles.add(`objects/${object}.object`);
       if (!members.has(`CustomObject:${object}`)) allowedShells.add(`objects/${object}/${object}.object-meta.xml`);
     } else {
-      const mdapiSuffix = ['applications', 'customPermissions', 'flexipages', 'layouts', 'permissionsets', 'quickActions'].includes(directory);
+      const mdapiSuffix = oauthFiles.has(file)
+        || ['applications', 'customPermissions', 'flexipages', 'layouts', 'permissionsets', 'quickActions'].includes(directory);
       expectedPackageFiles.add(mdapiSuffix ? file.replace(/-meta\.xml$/u, '') : file);
     }
   }

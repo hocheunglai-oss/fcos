@@ -1,5 +1,6 @@
 import { invoiceAppPlacementDescriptors } from './salesforce-invoice-app-placement.mjs';
 import { PAYMENT_LAYOUT_PROJECTION, paymentLayoutPlacementDescriptors, reviewedInlineLayoutIds } from './salesforce-payment-layout-placement.mjs';
+import { nomBOAuthRegistration, reviewedNomBOAuthRegistration } from './salesforce-nom-b-oauth-registration.mjs';
 import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { digest as digestCheckpoint } from './rapid-release/contract.mjs';
@@ -330,6 +331,7 @@ function componentFiles(id, inventory) {
     CustomObject: [`objects/${member}/${member}.object-meta.xml`],
   };
   let result = direct[type];
+  if (Object.hasOwn(nomBOAuthRegistration, id)) result = [nomBOAuthRegistration[id].path];
   if (type === 'QuickAction') {
     if (!/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?$/u.test(member)) failCoverage('QuickAction requires an exact action name and optional object qualifier.');
     result = [`quickActions/${member}.quickAction-meta.xml`];
@@ -386,6 +388,11 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
     || baselineWorkflow.sourceScope !== 'force-app/main/default' || baselineWorkflow.sourceTreeHash !== baselineInventory.sourceTreeHash)) failCoverage('Unknown or unverified complete-tree baseline.');
   if (baselineMode === INVENTORY_BASELINE_MODE && (baselineWorkflow || review.baselineWorkflowPath)) failCoverage('Read-only inventory baselines cannot claim complete-tree deployment proof.');
   const manifest = parseReviewedPackage(manifestBytes.toString('utf8'));
+  const nomBOAuth = manifest.some(id => Object.hasOwn(nomBOAuthRegistration, id));
+  if (nomBOAuth && (review.nativeProjection !== 'schema-free-nom-b-oauth-registration'
+    || !reviewedNomBOAuthRegistration(manifest, baselineInventory, finalInventory))) {
+    failCoverage('The dedicated NOM B OAuth registration must match its complete reviewed install package.');
+  }
   const invoiceAppPlacement = invoiceAppPlacementDescriptors(review, manifest);
   const paymentLayoutPlacement = paymentLayoutPlacementDescriptors(review, manifest);
   const components = review.components;
@@ -449,7 +456,12 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
   const nativeProjection = review.nativeProjection;
   // The exact Editors desktop component contract is checked below after its native inventory loads.
   const editorFixtureTrigger = review.nativeDeveeDesktop === undefined ? null : 'ApexTrigger:FcosTradeCurrencySideTrigger';
-  if (nativeProjection === 'schema-free-permission-set') {
+  if (nativeProjection === 'schema-free-nom-b-oauth-registration') {
+    if (!nomBOAuth || bootstrap || !review.nativeInventories || review.orgBaselines || permissions.length
+      || !ENVIRONMENTS.every(key => same(review.nativeInventories[key]?.presentComponents, []))) {
+      failCoverage('NOM B OAuth registration requires exact absent-to-installed inventory checkpoints for each org and grants no access.');
+    }
+  } else if (nativeProjection === 'schema-free-permission-set') {
     if (bootstrap || !review.nativeInventories || components.some(({ id }) => !id.startsWith('PermissionSet:'))) {
       failCoverage('A permission-set native projection requires exact native inventories and a permission-set-only package.');
     }

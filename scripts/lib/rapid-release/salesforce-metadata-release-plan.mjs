@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforcePlan } from '../../deploy-salesforce-reviewed-manifest.mjs';
 import { safeProjectFile } from '../salesforce-reviewed-release.mjs';
+import { reviewedNomBOAuthRegistration } from '../salesforce-nom-b-oauth-registration.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check } from './contract.mjs';
 import { FCOS_CONNECTION_POLICY } from '../../../config/fcosConnections.js';
 import { NOM_B_BRIDGE_CANDIDATE, NOM_B_REPAIRED_SCHEMA, NOM_B_QAT_CONTINUATION, isNomBRepairedSchemaCandidate, verifyNomBSchemaSandboxPlan } from './outlook-nom-b-schema-sandbox-plan.mjs';
@@ -208,7 +209,8 @@ export function verifyRoutineSalesforceMetadataScope(binding, plan) {
     && plan.binding?.baselineSourceTreeHash === binding.priorMirror.ownedSourceSha256,
   'SALESFORCE_METADATA_RELEASE_SOURCE_CHANGED');
   check(Array.isArray(components) && components.length > 0 && new Set(components).size === components.length
-    && components.every(component => supportedComponents.test(component))
+    && (components.every(component => supportedComponents.test(component))
+      || reviewedNomBOAuthRegistration(components, plan.baselineInventory, plan.finalInventory))
     && !plan.review?.bootstrap && !plan.paymentLayoutPlacement && !plan.invoiceAppPlacement
     && Array.isArray(plan.binding.permissionSets) && plan.binding.permissionSets.length === 0
     && plan.binding.testPlan?.level === 'RunSpecifiedTests'
