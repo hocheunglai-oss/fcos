@@ -1077,6 +1077,7 @@ export const NOM_B_DEVEE_FILING_DIAGNOSTICS_QUALIFICATION_ID = 'rapid-ca5386a4a9
 export const NOM_B_DEVEE_POST_HK_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-filing-diagnostics';
 export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-worker-409';
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
+export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
 export const HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID = 'rapid-ca5386a4a9d8-hk-itemized-variable-charges-qualification';
 export const VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID = 'rapid-8ea9afa2c2f7-variable-charge-gm-editor-qualification';
 export const isCurrentPendingTraderBaselineQualification = releaseId => currentPendingTraderBaselineQualifications.includes(releaseId)
@@ -1091,6 +1092,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_POST_HK_QUALIFICATION_ID
   || releaseId === NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID
   || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
+  || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
   || releaseId === VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID
   || releaseId === HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID;
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
@@ -1153,6 +1155,8 @@ reporterHandoverAnchors.set(NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID,
   [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_DEVEE_WORKER_409']);
 reporterHandoverAnchors.set(NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID,
   [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_DISABLED_FILING_STAGE_ADMISSION']);
+reporterHandoverAnchors.set(NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID,
+  [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_OAUTH_REGISTRATION']);
 
 reporterHandoverAnchors.set(NOM_B_DEVEE_PR542_GM_LIVE_ID,
   [NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE, 'NOM_B_DEVEE_PR542_GM_LIVE']);

@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { proveSalesforceInventoryAbsence } from '../scripts/lib/salesforce-inventory-absence.mjs';
+import { nomBOAuthCatalogControls, nomBOAuthRegistration } from '../scripts/lib/salesforce-nom-b-oauth-registration.mjs';
+
+test('NOM B OAuth absence requires all native catalog controls and refuses an existing global alias', () => {
+  const expectedAbsentComponents = Object.keys(nomBOAuthRegistration);
+  const verify = changes => proveSalesforceInventoryAbsence({
+    expectedAbsentComponents, presentComponents: [],
+    query: () => assert.fail('Use native OAuth metadata catalogs'),
+    listMetadata: type => changes[type] || [{ type, fullName: nomBOAuthCatalogControls[type] }],
+  });
+  assert.deepEqual(verify({}).absentComponents, expectedAbsentComponents);
+  assert.throws(() => verify({ ExternalClientApplication: [] }), /catalog failed/);
+  const type = 'ExtlClntAppGlobalOauthSettings';
+  assert.throws(() => verify({ [type]: [
+    { type, fullName: nomBOAuthCatalogControls[type] },
+    { type, fullName: 'FCOS_NOM_B_Filing_Production_oauth' },
+  ] }), /expected absent metadata is present/);
+  assert.throws(() => proveSalesforceInventoryAbsence({
+    expectedAbsentComponents: ['ExternalClientApplication:UnreviewedApp'], presentComponents: [],
+  }), /Unsupported Salesforce OAuth inventory absence scope/);
+});
 
 const expectedAbsentComponents = ['ApexClass:Missing', 'CustomObject:Missing__c', 'CustomField:Missing__c.Amount__c',
   'CustomField:Known__c.Amount__c', 'ValidationRule:Known__c.MissingRule', 'PermissionSet:Missing'];

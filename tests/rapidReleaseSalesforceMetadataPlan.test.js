@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
+import { nomBOAuthRegistration } from '../scripts/lib/salesforce-nom-b-oauth-registration.mjs';
 import { assertOriginalSalesforceProductionAbsent, assertSalesforceSandboxAvailable, elektraSandboxRecovery as elektra, invoiceOverviewSandboxRecovery as overview, salesforceSandboxEvidenceProof, verifyRoutineSalesforceMetadataScope, verifySalesforceMetadataReleasePlan } from
   '../scripts/lib/rapid-release/salesforce-metadata-release-plan.mjs';
 
@@ -106,6 +107,36 @@ test('matches the reviewed native plan and confines the routine lane to reviewed
     ...plan, binding: { ...plan.binding, permissionSets: ['Trading_FX'] },
   }), /SPECIALIZED_SCOPE/);
   assert.throws(() => verifyRoutineSalesforceMetadataScope(binding, { ...plan, review: { bootstrap: {} } }), /SPECIALIZED_SCOPE/);
+});
+
+test('admits only the four exact install-only NOM B OAuth registration files', () => {
+  const manifest = sample();
+  const binding = verifySalesforceMetadataReleasePlan(input(manifest));
+  const components = Object.keys(nomBOAuthRegistration);
+  const entries = Object.values(nomBOAuthRegistration);
+  const files = Object.fromEntries(entries.map(({ path, sha256 }) => [path, { sha256 }]));
+  const plan = {
+    fingerprint: manifest.reviewedFingerprint, manifest: components,
+    baselineInventory: { files: {} },
+    finalInventory: { sourceTreeHash: manifest.ownedSourceSha256, files },
+    review: {},
+    binding: { sourceTreeHash: manifest.ownedSourceSha256, baselineSourceTreeHash: manifest.priorMirror.ownedSourceSha256,
+      permissionSets: [], testPlan: { level: 'RunSpecifiedTests', tests: ['InvoiceControllerTest'], minimumTests: 1 } },
+  };
+  assert.equal(verifyRoutineSalesforceMetadataScope(binding, plan), plan);
+  assert.throws(() => verifyRoutineSalesforceMetadataScope(binding, { ...plan, manifest: components.slice(1) }), /SPECIALIZED_SCOPE/);
+  assert.throws(() => verifyRoutineSalesforceMetadataScope(binding, {
+    ...plan, manifest: [...components, 'PermissionSet:UnexpectedGrant'],
+  }), /SPECIALIZED_SCOPE/);
+  assert.throws(() => verifyRoutineSalesforceMetadataScope(binding, {
+    ...plan, finalInventory: { ...plan.finalInventory, files: { ...files, [entries[0].path]: { sha256: hash('8') } } },
+  }), /SPECIALIZED_SCOPE/);
+  assert.throws(() => verifyRoutineSalesforceMetadataScope(binding, {
+    ...plan, baselineInventory: { files: { [entries[0].path]: files[entries[0].path] } },
+  }), /SPECIALIZED_SCOPE/);
+  assert.throws(() => verifyRoutineSalesforceMetadataScope(binding, {
+    ...plan, binding: { ...plan.binding, permissionSets: ['UnexpectedGrant'] },
+  }), /SPECIALIZED_SCOPE/);
 });
 
 test('the existing protected review ref verifier admits a tracked routine manifest without executing candidate files', async t => {

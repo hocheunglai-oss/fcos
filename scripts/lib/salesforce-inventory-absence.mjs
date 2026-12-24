@@ -1,4 +1,5 @@
 import { salesforcePromotionHash } from './salesforce-promotion-journal.mjs';
+import { nomBOAuthCatalogControls, nomBOAuthRegistration } from './salesforce-nom-b-oauth-registration.mjs';
 
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/u;
 const OBJECT_ID = /^01I[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/u;
@@ -56,6 +57,26 @@ export function proveSalesforceInventoryAbsence({ expectedAbsentComponents, pres
     return rows;
   }
   for (const [type, names] of absent) {
+    if (Object.hasOwn(nomBOAuthCatalogControls, type)) {
+      if (names.length !== 1 || !Object.hasOwn(nomBOAuthRegistration, `${type}:${names[0]}`)) {
+        throw new Error('Unsupported Salesforce OAuth inventory absence scope.');
+      }
+      const [name] = names;
+      const positive = nomBOAuthCatalogControls[type];
+      const alternatives = type === 'ExtlClntAppGlobalOauthSettings'
+        ? [name, name.replace(/_glbloauth$/u, '_oauth')]
+        : [name];
+      const rows = readMetadata(type).filter(row => !row.namespacePrefix);
+      const controls = rows.filter(row => row.fullName.toLowerCase() === positive.toLowerCase());
+      if (controls.length !== 1 || controls[0].fullName !== positive) {
+        throw new Error(`Salesforce inventory catalog failed its ${type} control.`);
+      }
+      if (rows.some(row => alternatives.some(candidate => row.fullName.toLowerCase() === candidate.toLowerCase()))) {
+        listed.add(`${type}:${name}`);
+      }
+      queries.push(salesforcePromotionHash({ type, expected: alternatives, positive, resultCount: rows.length }));
+      continue;
+    }
     if (['QuickAction', 'Layout', 'FlexiPage'].includes(type)) {
       const pattern = type === 'QuickAction' ? /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?$/u
         : type === 'FlexiPage' ? NAME : /^[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_.$-]+(?: +[A-Za-z0-9_.$-]+)*$/u;
