@@ -354,6 +354,19 @@ test('post-Hong Kong DEVEE rehearsal admits the new live build for qualification
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: workerDiagnostic, phase: 'promote' }), /QUALIFICATION_ONLY/u);
   assert.throws(() => createManifest({ ...options, releaseId: workerDiagnostic.releaseId, previous: NOM_B_DEVEE_PR542_GM_LIVE }),
     /NOM_B_DEVEE_WORKER_409/u);
+
+  const { NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID: releaseId } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  assert.ok(![manifest.releaseId, workerDiagnostic.releaseId].includes(releaseId));
+  const stageAdmission = createManifest({ ...options, releaseId });
+  await requireTradeFxRuntimeAdmission({ manifest: stageAdmission, phase: 'handover-qualification' });
+  for (const phase of ['stage', 'promote', 'rollback']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: stageAdmission, phase }), /QUALIFICATION_ONLY/u);
+  }
+  assert.throws(() => createManifest({ ...options, releaseId, previous: NOM_B_DEVEE_PR542_GM_LIVE }),
+    /NOM_B_DISABLED_FILING_STAGE_ADMISSION/u);
+  assert.throws(() => createManifest({ ...options, releaseId, candidate: NOM_B_DEVEE_PR542_GM_SOURCE }),
+    /NOM_B_DISABLED_FILING_STAGE_ADMISSION/u);
 });
 
 test('dedicated NOM B client can stage with existing runtime and filing disabled', async () => {
@@ -394,5 +407,29 @@ test('dedicated NOM B client can stage with existing runtime and filing disabled
       /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/);
   }
   assert.throws(() => createManifest({ ...options, previous: { ...previous, deploymentId: 'dpl_other' } }),
+    /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/);
+});
+
+test('the Hong Kong NOM B pilot is admitted only for disabled staging on the verified live application', async () => {
+  const { nomBDisabledFilingHongKong } = await import('../scripts/lib/rapid-release/routine-reporter-scope.mjs');
+  const { NOM_B_DEVEE_POST_HK_LIVE: previous } = await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const { candidate, scope } = nomBDisabledFilingHongKong;
+  const options = {
+    ...base, previous, candidate,
+    paths: reviewedRoutineReporterBlobs[scope].map(([path]) => path),
+    releaseId: routineReporterReleaseId(candidate.sha),
+    moduleInventory: [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+      { id: 'terms_management', path: '/terms-management' }],
+  };
+  const manifest = createManifest(options);
+  const args = tradeFxRuntimeProfileArgs(manifest, validateManifest(manifest));
+  for (const expected of ['FCOS_ENABLE_NOMINATION_FILING=false', 'FCOS_TERMS_MODE=pilot',
+    'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true']) assert.ok(args.includes(expected));
+  for (const phase of ['promote', 'rollback']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase }), /NOM_B_FILING_CLIENT_STAGE_ONLY/);
+  }
+  assert.throws(() => createManifest({ ...options, previous: { ...previous, deploymentId: 'dpl_other' } }),
+    /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...options, candidate: { ...candidate, sourceDigest: '0'.repeat(64) } }),
     /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/);
 });

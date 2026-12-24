@@ -7,7 +7,7 @@ import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
-  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId,
+  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong,
   outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
@@ -807,7 +807,8 @@ function isKenNomBWeeklyContinuation(manifest) {
 }
 
 function isDisabledNomBFilingClient(manifest) {
-  return routineReporterScope(manifest?.paths) === 'nom-b-disabled-filing-client';
+  const scope = routineReporterScope(manifest?.paths);
+  return scope === 'nom-b-disabled-filing-client' || scope === nomBDisabledFilingHongKong.scope;
 }
 
 function isHkItemizedVariableCharges(manifest) {
@@ -1075,6 +1076,7 @@ export const NOM_B_DEVEE_PR542_GM_LIVE_ID = 'rapid-ca5386a4a9d8-nom-b-pr542-gm-l
 export const NOM_B_DEVEE_FILING_DIAGNOSTICS_QUALIFICATION_ID = 'rapid-ca5386a4a9d8-nom-b-devee-filing-diagnostics';
 export const NOM_B_DEVEE_POST_HK_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-filing-diagnostics';
 export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-worker-409';
+export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
 export const HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID = 'rapid-ca5386a4a9d8-hk-itemized-variable-charges-qualification';
 export const VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID = 'rapid-8ea9afa2c2f7-variable-charge-gm-editor-qualification';
 export const isCurrentPendingTraderBaselineQualification = releaseId => currentPendingTraderBaselineQualifications.includes(releaseId)
@@ -1088,6 +1090,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_FILING_DIAGNOSTICS_QUALIFICATION_ID
   || releaseId === NOM_B_DEVEE_POST_HK_QUALIFICATION_ID
   || releaseId === NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID
+  || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
   || releaseId === VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID
   || releaseId === HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID;
 export const NOM_B_POST_PENDING_TRADER_LIVE = Object.freeze({
@@ -1148,6 +1151,8 @@ reporterHandoverAnchors.set(NOM_B_DEVEE_POST_HK_QUALIFICATION_ID,
 
 reporterHandoverAnchors.set(NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID,
   [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_DEVEE_WORKER_409']);
+reporterHandoverAnchors.set(NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID,
+  [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_DISABLED_FILING_STAGE_ADMISSION']);
 
 reporterHandoverAnchors.set(NOM_B_DEVEE_PR542_GM_LIVE_ID,
   [NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE, 'NOM_B_DEVEE_PR542_GM_LIVE']);
@@ -1520,6 +1525,12 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, dashboardSelectedYearLineageRecoveryId].includes(releaseId)
     || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
+    if (routineScope === nomBDisabledFilingHongKong.scope || candidate.sha === nomBDisabledFilingHongKong.candidate.sha) {
+      enforce(routineScope === nomBDisabledFilingHongKong.scope
+        && Object.entries(nomBDisabledFilingHongKong.candidate).every(([key, value]) => candidate[key] === value)
+        && Object.entries(NOM_B_DEVEE_POST_HK_LIVE).every(([key, value]) => previous?.[key] === value)
+        && selection?.modules.includes('terms_management'), 'NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID');
+    }
     if ([decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId)) {
       enforce(routineScope === 'dashboard-december-reconciliation'
         && Object.entries(ELEKTRA_POST_DOLPHIN_LIVE).every(([key, value]) => previous?.[key] === value)
