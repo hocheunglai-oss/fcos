@@ -25,6 +25,23 @@ const detail = {
   extraCosts: [{ id: extraId, supplierId, productName: 'BASIC CALLING COST', description: '', fixed: true, fixedCost: 1771, fixedPrice: 2150, buyerChargeDecision: 'include', lastModifiedDate: '2026-09-11T01:00:00.000Z' }],
 };
 const scenario = new URLSearchParams(window.location.search).get('scenario');
+if (scenario === 'port-clearance-conversion') {
+  Object.assign(caseRow, { stemName: 'DOLPHIN 09 test fixture', portName: 'HONG KONG', hongKongVariableCharges: true });
+  const { cost, buyerCharge } = caseRow.supplierRequirements[0].sides;
+  for (const leg of [cost, buyerCharge]) {
+    leg.permissions.canEdit = true;
+    leg.currentAssignee = { id: 'trader', name: 'Assigned trader' };
+  }
+  detail.extraCosts.push({
+    id: 'a042x0000000005AAA', supplierId, productName: 'PORT CLEARANCE EXTENSION',
+    fixed: true, fixedPrice: 0, quantity: 1, hongKongVariableCharges: true,
+    basicCallingBundleSupport: true, managedBasicCallingBundle: true, supplierCostLocked: true,
+    buyerDefault: { decision: 'exclude', unitOrFixedUsd: 0, totalUsd: 0, locked: true },
+    supplierCurrency: { inputCurrency: 'HKD', requiredInputCurrency: 'HKD', inputAmount: 58, usdHkdRate: 7.84 },
+    portClearance: { complete: true, supplierHkd: 58, supplierTotalUsd: 7.40, buyerTotalUsd: 0, supplierConversionPending: true },
+    lastModifiedDate: '2026-09-11T01:00:00.000Z',
+  });
+}
 const completeBundle = scenario === 'dolphin-complete-bundle';
 const dolphin = scenario === 'dolphin' || completeBundle;
 const lightDuesId = 'a042x0000000003AAA';

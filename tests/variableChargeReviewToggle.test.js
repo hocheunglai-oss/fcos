@@ -82,6 +82,26 @@ test('buyer-only Basic Calling requires four active role links for the same Hong
   }, supplierId), { code: 'BUYER_ONLY_BASIC_CALLING_COST_PROTECTED' });
 });
 
+test('managed port clearance exposes missing conversion evidence only for a matching unbilled HKD charge', () => {
+  const { serializeLiveRow } = variableChargeInternals;
+  const row = {
+    Id: extraId, Supplier__c: supplierId, Product2Id__r: { Name: 'PORT CLEARANCE EXTENSION' },
+    Fixed__c: true, Quantity__c: 1, Lumpsum_Price__c: 0, Supplier_Cost_Input_Currency__c: 'HKD',
+    Supplier_Cost_Input_Value__c: 58, Port_Clearance_Rate_HKD__c: 58, Port_Clearance_Calculation_Version__c: 'HK-PC-2026-02',
+  };
+  const settings = { usdHkdRate: 7.84, revision: 1 };
+  const options = {
+    hongKongDelivery: true, basicCallingSupplierIds: new Set([supplierId]),
+    accountsById: new Map([[supplierId, { Is_Agent__c: true, Agency_Fee_Currency__c: 'HKD' }]]),
+  };
+  const pending = (patch = {}) => serializeLiveRow({ ...row, ...patch }, 'extra_cost', settings, options).portClearance.supplierConversionPending;
+  assert.equal(pending(), true);
+  assert.equal(pending({ Supplier_Cost_Input_Value__c: 116 }), false);
+  assert.equal(pending({ Lumpsum_Price__c: 5 }), false);
+  assert.equal(pending({ Supplier_Invoice__c: 'issued' }), false);
+  assert.equal(pending({ Lumpsum_Cost__c: 7.4, Supplier_Cost_USD_HKD_Rate__c: 7.84 }), false);
+});
+
 test('Correct cannot hide invalid edited amounts or incomplete per-unit costs', () => {
   for (const supplierCost of ['', 'invalid', -1]) {
     assert.equal(ui.supplierCostReviewState(basic, { outcome: 'correct' }, { ...ui.initialExtraDraft(basic.item), supplierCost }).valid, false);

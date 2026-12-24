@@ -438,6 +438,7 @@ function supplierCostReviewState(row, review = {}, draft = initialExtraDraft(row
   });
   const fieldsChanged = supplierFields(draft) !== supplierFields(original);
   const requiresUpdate = draft.statutorySupplierDefaultPending === true
+    || (portClearance && row.item?.portClearance?.supplierConversionPending === true)
     || (portClearance && outcome === 'changed')
     || fieldsChanged;
   const quantity = finiteNumber(draft.quantity);
