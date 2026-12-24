@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { matchesNomBOAuthNativeProjection } from '../scripts/lib/salesforce-nom-b-oauth-native-projection.mjs';
 import { assertNomBOAuthJournalPrefix, nomBOAuthOriginal } from '../scripts/lib/rapid-release/outlook-nom-b-oauth-journal-recovery.mjs';
+
+import { nomBOAuthClosureRunName } from '../scripts/rapid-release-nom-b-oauth-devee-readback-closure.mjs';
 
 const scope = {
   ...nomBOAuthOriginal,
@@ -65,4 +68,9 @@ it('accepts the generated org binding only on the unchanged dedicated app', () =
   assert.equal(check(actual.replace('<isProtected>false', '<isProtected>true')), false);
   assert.equal(check(actual.replace(binding, binding + '<consumerSecret>synthetic</consumerSecret>')), false);
   assert.equal(check(actual, sourceXml + '\n'), false);
+});
+
+it('uses the literal protected closure run name that GitHub publishes', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/fcos-nom-b-oauth-devee-readback-closure.yml', import.meta.url), 'utf8');
+  assert.equal(/^run-name: (.+)$/mu.exec(workflow)?.[1], nomBOAuthClosureRunName);
 });
