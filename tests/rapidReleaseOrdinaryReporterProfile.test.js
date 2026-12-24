@@ -442,3 +442,31 @@ test('the Hong Kong NOM B pilot is admitted only for disabled staging on the ver
   assert.throws(() => createManifest({ ...options, candidate: { ...candidate, sourceDigest: '0'.repeat(64) } }),
     /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/);
 });
+
+test('NOM B can qualify and stage on the exact Port Clearance baseline with filing disabled', async () => {
+  const { NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID, NOM_B_OAUTH_PORT_CLEARANCE_LIVE } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const { nomBDisabledFilingAfterPortClearance, nomBOAuthPortClearanceSource } =
+    await import('../scripts/lib/rapid-release/routine-reporter-scope.mjs');
+  const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+    { id: 'terms_management', path: '/terms-management' }];
+  const baseline = NOM_B_OAUTH_PORT_CLEARANCE_LIVE;
+  const qualificationOptions = {
+    controllerSha, candidate: nomBOAuthPortClearanceSource, previous: baseline, paths: [], publicEnvironment,
+    releaseId: NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID, moduleInventory,
+  };
+  const qualification = createManifest(qualificationOptions);
+  await requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'promote' }), /QUALIFICATION_ONLY/u);
+  assert.throws(() => createManifest({ ...qualificationOptions, previous: NOM_B_DEVEE_POST_HK_LIVE }),
+    /NOM_B_OAUTH_PORT_CLEARANCE_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+
+  const { candidate, scope } = nomBDisabledFilingAfterPortClearance;
+  const stageOptions = { ...base, candidate, previous: baseline, moduleInventory,
+    releaseId: routineReporterReleaseId(candidate.sha), paths: reviewedRoutineReporterBlobs[scope].map(([path]) => path) };
+  const stage = createManifest(stageOptions);
+  assert.ok(tradeFxRuntimeProfileArgs(stage, validateManifest(stage)).includes('FCOS_ENABLE_NOMINATION_FILING=false'));
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: stage, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/u);
+  assert.throws(() => createManifest({ ...stageOptions, previous: NOM_B_DEVEE_POST_HK_LIVE }),
+    /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/u);
+});
