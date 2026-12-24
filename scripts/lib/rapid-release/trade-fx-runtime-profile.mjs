@@ -7,7 +7,7 @@ import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
-  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong,
+  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
   outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
@@ -1082,6 +1082,7 @@ export const NOM_B_DEVEE_POST_HK_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-de
 export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-worker-409';
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
 export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
+export const NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-nom-b-oauth-registration';
 export const PORT_CLEARANCE_CURRENCY_QUALIFICATION_ID = 'rapid-d560fd92788e-port-clearance-fx-qualification';
 export const HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID = 'rapid-ca5386a4a9d8-hk-itemized-variable-charges-qualification';
 export const VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID = 'rapid-8ea9afa2c2f7-variable-charge-gm-editor-qualification';
@@ -1098,6 +1099,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID
   || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
+  || releaseId === NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID
   || releaseId === VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID
   || releaseId === PORT_CLEARANCE_CURRENCY_QUALIFICATION_ID
   || releaseId === HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID;
@@ -1163,6 +1165,14 @@ reporterHandoverAnchors.set(NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_
   [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_DISABLED_FILING_STAGE_ADMISSION']);
 reporterHandoverAnchors.set(NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID,
   [NOM_B_DEVEE_POST_HK_SOURCE, NOM_B_DEVEE_POST_HK_LIVE, 'NOM_B_OAUTH_REGISTRATION']);
+export const NOM_B_OAUTH_PORT_CLEARANCE_LIVE = Object.freeze({
+  ...NOM_B_DEVEE_POST_HK_LIVE,
+  sha: nomBOAuthPortClearanceSource.sha,
+  deploymentId: nomBOAuthPortClearanceDeployment,
+});
+reporterHandoverAnchors.set(NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID,
+  [nomBOAuthPortClearanceSource, NOM_B_OAUTH_PORT_CLEARANCE_LIVE, 'NOM_B_OAUTH_PORT_CLEARANCE']);
+
 
 reporterHandoverAnchors.set(NOM_B_DEVEE_PR542_GM_LIVE_ID,
   [NOM_B_DEVEE_PR542_GM_SOURCE, NOM_B_DEVEE_PR542_GM_LIVE, 'NOM_B_DEVEE_PR542_GM_LIVE']);
@@ -1538,10 +1548,13 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, dashboardSelectedYearLineageRecoveryId].includes(releaseId)
     || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
-    if (routineScope === nomBDisabledFilingHongKong.scope || candidate.sha === nomBDisabledFilingHongKong.candidate.sha) {
-      enforce(routineScope === nomBDisabledFilingHongKong.scope
-        && Object.entries(nomBDisabledFilingHongKong.candidate).every(([key, value]) => candidate[key] === value)
-        && Object.entries(NOM_B_DEVEE_POST_HK_LIVE).every(([key, value]) => previous?.[key] === value)
+    const afterPortClearance = candidate.sha === nomBDisabledFilingAfterPortClearance.candidate.sha;
+    if (routineScope === nomBDisabledFilingHongKong.scope || candidate.sha === nomBDisabledFilingHongKong.candidate.sha || afterPortClearance) {
+      const reviewed = afterPortClearance ? nomBDisabledFilingAfterPortClearance : nomBDisabledFilingHongKong;
+      const baseline = afterPortClearance ? NOM_B_OAUTH_PORT_CLEARANCE_LIVE : NOM_B_DEVEE_POST_HK_LIVE;
+      enforce(routineScope === reviewed.scope
+        && Object.entries(reviewed.candidate).every(([key, value]) => candidate[key] === value)
+        && Object.entries(baseline).every(([key, value]) => previous?.[key] === value)
         && selection?.modules.includes('terms_management'), 'NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID');
     }
     if ([decemberDashboardRecoveryId, decemberDashboardPilotRecoveryId].includes(releaseId)) {

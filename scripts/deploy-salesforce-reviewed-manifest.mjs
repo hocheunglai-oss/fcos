@@ -10,6 +10,7 @@ import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 import { openSalesforcePromotionJournal, salesforcePromotionHash } from './lib/salesforce-promotion-journal.mjs';
 import { INVENTORY_BASELINE_MODE, NATIVE_CUSTOM_OBJECT_DEFAULTS, createReviewedSalesforcePlan, inventoryFromFiles, matchesProjectedNativeInventory, parseReviewedPackage, projectedNativeInventoryHash, readReviewedInventory, runReviewedSalesforceRelease, safeProjectFile } from './lib/salesforce-reviewed-release.mjs';
 import { proveSalesforceInventoryAbsence } from './lib/salesforce-inventory-absence.mjs';
+import { matchesNomBOAuthNativeProjection } from './lib/salesforce-nom-b-oauth-native-projection.mjs';
 import { nomBOAuthRegistration } from './lib/salesforce-nom-b-oauth-registration.mjs';
 import { assertLegacySalesforceDocumentAdmission } from './lib/salesforce-legacy-document-admission.mjs';
 import { comparePermissionSetDefinition, verifyPermissionSetCatalog } from './lib/salesforce-permission-projection.mjs';
@@ -404,7 +405,7 @@ export function equivalentNativeApexApiVersion(source, native) {
   return equivalentNativeSerialization(normalize(source), normalize(native), 'ApexClass', []);
 }
 
-function verifyNativeMetadataProjection({ root, inlineRoot, inlineLayoutPaths, paymentLayoutPostimage, sourceRoot, plan, projectionPaths, query }) {
+function verifyNativeMetadataProjection({ root, inlineRoot, inlineLayoutPaths, paymentLayoutPostimage, sourceRoot, plan, projectionPaths, query, orgId }) {
   const permissionSets = [];
   const formulaWitnesses = [];
   const koreaDeskHistory = isKoreaDeskHistoryCheckpoint(plan, projectionPaths);
@@ -423,6 +424,14 @@ function verifyNativeMetadataProjection({ root, inlineRoot, inlineLayoutPaths, p
     const objectDefaults = plan.review.nativeCustomObjectDefaults?.[name];
     // A reviewed field can already include the same native false default.
     // The omission allowance is only needed when source and provider bytes differ.
+    if (Object.values(nomBOAuthRegistration).some(pin => pin.path === name)) {
+      if (!matchesNomBOAuthNativeProjection({ name, source, native, orgId })) {
+        const error = new Error('Salesforce OAuth registration native readback differs from the reviewed settings.');
+        error.code = 'SALESFORCE_NOM_B_OAUTH_NATIVE_PROJECTION_CHANGED';
+        throw error;
+      }
+      continue;
+    }
     if (!permission && !objectDefaults && source.equals(native)) continue;
     if (!Buffer.from(source.toString('utf8')).equals(source) || !Buffer.from(native.toString('utf8')).equals(native)) {
       throw new Error(`Native metadata projection differs from the exact reviewed source: ${name}`);
@@ -1061,7 +1070,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
           ? readPaymentLayoutPlacement(layout, relative => safeProjectFile(cwd, relative)).after : undefined;
         const metadataEvidence = nativeBootstrap && projectionPaths.length
           ? verifyNativeMetadataProjection({ root: supplementalRoot, inlineRoot: root, inlineLayoutPaths, paymentLayoutPostimage,
-            sourceRoot: path.join(cwd, policy.publication.sourceRoot), plan, projectionPaths, query: soql => sf(['data', 'query', '--target-org', environment.alias, '--api-version', '67.0',
+            sourceRoot: path.join(cwd, policy.publication.sourceRoot), plan, projectionPaths, orgId: environment.orgId, query: soql => sf(['data', 'query', '--target-org', environment.alias, '--api-version', '67.0',
               '--query', soql, '--json'], project) }) : null;
         const absence = expectedAbsentComponents.length ? proveSalesforceInventoryAbsence({ expectedAbsentComponents,
           presentComponents: [...presentComponents, ...(plan.review.inventoryCatalogControls?.[environment.key] || [])],
