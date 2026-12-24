@@ -24,6 +24,8 @@ import { admitNomBQatContinuationCheckpoint, executeNomBQatContinuation, readNom
 import { executeNomBSchemaSandboxHosted } from './lib/rapid-release/outlook-nom-b-schema-sandbox-hosted.mjs';
 import { isOriginalNomBSchemaRelease, nomBRecoveryPredecessor, verifyNomBRecoveryPredecessor, verifyOriginalNomBSchemaRun } from './lib/rapid-release/outlook-nom-b-schema-recovery.mjs';
 import { readNomBProductionPrerequisites, runNomBProductionHosted } from './lib/rapid-release/outlook-nom-b-production-hosted.mjs';
+import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
+import { nomBOAuthPortClearanceSource } from './lib/rapid-release/routine-reporter-scope.mjs';
 import { NOM_B_REPAIRED_SCHEMA } from './lib/rapid-release/outlook-nom-b-schema-sandbox-plan.mjs';
 import { matchesHistoricalRoutineSalesforceReport, normalizeRoutineSalesforceReport } from
   './lib/rapid-release/salesforce-native-report-proof.mjs';
@@ -84,6 +86,11 @@ async function assertCandidateRef(github, candidateSha) {
 }
 
 async function assertLive(scope) {
+  // The closed OAuth checkpoint retains the original manifest and native jobs.
+  // Its successor must run against the exact approved Port Clearance baseline.
+  if (scope.nomBOAuthRecovery) {
+    return verifyNomBProductionFilingOff(nomBOAuthPortClearanceSource.sha);
+  }
   const live = await fetch(targets().origin + '/app-version.json', {
     cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12_000),
   });

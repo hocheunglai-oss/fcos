@@ -263,6 +263,22 @@ export const nomBDisabledFilingHongKong = Object.freeze({
     lockDigest: '8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5',
   }),
 });
+export const nomBOAuthPortClearanceSource = Object.freeze({
+  sha: '3fe4ba1ff2ec5fefb94c9bd6c00811ff52a7dda9',
+  sourceDigest: 'daf5f5cc90d625e29b1c5dd319a2dd721f34802c27b661df1d85f5b9e3fa0aa2',
+  lockDigest: '8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5',
+});
+export const nomBOAuthPortClearanceDeployment = 'dpl_AkAqX6oMxoeff3DsrPaBJy3khvCn';
+
+export const nomBDisabledFilingAfterPortClearance = Object.freeze({
+  scope: nomBDisabledFilingHongKong.scope,
+  prNumber: 560,
+  candidate: Object.freeze({
+    sha: 'caea066823eabe2af0be189e2f6bc45bdf790836',
+    sourceDigest: 'c88c28d5579cc546007117ad55ece274e9076edc4ffb8e487110ef8d6c906e42',
+    lockDigest: nomBDisabledFilingHongKong.candidate.lockDigest,
+  }),
+});
 // The original Dashboard staging journal contains only its preflight failure.
 export const dashboardSelectedYearCandidate = '8ea9afa2c2f7303931a18af2e8a27cdf643dccc9';
 export const dashboardSelectedYearLineageRecoveryId = routineReporterReleaseId(dashboardSelectedYearCandidate) + '-pending-trader-lineage';
