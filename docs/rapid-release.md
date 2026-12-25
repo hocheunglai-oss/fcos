@@ -150,14 +150,14 @@ An exact stage receipt is reusable for this evidence checkpoint. A new dispatch 
 
 ### Routine Salesforce metadata releases
 
-The default for routine Salesforce-only fixes is **FCOS Salesforce metadata release**, accessed with `npm run salesforce:release:routine` after the controller has completed protected qualification and activation. Routine releases can keep that exact controller and workflow as each reviewed Salesforce candidate changes. This lane covers reviewed, schema-free Apex, layout, Lightning and permission-set metadata with positive Apex tests. Releases that require new schema, permission assignments, special layout placement or separately reviewed native desktop acceptance continue through their dedicated paths.
+The default for routine Salesforce-only fixes is **FCOS Salesforce metadata release**, accessed with `node scripts/routine-salesforce-release.mjs` after the controller has completed protected qualification and activation. Routine releases can keep that exact controller and workflow as each reviewed Salesforce candidate changes. This lane covers reviewed, schema-free Apex, layout, Lightning and permission-set metadata with positive Apex tests. Releases that require new schema, permission assignments, special layout placement or separately reviewed native desktop acceptance continue through their dedicated paths.
 
 Supply the immutable reviewed candidate SHA and a canonical `fcos-salesforce-metadata-release/v1` plan with its SHA-256. The plan binds the candidate, active controller, live FCOS application commit, prior mirror draft and owned-tree hash, reviewed metadata fingerprint and exact converted package hash. It points to the tracked review JSON and package XML. The runner reads the candidate files as data and executes code from the separate frozen controller checkout.
 
 From the qualified release-tools checkout, run this command with the exact reviewed manifest and clean candidate.
 
 ```sh
-npm run salesforce:release:routine -- prepare /private/release-manifest.json /path/to/clean-candidate /private/evidence \
+node scripts/routine-salesforce-release.mjs prepare /private/release-manifest.json /path/to/clean-candidate /private/evidence \
   --sandbox-mirror-receipt /private/sandbox-receipt.json \
   --production-mirror-receipt /private/production-receipt.json
 ```

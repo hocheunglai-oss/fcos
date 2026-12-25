@@ -12,7 +12,7 @@ import { timingClient, timingReport } from './measure-salesforce-routine-release
 
 const exec = promisify(execFile);
 const directory = dirname(fileURLToPath(import.meta.url));
-const usage = 'Usage: npm run salesforce:release:routine -- <prepare|report> <manifest.json> <clean-candidate> <evidence-directory> [--sandbox-mirror-receipt file] [--production-mirror-receipt file]';
+const usage = 'Usage: node scripts/routine-salesforce-release.mjs <prepare|report> <manifest.json> <clean-candidate> <evidence-directory> [--sandbox-mirror-receipt file] [--production-mirror-receipt file]';
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 
 function failUnless(condition, message) {
