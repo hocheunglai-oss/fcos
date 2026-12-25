@@ -544,14 +544,14 @@ public class StemExtraCostTriggerHandler {
             if(stemExtraCost.Nundination_Type__c == 'Buy'){
                 stemExtraCost.Line_Total__c = 0;
             } else if(stemExtraCost.Fixed__c){
-                stemExtraCost.Line_Total__c = stemExtraCost.Lumpsum_Price__c != null ? stemExtraCost.Lumpsum_Price__c : 0;
+                stemExtraCost.Line_Total__c = FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Lumpsum', 'Lumpsum_Price__c') != null ? FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Lumpsum', 'Lumpsum_Price__c') : 0;
             } else{
-                 if(stemExtraCost.Quantity_Delivered_Per_BDN__c == null && (stemExtraCost.Quantity__c * stemExtraCost.Unit_Price__c > stemExtraCost.Minimum_Sell_At__c || stemExtraCost.Minimum_Sell_At__c == null)){
-                    stemExtraCost.Line_Total__c = stemExtraCost.Quantity__c * stemExtraCost.Unit_Price__c;
-                } else if(stemExtraCost.Quantity_Delivered_Per_BDN__c != null && (stemExtraCost.Quantity_Delivered_Per_BDN__c * stemExtraCost.Unit_Price__c > stemExtraCost.Minimum_Sell_At__c || stemExtraCost.Minimum_Sell_At__c == null)){
-                    stemExtraCost.Line_Total__c = stemExtraCost.Quantity_Delivered_Per_BDN__c * stemExtraCost.Unit_Price__c;
+                 if(stemExtraCost.Quantity_Delivered_Per_BDN__c == null && (stemExtraCost.Quantity__c * FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Unit_Price', 'Unit_Price__c') > FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Minimum', 'Minimum_Sell_At__c') || FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Minimum', 'Minimum_Sell_At__c') == null)){
+                    stemExtraCost.Line_Total__c = stemExtraCost.Quantity__c * FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Unit_Price', 'Unit_Price__c');
+                } else if(stemExtraCost.Quantity_Delivered_Per_BDN__c != null && (stemExtraCost.Quantity_Delivered_Per_BDN__c * FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Unit_Price', 'Unit_Price__c') > FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Minimum', 'Minimum_Sell_At__c') || FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Minimum', 'Minimum_Sell_At__c') == null)){
+                    stemExtraCost.Line_Total__c = stemExtraCost.Quantity_Delivered_Per_BDN__c * FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Unit_Price', 'Unit_Price__c');
                 } else {
-                    stemExtraCost.Line_Total__c = stemExtraCost.Minimum_Sell_At__c;
+                    stemExtraCost.Line_Total__c = FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Sell', 'Minimum', 'Minimum_Sell_At__c');
                 }
             }
         }
@@ -562,14 +562,14 @@ public class StemExtraCostTriggerHandler {
             if(stemExtraCost.Nundination_Type__c == 'Sell'){
                 stemExtraCost.Line_Total_Buy__c = 0;
             } else if(stemExtraCost.Fixed__c){
-                stemExtraCost.Line_Total_Buy__c = stemExtraCost.Lumpsum_Cost__c != null ? stemExtraCost.Lumpsum_Cost__c : 0;
+                stemExtraCost.Line_Total_Buy__c = FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Lumpsum', 'Lumpsum_Cost__c') != null ? FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Lumpsum', 'Lumpsum_Cost__c') : 0;
             } else{
-                 if(stemExtraCost.Quantity_Delivered_Per_BDN__c == null && (stemExtraCost.Quantity__c * stemExtraCost.Unit_Cost__c > stemExtraCost.Minimum_Buy_At__c || stemExtraCost.Minimum_Buy_At__c == null)){
-                    stemExtraCost.Line_Total_Buy__c = stemExtraCost.Quantity__c * stemExtraCost.Unit_Cost__c;
-                } else if(stemExtraCost.Quantity_Delivered_Per_BDN__c != null && (stemExtraCost.Quantity_Delivered_Per_BDN__c * stemExtraCost.Unit_Cost__c > stemExtraCost.Minimum_Buy_At__c || stemExtraCost.Minimum_Buy_At__c == null)){
-                    stemExtraCost.Line_Total_Buy__c = stemExtraCost.Quantity_Delivered_Per_BDN__c * stemExtraCost.Unit_Cost__c;
+                 if(stemExtraCost.Quantity_Delivered_Per_BDN__c == null && (stemExtraCost.Quantity__c * FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Unit_Price', 'Unit_Cost__c') > FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Minimum', 'Minimum_Buy_At__c') || FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Minimum', 'Minimum_Buy_At__c') == null)){
+                    stemExtraCost.Line_Total_Buy__c = stemExtraCost.Quantity__c * FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Unit_Price', 'Unit_Cost__c');
+                } else if(stemExtraCost.Quantity_Delivered_Per_BDN__c != null && (stemExtraCost.Quantity_Delivered_Per_BDN__c * FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Unit_Price', 'Unit_Cost__c') > FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Minimum', 'Minimum_Buy_At__c') || FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Minimum', 'Minimum_Buy_At__c') == null)){
+                    stemExtraCost.Line_Total_Buy__c = stemExtraCost.Quantity_Delivered_Per_BDN__c * FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Unit_Price', 'Unit_Cost__c');
                 } else {
-                    stemExtraCost.Line_Total_Buy__c = stemExtraCost.Minimum_Buy_At__c;
+                    stemExtraCost.Line_Total_Buy__c = FcosTradeCurrencyGuard.accountingValue(stemExtraCost, 'Buy', 'Minimum', 'Minimum_Buy_At__c');
                 }
             }
         }
@@ -718,7 +718,9 @@ public class StemExtraCostTriggerHandler {
         Set<Id> oldSupplierIds = new Set<Id>();
         Set<Id> stemIds = new Set<Id>();
         for(STEM_Extra_Cost__c stemExtraCost : stemExtraCosts){
-            if(stemExtraCost.Payment_Term__c != oldStemExtraCostMap.get(stemExtraCost.Id).Payment_Term__c && oldStemExtraCostMap.get(stemExtraCost.Id).Payment_Term__c == 'Deposit'){
+            if((stemExtraCost.Payment_Term__c != oldStemExtraCostMap.get(stemExtraCost.Id).Payment_Term__c
+                ||stemExtraCost.Cancelled__c != oldStemExtraCostMap.get(stemExtraCost.Id).Cancelled__c)
+                && oldStemExtraCostMap.get(stemExtraCost.Id).Payment_Term__c == 'Deposit'){
                 supplierIds.add(stemExtraCost.Supplier__c);
                 stemIds.add(stemExtraCost.STEM__c);
                 oldSupplierIds.add(oldStemExtraCostMap.get(stemExtraCost.Id).Supplier__c);
@@ -764,6 +766,7 @@ public class StemExtraCostTriggerHandler {
         Set<String> stemIds = new Set<String>();
         Set<String> productIds = new Set<String>();
         Set<String> portCountries = new Set<String>();
+        Set<String> supplierPaymentTerms = new Set<String>();
         Map<String, STEM_Extra_Cost__c> stemExtraCostByStemId = new Map<String, STEM_Extra_Cost__c>();
         Map<String, List<STEM_Extra_Cost__c>> stemExtraCostsByStemId = new Map<String, List<STEM_Extra_Cost__c>>();
         Map<STEM_Extra_Cost__c, String> countryByStemExtraCost = new Map<STEM_Extra_Cost__c, String>();
@@ -773,6 +776,7 @@ public class StemExtraCostTriggerHandler {
             portIds.add(stemExtraCost.Port__c);
             stemIds.add(stemExtraCost.STEM__c);
             productIds.add(stemExtraCost.Product2Id__c);
+            supplierPaymentTerms.add(stemExtraCost.Payment_Term__c);
             stemExtraCostByPortId.put(stemExtraCost.Port__c, stemExtraCost);
             stemExtraCostByStemId.put(stemExtraCost.STEM__c, stemExtraCost);
             if(stemExtraCostsByStemId.get(stemExtraCost.STEM__c) == null){
@@ -800,13 +804,22 @@ public class StemExtraCostTriggerHandler {
         for (Special_Term_Rule__c str : [SELECT Id, Special_Term__c, Special_Term__r.Name, Port__c,
                                                 Port__r.Name, Port__r.Country__c, Port__r.Offshore__c, Account__c,
                                                 Account__r.Name, Country__c,  Product__r.Name, Product__c,
-                                                Supplier_Buyer__c
+                                                Supplier_Buyer__c, Supplier_Payment_Term__c, Supplier_Payment_Term__r.Name
                                             FROM Special_Term_Rule__c WHERE Port__c IN :portIds
                                             OR Product__c IN :productIds
                                             OR Account__c IN :supplierIds
-                                            OR Country__c IN :portCountries]) {
+                                            OR Country__c IN :portCountries
+                                            OR Supplier_Payment_Term__r.Name IN: supplierPaymentTerms]) {
             for (STEM_Extra_Cost__c sec : stemExtraCosts) {
                 String enquiryId = enquiryIdByStemExtraCost.get(sec);
+                if (str.Supplier_Payment_Term__c != null
+                    && (str.Supplier_Buyer__c != 'Supplier'
+                        || String.isBlank(sec.Payment_Term__c)
+                        || str.Supplier_Payment_Term__r == null
+                        || !str.Supplier_Payment_Term__r.Name.equals(sec.Payment_Term__c)
+                        || (str.Account__c != null && str.Account__c != sec.Supplier__c))) {
+                    continue;
+                }
                 if (!String.isEmpty(str.Account__c) && !String.isEmpty(sec.Supplier__c)
                                                     && str.Account__c.equals(sec.Supplier__c) && str.Supplier_Buyer__c == 'Supplier') {
                     // base case, this supplier ALWAYS gets this rule
@@ -845,6 +858,14 @@ public class StemExtraCostTriggerHandler {
                             enquirySpecialTermsToCreate = addEnquirySpecialTerms(enquirySpecialTermsToCreate, str, enquiryId, sec.Id,
                                                                                     'Supplier is: ' + str.Account__r.Name + ' Port\'s Country is ' + str.Country__c);
                         }
+                    }
+                }
+
+                //PAYMENT TERM matches special terms rule
+                if (!String.isEmpty(str.Supplier_Payment_Term__c) && !String.isEmpty(sec.Payment_Term__c)
+                                                    && str.Supplier_Payment_Term__r.Name.equals(sec.Payment_Term__c) && str.Supplier_Buyer__c == 'Supplier') {
+                    if (String.isEmpty(str.Product__c) && String.isEmpty(str.Port__c) && String.isEmpty(str.Country__c)) {
+                        enquirySpecialTermsToCreate = addEnquirySpecialTerms(enquirySpecialTermsToCreate, str, enquiryId, sec.Id, 'Payment Term is: ' + str.Supplier_Payment_Term__r.Name);
                     }
                 }
 

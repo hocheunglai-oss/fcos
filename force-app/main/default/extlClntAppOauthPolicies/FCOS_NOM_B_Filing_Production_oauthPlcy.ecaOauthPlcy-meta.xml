@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<ExtlClntAppOauthConfigurablePolicies xmlns="http://soap.sforce.com/2006/04/metadata">
+  <externalClientApplication>FCOS_NOM_B_Filing_Production</externalClientApplication>
+  <ipRelaxationPolicyType>Enforce</ipRelaxationPolicyType>
+  <isClientCredentialsFlowEnabled>false</isClientCredentialsFlowEnabled>
+  <isGuestCodeCredFlowEnabled>false</isGuestCodeCredFlowEnabled>
+  <isTokenExchangeFlowEnabled>false</isTokenExchangeFlowEnabled>
+  <label>FCOS NOM B Filing Production</label>
+  <permittedUsersPolicyType>AdminApprovedPreAuthorized</permittedUsersPolicyType>
+  <requiredSessionLevel>STANDARD</requiredSessionLevel>
+</ExtlClntAppOauthConfigurablePolicies>

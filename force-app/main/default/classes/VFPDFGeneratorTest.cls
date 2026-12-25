@@ -2,8 +2,9 @@
 private class VFPDFGeneratorTest {
     @TestSetup
     static void makeData() {
-        TestDataFactory.prepareDataForNominationConfirmationFlow();
+        TestDataFactory.prepareNominationConfirmationRecords();
         List<Nomination__c> nominations = [SELECT Id, Enquiry__c, RecordTypeId, File__c, STEM__c FROM Nomination__c];
+        Assert.areEqual(2, nominations.size(), 'The fixture should create both buyer and supplier nominations.');
         Map<String, String> nominationIdAndRecordTypeToStemId = new Map<String, String>();
         for(Nomination__c nomination: nominations){
             nominationIdAndRecordTypeToStemId.put(nomination.Id + ',' + nomination.RecordTypeId, nomination.STEM__c);

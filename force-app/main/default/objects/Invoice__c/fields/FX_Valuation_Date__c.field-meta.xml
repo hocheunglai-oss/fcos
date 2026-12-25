@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>FX_Valuation_Date__c</fullName>
+    <description>Inclusive Hong Kong business date used for the v2 invoice valuation.</description>
+    <label>FX Valuation Date</label>
+    <type>Date</type>
+</CustomField>

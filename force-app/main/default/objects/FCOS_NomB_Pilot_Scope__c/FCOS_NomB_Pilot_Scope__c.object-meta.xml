@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <deploymentStatus>Deployed</deploymentStatus>
+    <description>Administrator-enrolled destinations and reviewed PDF digests for the temporary NOM B filing pilot. No default records or user permissions.</description>
+    <enableSharing>true</enableSharing>
+    <externalSharingModel>Private</externalSharingModel>
+    <label>FCOS NOM B Pilot Scope</label>
+    <nameField>
+        <displayFormat>NBP-{0000}</displayFormat>
+        <label>Pilot Scope Number</label>
+        <type>AutoNumber</type>
+    </nameField>
+    <pluralLabel>FCOS NOM B Pilot Scopes</pluralLabel>
+    <sharingModel>Private</sharingModel>
+</CustomObject>

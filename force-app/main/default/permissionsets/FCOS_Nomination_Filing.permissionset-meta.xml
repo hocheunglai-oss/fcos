@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <classAccesses>
+        <apexClass>FCOSNominationFilingRest</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <customPermissions>
+        <enabled>true</enabled>
+        <name>FCOS_Nomination_Filing</name>
+    </customPermissions>
+    <description>Authenticated bridge and custom permission only. No receipt-object CRUD/FLS, nomination or Files permissions are granted.</description>
+    <hasActivationRequired>false</hasActivationRequired>
+    <label>FCOS Nomination Filing Bridge</label>
+</PermissionSet>

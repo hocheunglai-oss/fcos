@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Event_Sequence__c</fullName>
+    <description>One-based order assigned under the V2 cash event lock. Leave blank for legacy evidence.</description>
+    <label>Cash Event Sequence</label>
+    <precision>9</precision>
+    <scale>0</scale>
+    <type>Number</type>
+</CustomField>

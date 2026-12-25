@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<ExternalClientApplication xmlns="http://soap.sforce.com/2006/04/metadata">
+  <contactEmail>vincent@cosulich.com.hk</contactEmail>
+  <description>Dedicated FCOS NOM B Outlook pilot certificate login</description>
+  <distributionState>Local</distributionState>
+  <isProtected>false</isProtected>
+  <label>FCOS NOM B Filing Production</label>
+</ExternalClientApplication>

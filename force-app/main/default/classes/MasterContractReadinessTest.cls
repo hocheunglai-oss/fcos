@@ -2,7 +2,12 @@
 private class MasterContractReadinessTest {
     @TestSetup
     static void makeData() {
-        TestDataFactory.prepareDataForNominationConfirmationFlow();
+        Integer queueableJobsBefore = Limits.getQueueableJobs();
+        TestDataFactory.prepareNominationConfirmationRecords();
+        System.assertEquals(queueableJobsBefore, Limits.getQueueableJobs(),
+            'The fixture must not enqueue integration jobs.');
+        System.assert([SELECT COUNT() FROM STEM_Line_Item__c] > 0,
+            'The fixture must create a STEM line.');
     }
 
     private static Map<String, Id> prepareMasterContractLine(String status) {

@@ -1,0 +1,28 @@
+<template>
+    <section class="slds-box slds-m-bottom_small" aria-label="Apply cash to this invoice">
+        <h2 class="slds-text-title_bold">Cash application</h2>
+        <template lwc:if={error}><p class="slds-text-color_error" role="alert">{error}</p></template>
+        <lightning-combobox label="Cash event" value={eventId} options={eventOptions}
+            onchange={changeEvent} disabled={controlsLocked}></lightning-combobox>
+        <lightning-input type="number" label="Amount to apply" value={nativeAmount} min="0.01" step="0.01"
+            onchange={changeAmount} disabled={amountLocked}></lightning-input>
+        <lightning-combobox label="Or reverse a recorded application" value={reversalId} options={reversalOptions}
+            onchange={changeReversal} disabled={controlsLocked}></lightning-combobox>
+        <template lwc:if={review}>
+            <dl class="slds-list_horizontal slds-wrap slds-m-vertical_small">
+                <dt class="slds-item_label">Native amount</dt>
+                <dd class="slds-item_detail">{currencyCode} {review.nativeAmount}</dd>
+                <dt class="slds-item_label">Invoice carrying USD</dt>
+                <dd class="slds-item_detail">{review.invoiceCarryingUsd}</dd>
+                <dt class="slds-item_label">Payment-date USD</dt>
+                <dd class="slds-item_detail">
+                    <template lwc:if={review.pending}>Pending an approved rate</template>
+                    <template lwc:else>{review.paymentUsd}</template>
+                </dd>
+            </dl>
+        </template>
+        <lightning-button label="Review" onclick={preview} disabled={reviewDisabled}></lightning-button>
+        <lightning-button class="slds-m-left_x-small" variant="brand" label={actionLabel}
+            onclick={record} disabled={recordDisabled}></lightning-button>
+    </section>
+</template>

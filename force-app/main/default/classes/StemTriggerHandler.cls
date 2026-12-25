@@ -1,5 +1,25 @@
 public class StemTriggerHandler {
 
+    public static void uploadSeasearcherPDFs(List<STEM__c> stems, Map<Id, STEM__c> oldStemMap, TriggerOperation operation){
+        Set<Id> stemIds = new Set<Id>();
+        system.debug('uploadSeasearcherPDFs');
+        for(STEM__c stem: stems){
+            system.debug('uploadSeasearcherPDFs');
+            system.debug(stem.Id);
+            if(operation == TriggerOperation.AFTER_INSERT){
+                stemIds.add(stem.Id);
+            } else{
+                if(stem.Account__c != oldStemMap.get(stem.Id).Account__c || stem.Vessel__c != oldStemMap.get(stem.Id).Vessel__c){
+                    stemIds.add(stem.Id);
+                }
+            }
+            if(!stemIds.isEmpty()){
+                system.debug(stemIds);
+                System.enqueueJob(new MovementCompanyQueueable(stemIds));
+            }
+        }
+    }
+
     public static void validateBuyerBrokerSelection(List<STEM__c> stems, Map<Id, STEM__c> oldStemMap) {
         Set<Id> changedBrokerIds = new Set<Id>();
         for (STEM__c stem : stems) {
@@ -92,7 +112,7 @@ public class StemTriggerHandler {
 
                 List<STEM_Line_Item__c> lineItems = [SELECT Id, STEM__c, Vessel__c, Port__c, Product__c, Original_Supplier__c, Offer_Line_Item__r.Opportunity_Line_Item__c FROM STEM_Line_Item__c WHERE STEM__c IN :stemsToUpdateChildren.keySet()];
 
-                List<STEM_Extra_Cost__c> extraCosts = [SELECT Id, STEM__c, Vessel__c, Port__c, Product2Id__c, Supplier__c, Offer_Line_Item__r.Opportunity_Line_Item__c FROM STEM_Extra_Cost__c WHERE STEM__c IN :stemsToUpdateChildren.keySet()];
+                List<STEM_Extra_Cost__c> extraCosts = [SELECT Id, Payment_Term__c, STEM__c, Vessel__c, Port__c, Product2Id__c, Supplier__c, Offer_Line_Item__r.Opportunity_Line_Item__c FROM STEM_Extra_Cost__c WHERE STEM__c IN :stemsToUpdateChildren.keySet()];
 
                 Set<Id> opportunityLineItemIds = new Set<Id>();
                 for(STEM_Line_Item__c sli : lineItems) {
@@ -579,6 +599,161 @@ public class StemTriggerHandler {
         }
         insert mailingRecords;
     }
+    /*
+    public static void createEnquirySpecialRule(List<STEM__c> newStems) {
+        List<Enquiry_Special_Term__c> enquirySpecialTermsToCreate = new List<Enquiry_Special_Term__c>();
+        Set<String> buyerIds = new Set<String>();
+        Set<String> enquiryIds = new Set<String>();
+        Set<String> buyerPaymentTerms = new Set<String>();
+        Map<Id, String> portCountryMap = new Map<Id, String>();
+        Map<String, Set<String>> enquirySpecialTermsByEnquiryId = new Map<String, Set<String>>();
+        for (STEM__c stem : newStems) {
+            enquiryIds.add(stem.Enquiry__c);
+        }
+        List<STEM__c> stems = [SELECT Account__c, Account__r.ParentId, Enquiry__c, Port__c,
+        Port__r.Offshore__c, Port__r.Country__c, Payment_Term__c
+        FROM STEM__c
+        WHERE Enquiry__c IN :enquiryIds];
+        for (STEM__c stem : stems) {
+            if (stem.Account__c != null) {
+                buyerIds.add(stem.Account__c);
+                if(stem.Account__r.ParentId != null){
+                    buyerIds.add(stem.Account__r.ParentId);
+                }
+            }
+            buyerPaymentTerms.add(stem.Payment_Term__c);
+            portCountryMap.put(stem.Port__c, stem.Port__r.Country__c);
+            enquirySpecialTermsByEnquiryId.put(stem.Enquiry__c, new Set<String>());
+        }
+
+        for (Enquiry_Special_Term__c est : [SELECT Enquiry__c, Special_Term__c
+        FROM Enquiry_Special_Term__c
+        WHERE Enquiry__c IN :enquirySpecialTermsByEnquiryId.keyset()]) {
+            if (enquirySpecialTermsByEnquiryId.get(est.Enquiry__c) != null) {enquirySpecialTermsByEnquiryId.get(est.Enquiry__c).add(est.Special_Term__c);}
+        }
+
+        List<Special_Term_Rule__c> specialTermRules = new List<Special_Term_Rule__c>([
+            SELECT Id, Special_Term__c, Special_Term__r.Name,
+                Port__c, Port__r.Name, Port__r.Country__c, Port__r.Offshore__c, Account__c, Account__r.ParentId,
+                Account__r.Name, Country__c, Product__r.Name, Product__c, Supplier_Buyer__c, Buyer_Payment_Term__c, Buyer_Payment_Term__r.Name
+            FROM Special_Term_Rule__c
+            WHERE Supplier_Buyer__c = 'Buyer' 
+            AND (Port__c IN :portCountryMap.keySet()
+            OR Account__c IN :buyerIds
+            OR Account__r.ParentId IN: buyerIds
+            OR Country__c IN :portCountryMap.values()
+            OR Buyer_Payment_Term__r.Name IN: buyerPaymentTerms)
+        ]);
+        for (Special_Term_Rule__c str : specialTermRules) {
+            for (STEM__c stem : stems) {
+                if (!enquirySpecialTermsByEnquiryId.get(stem.Enquiry__c).contains(str.Special_Term__c)) {
+                    if (str.Supplier_Buyer__c == 'Buyer') {
+
+                        // Buyer / Buyer Group (optional)
+                        Boolean buyerMatches = String.isBlank(str.Account__c)
+                            || (
+                                !String.isBlank(stem.Account__c)
+                                && (
+                                    str.Account__c == stem.Account__c
+                                    || str.Account__c == stem.Account__r.ParentId
+                                )
+                            );
+
+                        String accountLabel = '';
+
+                        if (!String.isBlank(str.Account__c)) {
+                            if (str.Account__c == stem.Account__c) {
+                                accountLabel = 'Buyer is: ';
+                            } else if (str.Account__c == stem.Account__r.ParentId) {
+                                accountLabel = 'Buyer Group is: ';
+                            }
+                        }
+
+                        // Port or Country (optional, OR logic)
+                        Boolean locationMatches =
+                            String.isBlank(str.Port__c)
+                            && String.isBlank(str.Country__c);
+
+                        if (!String.isBlank(str.Port__c)
+                            && str.Port__c == stem.Port__c) {
+                            locationMatches = true;
+                        }
+
+                        if (!String.isBlank(str.Country__c)
+                            && str.Country__c == stem.Port__r.Country__c) {
+                            locationMatches = true;
+                        }
+
+                        // Payment Term (optional)
+                        Boolean paymentTermMatches =
+                            String.isBlank(str.Buyer_Payment_Term__c)
+                            || (
+                                !String.isBlank(stem.Payment_Term__c)
+                                && str.Buyer_Payment_Term__r.Name == stem.Payment_Term__c
+                            );
+
+                        // Check all criteria
+                        if (buyerMatches && locationMatches && paymentTermMatches) {
+
+                            List<String> descriptions = new List<String>();
+
+                            // Payment Term
+                            if (!String.isBlank(str.Buyer_Payment_Term__c)) {
+                                descriptions.add(
+                                    'Payment Term is: ' + str.Buyer_Payment_Term__r.Name
+                                );
+                            }
+
+                            // Buyer / Buyer Group
+                            if (!String.isBlank(str.Account__c)) {
+                                descriptions.add(accountLabel + str.Account__r.Name);
+                            }
+
+                            // Port / Country
+                            if (!String.isBlank(str.Port__c)
+                                && str.Port__c == stem.Port__c) {
+
+                                descriptions.add('Port is: ' + str.Port__r.Name);
+
+                            } else if (!String.isBlank(str.Country__c)
+                                && str.Country__c == stem.Port__r.Country__c) {
+
+                                descriptions.add(
+                                    'Port\'s Country is: ' + str.Country__c
+                                );
+                            }
+
+                            enquirySpecialTermsToCreate = addEnquirySpecialTerms(
+                                enquirySpecialTermsToCreate,
+                                str,
+                                stem.Enquiry__c,
+                                String.join(descriptions, ', ')
+                            );
+                        }
+                    }
+
+            	}
+            }
+        }
+        if (!enquirySpecialTermsToCreate.isEmpty()) {
+            insert enquirySpecialTermsToCreate;
+        }
+    }
+
+    private static List<Enquiry_Special_Term__c> addEnquirySpecialTerms(List<Enquiry_Special_Term__c> currentTerms,
+                                                                        Special_Term_Rule__c str,
+                                                                        String enquiryId, String reason) {
+        Set<String> specialTermsToAddIds = new Set<String>();
+        for (Enquiry_Special_Term__c est : currentTerms) {
+            specialTermsToAddIds.add(est.Special_Term__c);
+        }
+        if (!specialTermsToAddIds.contains(str.Special_Term__c)){
+            currentTerms.add(new Enquiry_Special_Term__c(Enquiry__c = enquiryId, 
+            Special_Term__c = str.Special_Term__c,Reason__c = reason));
+        }
+        return currentTerms;
+    }
+    */
 
     public static void deleteInvoices(Map<Id, STEM__c> stemMap){
         delete [SELECT Id FROM Invoice__c WHERE STEM__c IN: stemMap.keySet()];
