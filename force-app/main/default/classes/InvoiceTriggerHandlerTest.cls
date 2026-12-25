@@ -2,7 +2,7 @@
 public class InvoiceTriggerHandlerTest {
     @TestSetup
 	static void makeData(){
-		TestDataFactory.prepareDataForNominationConfirmationFlow();     
+		FcosBuyerInvoiceForeignV2Fixtures.prepareNominationConfirmationStem();
 	}
     
 	@isTest

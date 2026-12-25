@@ -2,7 +2,11 @@
 private class ShipAgentInvoiceReadinessServiceTest {
     @TestSetup
     static void makeData() {
-        TestDataFactory.prepareDataForNominationConfirmationFlow();
+        Integer queueableJobsBefore = Limits.getQueueableJobs();
+        TestDataFactory.prepareNominationConfirmationRecords();
+        System.assertEquals(queueableJobsBefore, Limits.getQueueableJobs(),
+            'The fixture must not enqueue integration jobs.');
+        System.assert([SELECT COUNT() FROM STEM__c] > 0, 'The fixture must create a STEM.');
     }
 
     @IsTest

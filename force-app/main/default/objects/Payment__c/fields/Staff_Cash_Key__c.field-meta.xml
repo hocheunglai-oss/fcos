@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Staff_Cash_Key__c</fullName>
+    <caseSensitive>true</caseSensitive>
+    <description>Uniqueness key for the company, date, direction, bank and reference of a new cash movement.</description>
+    <label>Actual Cash Movement Key</label>
+    <length>64</length>
+    <type>Text</type>
+    <unique>true</unique>
+</CustomField>
