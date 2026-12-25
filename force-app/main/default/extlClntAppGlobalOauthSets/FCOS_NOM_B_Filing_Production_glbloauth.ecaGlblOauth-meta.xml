@@ -1,0 +1,32 @@
+<?xml version='1.0' encoding='utf-8'?>
+<ExtlClntAppGlobalOauthSettings xmlns="http://soap.sforce.com/2006/04/metadata">
+  <callbackUrl>https://www.salesforce.com/in</callbackUrl>
+  <certificate>-----BEGIN CERTIFICATE-----
+MIIDyjCCAjICCQCpksTFAswxizANBgkqhkiG9w0BAQsFADAnMSUwIwYDVQQDDBxG
+Q09TIE5PTSBCIEZpbGluZyBQcm9kdWN0aW9uMB4XDTI2MTIyNDAyMjEwMFoXDTI3
+MTIyNDAyMjEwMFowJzElMCMGA1UEAwwcRkNPUyBOT00gQiBGaWxpbmcgUHJvZHVj
+dGlvbjCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAJ7RMLZIeceJsuO9
+4bbJWHB2DEHC3yzJ/9mukeT9ZWo8oLP/u7qe7u++41nQEmO1gaAqpg29+JhHAJFX
+bQBXgHbrUzcE6xeh6v72mvOCnslf82Z3bp4FayInlRCKNzEV2Gy7drzpXYWkY7XL
+/nn3Do/SxriY5Jb3UIslFOJ8hlLeKtVlhAVFQTE/hvATLTVBbE5NjcE5T98jYw3V
+oOacnTJvVIZuGU7lPu3SaymwVVuBqXDsKIkmpxXSXhLXno1euuKVMA3+G/s6GFXR
+STwfHdw6YTagCxUNaRxH1c8HjJHWGQ+np7yQxFGwHWb1CmIjqc1Rn+vXXw7ajgPi
+GNzHvhC81VMp7BSaAB2xgfmVp8ZV+30/LKNXVFG+I1pBogf57sciE5zoGWbLFBHR
+XTYzsVUDlWORAXokZV9oRDulcv0dLgZYjtLSj9XGiZuRd7bFJ6Q5PVxC7wKRn40h
+OtZc77AdLFI8EQPFnexEC0zQJKipN733oiXJH6CD7ud4EMs+pwIDAQABMA0GCSqG
+SIb3DQEBCwUAA4IBgQBZB2J/G3xwW7FG6FAIhZuUdyLeSJE/Ra6XAqW/dQXUVgpe
+Ph6pLBAmE5q4A87cm5fQfUPjeZju1EuU7Zt2QjNSi2gihOcQgteSw8UrdmCfGJ+5
+hSmi8bAG+2fQxScXMaJh5m5cthARvUCTjYlssztfUnCJYogzEE29J1cV/Bwmhsbx
+zMZJSt9yaXWfz3IcNa20xYzbt1XPmYDWwnjQx18MrvGmzRbpIBz7xIyMBCj46CTP
+2b6V83VoxOT6BIAi6PeW5KsuZc3Tjr49534KyDJy0aFFve4Bbqo5xz8OPFh2VEaG
+9uLkKpCzFrge0TphFa3O+Aos4c0miV0FGiUzgAAMzBhjDjPzIRoGKT8eK+rpxjgJ
++IbN9R21U4cuhKwiNQOj1lM16rjMHM3gb4a1/e30TueRRI6LqVZXlTA2TFiA2tJi
+er5LT7UV1A3VS2WX2NGIMhIqZfSY0qga5gMhrYGR6x0TnJUa3VTuzaTU0wvB6vmb
+sGWld3CCv2r7mHWKBJQ=
+-----END CERTIFICATE-----</certificate>
+  <externalClientApplication>FCOS_NOM_B_Filing_Production</externalClientApplication>
+  <isClientCredentialsFlowEnabled>false</isClientCredentialsFlowEnabled>
+  <isDeviceFlowEnabled>false</isDeviceFlowEnabled>
+  <isTokenExchangeEnabled>false</isTokenExchangeEnabled>
+  <label>FCOS NOM B Filing Production</label>
+</ExtlClntAppGlobalOauthSettings>

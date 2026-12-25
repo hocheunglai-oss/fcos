@@ -1,0 +1,62 @@
+.overview{background:#eff3f8;color:#142f4a;padding:26px 28px;font:14px Arial,sans-serif}
+.bar{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:27px;font-weight:700}
+small{display:block;color:#586f85;font-size:12px;margin-top:4px}
+button{font:inherit;background:white;border:1px solid #bfcedc;color:#104f8b;border-radius:6px;padding:8px 12px;cursor:pointer}
+button:hover{background:#f2f8ff}
+nav{display:flex;gap:7px;margin:24px 0 14px;flex-wrap:wrap}
+nav button{font-weight:bold;border-color:transparent;background:transparent;color:#46627a}
+nav button.active{background:#dcecff;color:#075699;border-color:#9ec5f4}
+nav span{margin-left:8px}
+.panel{border:1px solid #ced9e6;background:white;border-radius:10px;overflow:hidden;position:relative}
+.filters{display:flex;align-items:flex-end;gap:10px;padding:15px 18px;flex-wrap:wrap}
+.filters b{margin-right:auto;font-size:16px}
+.filters lightning-input{min-width:145px;flex:1}
+.table-scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;text-align:left}
+th,td{padding:15px 13px;border-top:1px solid #dae3ee;vertical-align:top}
+th{background:#f6f8fb;color:#52697e;font-size:12px}
+td{line-height:1.4}
+.ref{border:0;background:transparent;padding:0;color:#0564af;font-weight:bold;white-space:nowrap}
+.tag{display:inline-block;font-size:12px;font-weight:bold;padding:5px 9px;border-radius:5px;background:#e7f1fe;color:#175590;white-space:nowrap}
+.late{background:#ffebeb;color:#a52c2c}
+.open{background:#f1f7ff}
+.detail td{background:#f7faff;border-top:0;padding:0 18px 17px 40px}
+.box{display:grid;grid-template-columns:1fr 1fr 1.5fr 1.2fr;border:1px solid #caddef;background:white;border-radius:7px;padding:15px 0}
+.box>div{padding:0 17px;border-right:1px solid #e0e7ef}
+.box>div:last-child{border:0}
+.supplier-details>div{margin:8px 0}
+.action-note{margin-top:6px;color:#885402;font-size:12px}
+.overview footer{color:#63788c;font-size:12px;padding:15px 1px}
+.method{max-width:880px;width:85%}
+.slds-modal__content h3{font-weight:bold;font-size:16px;margin:15px 0 6px}
+.slds-modal__content p{margin:10px 0}
+.slds-modal__content table{border:1px solid #dae3ee}
+.slds-modal__content th,.slds-modal__content td{padding:8px 11px}
+.preview-fields{display:grid;gap:.5rem;margin-top:.75rem}
+.preview-fields lightning-textarea{--slds-c-textarea-sizing-min-height:12rem}
+.error{padding:12px;color:#a52c2c}
+
+
+.slds-modal__content strong{color:#a52c2c}
+
+/* Desktop queue: inherit the user's type size and allow the table and controls to wrap. */
+.overview{font:inherit;padding:1.5rem;}
+.overview .bar{gap:1rem;flex-wrap:wrap}
+.overview h1{font-size:1.7rem}
+.overview small{font-size:.875rem}
+.overview .filters{gap:.75rem;padding:1rem;align-items:end}
+.overview .filters b{font-size:1rem}
+.overview .filters lightning-input{min-width:12rem;flex:1 1 12rem}
+.overview .table-scroll{overflow:auto;max-width:100%}
+.overview table{min-width:58rem;table-layout:auto}
+.overview th,.overview td{padding:.8rem;overflow-wrap:anywhere}
+.overview th{font-size:inherit}
+.overview .sort{border:0;padding:0;background:transparent;text-align:left;font-weight:bold;color:inherit}
+.overview .ref{white-space:normal;text-align:left;overflow-wrap:anywhere}
+.overview .tag{font-size:.875rem;white-space:normal}
+.overview .row-actions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
+.overview .box{grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:1rem}
+.overview .box>div{border:0}
+.overview footer{font-size:.875rem}
+.overview button:focus-visible,.overview .table-scroll:focus-visible{outline:2px solid #075699;outline-offset:2px}

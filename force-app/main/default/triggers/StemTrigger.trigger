@@ -4,6 +4,7 @@ trigger StemTrigger on STEM__c(before insert, before update, after insert, after
         StemTriggerHandler.createCashflow(Trigger.new);
         StemTriggerHandler.createPaymentOverview(Trigger.new);
         StemTriggerHandler.createMailingRecord(Trigger.new);
+        //StemTriggerHandler.createEnquirySpecialRule(Trigger.new);
     }
     if((Trigger.isUpdate || Trigger.isInsert) && Trigger.IsBefore){
         StemTriggerHandler.validateBuyerBrokerSelection(Trigger.new, Trigger.isUpdate ? Trigger.oldMap : null);
@@ -29,7 +30,12 @@ trigger StemTrigger on STEM__c(before insert, before update, after insert, after
         StemTriggerHandler.updateIsChangedCSVField(Trigger.new, Trigger.oldMap);
         StemTriggerHandler.updateVesselAndPort(Trigger.new, Trigger.oldMap);
         StemTriggerHandler.updateDisputes(Trigger.new, Trigger.oldMap);
+        //StemTriggerHandler.createEnquirySpecialRule(Trigger.new);
         HongKongBasicCallingBundleService.afterStemChange(Trigger.new, Trigger.oldMap);
+    }
+    if((Trigger.isUpdate || Trigger.isInsert) && Trigger.IsAfter){
+        system.debug('uploadSeasearcherPDFs');
+        StemTriggerHandler.uploadSeasearcherPDFs(Trigger.new, Trigger.oldMap, Trigger.operationType);
     }
     if(Trigger.isDelete && Trigger.isBefore){
         StemTriggerHandler.deleteVariableChargeSuppliers(Trigger.oldMap);

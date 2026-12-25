@@ -1,8 +1,29 @@
 @IsTest
 private class MasterContractGenerationTest {
+    private static final String OWNER_ALIAS = 'mcgenown';
+    private static final String OWNER_NAME = 'Master Contract Generation Fixture Owner';
+
     @TestSetup
     static void makeData() {
-        TestDataFactory.prepareDataForNominationConfirmationFlow();
+        // The running Salesforce user's email can be shared by multiple active
+        // users. Use one isolated owner so the real exact-email check still runs.
+        String address = ownerPrefix() + EncodingUtil.convertToHex(Crypto.generateAesKey(128)) + '@example.invalid';
+        insert new User(Alias=OWNER_ALIAS,LastName=OWNER_NAME,Email=address,Username=address,
+            ProfileId=UserInfo.getProfileId(),IsActive=true,TimeZoneSidKey='Asia/Hong_Kong',
+            LocaleSidKey='en_US',EmailEncodingKey='UTF-8',LanguageLocaleKey='en_US');
+        System.runAs(new User(Id=UserInfo.getUserId())) {
+            TestDataFactory.prepareDataForNominationConfirmationFlow();
+        }
+    }
+
+    private static String ownerPrefix() {
+        return 'fcos-mc.' + UserInfo.getUserId().left(15) + '.';
+    }
+
+    private static User fixtureOwner() {
+        String usernamePattern = ownerPrefix() + '%@example.invalid';
+        return [SELECT Id,Email FROM User WHERE Alias=:OWNER_ALIAS AND LastName=:OWNER_NAME
+            AND Username LIKE :usernamePattern AND IsActive=true];
     }
 
     private static MasterContractGenerationService.CreateRequest request(String suffix) {
@@ -31,7 +52,7 @@ private class MasterContractGenerationTest {
         Product2 product = [SELECT Id, Name FROM Product2 WHERE IsActive = true LIMIT 1];
         Vessel__c vessel = [SELECT Id, Name, IMO__c FROM Vessel__c LIMIT 1];
         Port__c port = [SELECT Id, Name FROM Port__c LIMIT 1];
-        User owner = [SELECT Email FROM User WHERE Id = :UserInfo.getUserId()];
+        User owner = fixtureOwner();
 
         MasterContractGenerationService.ProductTerm term = new MasterContractGenerationService.ProductTerm();
         term.productKey = 'hsfo';
@@ -102,9 +123,10 @@ private class MasterContractGenerationTest {
         System.assertEquals(true, replay.duplicate);
         System.assert(created.links.size() >= 6);
         Opportunity enquiry = [
-            SELECT StageName, Direct_Offer__c, Master_Contract_Source__c
+            SELECT OwnerId, StageName, Direct_Offer__c, Master_Contract_Source__c
             FROM Opportunity WHERE Master_Contract_Delivery_Key__c = :input.deliveries[0].deliveryKey
         ];
+        System.assertEquals(fixtureOwner().Id, enquiry.OwnerId);
         System.assertEquals('Closed Won', enquiry.StageName);
         System.assertEquals(true, enquiry.Direct_Offer__c);
         STEM__c stem = [

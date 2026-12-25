@@ -567,16 +567,17 @@ public with sharing class StemProcessingController {
         List<STEM_Extra_Cost__c> extraCostList = new List<STEM_Extra_Cost__c>();
         String recordTypeId = Schema.SObjectType.STEM_Extra_Cost__c.getRecordTypeInfosByName().get('STEM Charge').getRecordTypeId();
         if(stemLineItemId != null){
-        	extraCostList = [SELECT Type__c, Unit_Price__c, Line_Total__c, Quantity__c, Unit_of_Measure__c, Cancelled__c,
+            extraCostList = [SELECT Buy_Charge_Pricing__c, Sell_Charge_Pricing__c, Buy_FX_Side__c, Sell_FX_Side__c, Buy_Currency__c, Sell_Currency__c, Buyer_Invoice__c, Supplier_Invoice__c, Master_Contract_Source__c, Hong_Kong_Bundle_Managed__c, Type__c, Unit_Price__c, Line_Total__c, Quantity__c, Unit_of_Measure__c, Cancelled__c,
                              Minimum_Sell_At__c,Minimum_Buy_At__c ,Unit_Cost__c , STEM_Line_Item__r.Quantity_Delivered_Per_BDN__c,
                          	 Supplier__c, Supplier__r.Name, Supplier__r.Inactive_Suspended__c, Supplier__r.BDN_Company__c, Fixed__c,Lumpsum_Price__c,
                              Lumpsum_Cost__c, STEM__c ,Product2Id__r.Name ,Product2Id__c, STEM_Line_Item__r.Quantity__c, Quantity_Delivered_Per_BDN__c, Payment_Term__c
                          FROM STEM_Extra_Cost__c WHERE STEM_Line_Item__c = :stemLineItemId AND STEM__c =:stemId ORDER BY Offer_Line_item__r.Opportunity_Line_Item__r.RefCode__c NULLS LAST, Offer_Line_item__r.CreatedDate NULLS LAST, CreatedDate];
        }else{
-           extraCostList = [SELECT Cancelled__c, Type__c, Unit_Price__c, Line_Total__c , Quantity__c, Unit_of_Measure__c, Minimum_Sell_At__c,Minimum_Buy_At__c ,Unit_Cost__c, Supplier__c, Supplier__r.Name,
+           extraCostList = [SELECT Buy_Charge_Pricing__c, Sell_Charge_Pricing__c, Buy_FX_Side__c, Sell_FX_Side__c, Buy_Currency__c, Sell_Currency__c, Buyer_Invoice__c, Supplier_Invoice__c, Master_Contract_Source__c, Hong_Kong_Bundle_Managed__c, Cancelled__c, Type__c, Unit_Price__c, Line_Total__c , Quantity__c, Unit_of_Measure__c, Minimum_Sell_At__c,Minimum_Buy_At__c ,Unit_Cost__c, Supplier__c, Supplier__r.Name,
            Supplier__r.Inactive_Suspended__c, Fixed__c,Lumpsum_Price__c ,Lumpsum_Cost__c, STEM__c ,Product2Id__r.Name ,Product2Id__c ,Quantity_Delivered_Per_BDN__c, Payment_Term__c, Supplier__r.BDN_Company__c
            FROM STEM_Extra_Cost__c WHERE STEM__c = :stemId AND RecordTypeId = :recordTypeId ORDER BY Offer_Line_item__r.Opportunity_Line_Item__r.RefCode__c NULLS LAST, Offer_Line_item__r.CreatedDate NULLS LAST, CreatedDate];
        }
+        redactPrivateChargePricing(extraCostList);
         return extraCostList;
     }
     
@@ -623,6 +624,51 @@ public with sharing class StemProcessingController {
         upsert stemExtraCosts;
     }
     
+    public class ChargeCurrencyContext {
+        @AuraEnabled public Boolean allowHkd = false;
+        @AuraEnabled public Boolean entryAllowed = false;
+        @AuraEnabled public List<STEM_Extra_Cost__c> charges = new List<STEM_Extra_Cost__c>();
+    }
+
+    @AuraEnabled
+    public static ChargeCurrencyContext getChargeCurrencyContext(Id stemId, Id stemLineItemId) {
+        ChargeCurrencyContext result = new ChargeCurrencyContext();
+        List<STEM__c> parents = [SELECT Id, Account__c, Port__r.Name, Port__r.Country__c FROM STEM__c WHERE Id = :stemId];
+        if (parents.size() != 1 || !STEM_Extra_Cost__c.SObjectType.getDescribe().isAccessible()) {
+            throw new AuraHandledException('The STEM charge pricing context is unavailable.');
+        }
+        result.entryAllowed = FcosTradeCurrencyService.v2EntryAllowed()
+            && FcosStemChargeCurrencyStore.canEditParent(parents[0].Account__c);
+        result.allowHkd = FcosTradeCurrencyService.hongKong(parents[0].Port__r?.Name, parents[0].Port__r?.Country__c);
+        if (stemLineItemId != null) {
+            result.charges = [
+                SELECT Id, Buy_Charge_Pricing__c, Sell_Charge_Pricing__c, Buy_FX_Side__c, Sell_FX_Side__c, Buy_Currency__c, Sell_Currency__c
+                FROM STEM_Extra_Cost__c WHERE STEM__c = :stemId AND STEM_Line_Item__c = :stemLineItemId
+            ];
+        }
+        redactPrivateChargePricing(result.charges);
+        return result;
+    }
+
+    private static void redactPrivateChargePricing(List<STEM_Extra_Cost__c> charges) {
+        Boolean buyVisible = STEM_Extra_Cost__c.Unit_Cost__c.getDescribe().isAccessible()
+            && STEM_Extra_Cost__c.Minimum_Buy_At__c.getDescribe().isAccessible()
+            && STEM_Extra_Cost__c.Lumpsum_Cost__c.getDescribe().isAccessible();
+        Boolean sellVisible = STEM_Extra_Cost__c.Unit_Price__c.getDescribe().isAccessible()
+            && STEM_Extra_Cost__c.Minimum_Sell_At__c.getDescribe().isAccessible()
+            && STEM_Extra_Cost__c.Lumpsum_Price__c.getDescribe().isAccessible();
+        if (buyVisible && sellVisible) return;
+        for (STEM_Extra_Cost__c charge : charges) {
+            if (!buyVisible) charge.Buy_Charge_Pricing__c = null;
+            if (!sellVisible) charge.Sell_Charge_Pricing__c = null;
+        }
+    }
+
+    @AuraEnabled
+    public static void upsertStemExtraCostsWithCurrency(List<STEM_Extra_Cost__c> stemExtraCosts, String pricingJson, List<Id> deleteIds) {
+        FcosStemChargeCurrencyStore.save(stemExtraCosts, pricingJson, deleteIds);
+    }
+
     @AuraEnabled
     public static void updateAllStemExtraCosts(List<STEM_Extra_Cost__c> stemExtraCosts) {
         update stemExtraCosts;

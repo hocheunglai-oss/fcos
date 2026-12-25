@@ -1,0 +1,46 @@
+:host {
+    display: block;
+    min-width: 0;
+}
+
+.transport-panel {
+    display: grid;
+    min-width: 0;
+    gap: 0.5rem;
+    padding: 0.25rem 0.75rem 0.75rem;
+    background: var(--slds-g-color-neutral-base-100, #fff);
+    border: 1px solid var(--slds-g-color-border-base-1, #c9c9c9);
+    border-radius: 0.25rem;
+}
+
+.transport-panel legend {
+    padding-inline: 0.25rem;
+    font-weight: 600;
+}
+
+.transport-product {
+    color: var(--slds-g-color-neutral-base-30, #444);
+    font-size: 0.8125rem;
+}
+
+.transport-settings,
+.transport-amounts {
+    display: grid;
+    align-items: start;
+    gap: 0.5rem 0.75rem;
+}
+
+.transport-settings {
+    grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
+    align-items: center;
+}
+
+.transport-amounts {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
+.transport-amounts > div {
+    width: 100%;
+    max-width: 14rem;
+    min-width: 0;
+}

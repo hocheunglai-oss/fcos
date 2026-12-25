@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Cash_Valuation_Status__c</fullName>
+    <description>Read-only status of actual bank cash and remittance allocation evidence.</description>
+    <formula>IF(NOT(Staff_Cash_Recorded__c), "", IF(NOT(ISBLANK(Remittance__c)), "Remittance allocation", IF(ISBLANK(Payment_Date_USD__c), "Pending approved payment-date rate", "Valued")))</formula>
+    <formulaTreatBlanksAs>BlankAsBlank</formulaTreatBlanksAs>
+    <label>Cash Valuation Status</label>
+    <type>Text</type>
+</CustomField>

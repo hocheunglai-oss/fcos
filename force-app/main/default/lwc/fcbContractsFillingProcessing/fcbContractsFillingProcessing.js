@@ -564,8 +564,8 @@ export default class FcbContractsFillingProcessing extends LightningElement {
         return {
           imo: row.VesselImo,
           recordId: row.id,
-          fileName: row.STEM__r.Name + ' - Movement.pdf',
-          contentDocumentId: row.UploadedMovementFileUrl
+          movementFileName: row.STEM__r.Name + ' - Movement.pdf',
+          movementContentDocumentId: row.UploadedMovementFileUrl
         }
       });
     const vesselsWithMovement = this.data
@@ -574,11 +574,13 @@ export default class FcbContractsFillingProcessing extends LightningElement {
         return {
           imo: row.VesselImo,
           recordId: row.id,
-          fileName: row.STEM__r.Name + ' - Movement.pdf',
-          contentDocumentId: row.UploadedMovementFileUrl
+          movementFileName: row.STEM__r.Name + ' - Movement.pdf',
+          movementContentDocumentId: row.UploadedMovementFileUrl
         }
       });
     console.log(vesselsToProcess);
+    console.log(vesselsToProcess);
+    
     this.isLoading = true;
     if (vesselsToProcess.length > 0) {
       try {
@@ -617,14 +619,15 @@ export default class FcbContractsFillingProcessing extends LightningElement {
   }
 
   async handleUploadCompanyReports(event) {
+    console.log('test');
     const vesselsToProcess = this.data
       .filter(row => this.selectedRows.includes(row.id) && Boolean(row.UploadedCompanyFileUrl) === false)
       .map(row => {
         return {
           accountName: row.AccountName ? row.AccountName.split(/\s+/).slice(0, 3).join(' ') : '',
           recordId: row.id,
-          fileName: row.STEM__r.Name + ' - Company.pdf',
-          contentDocumentId: row.UploadedCompanyFileUrl
+          companyFileName: row.STEM__r.Name + ' - Company.pdf',
+          companyContentDocumentId: row.UploadedCompanyFileUrl
         }
       });
     const vesselsWithCompany = this.data
@@ -633,8 +636,8 @@ export default class FcbContractsFillingProcessing extends LightningElement {
         return {
           accountName: row.AccountName ? row.AccountName.split(/\s+/).slice(0, 3).join(' ') : '',
           recordId: row.id,
-          fileName: row.STEM__r.Name + ' - Company.pdf',
-          contentDocumentId: row.UploadedCompanyFileUrl
+          companyFileName: row.STEM__r.Name + ' - Company.pdf',
+          companyContentDocumentId: row.UploadedCompanyFileUrl
         }
       });
     console.log(vesselsToProcess);

@@ -694,7 +694,42 @@ public  with sharing class TestDataFactory {
         insert marketPortfolioItems;
     }
 
+    public static void prepareDataForVariableChargeReadiness() {
+        Pricebook2 pricebook = insertPricebook('Standard Price Book', true);
+        Product2 product = insertTestProduct('DMA ISO2017 S0.1%', pricebook.Id, 'PETROLEUM', true);
+        Account buyer = createTestAccount('Test Buyer', 'BUYER', true);
+        Account supplier = createTestAccount('Test Supplier', 'SUPPLIER', true);
+        createTestPaymentTerm('2 P', 'Supplier', true);
+        createTestPaymentTerm('7', 'Buyer', true);
+        Vessel__c vessel = createTestVessel('TEST', '1234567', null, true);
+        Port__c port = createTestPort('Test port', 'CHINA', true);
+
+        // Seed the delivery records directly so test setup does not queue a Seasearcher upload.
+        Boolean previous = ContextManager.skipTriggers;
+        ContextManager.skipTriggers = true;
+        try {
+            STEM__c stem = new STEM__c(
+                Name = 'Variable Charge Readiness Test', RecordTypeId = FCBStatic.ORIGINATED_STEM_RT_ID,
+                Account__c = buyer.Id, Vessel__c = vessel.Id, Port__c = port.Id, Payment_Term__c = '7',
+                Invoice_Status__c = 'Un-Invoiced', Stem_Date__c = Date.today(),
+                Expected_Delivery_Date__c = Date.today()
+            );
+            insert stem;
+            createTestStemLineItem('DMA ISO2017 S0.1%', stem.Id, supplier.Id, product.Id, 100, 600, 500, 100, '2 P', true);
+        } finally {
+            ContextManager.skipTriggers = previous;
+        }
+    }
+
     public static void prepareDataForNominationConfirmationFlow() {
+        prepareDataForNominationConfirmationFlow(true);
+    }
+
+    public static void prepareNominationConfirmationRecords() {
+        prepareDataForNominationConfirmationFlow(false);
+    }
+
+    private static void prepareDataForNominationConfirmationFlow(Boolean runQuoteTriggers) {
         Pricebook2 pricebook = insertPricebook('Standard Price Book', true);
         Product2 testProduct = insertTestProduct('DMA ISO2017 S0.1%', pricebook.Id, 'PETROLEUM', true);
         Account testSupplier = createTestAccount('Test Supplier', 'SUPPLIER', true);
@@ -707,16 +742,40 @@ public  with sharing class TestDataFactory {
         Broker_Enquiry__c testEnquiryBroker = createTestBrokerEnquiry(null, testEnquiry.Id, true, false);
         testEnquiryBroker.Buyer__c = testEnquiry.AccountId;
         insert testEnquiryBroker;
-        Quote testQuote = [SELECT Id FROM Quote WHERE OpportunityId = :testEnquiry.Id LIMIT 1];
+        Quote testQuote = [SELECT Id, Status FROM Quote WHERE OpportunityId = :testEnquiry.Id LIMIT 1];
         QuoteLineItem testOfferLineItem = createTestQuoteLineItem(testQuote.Id, testPort.Id, testProduct.Id, 100, 600, testSupplier.Id, Date.today(), pricebook.Id, supplierPaymentTerm.Id, buyerPaymentTerm.Id, true, true);
         List<Special_Term__c> testSpecialTerms = new List<Special_Term__c>();
         testSpecialTerms.add(createTestSpecialTerm('Test special term 1', 'Test text 1', false)); 
         insert testSpecialTerms;
         createTestEnquirySpecialTerm(testEnquiry.Id, testSpecialTerms[0].Id, 'Test reason1', new List<String>{testOfferLineItem.Id}, true);
-        ContextManager.avoidLockerRecursion = false;
-        ContextManager.avoidStemRecursion = false;
+        if (runQuoteTriggers) {
+            ContextManager.avoidLockerRecursion = false;
+            ContextManager.avoidStemRecursion = false;
+            testQuote.Status = 'Closed Won';
+            update testQuote;
+            return;
+        }
+
+        // Seed STEM and nomination records without exercising the vessel-report integration.
+        Map<Id, Quote> previousQuotes = new Map<Id, Quote>{ testQuote.Id => testQuote.clone(true) };
         testQuote.Status = 'Closed Won';
-        update testQuote;
+        Map<Id, Quote> closedQuotes = new Map<Id, Quote>{ testQuote.Id => testQuote };
+        Boolean originalSkip = ContextManager.skipTriggers;
+        Boolean originalStem = ContextManager.avoidStemRecursion;
+        Boolean originalLocker = ContextManager.avoidLockerRecursion;
+        try {
+            ContextManager.avoidLockerRecursion = false;
+            ContextManager.skipTriggers = true;
+            update testQuote;
+            QuoteTriggerHandler.createStemForPortAndStemLineItemForProducts(closedQuotes, previousQuotes);
+            ContextManager.skipTriggers = originalSkip;
+            ContextManager.avoidStemRecursion = originalStem;
+            QuoteTriggerHandler.createNominationForBuyer(previousQuotes, new List<Quote>{ testQuote });
+        } finally {
+            ContextManager.skipTriggers = originalSkip;
+            ContextManager.avoidStemRecursion = originalStem;
+            ContextManager.avoidLockerRecursion = originalLocker;
+        }
     }
 
     public static void prepareEnquiryToQuoteData() {
