@@ -6909,8 +6909,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "aca037b797b95b3917fc31a075e116082872a2d121b7cea75e961cbf0eb6e532",
-            "size": 173064
+            "sha256": "172ebf65d0ef8b23cfbfd8bbf2ce932d0cd23f004cc12dca4a4fbc2f5eb79ee5",
+            "size": 173197
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -7309,7 +7309,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "aba9f6a384e7e0df785ab7432709b3c61f05c12783346d257bb84060853d036d"
+        "inventoryHash": "ead8247461f215bb44bf5f089d242220c558b43189626e42033f24b6d09538ea"
       },
       "final": {
         "files": {
@@ -13222,8 +13222,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "aca037b797b95b3917fc31a075e116082872a2d121b7cea75e961cbf0eb6e532",
-            "size": 173064
+            "sha256": "172ebf65d0ef8b23cfbfd8bbf2ce932d0cd23f004cc12dca4a4fbc2f5eb79ee5",
+            "size": 173197
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -13622,7 +13622,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "62f9af54604dfaffe3dfb8a04d8ff606a5cc077758c513c7ef37398a053170d1",
+        "inventoryHash": "d8261a37c477774786d199b18e5469bff580df70d5df12180d33412892bd0e9b",
         "projected": true
       }
     },
@@ -19550,8 +19550,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "2cc207278ed8ca173cd06898890a1e6ba321ae29e043b67d5c861bb309ed8208",
-            "size": 172701
+            "sha256": "66142dd70d4b8da06c451117c5da216f7103a71a45cbf0cf8638f881bf73cfb6",
+            "size": 172834
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -19950,7 +19950,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "1ecd079b56f290aa24fde46b4f03b84b44b16a607e1e321dd0b53d608b0baf61"
+        "inventoryHash": "cf808f95181b0ddc5b7859ee39bd354c7c9422b38ef69b48f8a2abc7dfcba416"
       },
       "final": {
         "files": {
@@ -25859,8 +25859,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "2cc207278ed8ca173cd06898890a1e6ba321ae29e043b67d5c861bb309ed8208",
-            "size": 172701
+            "sha256": "66142dd70d4b8da06c451117c5da216f7103a71a45cbf0cf8638f881bf73cfb6",
+            "size": 172834
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -26259,7 +26259,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "a7c09a1a6190b252b31aa36418c67bd49c0bc9a565a376b3bb1ba376b7edc32f",
+        "inventoryHash": "69c6323f467181fa91cced8968f14b80c0ce97a9fe17b70773f8c210ea20aaf0",
         "projected": true
       }
     },
@@ -32199,8 +32199,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "75b0792b32f74de6bfb20f9a5ab097f4759505929c3fe5a83a1f54170f2b7f00",
-            "size": 173360
+            "sha256": "b30b548777d46d6c7268d0099784d43e24471ab5a984bce51befa18a41034106",
+            "size": 173493
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -32599,7 +32599,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "bb91962da6072dd9c089032026e8fe9b8fab69e9c305f1d631c99de9e52cc1c2"
+        "inventoryHash": "39b5132548c0c76e57e8caff0c21907a91c705a3f67bb6c958e510670d6a2a16"
       },
       "final": {
         "files": {
@@ -38520,8 +38520,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "75b0792b32f74de6bfb20f9a5ab097f4759505929c3fe5a83a1f54170f2b7f00",
-            "size": 173360
+            "sha256": "b30b548777d46d6c7268d0099784d43e24471ab5a984bce51befa18a41034106",
+            "size": 173493
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -38920,13 +38920,13 @@
             "size": 178
           }
         },
-        "inventoryHash": "3f540c82a454b0d3fa1ecd9dd3978b778f91e01cca6d0299c5e07f4afd6298b3",
+        "inventoryHash": "52b2d33b054cbf26ad467c025369d89149b8c6cb48162a91a34ee15c92c8a7ca",
         "projected": true
       }
     }
   },
   "inventoryManifests": {
-    "aba9f6a384e7e0df785ab7432709b3c61f05c12783346d257bb84060853d036d": {
+    "ead8247461f215bb44bf5f089d242220c558b43189626e42033f24b6d09538ea": {
       "path": "manifest/quote-status-controls-inventory.xml",
       "sha256": "d05a8eb3c22111f72bebbedcf39b529ed2667e9b5ce08e4a7975b9801bba5aed",
       "metadata": {
@@ -38934,7 +38934,7 @@
         "sha256": "e474f78b378e4427f49e861e5377c71e6162f7c87440a0fadb4e5bebf71cf27f"
       }
     },
-    "62f9af54604dfaffe3dfb8a04d8ff606a5cc077758c513c7ef37398a053170d1": {
+    "d8261a37c477774786d199b18e5469bff580df70d5df12180d33412892bd0e9b": {
       "path": "manifest/quote-status-controls-inventory.xml",
       "sha256": "d05a8eb3c22111f72bebbedcf39b529ed2667e9b5ce08e4a7975b9801bba5aed",
       "metadata": {
@@ -38942,7 +38942,7 @@
         "sha256": "e474f78b378e4427f49e861e5377c71e6162f7c87440a0fadb4e5bebf71cf27f"
       }
     },
-    "1ecd079b56f290aa24fde46b4f03b84b44b16a607e1e321dd0b53d608b0baf61": {
+    "cf808f95181b0ddc5b7859ee39bd354c7c9422b38ef69b48f8a2abc7dfcba416": {
       "path": "manifest/quote-status-controls-inventory.xml",
       "sha256": "d05a8eb3c22111f72bebbedcf39b529ed2667e9b5ce08e4a7975b9801bba5aed",
       "metadata": {
@@ -38950,7 +38950,7 @@
         "sha256": "e474f78b378e4427f49e861e5377c71e6162f7c87440a0fadb4e5bebf71cf27f"
       }
     },
-    "a7c09a1a6190b252b31aa36418c67bd49c0bc9a565a376b3bb1ba376b7edc32f": {
+    "69c6323f467181fa91cced8968f14b80c0ce97a9fe17b70773f8c210ea20aaf0": {
       "path": "manifest/quote-status-controls-inventory.xml",
       "sha256": "d05a8eb3c22111f72bebbedcf39b529ed2667e9b5ce08e4a7975b9801bba5aed",
       "metadata": {
@@ -38958,7 +38958,7 @@
         "sha256": "e474f78b378e4427f49e861e5377c71e6162f7c87440a0fadb4e5bebf71cf27f"
       }
     },
-    "bb91962da6072dd9c089032026e8fe9b8fab69e9c305f1d631c99de9e52cc1c2": {
+    "39b5132548c0c76e57e8caff0c21907a91c705a3f67bb6c958e510670d6a2a16": {
       "path": "manifest/quote-status-controls-inventory.xml",
       "sha256": "d05a8eb3c22111f72bebbedcf39b529ed2667e9b5ce08e4a7975b9801bba5aed",
       "metadata": {
@@ -38966,7 +38966,7 @@
         "sha256": "e474f78b378e4427f49e861e5377c71e6162f7c87440a0fadb4e5bebf71cf27f"
       }
     },
-    "3f540c82a454b0d3fa1ecd9dd3978b778f91e01cca6d0299c5e07f4afd6298b3": {
+    "52b2d33b054cbf26ad467c025369d89149b8c6cb48162a91a34ee15c92c8a7ca": {
       "path": "manifest/quote-status-controls-inventory.xml",
       "sha256": "d05a8eb3c22111f72bebbedcf39b529ed2667e9b5ce08e4a7975b9801bba5aed",
       "metadata": {
