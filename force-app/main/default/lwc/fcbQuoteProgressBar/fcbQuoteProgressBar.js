@@ -176,12 +176,13 @@ export default class FcbQuoteProgressBar extends LightningElement {
         
     }
 
-    saveStatus(){
+    async saveStatus() {
         const fields = {};
         fields["Id"] = this.recordId;
         fields[STATUS_FIELD.fieldApiName] = this.changedStatus;
         const recordInput = { fields };
-        updateRecord(recordInput).then(() => {
+        try {
+            await updateRecord(recordInput);
             refreshApex(this.wiredRecord);
             this.closeModal();
             this.dispatchEvent(
@@ -191,24 +192,21 @@ export default class FcbQuoteProgressBar extends LightningElement {
                     variant: "success",
                 })
             );
+        } catch (error) {
+            const message = error?.body?.output?.errors?.[0]?.message || error?.body?.message
+                || error?.body?.[0]?.message || error?.message || 'Please try again.';
+            this.dispatchEvent(new ShowToastEvent({ title: 'Error', message, variant: 'error' }));
+        } finally {
             this.disabledButton = false;
             this.actionExecuting = false;
-        })
-        .catch(error => {
-            this.dispatchEvent(
-                new ShowToastEvent({
-                    title: "Error",
-                    message: error.body.output.errors[0].message,
-                    variant: "error",
-                }),
-            );
-            this.disabledButton = false;
-            this.actionExecuting = false;
-        })
+        }
     }
 
-    closeModal(event) {
+    closeModal() {
         this.openModal = false;
+        if (!this.actionExecuting) {
+            this.disabledButton = this.changedStatus === this.currentStatus;
+        }
     }
 
     handleSave(event) {
