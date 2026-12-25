@@ -23,7 +23,7 @@ const median = values => {
   const n = [...values].sort((a, b) => a - b), i = Math.floor(n.length / 2);
   return n.length ? (n.length % 2 ? n[i] : (n[i - 1] + n[i]) / 2) : null;
 };
-function client() {
+export function timingClient() {
   const github = providerRuntime('github');
   const env = { ...github.env, GH_PROMPT_DISABLED: '1', GODEBUG: 'netdns=go' };
   for (const key of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete env[key];
@@ -115,19 +115,23 @@ export function reportCohorts(cohorts, gh) {
       productionQuickDeployThroughJournalSeconds: observedNativeSeconds(complete[0]?.payload.data.production?.deploymentJob), runs };
   }));
 }
-async function main() {
-  check(process.argv.length === 3, 'USAGE: node scripts/measure-salesforce-routine-releases.mjs cohorts.json');
-  const cohorts = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-  const reports = await reportCohorts(cohorts, client());
+export async function timingReport(cohorts, gh) {
+  const reports = await reportCohorts(cohorts, gh);
   const starts = reports.map(report => Date.parse(report.runs[0].createdAt));
   check(starts.every(Number.isFinite) && starts.every((time, i) => i === 0 || time > starts[i - 1]), 'COHORT_ORDER_INVALID');
   const applySeconds = reports.filter(report => report.completionReceiptId).map(report => {
     const run = report.runs.find(r => r.phase === 'production' && r.conclusion === 'success');
     return run?.apply?.steps.find(step => step.name === 'Apply the exact approved Production metadata' && step.conclusion === 'success')?.seconds;
   }).filter(Number.isFinite);
-  process.stdout.write(JSON.stringify({ schema: 'fcos-routine-salesforce-timing/v1', cohorts: reports,
+  return { schema: 'fcos-routine-salesforce-timing/v1', cohorts: reports,
     completedCount: reports.filter(report => report.completionReceiptId).length, measuredApplyCount: applySeconds.length,
     medianProductionApplyStepSeconds: median(applySeconds), historicalApplySeconds: [219, 254],
-    limitations: 'Only explicitly supplied attempts are shown; completeness and successor linkage are not attested. Caller-supplied start is unverified. Null means unknown. No writes or approvals performed.' }, null, 2) + '\n');
+    limitations: 'Only explicitly supplied attempts are shown; completeness and successor linkage are not attested. Caller-supplied start is unverified. Null means unknown. No writes or approvals performed.' };
 }
+async function main() {
+  check(process.argv.length === 3, 'USAGE: node scripts/measure-salesforce-routine-releases.mjs cohorts.json');
+  const cohorts = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+  console.log(JSON.stringify(await timingReport(cohorts, timingClient()), null, 2));
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main().catch(error => { console.error(error.message); process.exitCode = 1; });
