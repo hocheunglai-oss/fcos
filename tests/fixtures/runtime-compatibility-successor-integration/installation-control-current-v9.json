@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 9,
+  "previousSupplementSha256": "529f7402832bbfa04bbb59683d74316512f8de28685e2a7129cd6f8d4aae494c",
+  "sourceBindingsSha256": "75207edeeba173c6bee65c72a74ced848da8c8c13d8b476ffda7d8074621fceb",
+  "sources": [
+    {
+      "path": ".codex/README.md",
+      "retainedSource": "installation-controls-v1.json",
+      "currentOid": "8c0b856a56ab8a5f2e65d587e304f30adba55591",
+      "currentSha256": "308ae499d6c109d19c6b00fae2d39f4bfe427cf9c6e5f6c740f1658aab5658b4",
+      "currentByteLength": 6789
+    },
+    {
+      "path": ".codex/control-policy.json",
+      "retainedSource": "installation-controls-v1.json",
+      "currentOid": "d44f84f67b02414ee74e552c1c2ecff7073689f7",
+      "currentSha256": "090c082e94acbf8566ffc5ce34b7229e13d067d6d305cf3ed66d258bee13b289",
+      "currentByteLength": 1387
+    },
+    {
+      "path": ".codex/control-validation.mjs",
+      "retainedSource": "installation-controls-v1.json",
+      "currentOid": "350038ae811cf05d33684665847397e60e5ac4a3",
+      "currentSha256": "e8c90b907668384735ff9e8fca34eb9cffeb83f2b6f950296ee692cc0bb2a64d",
+      "currentByteLength": 5374
+    },
+    {
+      "path": ".codex/setup.mjs",
+      "retainedSource": "installation-setup-v7.pack",
+      "currentOid": "fcdda32673b220487960839bacbe6e0b2762cb05",
+      "currentSha256": "0c8204f5952a5a126162afadbb059d12461d2b404239c73485c5f54f939e4f7d",
+      "currentByteLength": 9775
+    },
+    {
+      "path": "AGENTS.md",
+      "retainedSource": "installation-controls-v1.json",
+      "currentOid": "643ae48363bde461b1d20d767bedc4c2372bcbb6",
+      "currentSha256": "8f242e1c053ded6bc8e41f06ee3a84d4089ad4a3c97ccecaa615a0c54d530f94",
+      "currentByteLength": 5416
+    },
+    {
+      "path": "config/fcosConnections.js",
+      "retainedSource": "installation-controls-v2.json",
+      "currentOid": "17feb904585e11110b1083e8b3a35732aae4ad9c",
+      "currentSha256": "5bdc4271ccdaf47851d45b8ff04cd973d2a441c09ec18ef2bc2351465cb1ca8e",
+      "currentByteLength": 26363
+    }
+  ]
+}

@@ -2,7 +2,8 @@ import { canonical, digest, isSha, requireCondition, targets } from './contract.
 import { isOriginalDeveeRollbackInstallChain, isOriginalDeveeQuickRemovalChain } from './outlook-devee-rollback-metadata.mjs';
 import { isHistoricalDeveeFixtureCleanupChain } from './outlook-devee-rollback-historical-fixture.mjs';
 import { NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
-  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID } from './trade-fx-runtime-profile.mjs';
+  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
+import { isOriginalInvoiceTriggerPendingChain } from './invoice-trigger-devee-recovery.mjs';
 
 export const EVENT_TYPES = Object.freeze(['release.prepared', 'quality.passed', 'build.passed', 'stage.intent', 'stage.result',
   'smoke.passed', 'stage.pre_bootstrap_passed', 'approval.accepted', 'approval.reconfirmed', 'prerequisites.intent', 'prerequisites.database_submitting',
@@ -228,7 +229,8 @@ export class DeploymentJournal {
       if (this.handoverQualification
         && (this.releaseId === NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID && isOriginalDeveeRollbackInstallChain(chain)
           || this.releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID && isHistoricalDeveeFixtureCleanupChain(chain)
-          || this.releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID && isOriginalDeveeQuickRemovalChain(chain))) continue;
+          || this.releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID && isOriginalDeveeQuickRemovalChain(chain)
+          || this.releaseId === INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID && isOriginalInvoiceTriggerPendingChain(chain))) continue;
       requireCondition(!pendingOperations(chain).length, 'EARLIER_RELEASE_OUTCOME_UNRESOLVED');
     }
   }

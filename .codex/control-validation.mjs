@@ -1,8 +1,16 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export const CONTROL_FILES = Object.freeze(['.codex/config.toml', '.codex/setup.mjs', '.codex/control-validation.mjs']);
+export const GUIDANCE_FILES = Object.freeze([
+  'AGENTS.md',
+  'force-app/AGENTS.md',
+  'src/AGENTS.md',
+  'supabase/AGENTS.md',
+  'docs/codex-operations.md',
+  '.codex/README.md',
+]);
 // Bind the pilot to the exact account without publishing its email address.
 export function profileForConnection(profiles, connection) {
   if (typeof connection !== 'string' || !connection) return undefined;
@@ -38,8 +46,13 @@ export function verifyCodexControls(root) {
       || packageData?.scripts?.['release:readiness'] !== 'node scripts/fcos-project-doctor.mjs --release-readiness')) {
     throw new Error('FCOS control diagnostic entrypoints are invalid.');
   }
-  if (Object.keys(policy.files || {}).length !== CONTROL_FILES.length) throw new Error('FCOS control file inventory is invalid.');
-  for (const file of CONTROL_FILES) {
+  const boundFiles = policy.revision >= 13 ? [...CONTROL_FILES, ...GUIDANCE_FILES] : CONTROL_FILES;
+  if (Object.keys(policy.files || {}).length !== boundFiles.length) throw new Error('FCOS control file inventory is invalid.');
+  for (const file of boundFiles) {
+    const parent = dirname(file);
+    if (parent !== '.' && !lstatSync(join(root, parent)).isDirectory()) {
+      throw new Error(`FCOS control parent must be a regular directory: ${parent}.`);
+    }
     if (createHash('sha256').update(read(file)).digest('hex') !== policy.files[file]) throw new Error(`FCOS control revision mismatch: ${file}.`);
   }
   const result = { schemaVersion: 1, revision: policy.revision, nodeMajor: policy.nodeMajor, verified: true };
