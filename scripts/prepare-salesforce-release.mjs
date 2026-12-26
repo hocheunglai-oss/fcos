@@ -9,6 +9,7 @@ import { githubConfigDirectory } from './fcos-connections.mjs';
 import { canonical, digest, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { readActiveHandover } from './lib/rapid-release/handover-adapter.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
+import { assertInvoiceTriggerJournal, assertInvoiceTriggerNativeOriginal, invoiceTriggerRecovery, isInvoiceTriggerOriginal } from './lib/rapid-release/invoice-trigger-devee-recovery.mjs';
 import { assertFrozenWorkflow, nativeWorkflowPath } from './lib/rapid-release/providers.mjs';
 import { salesforceMetadataDecision, salesforceMetadataWorkflow, verifyRetiredSalesforceProduction } from './lib/rapid-release/salesforce-metadata-release-owner.mjs';
 import { loadRoutineSalesforceMetadataCandidate, verifySalesforceMetadataReleasePlan } from './lib/rapid-release/salesforce-metadata-release-plan.mjs';
@@ -150,7 +151,8 @@ async function productionRun({ github, runs, decision, receipt, chain, scope, di
 }
 
 function savedIntent(directory, request) {
-  const file = join(directory, request.manifestHash + '-' + request.phase + '.json');
+  const key = request.recoveryRunId ? 'sandbox-recovery' : request.phase;
+  const file = join(directory, request.manifestHash + '-' + key + '.json');
   if (existsSync(file)) {
     const { submittedAt, ...saved } = readJson(file);
     check(canonical(saved) === canonical(request) && Number.isFinite(Date.parse(submittedAt)),
@@ -164,8 +166,8 @@ async function verifyDispatch({ github, scope, receipt, active }) {
   const branch = github.read(repo + '/branches/main');
   const current = await readActiveHandover({ get: github.read });
   check(branch.protected === true && current?.deploymentId === active.deploymentId
-    && current.controllerSha === scope.controllerSha, 'SALESFORCE_ROUTINE_CONTROLLER_CHANGED');
-  await assertFrozenWorkflow({ github, controllerSha: scope.controllerSha, dispatcherSha: branch.commit.sha, path: salesforceMetadataWorkflow });
+    && current.controllerSha === (scope.executorControllerSha || scope.controllerSha), 'SALESFORCE_ROUTINE_CONTROLLER_CHANGED');
+  await assertFrozenWorkflow({ github, controllerSha: current.controllerSha, dispatcherSha: branch.commit.sha, path: salesforceMetadataWorkflow });
   const ref = github.read(repo + '/git/ref/heads/codex/fcos-salesforce-review/' + scope.candidateSha);
   check(ref.ref === 'refs/heads/codex/fcos-salesforce-review/' + scope.candidateSha
     && ref.object?.type === 'commit' && ref.object.sha === scope.candidateSha, 'SALESFORCE_ROUTINE_REVIEW_REF_CHANGED');
@@ -182,8 +184,10 @@ async function prepare({ mode, manifest, candidate }) {
   const { github, intentDirectory } = ownerGitHub();
   const active = await readActiveHandover({ get: github.read });
   const manifestHash = digest(manifest);
-  const scope = verifySalesforceMetadataReleasePlan({ manifest, manifestHash, activeController: active?.controllerSha,
-    candidateSha: manifest.candidateSha });
+  const recoverInvoiceTrigger = isInvoiceTriggerOriginal({ ...manifest, manifestHash }) && active?.controllerSha && active.controllerSha !== manifest.controllerSha;
+  const scope = { ...verifySalesforceMetadataReleasePlan({ manifest, manifestHash,
+    activeController: recoverInvoiceTrigger ? manifest.controllerSha : active?.controllerSha, candidateSha: manifest.candidateSha }),
+    ...(recoverInvoiceTrigger && { executorControllerSha: active.controllerSha }) };
   loadRoutineSalesforceMetadataCandidate({ cwd: candidate, binding: scope });
   check(!scope.sandboxPreflightOnly, 'SALESFORCE_ROUTINE_SANDBOX_PREFLIGHT_REQUIRES_EXPLICIT_NATIVE_DISPATCH');
   check(!scope.nomBSchemaSandbox, 'SALESFORCE_NOM_B_SCHEMA_REQUIRES_SANDBOX_DISPATCH');
@@ -217,7 +221,17 @@ async function prepare({ mode, manifest, candidate }) {
       }
     }
     const sandboxDecision = salesforceMetadataDecision({ phase: 'sandbox', manifestHash: sourceScope.manifestHash, sandboxReceiptId: null });
-    const sandbox = exactRoutineRun(runs, sandboxDecision);
+    const eligibleRuns = recoverInvoiceTrigger ? runs.filter(row => row.id !== invoiceTriggerRecovery.runId) : runs;
+    if (recoverInvoiceTrigger) {
+      assertInvoiceTriggerJournal(chain, scope);
+      const path = repo + '/actions/runs/' + invoiceTriggerRecovery.runId;
+      assertInvoiceTriggerNativeOriginal({ run: github.read(path), jobs: github.read(path + '/attempts/1/jobs?per_page=100').jobs,
+        reviews: github.read(path + '/approvals'), pending: github.read(path + '/pending_deployments'),
+        workflow: salesforceMetadataWorkflow, title: sandboxDecision.title });
+      await assertFrozenWorkflow({ github, controllerSha: invoiceTriggerRecovery.controllerSha,
+        dispatcherSha: invoiceTriggerRecovery.dispatcherSha, path: salesforceMetadataWorkflow });
+    }
+    const sandbox = exactRoutineRun(eligibleRuns, sandboxDecision);
     if (receipt) {
       check(sandbox?.id === receipt.payload.data.runId && receipt.payload.data.controllerSha === sourceScope.controllerSha,
         'SALESFORCE_ROUTINE_SANDBOX_RUN_IDENTITY_MISMATCH');
@@ -227,9 +241,9 @@ async function prepare({ mode, manifest, candidate }) {
     const sandboxReceiptId = receipt?.id ?? null;
     const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
     const run = receipt ? await productionRun({ github, runs, decision, receipt, chain, scope, directory: intentDirectory, mode })
-      : exactRoutineRun(runs, decision);
+      : sandbox;
     if (run) {
-      await assertFrozenWorkflow({ github, controllerSha: scope.controllerSha, dispatcherSha: run.head_sha, path: salesforceMetadataWorkflow });
+      await assertFrozenWorkflow({ github, controllerSha: scope.executorControllerSha || scope.controllerSha, dispatcherSha: run.head_sha, path: salesforceMetadataWorkflow });
       if (phase === 'production' && run.status === 'waiting') {
         const path = repo + '/actions/runs/' + run.id;
         return { ...routineProductionGate({ run, jobs: github.read(path + '/attempts/1/jobs?per_page=100').jobs,
@@ -246,7 +260,9 @@ async function prepare({ mode, manifest, candidate }) {
         console.error(priorProgress);
       }
     } else {
-      const request = { phase, manifestHash, candidateSha: scope.candidateSha, controllerSha: scope.controllerSha, sandboxReceiptId };
+      const invoiceRecoveryDispatch = recoverInvoiceTrigger && phase === 'sandbox';
+      const request = { phase, manifestHash, candidateSha: scope.candidateSha, controllerSha: scope.controllerSha, sandboxReceiptId,
+        ...(invoiceRecoveryDispatch && { recoveryRunId: invoiceTriggerRecovery.runId, executorControllerSha: scope.executorControllerSha }) };
       const intent = savedIntent(intentDirectory, request);
       if (intent.submittedAt) {
         if (mode === 'status' || Date.now() - Date.parse(intent.submittedAt) > 60000) {
@@ -255,11 +271,13 @@ async function prepare({ mode, manifest, candidate }) {
         await delay(10000);
         continue;
       }
-      check(receipt ? !pendingOperations(chain).length && !chain.some(row => row.payload.data.stage === 'production') : chain.length === 0,
+      check(receipt ? !pendingOperations(chain).length && !chain.some(row => row.payload.data.stage === 'production')
+        : invoiceRecoveryDispatch ? chain.at(-1)?.id === invoiceTriggerRecovery.pendingId : chain.length === 0,
         'SALESFORCE_ROUTINE_ORIGINAL_RUN_REQUIRED');
       await verifyDispatch({ github, scope, receipt, active });
       if (mode === 'status') return { status: 'ready_to_prepare', ...request };
-      if (exactRoutineRun(currentRuns(github), decision)) continue;
+      const latestRuns = currentRuns(github).filter(row => !invoiceRecoveryDispatch || row.id !== invoiceTriggerRecovery.runId);
+      if (exactRoutineRun(latestRuns, decision)) continue;
 
       mkdirSync(intentDirectory, { recursive: true, mode: 0o700 });
       writeFileSync(intent.file, JSON.stringify({ ...request, submittedAt: new Date().toISOString() }) + '\n',
