@@ -1174,7 +1174,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
   };
 
   const savePostInvoiceResolution = async () => {
-    if (!canResolvePostInvoice) return;
+    if (!canResolvePostInvoice || postSaving) return;
     setPostSaving(true);
     setSaveError('');
     const response = await appClient.functions.invoke('variableChargesPostInvoiceResolve', {
@@ -1184,7 +1184,6 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
       expectedRevision: valueOf(activeCase, ['revision'], null),
       expectedFingerprint: valueOf(activeCase, ['fingerprint', 'currentFingerprint', 'current_fingerprint'], null),
       operationId: operationId('variable_charge_post_invoice'),
-      reason: canGmOverride && !canEditNormally ? text(gmActionReason) : null,
     }, { force: true });
     if (response.data?.error) {
       setSaveError(response.data.error);
