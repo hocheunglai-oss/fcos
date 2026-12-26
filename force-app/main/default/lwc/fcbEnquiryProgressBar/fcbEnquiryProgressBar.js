@@ -94,6 +94,7 @@ export default class FcbEnquiryProgressBar extends LightningElement {
 
   closeModal(event) {
     this.openModal = false;
+    this.changedToClosedLost = false;
   }
 
   handleSave(event) {
