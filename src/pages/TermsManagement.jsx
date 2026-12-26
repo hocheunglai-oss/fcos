@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { appClient } from '@/api/appClient';
+import ContractRegister from '@/components/terms/ContractRegister';
 import TermsTools from '@/components/terms/TermsTools';
 import { Help, Comparison, ClauseDiscussion, Decision, DraftAction } from '@/components/terms/ReviewParts';
 
@@ -36,7 +37,7 @@ export default function TermsManagement() {
         { cache: false },
       );
       if (response.data?.error) throw new Error(response.data.error);
-      if (response.data?.agreements) setData(response.data);
+      if (response.data?.agreements || response.data?.register) setData(response.data);
       return response.data;
     } catch (e) {
       setError(e.message || 'The request failed.');
@@ -48,6 +49,8 @@ export default function TermsManagement() {
   useEffect(() => {
     call('list');
   }, []);
+  if (data?.register) return <ContractRegister {...{data,call,error,busy}} />;
+  if (!data) return <p role="status">{error || "Loading agreements…"}</p>;
   const upload = async (event, action = 'upload') => {
     const file = event.target.files?.[0];
     if (!file) return;
