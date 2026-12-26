@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "revision": 13,
+  "revision": 15,
   "nodeMajor": 24,
   "files": {
     ".codex/config.toml": "8981479b811478fab13c9c22a080f48f024fd0031a592841222e4df94f6f5b46",
-    ".codex/setup.mjs": "0c8204f5952a5a126162afadbb059d12461d2b404239c73485c5f54f939e4f7d",
-    ".codex/control-validation.mjs": "e8c90b907668384735ff9e8fca34eb9cffeb83f2b6f950296ee692cc0bb2a64d",
+    ".codex/setup.mjs": "6c76899decacf9137f3d505cd2c98f7ff03868775e3102986b58a4e45abe78d4",
+    ".codex/control-validation.mjs": "f352ead69ccf6ad07899906df5adbcef31ab8742ad1076989cbb2747b204be2c",
     "AGENTS.md": "8f242e1c053ded6bc8e41f06ee3a84d4089ad4a3c97ccecaa615a0c54d530f94",
     "force-app/AGENTS.md": "07866fefe019de32c8148ad52037e12f1192f72e9f1920952cd599eca4c33ecb",
     "src/AGENTS.md": "2210b014acc8ead930ffed5cf797c5b3de7bba9a844cce5f4688614261e6a4ab",
@@ -22,7 +22,8 @@
     "salesforce.production": "Vincent",
     "salesforce.sharedMirror": "Otto",
     "googleDrive.marketReports": "Vincent",
-    "outlook.pilot.sha256.cfe1d790d2f567134cc9b1a5432e7f25b4c7b48b7f9fbada2c5c88d2168b5968": "Otto"
+    "outlook.pilot.sha256.cfe1d790d2f567134cc9b1a5432e7f25b4c7b48b7f9fbada2c5c88d2168b5968": "Otto",
+    "salesforce.fcosfxuat": "Otto"
   },
   "temporarySalesforceSeatSwaps": {
     "devee": true,

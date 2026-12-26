@@ -53,6 +53,7 @@ if (!controlsOnly) {
 // Only these reviewed, immutable templates may be upgraded.
 // Dirty files, including edits hidden by assume-unchanged, never qualify.
 const reviewedTemplates = new Set([
+  '35e5325a13ebe8d2972458ea076d0ed32b3f750a', // revision 13, protected main d43e3643
   '7251269e222fc112bc3adaad267e0dfdd8f65b35', // revision 12, protected main 1060889c
   '6f29f004ca6a85d13cd773b0e158bf27cc1b4cd8', // revision 11, a349412c
   '9b24bac56eefd39c51101b88c4f003cda68c97be', // protected main 11995fde

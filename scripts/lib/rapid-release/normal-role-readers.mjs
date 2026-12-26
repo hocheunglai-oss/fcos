@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // Trusted read contracts reviewed against the maintained normal-role harness and
 // API implementations. A module ID alone never grants a network request.
 // Responses stay in memory; receipts contain only route, scope and row count.
@@ -41,13 +42,21 @@ export function moduleReadBody(module, manifest) {
   return { ...source.body };
 }
 
-export function moduleReaderPayloadVerified(module, payload) {
+export function moduleReaderPayloadVerified(module, payload, register = false) {
   const data = payload?.data ?? payload;
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.error || data.cancelled
     || data.status === 'unavailable' || data.available === false || data.complete === false
     || (Array.isArray(data.unavailableSources) && data.unavailableSources.length > 0)
     || (Array.isArray(data.schemaWarnings) && data.schemaWarnings.some(warning =>
       module !== 'incoming_payments' || warning !== incomingPaymentSignAdvisory))) return false;
+  // This cutover has no approved agreements or scheduled renewals. Reconcile
+  // again if that changes. Never accept the legacy review data as proof.
+  if (module === 'terms_management' && register) return data.manager === true
+    && typeof data.userId === 'string'
+    && createHash('sha256').update(data.userId).digest('hex') === 'f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'
+    && Object.keys(data).sort().join(',') === 'manager,register,reminders,userId'
+    && Array.isArray(data.register) && !data.register.length
+    && Array.isArray(data.reminders) && !data.reminders.length;
   if (module === 'terms_management') return data.manager === true && typeof data.userId === 'string'
     && data.userId.length > 0 && Array.isArray(data.users) && data.users.length === 1
     && data.users[0]?.id === data.userId && Array.isArray(data.agreements) && Array.isArray(data.references);

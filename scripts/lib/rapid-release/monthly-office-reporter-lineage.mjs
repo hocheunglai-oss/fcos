@@ -13,7 +13,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation, isPostInvoiceGmReasonContinuation,
+  POST_GM_LIVE, isContractRegister, AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation, isPostInvoiceGmReasonContinuation,
   NOM_B_POST_PENDING_TRADER_LIVE, PENDING_TRADER_LIVE, PENDING_TRADER_RELEASE, isPendingTraderContinuation, isDashboardSelectedYearLineageRecovery, KEN_NOM_B_WEEKLY_LIVE,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, isOutlookStartupContinuation, OUTLOOK_STARTUP_BASE_SOURCE,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
@@ -57,6 +57,14 @@ const automationAnchor = Object.freeze({
   promotion: 8498845601, live: 8498921410, completed: 8498921558, runId: 48999143933,
   schemaDigest: INVOICE_ACCEPTANCE_LIVE.schemaDigest,
   completionHash: '29369508c27d8f657c6f4b0b29039189dbe1fcf945f4d54a93b16aa481033a12',
+});
+const postGmAnchor = Object.freeze({
+  releaseId: 'rapid-ff7fc24903f5-post-invoice-gm-reason',
+  manifestHash: '0dcd9599dd905ec1c590cb08deb8c12af72b84c09169f8578455a01e9ed22628',
+  prepared: 8861362545, approval: 8863197269, migration: 8863220831, postMigrationSmoke: 8863423394,
+  promotion: 8863439576, live: 8863524825, completed: 8863524992, runId: 51944244058,
+  schemaDigest: POST_GM_LIVE.schemaDigest,
+  completionHash: 'c53423b54f3485460fc8feba2220369014b648bdbe778a8aee00beb854103994',
 });
 const pendingTraderAnchor = Object.freeze({
   releaseId: PENDING_TRADER_RELEASE.releaseId,
@@ -155,7 +163,7 @@ const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
+  return isContractRegister(manifest) || isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
@@ -349,7 +357,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       && isRoutineAppReporterContinuation(successor)
       && sha === NOM_B_POST_PENDING_TRADER_LIVE.sha && deploymentId === NOM_B_POST_PENDING_TRADER_LIVE.deploymentId;
     const requiresPairedCharge = isRoutineAppReporterContinuation(successor) && sha === ELEKTRA_POST_DOLPHIN_LIVE.sha;
-    const migrationAnchor = requiresPendingTrader ? pendingTraderAnchor : requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
+    const migrationAnchor = isContractRegister(successor) ? postGmAnchor : requiresPendingTrader ? pendingTraderAnchor : requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
       : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
     requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
       && (atAnchor || depth < maximumOrdinaryPredecessors), error);
@@ -397,6 +405,10 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       ? KEN_NOM_B_WEEKLY_LIVE.configurationDigest : configurationDigest), error);
     if (requiresKenNomB) {
       requireCondition(isRoutineAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (isContractRegister(successor)) {
+      requireCondition(isPostInvoiceGmReasonContinuation(original)
+        && Object.entries(POST_GM_LIVE).every(([key, value]) => successor.previous[key] === value), error);
     }
     else if (requiresPendingTrader) {
       requireCondition(isPendingTraderContinuation(original)
@@ -531,7 +543,7 @@ async function verifyOrdinaryReporterJournal({ github, chain, original, pin, dep
         evidenceDigest: recovered.evidenceDigest, verified: true, intentRecorded: true }]), error);
     return recovered;
   }
-  if ([automationAnchor, emailRouterAnchor, aiCatalogAnchor, pairedChargeAnchor, pendingTraderAnchor].includes(migrationAnchor)) {
+  if ([automationAnchor, emailRouterAnchor, aiCatalogAnchor, pairedChargeAnchor, pendingTraderAnchor, postGmAnchor].includes(migrationAnchor)) {
     const intent = event('prerequisites.intent');
     const submitting = event('prerequisites.database_submitting');
     const operationId = `${releaseId}-prerequisites`;
