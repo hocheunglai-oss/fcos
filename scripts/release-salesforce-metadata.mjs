@@ -631,6 +631,7 @@ if (!isMainThread) {
   }
 } else main(process.argv.slice(2), process.env, process.cwd()).then(result => console.log(JSON.stringify(result))).catch(error => {
   const ownershipCodes = new Set([
+    'EARLIER_RELEASE_OUTCOME_UNRESOLVED',
     'CURRENT_PERMANENT_HANDOVER_RECEIPT_REQUIRED',
     'PERMANENT_HANDOVER_ATTESTATION_REQUIRED',
     'PINNED_READONLY_DATABASE_CONNECTION_REFUSED',
