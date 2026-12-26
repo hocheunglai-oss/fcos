@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { canReadBackReleaseListMigration } from '../scripts/rapid-release.mjs';
 import { createManifest, digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import {
@@ -64,6 +65,32 @@ test('post-invoice migration cannot open a database writer during stage', async 
     manifest, plan: manifest.prerequisites.plan,
   }, { connect: () => assert.fail('stage attempted to open a writer') }),
   /POST_INVOICE_GM_REASON_MIGRATION_PROTECTED_WRITER_REQUIRED/);
+});
+
+test('uncertain post-invoice submission admits only readback of its original operation', () => {
+  const manifest = createManifest(manifestInputs);
+  const manifestHash = digest(manifest);
+  const current = { ...manifest.previous, currentDeploymentId: manifest.previous.deploymentId };
+  const staged = { id: 'dpl_PostInvoiceStage', sha: manifest.candidate.sha, buildId: manifest.build.buildId };
+  const operationId = `${manifest.releaseId}-prerequisites`;
+  const request = { planDigest: digest(manifest.prerequisites), candidateSha: manifest.candidate.sha };
+  const journal = [
+    ['approval.accepted', { nativeReviewVerified: true, reviewer: targets().account, environment: 'fcos-production-release',
+      manifestHash, candidateSha: staged.sha, deploymentId: staged.id, buildId: staged.buildId,
+      previousDeploymentId: current.currentDeploymentId }],
+    ['prerequisites.intent', { operationId, requestHash: digest(request), request }],
+    ['prerequisites.database_submitting', { operationId, operationDigest: digest({ manifestHash, operationId, request }) }],
+  ];
+  const records = journal.map(([event, data], sequence) => ({
+    payload: { event, data, sequence, manifestHash, releaseId: manifest.releaseId },
+  }));
+  const recovery = { phase: 'pre-prerequisites', manifest, manifestHash, records, current, staged };
+  assert.equal(canReadBackReleaseListMigration(recovery), true);
+  assert.equal(canReadBackReleaseListMigration({ ...recovery, phase: 'promote' }), false);
+  assert.equal(canReadBackReleaseListMigration({ ...recovery, records: records.slice(0, 2) }), false);
+  const mismatched = structuredClone(records);
+  mismatched[2].payload.data.operationDigest = '0'.repeat(64);
+  assert.equal(canReadBackReleaseListMigration({ ...recovery, records: mismatched }), false);
 });
 
 test('post-invoice catalog verifies the installed preimage and rejects leaked execution grants', async t => {
