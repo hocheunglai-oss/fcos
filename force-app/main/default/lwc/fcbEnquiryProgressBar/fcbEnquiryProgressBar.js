@@ -191,8 +191,9 @@ export default class FcbEnquiryProgressBar extends LightningElement {
   }
 
   async nextStage(event) {
+    const nextStage = this.changedStage;
     let result = true;
-    if (this.changedStage === "Closed") {
+    if (nextStage === "Closed") {
       try {
         await this.loadKoreaDeskChoices();
         this.openModal = true;
@@ -203,7 +204,7 @@ export default class FcbEnquiryProgressBar extends LightningElement {
     }
     if (
       this.currentStage === "Closed Won" &&
-      this.changedStage !== "Closed Won"
+      nextStage !== "Closed Won"
     ) {
       result = await LightningConfirm.open({
         message:
@@ -212,34 +213,42 @@ export default class FcbEnquiryProgressBar extends LightningElement {
         theme: "warning",
       });
     }
-    if (result) {
-      this.currentStage = this.changedStage;
-      const fields = {};
-      fields["Id"] = this.recordId;
-      fields[STAGE_FIELD.fieldApiName] = this.currentStage;
-      const recordInput = { fields };
-      updateRecord(recordInput).then(() => {
-        if (this.currentStage === "Requirements Gathering") {
-          updateQuoteStatuses({ enquiryId: this.recordId, status: "RFQ" });
-        } else {
-          updateQuoteStatuses({
-            enquiryId: this.recordId,
-            status: this.currentStage,
-          });
-        }
-        refreshApex(this.wiredRecord);
-        this.changeStageOptions();
-        this.dispatchEvent(
-          new ShowToastEvent({
-            title: "Success",
-            message: "Enquiry updated",
-            variant: "success",
-          })
-        );
-        this.publishUpdateMessage();
-        eval("$A.get('e.force:refreshView').fire();");
-      });
+    if (!result) return;
+
+    const fields = {};
+    fields["Id"] = this.recordId;
+    fields[STAGE_FIELD.fieldApiName] = nextStage;
+    try {
+      await updateRecord({ fields });
+    } catch (error) {
+      const body = error?.body;
+      const message = body?.output?.errors?.[0]?.message
+        || body?.output?.fieldErrors?.[STAGE_FIELD.fieldApiName]?.[0]?.message
+        || body?.message || body?.[0]?.message || 'Please try again.';
+      this.dispatchEvent(new ShowToastEvent({
+        title: 'Unable to update Enquiry stage',
+        message,
+        variant: 'error',
+      }));
+      return;
     }
+
+    this.currentStage = nextStage;
+    updateQuoteStatuses({
+      enquiryId: this.recordId,
+      status: nextStage === "Requirements Gathering" ? "RFQ" : nextStage,
+    });
+    refreshApex(this.wiredRecord);
+    this.changeStageOptions();
+    this.dispatchEvent(
+      new ShowToastEvent({
+        title: "Success",
+        message: "Enquiry updated",
+        variant: "success",
+      })
+    );
+    this.publishUpdateMessage();
+    eval("$A.get('e.force:refreshView').fire();");
   }
 
   async publishUpdateMessage(){
