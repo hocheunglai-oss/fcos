@@ -191,8 +191,22 @@ export default class FcbEnquiryProgressBar extends LightningElement {
     }
   }
 
-  async nextStage(event) {
-    const nextStage = this.changedStage;
+  get stageActionDisabled() {
+    return this.actionExecuting || !this.currentStage || !this.changedStage
+      || this.changedStage === this.currentStage;
+  }
+
+  async nextStage() {
+    if (this.stageActionDisabled) return;
+    this.actionExecuting = true;
+    try {
+      await this.applyStage(this.changedStage);
+    } finally {
+      this.actionExecuting = false;
+    }
+  }
+
+  async applyStage(nextStage) {
     let result = true;
     if (nextStage === "Closed") {
       try {

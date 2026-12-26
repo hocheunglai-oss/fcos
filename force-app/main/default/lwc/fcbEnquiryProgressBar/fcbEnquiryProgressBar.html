@@ -9,7 +9,7 @@
                     <lightning-progress-step label={stage.label} value={stage.value} key={stage.label} onclick={handleClick}></lightning-progress-step>    
                 </template>
             </template>
-            <lightning-button label="Mark as Current Stage" onclick={nextStage} variant="brand" class="slds-m-left_medium"></lightning-button>
+            <lightning-button label="Mark as Current Stage" onclick={nextStage} disabled={stageActionDisabled} variant="brand" class="slds-m-left_medium"></lightning-button>
         </lightning-progress-indicator>   
     </div>
     <template if:true={openModal}>
