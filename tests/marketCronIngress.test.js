@@ -74,3 +74,32 @@ test('Release List schedule can reach only the current live deployment with cron
   });
   assert.deepEqual(seen,[origin+'/api/release-identity',origin+url]);
 });
+
+test('renewal scheduler relays only for the authenticated live Contract Register', async () => {
+  const name = 'termsReviewCron';
+  const url = '/api/functions/' + name;
+  const enabled = { ...env, FCOS_CONTRACT_REGISTER: 'enabled' };
+  const relay = (request, runtime, fetchImpl) => relayLiveReportCron(name, request, {
+    env: runtime, safety: deploymentRequestSafety(request, runtime), fetchImpl, report: () => {},
+  });
+  const scheduled = { ...req, url: url + '?name=' + name };
+  const calls = [];
+  const simulate = async (endpoint, options) => {
+    calls.push([String(endpoint), options.headers]);
+    return Response.json({}, { headers: { [deploymentHeader]: env.VERCEL_DEPLOYMENT_ID } });
+  };
+  await relay(scheduled, enabled, simulate);
+  assert.deepEqual(calls, [
+    [origin + '/api/release-identity', undefined],
+    [origin + url, { authorization: headers.authorization, [deploymentHeader]: env.VERCEL_DEPLOYMENT_ID }],
+  ]);
+  for (const [request, runtime] of [
+    [scheduled, env], [scheduled, { ...enabled, VERCEL_ENV: 'preview' }],
+    [scheduled, { ...enabled, FCOS_ENABLE_READ_ONLY_CI: 'true' }],
+    [{ ...scheduled, headers: { host: env.VERCEL_URL } }, enabled],
+    [{ ...scheduled, headers: { ...headers, [deploymentHeader]: 'dpl_active' } }, enabled],
+    [{ ...scheduled, method: 'POST' }, enabled], [req, enabled],
+  ]) assert.equal(await relay(request, runtime, assert.fail), null);
+  assert.equal(await relay(scheduled, enabled, async () =>
+    Response.json({}, { headers: { [deploymentHeader]: 'dpl_other' } })), null);
+});
