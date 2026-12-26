@@ -3,7 +3,7 @@ export const EXCEPTION_REVIEW_WORKFLOW_BATCH_SIZE = 500;
 const salesforceId = /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-// The primary scan can contain 3,000 STEMs, while the workflow endpoint accepts
+// The primary scan can span multiple pages, while the workflow endpoint accepts
 // at most 500 per read. Publish one complete result, never a partial batch map.
 export async function readExceptionReviewWorkflow(stemIds, { invoke, isCurrent = () => true }) {
   const ids = [...new Set(stemIds.filter(id => typeof id === 'string')
@@ -37,4 +37,29 @@ export async function readExceptionReviewWorkflow(stemIds, { invoke, isCurrent =
     }
   }
   return { byStemId, ownerOptions: [...owners.values()] };
+}
+
+export async function completeExceptionScan(first, payload, invoke, isCurrent) {
+  const rows = [];
+  const seen = new Set();
+  let page = first;
+  const incomplete = () => { throw new Error('Incomplete Salesforce exception scan. Refresh the review.'); };
+  while (isCurrent()) {
+    if (!Array.isArray(page?.recentStems) || page.error) incomplete();
+    if (first.stemTotal != null && page.stemTotal !== first.stemTotal - rows.length) incomplete();
+    for (const row of page.recentStems) {
+      if (first.stemTotal != null && (!row?.Id || seen.has(row.Id))) incomplete();
+      seen.add(row?.Id);
+      rows.push(row);
+    }
+    const cursor = page.exceptionNextId;
+    if (!cursor) {
+      if (first.stemTotal != null && rows.length !== first.stemTotal) incomplete();
+      return { ...first, recentStems: rows, exceptionNextId: null };
+    }
+    if (!Number.isSafeInteger(first.stemTotal) || rows.length >= first.stemTotal ||
+        !salesforceId.test(cursor) || cursor !== page.recentStems.at(-1)?.Id) incomplete();
+    page = (await invoke('salesforceDashboardFiltered', { ...payload, exceptionAfterId: cursor }, { cache: false })).data;
+  }
+  return null;
 }

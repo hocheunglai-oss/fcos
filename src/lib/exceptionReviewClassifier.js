@@ -27,11 +27,16 @@ export function classifyExceptionReviewStem(row, { today = new Date() } = {}) {
   if (isExceptionPotentialDelay({ ...row, _Exception_Schedule: exceptionSchedule }, today)) {
     reasons.push({ key: 'potential-delay', label: 'Potential Delay', severity: 'high' });
   }
-  if (buyer == null || buyer === 0) {
-    reasons.push({ key: 'missing-buyer', label: 'Missing buyer invoice', severity: 'high' });
+  const checkActivity = row?._ReviewNoActiveItems === true && !row.Delivery_Date__c &&
+    row._Has_Uncancelled_Line_Product_Item === false && !buyer && !supplier;
+  const cancelled = checkActivity && row.Invoice_Status__c === 'Cancelled' && row._ReviewNoDocuments === true;
+  if (checkActivity && !cancelled) {
+    reasons.push({ key: 'check-activity', label: 'Check STEM activity', severity: 'high' });
+  } else if (!checkActivity && (buyer == null || buyer === 0)) {
+    reasons.push({ key: 'missing-buyer', label: 'Check buyer invoice amount', severity: 'high' });
   }
-  if (supplier == null || supplier === 0) {
-    reasons.push({ key: 'missing-supplier', label: 'Missing supplier invoice', severity: 'high' });
+  if (!checkActivity && (supplier == null || supplier === 0)) {
+    reasons.push({ key: 'missing-supplier', label: 'Check supplier invoice amount', severity: 'high' });
   }
   if (grossProfit != null && grossProfit < 0) {
     reasons.push({ key: 'negative-gross', label: 'Negative gross profit', severity: 'high' });
