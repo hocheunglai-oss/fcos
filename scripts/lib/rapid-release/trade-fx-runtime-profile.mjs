@@ -827,13 +827,13 @@ export function carriesTermsPilot(manifest) {
   return isPortClearanceCurrencyEvidence(manifest) || isHkItemizedVariableCharges(manifest) || isVariableChargeGmEditor(manifest) || isDisabledNomBFilingClient(manifest) || isDashboardSelectedYearLineageRecovery(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
     || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
-    || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest)
+    || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest) || isPostInvoiceGmReasonContinuation(manifest)
     || isDecemberDashboardPilotRecovery(manifest) || isOutlookStartupContinuation(manifest) || isKenNomBWeeklyContinuation(manifest) || isPendingTraderContinuation(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
   if ((!isPortClearanceCurrencyEvidence(manifest) && !isHkItemizedVariableCharges(manifest) && !isVariableChargeGmEditor(manifest) && !isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
-    && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest)
+    && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest) && !isPostInvoiceGmReasonContinuation(manifest)
     && !isDecemberDashboardPilotRecovery(manifest) && !isOutlookStartupContinuation(manifest) && !isKenNomBWeeklyContinuation(manifest) && !isPendingTraderContinuation(manifest))
     || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
@@ -1083,6 +1083,7 @@ export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
 export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
 export const INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-invoice-trigger-devee-recovery-admission-v2';
+export const POST_INVOICE_GM_REASON_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-post-invoice-gm-reason-qualification';
 export const NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-nom-b-oauth-registration';
 export const PORT_CLEARANCE_CURRENCY_QUALIFICATION_ID = 'rapid-d560fd92788e-port-clearance-fx-qualification';
 export const HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID = 'rapid-ca5386a4a9d8-hk-itemized-variable-charges-qualification';
@@ -1102,6 +1103,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
   || releaseId === INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID
+  || releaseId === POST_INVOICE_GM_REASON_QUALIFICATION_ID
   || releaseId === VARIABLE_CHARGE_GM_EDITOR_CONTROLLER_QUALIFICATION_ID
   || releaseId === PORT_CLEARANCE_CURRENCY_QUALIFICATION_ID
   || releaseId === HK_ITEMIZED_VARIABLE_CHARGES_QUALIFICATION_ID;
@@ -1174,6 +1176,8 @@ export const NOM_B_OAUTH_PORT_CLEARANCE_LIVE = Object.freeze({
 });
 reporterHandoverAnchors.set(NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID,
   [nomBOAuthPortClearanceSource, NOM_B_OAUTH_PORT_CLEARANCE_LIVE, 'NOM_B_OAUTH_PORT_CLEARANCE']);
+reporterHandoverAnchors.set(POST_INVOICE_GM_REASON_QUALIFICATION_ID,
+  [nomBOAuthPortClearanceSource, NOM_B_OAUTH_PORT_CLEARANCE_LIVE, 'POST_INVOICE_GM_REASON']);
 reporterHandoverAnchors.set(INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID,
   [nomBOAuthPortClearanceSource, NOM_B_OAUTH_PORT_CLEARANCE_LIVE, 'INVOICE_TRIGGER_DEVEE_RECOVERY']);
 
@@ -1211,12 +1215,45 @@ export function isVariableChargePairedGmContinuation(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, VARIABLE_CHARGE_PAIRED_GM_RELEASE));
 }
 
+export const POST_INVOICE_GM_REASON_PREREQUISITES = Object.freeze({
+  adapter: 'post-invoice-gm-reason-migration',
+  adapterDigest: '271d30751fbe79d717f9535e4288e8748d57eede1b9beeb03e172bb3db20c00e',
+  plan: {
+    migrations: [{
+      path: 'supabase/migrations/20261224031850_post_invoice_gm_reason_optional.sql',
+      digest: 'bc4af0f6302fd735ee7a9eb7534d8bb3aadcc14081b538fff42591debcb7b936',
+    }],
+  },
+});
+
+export const POST_INVOICE_GM_REASON_RELEASE = Object.freeze({
+  releaseId: 'rapid-ff7fc24903f5-post-invoice-gm-reason',
+  candidate: {
+    sha: 'ff7fc24903f50d0a530fc524215a30b8e2bc07d0',
+    sourceDigest: 'c2d2277640365ae2fe7c59c7e989ee4f4474cd7722bfbdd151112bc7f5855414',
+    lockDigest: nomBOAuthPortClearanceSource.lockDigest,
+  },
+  previous: NOM_B_OAUTH_PORT_CLEARANCE_LIVE,
+  paths: [
+    'api/_variableCharges.js',
+    'e2e/fixtures/variable-charge-review.jsx',
+    'e2e/variable-charge-review.spec.js',
+    'src/components/payments/VariableCharges.jsx',
+    'supabase/migrations/20261224031850_post_invoice_gm_reason_optional.sql',
+    'tests/postInvoiceResolutionDatabase.test.js',
+  ],
+});
+
+export function isPostInvoiceGmReasonContinuation(manifest) {
+  return Boolean(manifest && matchesReporterContinuation(manifest, POST_INVOICE_GM_REASON_RELEASE));
+}
+
 const outlookNativeHandoffBaselines = new Map([
   ['a778db43dc2ea60677f052e9844d6e51d8308c90', OUTLOOK_NATIVE_HANDOFF_LIVE],
   ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
 ]);
 
-const appReporterReleases = [PENDING_TRADER_RELEASE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
+const appReporterReleases = [POST_INVOICE_GM_REASON_RELEASE, PENDING_TRADER_RELEASE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -1428,7 +1465,7 @@ export function isReleaseListControllerQualification(manifest) {
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
-  return isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
+  return isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
     || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
     || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
@@ -1438,7 +1475,8 @@ export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
 export function requiresDedicatedReporterPrerequisiteReadback(manifest) {
   return isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest)
     || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest)
-    || isVariableChargePairedGmContinuation(manifest) || isPendingTraderContinuation(manifest);
+    || isVariableChargePairedGmContinuation(manifest) || isPendingTraderContinuation(manifest)
+    || isPostInvoiceGmReasonContinuation(manifest);
 }
 
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
@@ -1684,6 +1722,16 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && selection?.salesforce === false && selection.database === true && selection.normalRole === true
       && selection.broad === true && isDeepStrictEqual(selection.modules, pilotModules)
       && isDeepStrictEqual(paths, pin.paths), 'PENDING_TRADER_REPORTER_SCOPE_INVALID');
+    return;
+  }
+  if (pin === POST_INVOICE_GM_REASON_RELEASE) {
+    enforce(isPostInvoiceGmReasonContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
+      && isDeepStrictEqual(prerequisites, POST_INVOICE_GM_REASON_PREREQUISITES)
+      && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === true && selection.normalRole === true
+      && selection.broad === true && isDeepStrictEqual(selection.modules, pilotModules)
+      && isDeepStrictEqual(paths, pin.paths), 'POST_INVOICE_GM_REASON_REPORTER_SCOPE_INVALID');
     return;
   }
   if (pin === VARIABLE_CHARGE_PAIRED_GM_RELEASE) {
