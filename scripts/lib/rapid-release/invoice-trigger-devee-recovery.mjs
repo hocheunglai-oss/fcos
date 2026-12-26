@@ -78,8 +78,6 @@ export function assertInvoiceTriggerNativeOriginal({ run, jobs, reviews, pending
     && jobs.some(job => job.name === 'sandbox' && job.run_id === run.id && job.run_attempt === 1
       && job.status === 'completed' && job.conclusion === 'failure'),
   'SALESFORCE_INVOICE_TRIGGER_ORIGINAL_RUN_CHANGED');
-  const expectedContinuation = scope.phase === 'sandbox' ? runId
-    : chain.find(row => row.payload.event === 'release.waiting')?.payload.data.runId;
 }
 
 export async function verifyInvoiceTriggerOriginal({ github, scope, chain, workflow, runId }) {
@@ -96,6 +94,8 @@ export async function verifyInvoiceTriggerOriginal({ github, scope, chain, workf
   assertInvoiceTriggerNativeOriginal({ run, jobs: jobs.jobs, reviews, pending, workflow, title });
   check(Array.isArray(attempts.workflow_runs) && attempts.total_count === attempts.workflow_runs.length,
     'SALESFORCE_INVOICE_TRIGGER_RECOVERY_HISTORY_INCOMPLETE');
+  const expectedContinuation = scope.phase === 'sandbox' ? runId
+    : chain.find(row => row.id === scope.sandboxReceiptId && row.payload.event === 'release.waiting')?.payload.data.runId;
   const sameTitle = attempts.workflow_runs.filter(row => row.display_title === title);
   check(Number.isSafeInteger(expectedContinuation) && expectedContinuation > anchor.runId
     && sameTitle.length === 2 && sameTitle.some(row => row.id === anchor.runId)
