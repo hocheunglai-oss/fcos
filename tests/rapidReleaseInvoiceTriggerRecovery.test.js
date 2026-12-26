@@ -2,10 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assertInvoiceTriggerJournal,
+  assertInvoiceTriggerNativeOriginal,
   invoiceTriggerRecovery as anchor,
   isInvoiceTriggerOriginal,
   refuseInvoiceTriggerDeveeResubmit,
   withInvoiceTriggerNativeReadback,
+  verifyInvoiceTriggerOriginal,
 } from '../scripts/lib/rapid-release/invoice-trigger-devee-recovery.mjs';
 
 const scope = { ...anchor, convertedPackageSha256: anchor.packageSha256 };
@@ -52,5 +54,52 @@ describe('original InvoiceTrigger sandbox recovery', () => {
     assert.throws(() => withInvoiceTriggerNativeReadback({ fingerprint: anchor.reviewedFingerprint,
       finalInventory: { files: { 'classes/InvoiceTriggerHandlerTest.cls': { sha256: 'a'.repeat(64), size: 3316 } } } },
     scope), /SERIALIZATION_SCOPE_CHANGED/);
+  });
+});
+
+const workflow = '.github/workflows/fcos-salesforce-metadata-release.yml';
+const phaseTitle = 'FCOS Salesforce metadata sandbox ' + anchor.manifestHash;
+const actor = { id: 265701760, login: 'hocheunglai-oss' };
+const originalRun = { id: anchor.runId, repository: { id: 1278654816 }, head_sha: anchor.dispatcherSha,
+  head_branch: 'main', event: 'workflow_dispatch', run_attempt: 1, status: 'completed',
+  conclusion: 'failure', display_title: phaseTitle, path: workflow, actor, triggering_actor: actor };
+const originalJobs = [{ name:'sandbox', run_id: anchor.runId, run_attempt: 1, status: 'completed', conclusion: 'failure' }];
+const successor = { ...originalRun, id: anchor.runId + 1, status: 'in_progress', conclusion: null };
+const linkedJobs = { id: anchor.deploymentJob, validationId: anchor.validationJob };
+const sandboxReceiptId = 9000000200;
+const productionChain = () => [...originalChain(), record(9000000001, 'deployment', 'resolved', linkedJobs),
+  { id: sandboxReceiptId, payload: { event: 'release.waiting', data: { runId: successor.id } } }];
+
+function nativeGithub(runs) {
+  return { async read(path) {
+    if (path.endsWith('/' + anchor.runId)) return originalRun;
+    if (path.includes('/jobs?')) return { jobs: originalJobs };
+    if (path.endsWith('/approvals') || path.endsWith('/pending_deployments')) return [];
+    if (path.includes('/runs?')) return { total_count: runs.length, workflow_runs: runs };
+    if (path.includes('/contents/')) return { type: 'file', sha: 'a'.repeat(40) };
+    throw new Error('Unexpected test read');
+  } };
+}
+
+describe('native recovery dispatch and hosted verification', () => {
+  it('accepts the terminal original run before any continuation exists', () => {
+    const proof = { run: originalRun, jobs: originalJobs, reviews: [], pending: [], workflow, title: phaseTitle };
+    assert.doesNotThrow(() => assertInvoiceTriggerNativeOriginal(proof));
+    assert.throws(() => assertInvoiceTriggerNativeOriginal({ ...proof, reviews: [{state:'approved'}] }), /ORIGINAL_RUN_CHANGED/);
+  });
+
+  it('uses the current sandbox continuation and rejects a duplicate dispatch', async () => {
+    const args = { scope: { ...scope, phase: 'sandbox' }, chain: originalChain(), workflow, runId: successor.id };
+    await verifyInvoiceTriggerOriginal({ ...args, github: nativeGithub([originalRun, successor]) });
+    await assert.rejects(verifyInvoiceTriggerOriginal({ ...args,
+      github: nativeGithub([originalRun, successor, { ...successor, id: successor.id + 1 }]) }), /RECOVERY_DISPATCH_AMBIGUOUS/);
+  });
+
+  it('uses the exact sandbox receipt during Production evidence and rejects a substituted receipt', async () => {
+    const args = { github: nativeGithub([originalRun, successor]), scope: { ...scope, phase: 'production', sandboxReceiptId },
+      chain: productionChain(), workflow, runId: successor.id + 2 };
+    await verifyInvoiceTriggerOriginal(args);
+    await assert.rejects(verifyInvoiceTriggerOriginal({ ...args, scope: { ...args.scope, sandboxReceiptId: sandboxReceiptId + 1 } }),
+      /RECOVERY_DISPATCH_AMBIGUOUS/);
   });
 });
