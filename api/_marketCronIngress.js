@@ -21,6 +21,9 @@ export function relayLiveNomBWeeklyCron(req, options) {
 }
 
 export function relayLiveReportCron(name, req, options) {
+  if (name === 'termsReviewCron' && (options?.env ?? process.env).FCOS_CONTRACT_REGISTER === 'enabled') {
+    return relayLiveScheduledRequest(req, '/api/functions/termsReviewCron', 'fcos.contract_renewal.ingress_denied', options);
+  }
   if (name === 'releaseListSyncCron') return relayLiveScheduledRequest(req, '/api/functions/releaseListSyncCron', 'fcos.release_list.ingress_denied', options);
   if (name === 'marketReportDriveSyncCron') return relayLiveMarketCron(req, options);
   if (name === 'missingNomBWeeklyCron') return relayLiveNomBWeeklyCron(req, options);
