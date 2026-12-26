@@ -13,7 +13,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  POST_GM_LIVE, isContractRegister, AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation, isPostInvoiceGmReasonContinuation,
+  REGISTER_LIVE, isRenewalScheduler, POST_GM_LIVE, isContractRegister, AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation, isPostInvoiceGmReasonContinuation,
   NOM_B_POST_PENDING_TRADER_LIVE, PENDING_TRADER_LIVE, PENDING_TRADER_RELEASE, isPendingTraderContinuation, isDashboardSelectedYearLineageRecovery, KEN_NOM_B_WEEKLY_LIVE,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, isOutlookStartupContinuation, OUTLOOK_STARTUP_BASE_SOURCE,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
@@ -57,6 +57,14 @@ const automationAnchor = Object.freeze({
   promotion: 8498845601, live: 8498921410, completed: 8498921558, runId: 48999143933,
   schemaDigest: INVOICE_ACCEPTANCE_LIVE.schemaDigest,
   completionHash: '29369508c27d8f657c6f4b0b29039189dbe1fcf945f4d54a93b16aa481033a12',
+});
+const registerAnchor = Object.freeze({
+  releaseId: 'rapid-96754bc57725-contract-register',
+  manifestHash: '94fe080f38ba38452baf31c914b9f49f2572b852a05d9d1822dc4d9d0b3461b0',
+  prepared: 8866090065, approval: 8866307358, migration: 8866330453, postMigrationSmoke: 8866558377,
+  promotion: 8866571873, live: 8866658236, completed: 8866658485, runId: 51981827830,
+  schemaDigest: REGISTER_LIVE.schemaDigest,
+  completionHash: '80969052808f78c0c1147909e9e8f846cbc9ee7738b86d7a43328e713f40b8b9',
 });
 const postGmAnchor = Object.freeze({
   releaseId: 'rapid-ff7fc24903f5-post-invoice-gm-reason',
@@ -163,7 +171,7 @@ const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isContractRegister(manifest) || isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
+  return isRenewalScheduler(manifest) || isContractRegister(manifest) || isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
@@ -357,7 +365,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       && isRoutineAppReporterContinuation(successor)
       && sha === NOM_B_POST_PENDING_TRADER_LIVE.sha && deploymentId === NOM_B_POST_PENDING_TRADER_LIVE.deploymentId;
     const requiresPairedCharge = isRoutineAppReporterContinuation(successor) && sha === ELEKTRA_POST_DOLPHIN_LIVE.sha;
-    const migrationAnchor = isContractRegister(successor) ? postGmAnchor : requiresPendingTrader ? pendingTraderAnchor : requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
+    const migrationAnchor = isRenewalScheduler(successor) ? registerAnchor : isContractRegister(successor) ? postGmAnchor : requiresPendingTrader ? pendingTraderAnchor : requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
       : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
     requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
       && (atAnchor || depth < maximumOrdinaryPredecessors), error);
@@ -405,6 +413,10 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       ? KEN_NOM_B_WEEKLY_LIVE.configurationDigest : configurationDigest), error);
     if (requiresKenNomB) {
       requireCondition(isRoutineAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (isRenewalScheduler(successor)) {
+      requireCondition(isContractRegister(original)
+        && Object.entries(REGISTER_LIVE).every(([key, value]) => successor.previous[key] === value), error);
     }
     else if (isContractRegister(successor)) {
       requireCondition(isPostInvoiceGmReasonContinuation(original)
@@ -543,7 +555,7 @@ async function verifyOrdinaryReporterJournal({ github, chain, original, pin, dep
         evidenceDigest: recovered.evidenceDigest, verified: true, intentRecorded: true }]), error);
     return recovered;
   }
-  if ([automationAnchor, emailRouterAnchor, aiCatalogAnchor, pairedChargeAnchor, pendingTraderAnchor, postGmAnchor].includes(migrationAnchor)) {
+  if ([automationAnchor, emailRouterAnchor, aiCatalogAnchor, pairedChargeAnchor, pendingTraderAnchor, postGmAnchor, registerAnchor].includes(migrationAnchor)) {
     const intent = event('prerequisites.intent');
     const submitting = event('prerequisites.database_submitting');
     const operationId = `${releaseId}-prerequisites`;

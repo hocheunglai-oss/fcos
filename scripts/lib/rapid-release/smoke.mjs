@@ -8,7 +8,7 @@ import { verifyStagedWeeklyRuntime } from './nom-b-weekly-activation/runtime-smo
 import { fixedExtraCostStemId, fixedExtraCostStemRoute, verifyFixedExtraCostDesktop } from './fixed-extra-cost-smoke.mjs';
 import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
 import { verifyOutlookStartupDelivery } from './outlook-startup-release.mjs';
-import { isContractRegister, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresDashboardSelectedYearSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { usesContractRegister, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresDashboardSelectedYearSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -490,7 +490,7 @@ async function verifyExistingDraftHeldDesktop(page) {
 }
 
 export async function verifyModuleDesktop({ page, origin, module, manifest, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }) {
-  const register = module === 'terms_management' && isContractRegister(manifest);
+  const register = module === 'terms_management' && usesContractRegister(manifest);
   const spec = MODULE_SURFACES[module];
   requireFact(spec, 'MODULE_DESKTOP_COVERAGE_MISSING');
   const termsRead = module === 'terms_management' ? page.waitForResponse(value => value.url() === `${origin}${moduleReaders[module].path}` && value.request().method() === 'POST', { timeout: 45000 }) : null;
@@ -838,7 +838,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
               const reader = moduleReaders[module];
               const receipt = await checkModule(module, 'read', async () => {
                 const result = await routeRead(route, origin, reader.path, moduleReadBody(module, manifest));
-                requireFact(modulePayloadVerified(module, result.response, isContractRegister(manifest)), 'SMOKE_MODULE_PAYLOAD_INCOMPLETE');
+                requireFact(modulePayloadVerified(module, result.response, usesContractRegister(manifest)), 'SMOKE_MODULE_PAYLOAD_INCOMPLETE');
                 return { module, ...result.receipt, dataVerified: true, surface: 'authenticated_read_api', coverage: reader.coverage };
               });
               if (receipt) extraReads.push(receipt);
@@ -917,7 +917,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
       } catch {
         throw Object.assign(fail('SMOKE_MODULE_READ_FAILED'), { smokeModule: module, smokeSurface: 'read' });
       }
-      if (!modulePayloadVerified(module, data, isContractRegister(manifest))) {
+      if (!modulePayloadVerified(module, data, usesContractRegister(manifest))) {
         throw Object.assign(fail('SMOKE_MODULE_PAYLOAD_INCOMPLETE'), { smokeModule: module, smokeSurface: 'read' });
       }
       try {

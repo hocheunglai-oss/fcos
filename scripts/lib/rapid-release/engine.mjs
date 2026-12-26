@@ -10,7 +10,7 @@ import { isStemProductionSuccessor, stemProductionOriginal } from './stem-produc
 import { TRADE_FX_REPORTING_PERMISSION } from './trade-fx-reporting-grant.mjs';
 import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
 import { assertOutlookStartupSmoke } from './outlook-startup-release.mjs';
-import { isContractRegister, carriesTermsPilot, isTermsPilot, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresDashboardSelectedYearSmoke, isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, requiresDedicatedReporterPrerequisiteReadback, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { usesContractRegister, carriesTermsPilot, isTermsPilot, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresDashboardSelectedYearSmoke, isNomBWeeklyActivationContinuation, requiresWeeklyOutcomeSmoke, verifyTradeFxCanonicalActivation, assertTradeFxRuntimeDeployment, requireSignedTradeFxLiveReadiness, requireTradeFxRuntimeAdmission, requireTradeFxStageDenials, requiresDedicatedReporterPrerequisiteReadback, tradeFxRuntimeProfileBinding, requiresStaffPaymentStageBinding, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isNomBWeeklyReporterContinuation, isReleaseListReporterContinuation, isReleaseListControllerQualification, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { requiresCompanyFxHistorySmoke, requiresSupplierBucketSmoke, requiresGroupedPetroleumSmoke, requiresTradingFxSmoke,
   requiresExistingDraftSmoke, assertAuthorization, digest, isDigest, requireCondition, validateManifest } from './contract.mjs';
 import { hasTradingFxSigningLocator } from './trading-fx-signing-config.mjs';
@@ -115,7 +115,7 @@ export function assertSmokeProof(proof, manifest, staged, { afterPrerequisites =
       && api[0].authenticated === true && api[0].status === 200 && api[0].dataVerified === true
       && desktop?.length === 1 && desktop[0].route === '/terms-management'
       && desktop[0].rendered === true && desktop[0].businessSurface === true
-      && (!isContractRegister(manifest) || desktop[0].contractRegister === true)
+      && (!usesContractRegister(manifest) || desktop[0].contractRegister === true)
       && desktop[0].dataSource === api[0].path, 'TERMS_PILOT_DESKTOP_EVIDENCE_REQUIRED');
   }
   if (requiresStaffPaymentStageBinding(manifest)) {
