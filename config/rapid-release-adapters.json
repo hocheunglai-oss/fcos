@@ -180,6 +180,15 @@
       "databaseWrite": true
     },
     {
+      "id": "post-invoice-gm-reason-migration",
+      "status": "qualified",
+      "sourceDigest": "271d30751fbe79d717f9535e4288e8748d57eede1b9beeb03e172bb3db20c00e",
+      "path": "scripts/lib/rapid-release/post-invoice-gm-reason-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true
+    },
+    {
       "id": "pending-trader-migration",
       "status": "qualified",
       "sourceDigest": "9b756c0032035702343b30f6a7e9fe25e2ae5370512b2856c00e9c72bb16f469",

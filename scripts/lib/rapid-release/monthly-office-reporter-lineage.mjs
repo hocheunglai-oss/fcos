@@ -13,7 +13,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation,
+  AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation, isPostInvoiceGmReasonContinuation,
   NOM_B_POST_PENDING_TRADER_LIVE, PENDING_TRADER_LIVE, PENDING_TRADER_RELEASE, isPendingTraderContinuation, isDashboardSelectedYearLineageRecovery, KEN_NOM_B_WEEKLY_LIVE,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, isOutlookStartupContinuation, OUTLOOK_STARTUP_BASE_SOURCE,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
@@ -155,7 +155,7 @@ const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
+  return isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
@@ -438,7 +438,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
         && migrated.schemaDigest === schemaDigest && schemaDigest === '40853e288704288e4c9830b3382b4a049fcd5686ac2e34f73a8f6d22b88b8ca5', error);
     }
     else if (isRoutineAppReporterContinuation(successor) || isNomBWeeklyActivationContinuation(successor)
-      || isVariableChargePairedGmContinuation(successor)) {
+      || isVariableChargePairedGmContinuation(successor) || isPostInvoiceGmReasonContinuation(successor)) {
       requireCondition(original.previous.schemaDigest === schemaDigest
         && (isRoutineAppReporterContinuation(original) || isFixedExtraCostContinuation(original)
           || isReviewedRosterContinuation(original)), error);
