@@ -1,3 +1,4 @@
+import { prepareContract, registerRows } from './_contractRegister.js';
 import { fetchOpenAiResponses } from './_openAiResponses.js';
 import { randomUUID } from 'node:crypto';
 import { sfQuery } from './_salesforce.js';
@@ -115,6 +116,37 @@ async function parse(name, bytes) {
 export async function termsRequest(b, { client, profile }, can) {
   const isManager = authorize(b.action, profile);
   const userId = profile.id;
+  if (process.env.FCOS_CONTRACT_REGISTER === 'enabled') {
+    const managerId = termsManagerId(userId);
+    const users = await usersFor(client, can, managerId);
+    get(users, userId);
+    const records = await list(client);
+    const today = now().slice(0, 10);
+    const summary = () => ({
+      register: registerRows(records, today), manager: isManager, userId,
+      reminders: records.flatMap(a => (a.notifications || []).filter(n =>
+        n.userId === userId && n.message.startsWith('Renewal review due before '))
+        .map(n => ({id:n.id,title:a.title,message:n.message}))),
+    });
+    if (b.action === 'list') return summary();
+    check(isManager, 'Manager required', 403);
+    if (b.action === 'signedCopy') {
+      const a = get(records,b.agreementId);
+      const approval = get(a.approvals,b.approvalId);
+      const file = get(a.files,approval.evidenceId);
+      check(file.kind === 'signed-contract' && file.sha256 === approval.versionId);
+      return {base64:(await storage(client,a).load(file)).toString('base64')};
+    }
+    check(b.action === 'registerSigned', 'Review actions retired', 403);
+    const {a,bytes,approval,jobs} = prepareContract(b,userId,today);
+    check(!records.some(r => r.files?.some(f => f.sha256 === b.sha256) && r.entities?.includes(approval.entity)),
+      'Check existing agreement before registering this version',409);
+    const file = await storage(client,a).save('signed.pdf',bytes,'signed-contract');
+    approval.evidenceId = file.id;
+    await persist(client,a,userId,a.id,'registerSigned',{sha256:file.sha256},jobs);
+    records.unshift(a);
+    return summary();
+  }
   if (b.action === 'searchAccounts') return { accounts: await accounts(client, b.query) };
   if (b.action === 'mailSearch') return searchMail(profile, b);
   const all = await list(client);
@@ -544,6 +576,8 @@ async function processJob(job, client, can) {
     case 'alert': {
       if (process.env.FCOS_TERMS_ALERTS !== 'enabled') return;
       const n = get(a.notifications, t.notificationId);
+      if (process.env.FCOS_CONTRACT_REGISTER === 'enabled')
+        check(n.userId === t.userId && /^Renewal review due before \d{4}-\d{2}-\d{2}$/.test(n.message));
       await sendOperationalMail(
         {
           to: get(users, n.userId).email,
@@ -561,10 +595,12 @@ async function processJob(job, client, can) {
 }
 export async function termsWorker(client, can) {
   if (!['pilot', 'enabled'].includes(process.env.FCOS_TERMS_MODE)) return { disabled: true };
-  const job = result(await client.rpc('terms_claim'))[0];
+  const register = process.env.FCOS_CONTRACT_REGISTER === 'enabled';
+  const job = result(await client.rpc(register ? 'terms_claim_renewal' : 'terms_claim'))[0];
   if (!job) return { idle: true };
   let status = 'done';
   try {
+    if (register) check(['deadline','alert'].includes(job.task.type) && !job.task.target);
     await processJob(job, client, can);
   } catch {
     status = ['draft', 'alert'].includes(job.task.type)
