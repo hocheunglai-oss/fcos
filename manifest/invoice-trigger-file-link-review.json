@@ -5,7 +5,7 @@
   "baselineCommit": "7114035e773d187cf7a8991b31aef9939916bf68",
   "baselineSourceTreeHash": "e6062162423c35c227b26416d9bb5e2d7b92d654ae99f9bc13657dac75755ed8",
   "baselineInventoryHash": "90401c1e0c9a1decf741fcbeed791e5d7ce0ea6894012a7fe43ea399f592561d",
-  "sourceTreeHash": "ccf5a2e5a0f4604b8646b20cd69a308143d455d63a176b025a74a2928586e5e8",
+  "sourceTreeHash": "0df52d615f1fec94b0cebc9e9257dd49ee50ff87c952ad0077dfd000c1c300c1",
   "manifestSha256": "328599b0f637ea04306a72dd5ef7e5d7486074b505ef0941c05cd3c9668bc44a",
   "components": [
     {
@@ -28,7 +28,7 @@
   "dependencyReview": {
     "complete": true,
     "reviewer": "FCOS Apex and native QAT validation review",
-    "evidence": "Only the regression fixture changes. Originated permits Cancelled in QAT and Production, where the Historical record type does not. Keep real Invoice__c deletion, empty child assertions and deletion readback. The reviewed package retains the original unchanged file-link handler because it has not yet been installed in QAT or Production. DEVEE baseline uses its exact earlier installed postimage."
+    "evidence": "Only the regression fixture changes. Originated permits Cancelled in QAT and Production, where the Historical record type does not. Move the setup STEM to a unique Historical test key to isolate the Originated refcode. Keep real Invoice__c deletion, empty child and Cancelled status assertions, and deletion readback. The reviewed package retains the original unchanged file-link handler because it has not yet been installed in QAT or Production. DEVEE baseline uses its exact earlier installed postimage."
   },
   "permissionSets": [],
   "testPlan": {
@@ -6367,7 +6367,7 @@
         }
       },
       "final": {
-        "inventoryHash": "fb752b1c5e112ed4a7db64a4b977cb3f39b9ead4c082562455d82ed9368e83ee",
+        "inventoryHash": "79cb3d473ae867d2543e3e0d0c817610ec606c5c299be1a0e21ef00a2c5f88db",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -7414,8 +7414,8 @@
             "size": 174
           },
           "classes/InvoiceTriggerHandlerTest.cls": {
-            "sha256": "f34ef2981e5e582d72ffa58ea6b5978620794e4450617b5959c5bbe5d41dc0b0",
-            "size": 3480
+            "sha256": "72ab0113a88e8f2c3c9e3d6afb04b8e2a95dd4e301f7b869761abe4f06ebaa87",
+            "size": 3957
           },
           "classes/InvoiceTriggerHandlerTest.cls-meta.xml": {
             "sha256": "b0b6d220338d435e875c9ff0e2477ef5a7e80897db3c7529a61dbec471a943e4",
@@ -19016,7 +19016,7 @@
         "inventoryHash": "219cf543bf913f9874f71ec504cb52c3a21d81d09397fc24a68d46f5634b4790"
       },
       "final": {
-        "inventoryHash": "6dca1d609165426b1c691eef71c2094ee68297e220905d8cc94e96d8f2a24c82",
+        "inventoryHash": "36a0dba02f94ec3a154c6589d61a6864a69818372f0af07c5437adda13b80947",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -20063,8 +20063,8 @@
             "size": 174
           },
           "classes/InvoiceTriggerHandlerTest.cls": {
-            "sha256": "f34ef2981e5e582d72ffa58ea6b5978620794e4450617b5959c5bbe5d41dc0b0",
-            "size": 3480
+            "sha256": "72ab0113a88e8f2c3c9e3d6afb04b8e2a95dd4e301f7b869761abe4f06ebaa87",
+            "size": 3957
           },
           "classes/InvoiceTriggerHandlerTest.cls-meta.xml": {
             "sha256": "b0b6d220338d435e875c9ff0e2477ef5a7e80897db3c7529a61dbec471a943e4",
@@ -31673,7 +31673,7 @@
         "inventoryHash": "2f8dcd46b9d48c4cefdd165cf911dc5ca65cecb6d78ab6e4433845ceebd8ea3f"
       },
       "final": {
-        "inventoryHash": "c2f1d511d25811c38183edf79bd9ed7eefe10ad01d56629d547c283c5a97998f",
+        "inventoryHash": "52483fac0b8d3cc7170399800cc9b19c49382947e31f38cd8eac6ba5e5265f46",
         "files": {
           "aura/NewVesselOverride/NewVesselOverride.auradoc": {
             "sha256": "cd1c64e9050cb08167d3aa5c26687b7e7b7599f4f44c873f46e5787ed68f762a",
@@ -32720,8 +32720,8 @@
             "size": 174
           },
           "classes/InvoiceTriggerHandlerTest.cls": {
-            "sha256": "f34ef2981e5e582d72ffa58ea6b5978620794e4450617b5959c5bbe5d41dc0b0",
-            "size": 3480
+            "sha256": "72ab0113a88e8f2c3c9e3d6afb04b8e2a95dd4e301f7b869761abe4f06ebaa87",
+            "size": 3957
           },
           "classes/InvoiceTriggerHandlerTest.cls-meta.xml": {
             "sha256": "b0b6d220338d435e875c9ff0e2477ef5a7e80897db3c7529a61dbec471a943e4",
@@ -38016,7 +38016,7 @@
         "sha256": "328599b0f637ea04306a72dd5ef7e5d7486074b505ef0941c05cd3c9668bc44a"
       }
     },
-    "fb752b1c5e112ed4a7db64a4b977cb3f39b9ead4c082562455d82ed9368e83ee": {
+    "79cb3d473ae867d2543e3e0d0c817610ec606c5c299be1a0e21ef00a2c5f88db": {
       "path": "manifest/invoice-trigger-file-link-inventory.xml",
       "sha256": "18858138d507365c6894798d791951f3d41c3ce820e984608f5009b5bbe48ff6",
       "apex": {
@@ -38032,7 +38032,7 @@
         "sha256": "328599b0f637ea04306a72dd5ef7e5d7486074b505ef0941c05cd3c9668bc44a"
       }
     },
-    "6dca1d609165426b1c691eef71c2094ee68297e220905d8cc94e96d8f2a24c82": {
+    "36a0dba02f94ec3a154c6589d61a6864a69818372f0af07c5437adda13b80947": {
       "path": "manifest/invoice-trigger-file-link-inventory.xml",
       "sha256": "18858138d507365c6894798d791951f3d41c3ce820e984608f5009b5bbe48ff6",
       "apex": {
@@ -38048,7 +38048,7 @@
         "sha256": "328599b0f637ea04306a72dd5ef7e5d7486074b505ef0941c05cd3c9668bc44a"
       }
     },
-    "c2f1d511d25811c38183edf79bd9ed7eefe10ad01d56629d547c283c5a97998f": {
+    "52483fac0b8d3cc7170399800cc9b19c49382947e31f38cd8eac6ba5e5265f46": {
       "path": "manifest/invoice-trigger-file-link-inventory.xml",
       "sha256": "18858138d507365c6894798d791951f3d41c3ce820e984608f5009b5bbe48ff6",
       "apex": {

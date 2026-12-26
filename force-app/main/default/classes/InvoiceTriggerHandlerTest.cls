@@ -42,11 +42,12 @@ public class InvoiceTriggerHandlerTest {
 
     @isTest
     static void deleteBuyerInvoiceWithNoStemLinesOrExtraCosts() {
-        STEM__c seeded = [SELECT Account__c FROM STEM__c LIMIT 1];
+        STEM__c seeded = [SELECT Id, Account__c FROM STEM__c LIMIT 1];
         // The empty STEM becomes Cancelled during the invoice delete. Originated supports
         // that status even in orgs that enforce the restricted picklist.
-        Id originated = STEM__c.SObjectType.getDescribe().getRecordTypeInfosByDeveloperName()
-            .get('Originated').getRecordTypeId();
+        Map<String, Schema.RecordTypeInfo> stemTypes =
+            STEM__c.SObjectType.getDescribe().getRecordTypeInfosByDeveloperName();
+        Id originated = stemTypes.get('Originated').getRecordTypeId();
         STEM__c emptyStem = new STEM__c(
             Name = 'Empty STEM invoice delete regression',
             KeyStem__c = 'HK2698259T',
@@ -57,6 +58,10 @@ public class InvoiceTriggerHandlerTest {
         Boolean priorSkip = ContextManager.skipTriggers;
         ContextManager.skipTriggers = true;
         try {
+            // The setup STEM and a test transaction can reuse the same Originated refcode.
+            seeded.RecordTypeId = stemTypes.get('Historical').getRecordTypeId();
+            seeded.KeyStem__c = 'INV-SEED-' + String.valueOf(seeded.Id).left(15);
+            update seeded;
             insert emptyStem;
         } finally {
             ContextManager.skipTriggers = priorSkip;
@@ -71,5 +76,6 @@ public class InvoiceTriggerHandlerTest {
         Test.stopTest();
 
         System.assertEquals(0, [SELECT COUNT() FROM Invoice__c WHERE Id = :invoice.Id]);
+        System.assertEquals('Cancelled', [SELECT Invoice_Status__c FROM STEM__c WHERE Id = :emptyStem.Id].Invoice_Status__c);
     }
 }
