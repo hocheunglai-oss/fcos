@@ -1,3 +1,5 @@
+import { stagePackage, stageMembers, checkBuyerApp, prepareBuyerPackages } from './lib/rapid-release/buyer-invoice-assignment.mjs';
+import { isBuyerAssignment } from './lib/salesforce-invoice-app-placement.mjs';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
@@ -146,7 +148,7 @@ async function readSandbox(github, scope, chain, source) {
   for (const [stage, result] of [['devee', data.devee], ['qat', data.qat]]) {
     const after = reviewedCheckpointInventory(source.plan, { deployment: { status: 'Succeeded' } }, stage);
     check(jobId(result?.validationJob) && jobId(result.deploymentJob) && result.validationJob !== result.deploymentJob
-      && result.inventoryDigest === after.inventoryHash && result.packageSha256 === scope.convertedPackageSha256,
+      && result.inventoryDigest === after.inventoryHash && result.packageSha256 === stagePackage(scope, stage),
     'SALESFORCE_METADATA_RELEASE_SANDBOX_PROVIDER_JOBS_REQUIRED');
     const resolveJob = operation => operations.findLast(item => item.event === 'salesforce.checkpoint'
       && item.data.stage === stage && item.data.operation === operation);
@@ -273,7 +275,9 @@ function reviewedReleaseReadbacks({ provider, plan, candidate, scope }) {
     const environment = fcosSalesforceEnvironment(stage);
     // Native inventory verifies the pinned identity both before and after retrieval.
     const expected = reviewedCheckpointInventory(plan, installed ? { deployment: { status: 'Succeeded' } } : {}, stage);
-    return verifyReviewedOrgInventory({ provider, environment, plan, expected });
+    const inventory = await verifyReviewedOrgInventory({ provider, environment, plan, expected });
+    await checkBuyerApp(provider, environment, plan, installed);
+    return inventory;
   };
   const mirrorRoot = join(candidate, publication.sourceRoot);
   const proofResolver = deployment => actual => {
@@ -295,6 +299,7 @@ async function readSandboxStage({ candidate, plan, stage, installed, receipt, hi
   const provider = cliSalesforceProvider({ cwd: candidate, policy, commandEnvironment: process.env });
   const expected = reviewedCheckpointInventory(plan, installed ? { deployment: { status: 'Succeeded' } } : {}, stage);
   await verifyReviewedOrgInventory({ provider, environment, plan, expected });
+  await checkBuyerApp(provider, environment, plan, installed);
   if (nomBSandbox) {
     const proof = nomBSandbox[stage];
     const testPlan = stage === 'devee'
@@ -317,12 +322,13 @@ async function readSandboxStage({ candidate, plan, stage, installed, receipt, hi
   if (receipt) {
     const { validationJob: validationId, deploymentJob: deploymentId } = receipt;
     const [validation, deployment] = await Promise.all([provider.report(environment, validationId), provider.report(environment, deploymentId)]);
+    const members = stageMembers(plan, stage);
     const reportScope = report => report.details?.componentSuccesses?.filter(entry =>
       !(entry.componentType === '' && entry.fullName === 'package.xml' && entry.success === true))
       .map(entry => entry.success && !entry.deleted ? entry.componentType + ':' + entry.fullName : '');
-    check(sameReviewedComponents(reportScope(validation), plan.manifest)
-      && sameReviewedComponents(reportScope(deployment), plan.manifest), 'SALESFORCE_METADATA_RELEASE_SANDBOX_SCOPE_CHANGED');
-    const scoped = { environment, testPlan: plan.binding.testPlan, expectedComponents: plan.manifest };
+    check(sameReviewedComponents(reportScope(validation), members)
+      && sameReviewedComponents(reportScope(deployment), members), 'SALESFORCE_METADATA_RELEASE_SANDBOX_SCOPE_CHANGED');
+    const scoped = { environment, testPlan: plan.binding.testPlan, expectedComponents: members };
     const validationReport = normalizeRoutineSalesforceReport(validation);
     const valid = assertReviewedJobReport(validationReport, { ...scoped, jobId: validationId, validation: true });
     const applied = assertReviewedJobReport(normalizeRoutineSalesforceReport(deployment),
@@ -438,7 +444,8 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
     };
     // Scope and package digest were bound to this one reviewed plan at admission.
     // Reuse only inside this job. Resuming an existing job never needs conversion.
-    const preparePackage = () => prepared ??= provider.routineValidationPackage(plan, scope.convertedPackageSha256);
+    const preparePackage = () => prepared ??= isBuyerAssignment(plan)
+      ? prepareBuyerPackages(provider, plan, scope) : provider.routineValidationPackage(plan, scope.convertedPackageSha256);
     const executeStage = async (stage, mirror) => {
       const environment = fcosSalesforceEnvironment(stage);
       const ownQuiet = async () => {
@@ -476,7 +483,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
       readInventory: async phase => (await inventory(stage, phase === 'after')).inventoryHash,
       beforeDigest: reviewedCheckpointInventory(plan, {}, stage).inventoryHash,
       afterDigest: reviewedCheckpointInventory(plan, { deployment: { status: 'Succeeded' } }, stage).inventoryHash,
-      packageSha256: scope.convertedPackageSha256, expected: plan.manifest, now: () => new Date(), reportTerminalValidation: true });
+      packageSha256: stagePackage(scope, stage), expected: stageMembers(plan, stage), now: () => new Date(), reportTerminalValidation: true });
       recordTiming(stage, 'stage-with-readback', performance.now() - started);
       return verified;
     };

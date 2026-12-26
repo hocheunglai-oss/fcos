@@ -561,7 +561,7 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
 
 export function reviewedJobExpectations(plan, environment, operation) {
   const bootstrap = operation === 'bootstrap';
-  const app = environment.key === 'devee' ? undefined : plan.invoiceAppPlacement?.[environment.key]?.app;
+  const app = environment.key === 'devee' && !plan.invoiceAppPlacement?.devee?.buyer ? undefined : plan.invoiceAppPlacement?.[environment.key]?.app;
   return {
     validation: operation === 'validation', bootstrap,
     testPlan: bootstrap ? { level: environment.isSandbox ? 'NoTestRun' : 'RunRelevantTests', tests: [], minimumTests: 1 } : plan.binding.testPlan,

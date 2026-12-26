@@ -1082,6 +1082,7 @@ export const NOM_B_DEVEE_POST_HK_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-de
 export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-worker-409';
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
 export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
+export const BUYER_ASSIGNMENT_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-buyer-sales-support-assignment';
 export const INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-invoice-trigger-devee-recovery-admission-v2';
 export const POST_INVOICE_GM_REASON_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-post-invoice-gm-reason-qualification';
 export const NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-nom-b-oauth-registration';
@@ -1101,6 +1102,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID
   || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
+  || releaseId === BUYER_ASSIGNMENT_QUALIFICATION_ID
   || releaseId === INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID
   || releaseId === POST_INVOICE_GM_REASON_QUALIFICATION_ID
@@ -1178,6 +1180,8 @@ reporterHandoverAnchors.set(NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID,
   [nomBOAuthPortClearanceSource, NOM_B_OAUTH_PORT_CLEARANCE_LIVE, 'NOM_B_OAUTH_PORT_CLEARANCE']);
 reporterHandoverAnchors.set(POST_INVOICE_GM_REASON_QUALIFICATION_ID,
   [nomBOAuthPortClearanceSource, NOM_B_OAUTH_PORT_CLEARANCE_LIVE, 'POST_INVOICE_GM_REASON']);
+reporterHandoverAnchors.set(BUYER_ASSIGNMENT_QUALIFICATION_ID,
+  [nomBOAuthPortClearanceSource, NOM_B_OAUTH_PORT_CLEARANCE_LIVE, 'BUYER_INVOICE_SALES_SUPPORT']);
 reporterHandoverAnchors.set(INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID,
   [nomBOAuthPortClearanceSource, NOM_B_OAUTH_PORT_CLEARANCE_LIVE, 'INVOICE_TRIGGER_DEVEE_RECOVERY']);
 
