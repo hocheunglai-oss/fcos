@@ -8,7 +8,7 @@ import { verifyStagedWeeklyRuntime } from './nom-b-weekly-activation/runtime-smo
 import { fixedExtraCostStemId, fixedExtraCostStemRoute, verifyFixedExtraCostDesktop } from './fixed-extra-cost-smoke.mjs';
 import { assertAiModelAccessProof } from './ai-model-access-proof.mjs';
 import { verifyOutlookStartupDelivery } from './outlook-startup-release.mjs';
-import { isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresDashboardSelectedYearSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
+import { isContractRegister, isAiModelCatalogContinuation, requiresWorkNotificationsSmoke, requiresDashboardExpectedProfitSmoke, requiresDashboardGpAxisSmoke, requiresDashboardSelectedYearSmoke, requiresWeeklyOutcomeSmoke, requiresStaffPaymentStageBinding, requiresMonthlyOfficeWorkbookSmoke, requiresReleaseListSmoke, isDashboardReporterContinuation, isFixedExtraCostContinuation } from './trade-fx-runtime-profile.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isFxBuildAdoption } from './fx-verified-build-adoption.mjs';
 import { collectTradeFxStagedDenials } from './trade-fx-runtime-profile.mjs';
@@ -489,7 +489,8 @@ async function verifyExistingDraftHeldDesktop(page) {
   requireFact(await panel.getByRole('button').count() === 0, 'SMOKE_EXISTING_DRAFT_DESKTOP_ACTION_VISIBLE');
 }
 
-export async function verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }) {
+export async function verifyModuleDesktop({ page, origin, module, manifest, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }) {
+  const register = module === 'terms_management' && isContractRegister(manifest);
   const spec = MODULE_SURFACES[module];
   requireFact(spec, 'MODULE_DESKTOP_COVERAGE_MISSING');
   const termsRead = module === 'terms_management' ? page.waitForResponse(value => value.url() === `${origin}${moduleReaders[module].path}` && value.request().method() === 'POST', { timeout: 45000 }) : null;
@@ -499,7 +500,7 @@ export async function verifyModuleDesktop({ page, origin, module, groupedPetrole
     const response = await termsRead;
     requireFact(response.status() === 200 && await response.finished() === null, 'SMOKE_MODULE_READ_FAILED');
     const payload = await response.json();
-    requireFact(modulePayloadVerified(module, payload), 'SMOKE_MODULE_READ_FAILED');
+    requireFact(modulePayloadVerified(module, payload, register), 'SMOKE_MODULE_READ_FAILED');
     termsData = payload.data ?? payload;
   }
   requireFact(page.url() === `${origin}${spec.route}`, 'SMOKE_CANDIDATE_NAVIGATION_CHANGED');
@@ -509,7 +510,7 @@ export async function verifyModuleDesktop({ page, origin, module, groupedPetrole
     } catch { throw fail('SMOKE_GROUPED_PETROLEUM_DESKTOP_MISSING'); }
   }
   try {
-    await page.getByRole('heading', { name: spec.heading }).first().waitFor({ state: 'visible', timeout: 30000 });
+    await page.getByRole('heading', { name: register ? /^Contract Register$/ : spec.heading }).first().waitFor({ state: 'visible', timeout: 30000 });
   } catch { throw fail('SMOKE_MODULE_DESKTOP_HEADING_MISSING'); }
   if (spec.readControl) {
     const [response] = await Promise.all([
@@ -520,7 +521,17 @@ export async function verifyModuleDesktop({ page, origin, module, groupedPetrole
       && modulePayloadVerified(module, await response.json()), 'SMOKE_MODULE_READ_FAILED');
   }
   try {
-    if (module === 'terms_management') {
+    if (register) {
+      await page.getByRole('textbox', { name: 'Search contracts', exact: true }).waitFor({state:'visible'});
+      await page.getByText('No matching agreements.', {exact:true}).waitFor({state:'visible'});
+      const table = page.getByRole('table');
+      requireFact(await table.locator('tbody tr').count() === 0
+        && await table.getByRole('columnheader', {name:'Notice deadline', exact:true}).isVisible()
+        && await page.getByText('Register a signed agreement', {exact:true}).isVisible()
+        && await page.getByLabel('Search agreements', {exact:true}).count() === 0
+        && await page.getByRole('alert').count() === 0, 'SMOKE_REGISTER_SURFACE_INVALID');
+    }
+    else if (module === 'terms_management') {
       const search = page.getByLabel('Search agreements', { exact: true });
       await search.waitFor({ state: 'visible', timeout: 30000 });
       const panel = search.locator('..');
@@ -580,7 +591,7 @@ export async function verifyModuleDesktop({ page, origin, module, groupedPetrole
   }
   const body = await page.locator('body').innerText();
   requireFact(!/Access denied|Something went wrong|temporarily unavailable|could not (?:load|read|verify)|No validator data loaded|Loading Hedge Desk/i.test(body), 'SMOKE_MODULE_DESKTOP_INCOMPLETE');
-  return { module, route: spec.route, rendered: true, dataSource: moduleReaders[module].path, businessSurface: true,
+  return { module, route: spec.route, rendered: true, ...(register ? { contractRegister: true } : {}), dataSource: moduleReaders[module].path, businessSurface: true,
     ...(module === 'xero_portal' && groupedPetroleumRequired ? { groupedPetroleumControl: true } : {}),
     ...(module === 'xero_portal' && tradingFxRequired ? { tradingFxPanel: true } : {}),
     ...(module === 'xero_portal' && existingDraftRequired ? { existingDraftHeld: true } : {}),
@@ -827,7 +838,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
               const reader = moduleReaders[module];
               const receipt = await checkModule(module, 'read', async () => {
                 const result = await routeRead(route, origin, reader.path, moduleReadBody(module, manifest));
-                requireFact(modulePayloadVerified(module, result.response), 'SMOKE_MODULE_PAYLOAD_INCOMPLETE');
+                requireFact(modulePayloadVerified(module, result.response, isContractRegister(manifest)), 'SMOKE_MODULE_PAYLOAD_INCOMPLETE');
                 return { module, ...result.receipt, dataVerified: true, surface: 'authenticated_read_api', coverage: reader.coverage };
               });
               if (receipt) extraReads.push(receipt);
@@ -906,7 +917,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
       } catch {
         throw Object.assign(fail('SMOKE_MODULE_READ_FAILED'), { smokeModule: module, smokeSurface: 'read' });
       }
-      if (!modulePayloadVerified(module, data)) {
+      if (!modulePayloadVerified(module, data, isContractRegister(manifest))) {
         throw Object.assign(fail('SMOKE_MODULE_PAYLOAD_INCOMPLETE'), { smokeModule: module, smokeSurface: 'read' });
       }
       try {
@@ -920,7 +931,7 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
     if (normal && diagnostic?.desktop !== false) for (const module of modules.filter(value => !baselineModules.includes(value)
       && (!diagnostic?.desktopModules || diagnostic.desktopModules.includes(value)))) {
       phase = `DESKTOP_${module.toUpperCase()}`;
-      const receipt = await checkModule(module, 'desktop', () => verifyModuleDesktop({ page, origin, module, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }));
+      const receipt = await checkModule(module, 'desktop', () => verifyModuleDesktop({ page, origin, module, manifest, groupedPetroleumRequired, tradingFxRequired, existingDraftRequired }));
       if (receipt) desktopChecks.push(receipt);
     }
     if (normal && isFixedExtraCostContinuation(manifest)) {

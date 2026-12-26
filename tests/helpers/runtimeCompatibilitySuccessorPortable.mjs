@@ -156,6 +156,15 @@ const previousControlPins = new Map(
 for (const row of controlsV9.sources) {
   assert.equal(row.retainedSource, previousControlPins.get(row.path));
 }
+// Revision 15 admits the reviewed revision 13 template and keeps the revision 14 pilot pin.
+const controlsV10Bytes = regularFile(FIXTURE_ROOT, 'installation-control-current-v10.json');
+assert.equal(hash(controlsV10Bytes), '4d36dc5fd57d5862a19e750e25e23ae88f67c44a61fbc76e34d39f346690dd94');
+const controlsV10 = JSON.parse(controlsV10Bytes);
+assert.equal(controlsV10.schemaVersion, 10);
+assert.equal(controlsV10.previousSupplementSha256, hash(controlsV9Bytes));
+assert.equal(controlsV10.sourceBindingsSha256, BINDINGS_HASH);
+assert.deepEqual(controlsV10.sources.map(row => row.path), ['.codex/control-policy.json', '.codex/control-validation.mjs', '.codex/setup.mjs']);
+for (const row of controlsV10.sources) assert.equal(row.retainedSource, previousControlPins.get(row.path));
 const currentQualityWorkflow = Object.freeze({
   path: '.github/workflows/quality.yml',
   retainedSource: 'installation-controls-v1.json',
@@ -164,7 +173,7 @@ const currentQualityWorkflow = Object.freeze({
   currentByteLength: 16823,
 });
 export const currentInstallationControlPins = new Map(
-  [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow, ...controlsV7.sources, ...controlsV8.sources, ...controlsV9.sources]
+  [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow, ...controlsV7.sources, ...controlsV8.sources, ...controlsV9.sources, ...controlsV10.sources]
     .map(source => [source.path, Object.freeze(source)]),
 );
 const retainedControls = new Map();
