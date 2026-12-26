@@ -39,4 +39,35 @@ public class InvoiceTriggerHandlerTest {
         system.assertEquals(0, [SELECT Id FROM ContentDocumentLink WHERE LinkedEntityId =: invoice.Id].size());
         Test.stopTest();
     }
+
+    @isTest
+    static void deleteBuyerInvoiceWithNoStemLinesOrExtraCosts() {
+        STEM__c seeded = [SELECT Account__c FROM STEM__c LIMIT 1];
+        Id historical = STEM__c.SObjectType.getDescribe().getRecordTypeInfosByDeveloperName()
+            .get('Historical').getRecordTypeId();
+        STEM__c emptyStem = new STEM__c(
+            Name = 'Empty STEM invoice delete regression',
+            KeyStem__c = 'HK2698259T',
+            RecordTypeId = historical,
+            Account__c = seeded.Account__c
+        );
+
+        Boolean priorSkip = ContextManager.skipTriggers;
+        ContextManager.skipTriggers = true;
+        try {
+            insert emptyStem;
+        } finally {
+            ContextManager.skipTriggers = priorSkip;
+        }
+        Invoice__c invoice = new Invoice__c(Name = 'HK2698259T-INV-1', STEM__c = emptyStem.Id);
+        insert invoice;
+        System.assertEquals(0, [SELECT COUNT() FROM STEM_Line_Item__c WHERE STEM__c = :emptyStem.Id]);
+        System.assertEquals(0, [SELECT COUNT() FROM STEM_Extra_Cost__c WHERE STEM__c = :emptyStem.Id]);
+
+        Test.startTest();
+        delete invoice;
+        Test.stopTest();
+
+        System.assertEquals(0, [SELECT COUNT() FROM Invoice__c WHERE Id = :invoice.Id]);
+    }
 }

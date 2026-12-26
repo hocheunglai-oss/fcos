@@ -25,15 +25,21 @@ public class InvoiceTriggerHandler {
         }
         Map<Id, STEM_Line_Item__c> stemLineItemMap = new Map<Id, STEM_Line_Item__c>([SELECT Id, Input__c, Issued__c, Buyer_Invoice__c FROM STEM_Line_Item__c WHERE STEM__c IN: stemIds]);
         Map<Id, STEM_Extra_Cost__c> stemExtraCostMap = new Map<Id, STEM_Extra_Cost__c>([SELECT Id, Input__c, Issued__c, Buyer_Invoice__c FROM STEM_Extra_Cost__c WHERE STEM__c IN: stemIds]); 
-        List<ContentDocumentLink> conDocLinks = [SELECT Id, LinkedEntityId, ContentDocumentId, ContentDocument.Title FROM ContentDocumentLink
-                                                 WHERE (LinkedEntityId IN: stemLineItemMap.keySet() OR LinkedEntityId IN: stemExtraCostMap.keySet())
-                                                 AND (ContentDocument.Title LIKE '%INV%' OR ContentDocument.Title LIKE '%CN%')];
+        Set<Id> linkedRecordIds = new Set<Id>();
+        linkedRecordIds.addAll(stemLineItemMap.keySet());
+        linkedRecordIds.addAll(stemExtraCostMap.keySet());
         Map<Id, List<String>> linkedEntityIdToContentDocumentId = new Map<Id, List<String>>();
-        for (ContentDocumentLink cdl : conDocLinks) {
-            if (!linkedEntityIdToContentDocumentId.containsKey(cdl.LinkedEntityId)) {
-                linkedEntityIdToContentDocumentId.put(cdl.LinkedEntityId, new List<String>());
+        if (!linkedRecordIds.isEmpty()) {
+            for (ContentDocumentLink link : [
+                SELECT LinkedEntityId, ContentDocumentId FROM ContentDocumentLink
+                WHERE LinkedEntityId IN :linkedRecordIds
+                AND (ContentDocument.Title LIKE '%INV%' OR ContentDocument.Title LIKE '%CN%')
+            ]) {
+                if (!linkedEntityIdToContentDocumentId.containsKey(link.LinkedEntityId)) {
+                    linkedEntityIdToContentDocumentId.put(link.LinkedEntityId, new List<String>());
+                }
+                linkedEntityIdToContentDocumentId.get(link.LinkedEntityId).add(link.ContentDocumentId);
             }
-            linkedEntityIdToContentDocumentId.get(cdl.LinkedEntityId).add(cdl.ContentDocumentId);
         }
         List<Stem_Line_Item__c> stemLineItemsToUpdate = new List<STEM_Line_Item__c>();
         for (STEM_Line_Item__c lineItem : stemLineItemMap.values()) {
