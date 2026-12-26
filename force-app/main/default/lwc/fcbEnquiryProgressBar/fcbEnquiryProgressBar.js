@@ -99,14 +99,11 @@ export default class FcbEnquiryProgressBar extends LightningElement {
 
   handleSave(event) {
     if (this.actionExecuting) return;
-    if (this.value === 'Closed Won' && !this.validateKoreaDeskChoices()) return;
+    const requestedStage = this.value;
+    if (requestedStage === 'Closed Won' && !this.validateKoreaDeskChoices()) return;
     this.actionExecuting = true;
-    const fields = {};
-    this.currentStage = this.value;
-    fields["Id"] = this.recordId;
-    fields[STAGE_FIELD.fieldApiName] = this.currentStage;
-    const recordInput = { fields };
-    if (this.currentStage === "Closed Won") {
+    if (requestedStage === "Closed Won") {
+      this.currentStage = requestedStage;
       closeKoreaDeskWon({
         recordId: this.recordId,
         recordType: 'enquiry',
@@ -143,7 +140,11 @@ export default class FcbEnquiryProgressBar extends LightningElement {
         );
       });
     } else {
-      updateRecord(recordInput).then(() => {
+      const fields = {};
+      fields["Id"] = this.recordId;
+      fields[STAGE_FIELD.fieldApiName] = requestedStage;
+      updateRecord({ fields }).then(() => {
+        this.currentStage = requestedStage;
         this.actionExecuting = false;
         this.openModal = false;
         refreshApex(this.wiredRecord);
