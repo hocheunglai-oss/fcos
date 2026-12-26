@@ -75,3 +75,18 @@ test('register proof rejects legacy payloads and impersonated manager responses'
   const path = new URL('../scripts/lib/rapid-release/contract-renewal-adapter.mjs', import.meta.url);
   assert.equal(digest(await readFile(path)), CONTRACT_REGISTER_PREREQUISITES.adapterDigest);
 });
+
+test('scheduler retains the manager register and verified schema without a migration', async () => {
+  const { RENEWAL_RELEASE, usesContractRegister, assertOutlookTermsPilotDeployment } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const input = { ...manifestInputs, ...RENEWAL_RELEASE, prerequisites: null };
+  const manifest = createManifest(input);
+  assert.ok(usesContractRegister(manifest) && carriesTermsPilot(manifest));
+  assert.equal(manifest.selection.database, false);
+  assert.equal(manifest.selection.salesforce, false);
+  assert.equal(dedicatedReporterSchemaDigest(manifest, 'promote'), manifest.previous.schemaDigest);
+  assert.throws(() => assertOutlookTermsPilotDeployment(manifest, { id: manifest.previous.deploymentId, env: [] }));
+  assert.throws(() => createManifest({ ...input, prerequisites: CONTRACT_REGISTER_PREREQUISITES }));
+  assert.throws(() => createManifest({ ...input, paths: [...input.paths, 'api/_termsManagement.js'] }));
+  assert.throws(() => createManifest({ ...input, previous: CONTRACT_REGISTER_RELEASE.previous }));
+});
