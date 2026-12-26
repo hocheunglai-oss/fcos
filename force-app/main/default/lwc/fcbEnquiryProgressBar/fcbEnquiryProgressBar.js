@@ -103,13 +103,13 @@ export default class FcbEnquiryProgressBar extends LightningElement {
     if (requestedStage === 'Closed Won' && !this.validateKoreaDeskChoices()) return;
     this.actionExecuting = true;
     if (requestedStage === "Closed Won") {
-      this.currentStage = requestedStage;
       closeKoreaDeskWon({
         recordId: this.recordId,
         recordType: 'enquiry',
         choicesJson: JSON.stringify(this.koreaDeskChoices),
         message: null,
       }).then(() => {
+        this.currentStage = requestedStage;
         this.actionExecuting = false;
         this.openModal = false;
         refreshApex(this.wiredRecord);

@@ -13,7 +13,7 @@ const script = source.replace(/^import .+$/gm, '')
   .replace(/@(api|track) /g, '')
   .replace('export default class FcbEnquiryProgressBar', 'globalThis.Enquiry = class');
 
-function component({ value = 'Closed Lost', update = async () => {} } = {}) {
+function component({ value = 'Closed Lost', update = async () => {}, closeWon = async () => {} } = {}) {
   const saves = [];
   const wonSaves = [];
   const toasts = [];
@@ -31,6 +31,7 @@ function component({ value = 'Closed Lost', update = async () => {} } = {}) {
     },
     closeKoreaDeskWon: async ({ recordId, recordType }) => {
       wonSaves.push([recordId, recordType]);
+      return closeWon();
     },
     refreshApex() {},
     publish() {},
@@ -113,4 +114,30 @@ test('Closed Won still validates and saves through its Korea Desk action', async
   assert.equal(view.openModal, false);
   assert.equal(view.changedToClosedLost, false);
   assert.equal(toasts[0].variant, 'success');
+});
+
+test('Closed Won keeps the saved stage during submission and after rejection, then updates on retry', async () => {
+  const pending = Promise.withResolvers();
+  const { view, wonSaves, toasts } = component({
+    value: 'Closed Won',
+    closeWon: () => wonSaves.length === 1 ? pending.promise : Promise.resolve(),
+  });
+  view.validateKoreaDeskChoices = () => true;
+  view.handleSave();
+  view.handleSave();
+  const displayedWhileSaving = view.currentStage;
+  pending.reject({ body: { message: 'Rejected by Salesforce' } });
+  await setImmediate();
+  assert.equal(wonSaves.length, 1);
+  assert.equal(view.currentStage, 'RFQ');
+  assert.equal(displayedWhileSaving, 'RFQ');
+  assert.equal(view.actionExecuting, false);
+  assert.equal(toasts[0].variant, 'error');
+  assert.equal(toasts[0].message, 'Rejected by Salesforce');
+  view.openModal = true;
+  view.handleSave();
+  await setImmediate();
+  assert.equal(wonSaves.length, 2);
+  assert.equal(view.currentStage, 'Closed Won');
+  assert.equal(toasts[1].variant, 'success');
 });
