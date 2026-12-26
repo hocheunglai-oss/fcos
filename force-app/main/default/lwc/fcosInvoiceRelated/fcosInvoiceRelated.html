@@ -1,0 +1,20 @@
+<template>
+    <template for:each={pageRequests} for:item="request">
+        <c-fcos-invoice-list-page key={request.key} request={request} onpageread={acceptPage}></c-fcos-invoice-list-page>
+    </template>
+    <lightning-card title={title}>
+        <div class="slds-p-horizontal_medium" aria-live="polite">
+            <p>{pilotDiagnostic}</p>
+            <p lwc:if={loading}>Loading…</p>
+            <p lwc:elseif={failed} role="alert">Unable to load this invoice’s records.</p>
+            <ul lwc:elseif={hasRows} aria-label={title} class="slds-has-dividers_bottom-space">
+                <template for:each={rows} for:item="row">
+                    <li class="slds-item slds-wrap" key={row.id}>{row.name}</li>
+                </template>
+            </ul>
+            <p lwc:else>No linked records.</p>
+            <lightning-button lwc:if={cursor} label="First page" onclick={firstPage} disabled={loading}></lightning-button>
+            <lightning-button lwc:if={nextCursor} label="Next page" onclick={nextPage}></lightning-button>
+        </div>
+    </lightning-card>
+</template>

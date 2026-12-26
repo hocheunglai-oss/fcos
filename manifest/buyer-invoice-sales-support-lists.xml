@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>FCOS_Buyer_Invoice_Sales_Support</members>
+        <name>FlexiPage</name>
+    </types>
+    <types>
+        <members>fcosInvoiceListPage</members>
+        <members>fcosInvoiceRelated</members>
+        <name>LightningComponentBundle</name>
+    </types>
+    <version>67.0</version>
+</Package>
