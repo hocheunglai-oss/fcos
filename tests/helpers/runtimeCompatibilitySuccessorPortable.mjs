@@ -141,6 +141,21 @@ assert.deepEqual(controlsV8.sources.map(row => row.path), [
 for (const row of controlsV8.sources) {
   assert.equal(row.retainedSource, controlsV7.sources.find(old => old.path === row.path).retainedSource);
 }
+// Revision 13 replaces current installation controls. Historical replay still uses the retained bytes.
+const controlsV9Bytes = regularFile(FIXTURE_ROOT, 'installation-control-current-v9.json');
+assert.equal(hash(controlsV9Bytes), 'fd1e22aef89b183521dbee6723839cc817b0fd2329209e290b774ad281cece9f');
+const controlsV9 = JSON.parse(controlsV9Bytes);
+assert.equal(controlsV9.schemaVersion, 9);
+assert.equal(controlsV9.previousSupplementSha256, hash(controlsV8Bytes));
+assert.equal(controlsV9.sourceBindingsSha256, BINDINGS_HASH);
+assert.deepEqual(controlsV9.sources.map(row => row.path), [".codex/README.md", ".codex/control-policy.json", ".codex/control-validation.mjs", ".codex/setup.mjs", "AGENTS.md", "config/fcosConnections.js"]);
+const previousControlPins = new Map(
+  [...installationCurrentV5.sources, ...controlsV7.sources, ...controlsV8.sources]
+    .map(row => [row.path, row.retainedSource]),
+);
+for (const row of controlsV9.sources) {
+  assert.equal(row.retainedSource, previousControlPins.get(row.path));
+}
 const currentQualityWorkflow = Object.freeze({
   path: '.github/workflows/quality.yml',
   retainedSource: 'installation-controls-v1.json',
@@ -149,7 +164,7 @@ const currentQualityWorkflow = Object.freeze({
   currentByteLength: 16823,
 });
 export const currentInstallationControlPins = new Map(
-  [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow, ...controlsV7.sources, ...controlsV8.sources]
+  [...installationCurrentV5.sources, ...installationDependenciesV6.sources, currentQualityWorkflow, ...controlsV7.sources, ...controlsV8.sources, ...controlsV9.sources]
     .map(source => [source.path, Object.freeze(source)]),
 );
 const retainedControls = new Map();

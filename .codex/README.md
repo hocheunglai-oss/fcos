@@ -12,9 +12,11 @@ Setup verifies the repository and versioned control hashes, refuses conflicting 
 
 ```sh
 npm run verify:controls
-npm run connections:doctor -- --read-only --json
+node .codex/setup.mjs --check-only --controls-only
 npm run release:readiness
 ```
+
+These are local checks. `npm run connections:doctor -- --no-publish` is a separate provider probe. It contacts configured providers and can refresh saved local status. The doctor has no `--read-only` mode.
 
 Run the local release preflight from the canonical FCOS checkout before dispatching a release or controller handover. It uses the project-isolated GitHub CLI and reports active release runs. Supply any unresolved original run recorded by the owning release and pass only the receipt flags relevant to the selected path.
 
@@ -49,3 +51,7 @@ Dependency setup rejects linked node_modules and .fcos-cli paths including broke
 ### Revision 12 dependency storage
 
 Fresh installs still run npm ci. On macOS the canonical setup can share storage blocks with matching regular dependency files in another registered FCOS worktree. It requires matching project and installed lockfiles, identical contents and compatible metadata. Each clone has a separate inode. No source install is modified. Without a match, leave the ordinary installation in place. Check-only, controls-only and already current setups never run compaction. The reviewed revision 11 template is also eligible for setup synchronization.
+
+### Revision 13 scoped instructions
+
+The root routes Salesforce, Supabase, and desktop tasks to their own guides. Provider and release procedures are in [Codex operations](../docs/codex-operations.md). Setup verifies and copies the root, scoped guides and runbook as one control revision. Clean revision 12 worktrees can upgrade through the reviewed template. A conflicting local edit or linked guide directory stops setup before any files are written. Existing chats may need a reload to pick up the new guidance.
