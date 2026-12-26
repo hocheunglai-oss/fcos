@@ -43,3 +43,13 @@ test('only a confirmed empty cancellation clears invoice checks', () => {
     { Invoice_Status__c: 'Un-Invoiced' }, { Delivery_Date__c: '2026-01-01' }, { _ReviewNoActiveItems: false },
     { Total_Invoice_Amount__c: 50 }, { _Has_Uncancelled_Line_Product_Item: true }]) assert.ok(keys(change).length);
 });
+
+import { dashboardReviewQueries } from '../api/_dashboardReviewQueries.js';
+test('review count and page share scope, dashboard keeps its own cap', () => {
+  const scope = { whereClause: 'WHERE Id > X', plFields: ['Id'] };
+  const review = dashboardReviewQueries({ ...scope, exceptionReviewMode: true });
+  assert.match(review[0].soql, /WHERE Id > X/);
+  assert.match(review[3].soql, /WHERE Id > X ORDER BY Id ASC LIMIT 750/);
+  assert.equal(review[3].softFail, false);
+  assert.match(dashboardReviewQueries(scope)[3].soql, /LIMIT 3000$/);
+});
