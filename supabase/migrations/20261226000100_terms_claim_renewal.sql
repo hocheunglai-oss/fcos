@@ -2,7 +2,11 @@
 create function public.terms_claim_renewal() returns setof public.terms_jobs
 language sql security definer set search_path='' as $$
  update public.terms_jobs set status='unconfirmed'
- where status='running' and lease_until<now() and task->>'type'='alert';
+ where status='running' and lease_until<now() and task->>'type'='alert'
+ and not (task ? 'target') and exists (
+ select 1 from public.terms_records r cross join lateral jsonb_array_elements(r.payload->'notifications') n
+ where r.id=terms_jobs.record_id and n->>'id'=terms_jobs.task->>'notificationId'
+ and n->>'userId'=terms_jobs.task->>'userId' and n->>'message' like 'Renewal review due before %');
  update public.terms_jobs set status='running',attempts=attempts+1,
  lease_id=gen_random_uuid(),lease_until=now()+interval '10 minutes'
  where id=(select j.id from public.terms_jobs j

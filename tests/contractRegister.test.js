@@ -70,6 +70,7 @@ test('register mode rejects old review actions and refuses ordinary staff confir
   assert.deepEqual((await invoke('list')).register,[]);
   await assert.rejects(invoke('registerSigned'),{status:403});
   profile.id='manager';
+  assert.deepEqual(await invoke('list'),{manager:true,userId:'manager',register:[],reminders:[]});
   for(const action of ['mailSearch','create','accept','download','draft'])
     await assert.rejects(invoke(action),{status:403});
 });

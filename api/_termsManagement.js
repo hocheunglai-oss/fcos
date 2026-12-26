@@ -123,7 +123,7 @@ export async function termsRequest(b, { client, profile }, can) {
     const records = await list(client);
     const today = now().slice(0, 10);
     const summary = () => ({
-      register: registerRows(records, today), manager: isManager,
+      register: registerRows(records, today), manager: isManager, userId,
       reminders: records.flatMap(a => (a.notifications || []).filter(n =>
         n.userId === userId && n.message.startsWith('Renewal review due before '))
         .map(n => ({id:n.id,title:a.title,message:n.message}))),
