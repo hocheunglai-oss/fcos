@@ -43,12 +43,14 @@ public class InvoiceTriggerHandlerTest {
     @isTest
     static void deleteBuyerInvoiceWithNoStemLinesOrExtraCosts() {
         STEM__c seeded = [SELECT Account__c FROM STEM__c LIMIT 1];
-        Id historical = STEM__c.SObjectType.getDescribe().getRecordTypeInfosByDeveloperName()
-            .get('Historical').getRecordTypeId();
+        // The empty STEM becomes Cancelled during the invoice delete. Originated supports
+        // that status even in orgs that enforce the restricted picklist.
+        Id originated = STEM__c.SObjectType.getDescribe().getRecordTypeInfosByDeveloperName()
+            .get('Originated').getRecordTypeId();
         STEM__c emptyStem = new STEM__c(
             Name = 'Empty STEM invoice delete regression',
             KeyStem__c = 'HK2698259T',
-            RecordTypeId = historical,
+            RecordTypeId = originated,
             Account__c = seeded.Account__c
         );
 
