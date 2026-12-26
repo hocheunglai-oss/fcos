@@ -1,11 +1,17 @@
 {
   "schemaVersion": 1,
-  "revision": 12,
+  "revision": 13,
   "nodeMajor": 24,
   "files": {
     ".codex/config.toml": "8981479b811478fab13c9c22a080f48f024fd0031a592841222e4df94f6f5b46",
-    ".codex/setup.mjs": "baf435832dd714f0436b37ad6d1a69fad2dee10226820dd9d87785c8ab72e8d2",
-    ".codex/control-validation.mjs": "039e070e69585a1d5affcd383f86a7e655358d955f18e11321669b837457034e"
+    ".codex/setup.mjs": "0c8204f5952a5a126162afadbb059d12461d2b404239c73485c5f54f939e4f7d",
+    ".codex/control-validation.mjs": "e8c90b907668384735ff9e8fca34eb9cffeb83f2b6f950296ee692cc0bb2a64d",
+    "AGENTS.md": "8f242e1c053ded6bc8e41f06ee3a84d4089ad4a3c97ccecaa615a0c54d530f94",
+    "force-app/AGENTS.md": "07866fefe019de32c8148ad52037e12f1192f72e9f1920952cd599eca4c33ecb",
+    "src/AGENTS.md": "2210b014acc8ead930ffed5cf797c5b3de7bba9a844cce5f4688614261e6a4ab",
+    "supabase/AGENTS.md": "3840f2b02bd2d331ef306a6813e21cb37dcdc8319d3be95aa707c8fdefbc576d",
+    "docs/codex-operations.md": "1538663e591a4553dde3572fd035b43f1964d7b449d812e427e42bc03fe13577",
+    ".codex/README.md": "308ae499d6c109d19c6b00fae2d39f4bfe427cf9c6e5f6c740f1658aab5658b4"
   },
   "chromeRemoteProfiles": {
     "github": "Otto",

@@ -6,15 +6,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { profileForConnection, verifyCodexControls } from '../.codex/control-validation.mjs';
+import { GUIDANCE_FILES, profileForConnection, verifyCodexControls } from '../.codex/control-validation.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 function fixture(t) {
   const folder = mkdtempSync(join(tmpdir(), 'fcos-controls-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const source = join(folder, 'source');
-  for (const name of ['package.json', 'AGENTS.md', '.codex/setup.mjs', '.codex/compact-dependencies.py', '.codex/config.toml',
-    '.codex/control-validation.mjs', '.codex/control-policy.json', '.codex/README.md']) {
+  for (const name of ['package.json', '.codex/setup.mjs', '.codex/compact-dependencies.py', '.codex/config.toml',
+    '.codex/control-validation.mjs', '.codex/control-policy.json', ...GUIDANCE_FILES]) {
     cpSync(join(root, name), join(source, name));
   }
   return source;
@@ -55,6 +55,19 @@ test('setup stops before writes on linked dependencies and locally edited contro
   writeFileSync(config, '# unsaved local work');
   assert.throws(() => check('--controls-only'), /Conflicting local control edits/);
   assert.equal(readFileSync(config, 'utf8'), '# unsaved local work');
+  writeFileSync(config, readFileSync(join(source, '.codex/config.toml')));
+  const localGuide = join(target, 'src/AGENTS.md');
+  writeFileSync(localGuide, '# task-owned guide');
+  assert.throws(() => check('--controls-only'), /Conflicting local control edits: src\/AGENTS.md/);
+  rmSync(join(target, 'src'), { recursive: true });
+  symlinkSync(join(source, 'src'), join(target, 'src'), 'dir');
+  assert.throws(() => check('--controls-only'), /Expected a local directory at src/);
+});
+
+test('control verification rejects modified scoped instructions', t => {
+  const source = fixture(t);
+  writeFileSync(join(source, 'force-app/AGENTS.md'), '# modified Salesforce rules');
+  assert.throws(() => verifyCodexControls(source), /FCOS control revision mismatch: force-app\/AGENTS.md/);
 });
 
 test('setup refuses a changed compaction helper before synchronization', t => {

@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { verifyCodexControls } from './control-validation.mjs';
+import { GUIDANCE_FILES, verifyCodexControls } from './control-validation.mjs';
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const targetRoot = process.cwd();
@@ -53,6 +53,7 @@ if (!controlsOnly) {
 // Only these reviewed, immutable templates may be upgraded.
 // Dirty files, including edits hidden by assume-unchanged, never qualify.
 const reviewedTemplates = new Set([
+  '7251269e222fc112bc3adaad267e0dfdd8f65b35', // revision 12, protected main 1060889c
   '6f29f004ca6a85d13cd773b0e158bf27cc1b4cd8', // revision 11, a349412c
   '9b24bac56eefd39c51101b88c4f003cda68c97be', // protected main 11995fde
   '4f9e10903a86fe4be6b4580c8555cd5e2d0526cc', // app bef66450
@@ -63,6 +64,11 @@ const compactHelper = '.codex/compact-dependencies.py';
 const compactSource = readFileSync(path.join(sourceRoot, compactHelper));
 if (digest(compactSource) !== 'aba4f3cdce427311b8b4be87c8def5ba37fba6d2a66d7b7592412708a21f84e5') throw new Error('Unexpected compaction helper.');
 const controls = [compactHelper, 'AGENTS.md', '.codex/config.toml', '.codex/setup.mjs', '.codex/control-validation.mjs', '.codex/control-policy.json', '.codex/README.md'];
+if (controlPolicy.revision >= 13) {
+  for (const relative of GUIDANCE_FILES) {
+    if (!controls.includes(relative)) controls.push(relative);
+  }
+}
 const environmentDirectory = path.join(sourceRoot, '.codex/environments');
 if (existsSync(environmentDirectory)) {
   controls.push(...readdirSync(environmentDirectory, { withFileTypes: true })
@@ -72,6 +78,7 @@ if (existsSync(environmentDirectory)) {
 
 const pending = [];
 for (const relative of controls) {
+  requireLocal(path.dirname(relative), 'directory');
   requireLocal(relative, 'file');
   const from = path.join(sourceRoot, relative);
   const to = path.join(targetRoot, relative);
@@ -79,7 +86,7 @@ for (const relative of controls) {
   const data = readFileSync(from);
   if (existsSync(to) && readFileSync(to).equals(data)) continue;
   const status = git(targetRoot, 'status', '--porcelain', '--', relative);
-  const unchanged = existsSync(to) && (reviewed || relative === 'AGENTS.md') &&
+  const unchanged = !status && existsSync(to) && (reviewed || relative === 'AGENTS.md') &&
     git(targetRoot, 'hash-object', '--no-filters', '--', relative) === git(targetRoot, 'rev-parse', 'HEAD:' + relative);
   if (status || (existsSync(to) && !unchanged)) {
     throw new Error(`Conflicting local control edits: ${relative}. Review them before setup.`);
