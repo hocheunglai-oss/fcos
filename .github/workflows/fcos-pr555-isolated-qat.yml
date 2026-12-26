@@ -1,0 +1,61 @@
+name: FCOS PR 555 isolated QAT
+on:
+  workflow_dispatch:
+    inputs:
+      controller_sha:
+        description: Exact reviewed PR 567 controller SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+  deployments: read
+jobs:
+  synthetic-resolution:
+    if: github.repository == 'hocheunglai-oss/fcos' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify the exact controller is active
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROLLER_SHA: ${{ inputs.controller_sha }}
+          HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CONTROLLER_SHA" =~ ^[a-f0-9]{40}$ && "$HANDOVER_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$HANDOVER_ID" |
+            jq -e --arg sha "$CONTROLLER_SHA" '.environment == "fcos-rapid-handover" and
+              .creator.login == "hocheunglai-oss" and .payload.controllerSha == $sha and .payload.hostedQualificationPassed'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.controller_sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ff7fc24903f50d0a530fc524215a30b8e2bc07d0
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - name: Install controller and candidate dependencies
+        run: |
+          npm --prefix controller ci --ignore-scripts --no-audit --no-fund
+          npm --prefix candidate ci --ignore-scripts --no-audit --no-fund
+      - name: Install isolated Chromium
+        working-directory: candidate
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Save a synthetic resolution through the desktop UI
+        working-directory: controller
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/qat/post-invoice-resolution.mjs ../candidate "$RUNNER_TEMP/pr555-save.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pr555-isolated-qat-${{ github.run_id }}
+          path: ${{ runner.temp }}/pr555-save.json
+          if-no-files-found: error
+          retention-days: 14
