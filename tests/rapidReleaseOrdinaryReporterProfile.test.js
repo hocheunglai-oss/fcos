@@ -470,3 +470,18 @@ test('NOM B can qualify and stage on the exact Port Clearance baseline with fili
   assert.throws(() => createManifest({ ...stageOptions, previous: NOM_B_DEVEE_POST_HK_LIVE }),
     /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/u);
 });
+
+test('Salesforce journal diagnostics qualify only against unchanged NEW GLOBAL', async () => {
+  const { JOURNAL_DIAGNOSTIC_QUALIFICATION_ID: releaseId, POST_GM_LIVE: previous,
+    POST_INVOICE_GM_REASON_RELEASE: release } = await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+    { id: 'terms_management', path: '/terms-management' }];
+  const options = { controllerSha, releaseId, previous, candidate: release.candidate, paths: [], publicEnvironment, moduleInventory };
+  const manifest = createManifest(options);
+  await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /QUALIFICATION_ONLY/u);
+  for (const change of [{ previous: release.previous }, { previous: { ...previous, schemaDigest: '0'.repeat(64) } },
+    { candidate: { ...release.candidate, sourceDigest: '0'.repeat(64) } }, { paths: ['src/pages/Dashboard.jsx'] }]) {
+    assert.throws(() => createManifest({ ...options, ...change }), /SALESFORCE_JOURNAL_DIAGNOSTIC_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+  }
+});
