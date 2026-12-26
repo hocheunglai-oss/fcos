@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { stagePackage } from './lib/rapid-release/buyer-invoice-assignment.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -63,7 +64,7 @@ export function routineSandboxReceipt({ chain, scope }) {
   const { data } = head.payload;
   check(data.state === 'salesforce_metadata_awaiting_production' && data.candidateSha === scope.candidateSha
     && data.fingerprint === scope.reviewedFingerprint && data.mirror?.pullRequest === scope.priorMirror.pullRequest
-    && data.devee?.packageSha256 === scope.convertedPackageSha256 && data.qat?.packageSha256 === scope.convertedPackageSha256
+    && data.devee?.packageSha256 === stagePackage(scope, 'devee') && data.qat?.packageSha256 === stagePackage(scope, 'qat')
     && /^[a-f0-9]{40}$/u.test(data.mirror.commit) && data.mirror.commit !== scope.priorMirror.commit
     && [data.devee.deploymentJob, data.qat.deploymentJob].every(job => /^0Af[A-Za-z0-9]{15}$/u.test(job))
     && !pendingOperations(chain.slice(0, chain.indexOf(head) + 1)).length, 'SALESFORCE_ROUTINE_SANDBOX_RECEIPT_CHANGED');
