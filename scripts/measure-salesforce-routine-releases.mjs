@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Read-only native timing report. Inputs are explicit cohort identities, never dispatches.
+import { stagePackage } from './lib/rapid-release/buyer-invoice-assignment.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -74,8 +75,8 @@ export function reportCohorts(cohorts, gh) {
       && sandbox.payload.data?.state === 'salesforce_metadata_awaiting_production'
       && sandbox.payload.data.runId === c.sandboxRunId && sandbox.payload.data.fingerprint === c.scope.reviewedFingerprint
       && sandbox.payload.data.controllerSha === c.scope.controllerSha
-      && sandbox.payload.data.devee?.packageSha256 === c.scope.convertedPackageSha256
-      && sandbox.payload.data.qat?.packageSha256 === c.scope.convertedPackageSha256, 'SANDBOX_RECEIPT_MISMATCH');
+      && sandbox.payload.data.devee?.packageSha256 === stagePackage(c.scope, 'devee')
+      && sandbox.payload.data.qat?.packageSha256 === stagePackage(c.scope, 'qat'), 'SANDBOX_RECEIPT_MISMATCH');
     const complete = chain.filter(row => row.payload.event === 'release.complete' && row.payload.data?.state === 'salesforce_metadata_live');
     check(complete.length <= 1, 'COMPLETION_AMBIGUOUS');
     if (complete.length) check(complete[0].sha === c.scope.candidateSha && complete[0].payload.data.sandboxReceiptId === c.sandboxReceiptId
