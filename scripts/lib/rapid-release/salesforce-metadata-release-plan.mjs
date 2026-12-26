@@ -1,3 +1,5 @@
+import { buyerFingerprint, stagePackage } from './buyer-invoice-assignment.mjs';
+import { isBuyerAssignment } from '../salesforce-invoice-app-placement.mjs';
 import { readFileSync } from 'node:fs';
 import { assertSalesforceProductionSettingCompatibility, loadReviewedSalesforcePlan } from '../../deploy-salesforce-reviewed-manifest.mjs';
 import { safeProjectFile } from '../salesforce-reviewed-release.mjs';
@@ -204,6 +206,9 @@ export function assertSalesforceSandboxAvailable(records, scope) {
 // retain their existing dedicated qualification and authorization paths.
 export function verifyRoutineSalesforceMetadataScope(binding, plan) {
   const components = plan?.manifest;
+  const buyer = Boolean(plan && isBuyerAssignment(plan));
+  check(buyer === (binding.reviewedFingerprint === buyerFingerprint), 'BUYER_INVOICE_SCOPE_CHANGED');
+  if (buyer) stagePackage(binding, 'devee');
   check(plan?.fingerprint === binding.reviewedFingerprint && plan.binding?.sourceTreeHash === binding.ownedSourceSha256
     && plan.finalInventory?.sourceTreeHash === binding.ownedSourceSha256
     && plan.binding?.baselineSourceTreeHash === binding.priorMirror.ownedSourceSha256,
@@ -211,7 +216,7 @@ export function verifyRoutineSalesforceMetadataScope(binding, plan) {
   check(Array.isArray(components) && components.length > 0 && new Set(components).size === components.length
     && (components.every(component => supportedComponents.test(component))
       || reviewedNomBOAuthRegistration(components, plan.baselineInventory, plan.finalInventory))
-    && !plan.review?.bootstrap && !plan.paymentLayoutPlacement && !plan.invoiceAppPlacement
+    && !plan.review?.bootstrap && !plan.paymentLayoutPlacement && (!plan.invoiceAppPlacement || buyer)
     && Array.isArray(plan.binding.permissionSets) && plan.binding.permissionSets.length === 0
     && plan.binding.testPlan?.level === 'RunSpecifiedTests'
     && plan.binding.testPlan.tests?.length > 0 && plan.binding.testPlan.minimumTests > 0,
@@ -232,7 +237,8 @@ export function loadRoutineSalesforceMetadataCandidate({ cwd, binding }) {
   const tracked = paths => git(cwd, ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', ...paths]);
   tracked(['sfdx-project.json', binding.manifestPath, binding.reviewPath]);
   const review = JSON.parse(readFileSync(safeProjectFile(cwd, binding.reviewPath), 'utf8'));
-  const referencePaths = [review.baselineWorkflowPath, review.bootstrap?.manifestPath].filter(Boolean);
+  const referencePaths = [ ...Object.values(review.invoiceAppPlacement || {}).flatMap(row => [row.before.path, row.after.path]),
+    review.baselineWorkflowPath, review.bootstrap?.manifestPath].filter(Boolean);
   for (const descriptor of Object.values(review.inventoryManifests || {})) {
     for (const file of [descriptor, descriptor.apex, descriptor.metadata].filter(Boolean)) {
       check(digest(readFileSync(safeProjectFile(cwd, file.path))) === file.sha256, 'SALESFORCE_METADATA_RELEASE_RETRIEVAL_INPUT_CHANGED');

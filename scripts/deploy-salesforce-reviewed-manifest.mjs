@@ -486,6 +486,12 @@ function verifyNativeMetadataProjection({ root, inlineRoot, inlineLayoutPaths, p
       throw new Error(`Native CustomObject serialization differs from the exact reviewed source: ${name}`);
     }
     if (local === observed) continue;
+    if (plan.invoiceAppPlacement?.devee?.buyer && name === 'flexipages/FCOS_Buyer_Invoice_Sales_Support.flexipage-meta.xml') {
+      const page = xml => normalizedMetadataDefinition(xml
+        .replace(/^<\?xml version='1\.0' encoding='utf-8'\?>/u, '<?xml version="1.0" encoding="UTF-8"?>')
+        .replaceAll('<componentName>c:fcosInvoiceRelated</componentName>', '<componentName>fcosInvoiceRelated</componentName>'));
+      if (JSON.stringify(page(local)) === JSON.stringify(page(observed))) continue;
+    }
     if (plan.invoiceAppPlacement && /^flexipages\/FCOS_DEVEE_Invoice_Launcher_(?:Buyer|Supplier)\.flexipage-meta\.xml$/u.test(name)) {
       // Salesforce exports the same UTF-8 declaration using double quotes.
       const normalizeLauncher = xml => normalizedMetadataDefinition(xml
@@ -812,7 +818,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
     },
     prepareValidation(environment, plan) {
       const command = validationCommand(environment, plan);
-      const descriptor = environment.key === 'devee' ? undefined : plan.invoiceAppPlacement?.[environment.key];
+      const descriptor = environment.key === 'devee' && !plan.invoiceAppPlacement?.devee?.buyer ? undefined : plan.invoiceAppPlacement?.[environment.key];
       const invoiceApplication = descriptor && { app: descriptor.app,
         bytes: readInvoiceAppPlacement(descriptor, environment.key, relative => safeProjectFile(cwd, relative)).after };
       const layout = plan.paymentLayoutPlacement?.[environment.key];
@@ -842,7 +848,7 @@ export function cliSalesforceProvider({ cwd = ROOT, policy = POLICY, run = local
         }
         const actual = readFileSync(safeProjectFile(project,
           `force-app/main/default/applications/${descriptor.app}.app-meta.xml`));
-        assertInvoiceAppPlacementReadback(expected, actual);
+        assertInvoiceAppPlacementReadback(expected, actual, descriptor.buyer);
         return { orgId: environment.orgId, phase,
           evidenceSha256: salesforcePromotionHash({ jobId: result.id, contentSha256: salesforcePromotionHash(actual) }) };
       } finally {

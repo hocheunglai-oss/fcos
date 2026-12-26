@@ -102,11 +102,50 @@ export function assertInvoiceAppPlacementXml(beforeXml, afterXml, { environmentK
   }
 }
 
+const buyerPage = 'FCOS_Buyer_Invoice_Sales_Support';
+const buyerMembers = ['FlexiPage:' + buyerPage, 'LightningComponentBundle:fcosInvoiceListPage', 'LightningComponentBundle:fcosInvoiceRelated'];
+const buyerPins = {
+  "devee": [
+    "0062a6e16905b7722de945f7b7f9896f510a1e421b71435461a39bbac177018c",
+    "b818efb28c9bef88da4b3f1984c4c77c1e7e57cccbf7434f501741577874daeb"
+  ],
+  "qat": [
+    "05ee50779eb94c687edbdefde55a4edf55eaa2cdf556a2c857956a8e02dcfd04",
+    "27d4adf5fe64587cd77b8c7124bc516bfabb92f77ab49e7502b73bedd4e43a36"
+  ],
+  "production": [
+    "335420bc41adb15f88fd7e3f0be1b1fc6027900ee860bba47c332199f005662e",
+    "22ad063f6a99b8d36faad40a2031c7779737b22f4a6e73cb6625881fdd9de1b4"
+  ]
+};
+
+export function assertBuyerAssignment(beforeXml, afterXml) {
+  const before = appDocument(beforeXml), after = appDocument(afterXml);
+  placement(before);
+  const rows = tags(after).filter(row => row.name === 'profileActionOverrides' && text(row, 'content') === buyerPage);
+  const expected = { actionName: 'View', content: buyerPage, formFactor: 'Large',
+    pageOrSobjectType: 'Invoice__c', type: 'Flexipage', profile: 'Sales Support' };
+  if (rows.length !== 1 || Object.keys(rows[0].attribs).length
+    || !equal(tags(rows[0]).map(child => child.name), Object.keys(expected))
+    || tags(rows[0]).some(child => Object.keys(child.attribs).length || child.children.length !== 1
+      || child.children[0].type !== 'text' || child.children[0].data !== expected[child.name])
+    || !equal(definition(before), definition(after, new Set(rows)))) fail('Expected only the reviewed desktop Sales Support assignment.');
+}
+
+export function isBuyerAssignment(plan) {
+  return plan.invoiceAppPlacement?.devee?.buyer === true;
+}
+
 export function invoiceAppPlacementDescriptors(review, manifest) {
   const declared = review.invoiceAppPlacement;
   if (declared === undefined) return undefined;
+  const buyer = equal([...manifest].sort(), buyerMembers);
+  if (buyer && (review.sourceTreeHash !== '26030ed78454afad866f005de0ebbdfe335e9a767c3ca5dc53f0f50491a98508'
+    || review.baselineCommit !== 'cf857c19b0be64abb636cd6820ea0029c0c9a4f3'
+    || review.nativeProjection !== 'schema-free-apex-lightning' || review.orgBaselines
+    || Object.keys(apps).some(key => !equal(review.nativeInventories?.[key]?.presentComponents, [])))) fail('Buyer source changed.');
   if (!declared || !equal(Object.keys(declared).sort(), Object.keys(apps).sort())
-    || !equal([...manifest].sort(), components) || review.bootstrap || review.permissionSets?.length
+    || (!buyer && !equal([...manifest].sort(), components)) || review.bootstrap || review.permissionSets?.length
     || review.baselineMode !== 'read-only-owned-tree-inventory') fail('Expected the exact invoice package and all three orgs.');
   return Object.fromEntries(Object.entries(apps).map(([key, app]) => {
     const descriptor = declared[key];
@@ -114,9 +153,10 @@ export function invoiceAppPlacementDescriptors(review, manifest) {
     for (const phase of ['before', 'after']) {
       const file = descriptor[phase];
       if (!file || !equal(Object.keys(file).sort(), ['path', 'sha256']) || !isDigest(file.sha256)
-        || file.path !== `manifest/invoice-launcher-placement/${key}-${phase}.app-meta.xml`) fail('Invalid application artifact.');
+        || (buyer && file.sha256 !== buyerPins[key][phase === 'before' ? 0 : 1])
+        || file.path !== `manifest/${buyer ? 'buyer-invoice-sales-support' : 'invoice-launcher-placement'}/${key}-${phase}.app-meta.xml`) fail('Invalid application artifact.');
     }
-    return [key, { app, ...descriptor }];
+    return [key, { app, ...descriptor, ...(buyer && { buyer: true }) }];
   }));
 }
 
@@ -128,13 +168,24 @@ export function readInvoiceAppPlacement(descriptor, environmentKey, resolveSourc
     if (hash(bytes) !== artifact.sha256) fail('Reviewed application artifact changed.');
     files[phase] = bytes;
   }
-  assertInvoiceAppPlacementXml(files.before.toString('utf8'), files.after.toString('utf8'), { environmentKey });
+  if (descriptor.buyer) assertBuyerAssignment(files.before.toString('utf8'), files.after.toString('utf8'));
+  else assertInvoiceAppPlacementXml(files.before.toString('utf8'), files.after.toString('utf8'), { environmentKey });
   return files;
 }
 
-export function assertInvoiceAppPlacementReadback(expected, actual) {
+export function assertInvoiceAppPlacementReadback(expected, actual, buyer = false) {
   const recorded = appDocument(expected.toString('utf8'));
   const observed = appDocument(actual.toString('utf8'));
+  if (buyer) {
+    // Salesforce can insert the new profile entry in its own order.
+    // Only that exact row may move. Preserve all pre-existing rows in order.
+    const split = root => {
+      const rows = tags(root).filter(row => row.name === 'profileActionOverrides' && text(row, 'content') === buyerPage);
+      return [definition(root, new Set(rows)), rows.map(row => definition(row))];
+    };
+    if (!equal(split(recorded), split(observed))) fail('Sales Support application readback changed.');
+    return;
+  }
   const recordedRows = placement(recorded);
   const observedRows = placement(observed);
   if (recordedRows.size !== observedRows.size
