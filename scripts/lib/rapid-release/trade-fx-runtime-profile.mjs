@@ -1082,6 +1082,7 @@ export const NOM_B_DEVEE_POST_HK_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-de
 export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-worker-409';
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
 export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
+export const JOURNAL_DIAGNOSTIC_QUALIFICATION_ID = 'rapid-ff7fc24903f5-salesforce-journal-diagnostic';
 export const BUYER_ASSIGNMENT_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-buyer-sales-support-assignment';
 export const INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-invoice-trigger-devee-recovery-admission-v2';
 export const POST_INVOICE_GM_REASON_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-post-invoice-gm-reason-qualification';
@@ -1102,6 +1103,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID
   || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
+  || releaseId === JOURNAL_DIAGNOSTIC_QUALIFICATION_ID
   || releaseId === BUYER_ASSIGNMENT_QUALIFICATION_ID
   || releaseId === INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_PORT_CLEARANCE_QUALIFICATION_ID
@@ -1247,6 +1249,16 @@ export const POST_INVOICE_GM_REASON_RELEASE = Object.freeze({
     'tests/postInvoiceResolutionDatabase.test.js',
   ],
 });
+
+// The diagnostic handover must leave the verified NEW GLOBAL deployment unchanged.
+export const POST_GM_LIVE = Object.freeze({
+  ...NOM_B_OAUTH_PORT_CLEARANCE_LIVE,
+  sha: POST_INVOICE_GM_REASON_RELEASE.candidate.sha,
+  deploymentId: 'dpl_Dgu1TmRh8nuAR9GCUsRdnqW21Zz8',
+  schemaDigest: '05628329f3c378cc0d821b2efd47147b06fbe88610dadb3a50b152ac4b4b959b',
+});
+reporterHandoverAnchors.set(JOURNAL_DIAGNOSTIC_QUALIFICATION_ID,
+  [POST_INVOICE_GM_REASON_RELEASE.candidate, POST_GM_LIVE, 'SALESFORCE_JOURNAL_DIAGNOSTIC']);
 
 export function isPostInvoiceGmReasonContinuation(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, POST_INVOICE_GM_REASON_RELEASE));
