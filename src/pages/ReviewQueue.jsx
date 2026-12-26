@@ -18,7 +18,7 @@ import StatCard from '@/components/dashboard/StatCard';
 import StemDetailModal from '@/components/dashboard/StemDetailModal';
 import { matchesExceptionReviewSearch } from '@/lib/exceptionReviewSearch';
 import { classifyExceptionReviewStem } from '@/lib/exceptionReviewClassifier';
-import { readExceptionReviewWorkflow } from '@/lib/exceptionReviewWorkflow';
+import { completeExceptionScan, readExceptionReviewWorkflow } from '@/lib/exceptionReviewWorkflow';
 import {
   EXCEPTION_REVIEW_DATE_BASIS,
   buildExceptionReviewDateWindows,
@@ -41,8 +41,9 @@ const RIGHT_TABLE_HEADER = `${TABLE_HEADER} text-right`;
 const REVIEW_FILTERS = [
   { key: 'all', label: 'All exceptions' },
   { key: 'potential-delay', label: 'Potential Delay' },
-  { key: 'missing-buyer', label: 'Missing buyer invoice' },
-  { key: 'missing-supplier', label: 'Missing supplier invoice' },
+  { key: 'check-activity', label: 'Check STEM activity' },
+  { key: 'missing-buyer', label: 'Check buyer invoice amount' },
+  { key: 'missing-supplier', label: 'Check supplier invoice amount' },
   { key: 'negative-gross', label: 'Negative gross profit' },
 ];
 
@@ -115,6 +116,12 @@ export default function ReviewQueue() {
     setLoading(true);
     setError(null);
     const dateWindows = buildExceptionReviewDateWindows(yrs, mos);
+    const payload = {
+      mode: 'exception_review',
+      trendYear: THIS_YEAR,
+      dateBasis: EXCEPTION_REVIEW_DATE_BASIS,
+      dateWindows,
+    };
     let applySequence = 0;
     let workflowTask;
     const applyExceptionData = (res) => {
@@ -125,12 +132,14 @@ export default function ReviewQueue() {
       workflowTask = (async () => {
         try {
           if (res.data?.error) throw new Error(res.data.error);
+          const scan = await completeExceptionScan(res.data, payload, appClient.functions.invoke, isCurrent);
+          if (!scan || !isCurrent()) return;
           const workflow = await readExceptionReviewWorkflow(
-            (res.data?.recentStems || []).map(row => row.Id),
+            scan.recentStems.map(row => row.Id),
             { invoke: appClient.functions.invoke, isCurrent },
           );
           if (!workflow || !isCurrent()) return;
-          setData(res.data);
+          setData(scan);
           setResponseMeta(res.meta);
           setLastRefresh(new Date(res.meta?.cachedAt || Date.now()));
           setWorkflowByStemId(workflow.byStemId);
@@ -149,12 +158,7 @@ export default function ReviewQueue() {
     try {
       await requestExceptionData({
         name: 'salesforceDashboardFiltered',
-        payload: {
-          mode: 'exception_review',
-          trendYear: THIS_YEAR,
-          dateBasis: EXCEPTION_REVIEW_DATE_BASIS,
-          dateWindows,
-        },
+        payload,
         force: options.force,
         apply: applyExceptionData,
       });

@@ -265,7 +265,7 @@ export const EXCEPTION_REVIEW_METHODOLOGY = {
     },
     {
       title: 'Exception reasons',
-      body: 'The queue identifies missing buyer invoicing, missing supplier invoicing, negative gross profit, and Potential Delay. Potential Delay begins three days after the effective schedule end and requires at least one uncancelled STEM line product item.',
+      body: 'A zero or missing calculated amount prompts an invoice check. Verify the document in Salesforce before taking action. If there is no delivery, active line, active extra cost or invoice amount on either side, check STEM activity first. For those inactive STEMs, confirmed cancellation with no linked buyer or supplier documents clears the two invoice alerts. Negative profit stays visible independently. Potential Delay begins three days after the effective schedule end and requires at least one uncancelled STEM line product item.',
     },
     {
       title: 'Workflow ownership',
@@ -277,7 +277,7 @@ export const EXCEPTION_REVIEW_METHODOLOGY = {
     },
     {
       title: 'Refresh and export',
-      body: 'Refresh retrieves current Salesforce and workflow state. CSV export uses the displayed Delivery / Schedule rule and the current filtered exception set.',
+      body: 'Refresh reads every page of the selected Salesforce scope and then checks workflow status. If the scan is incomplete, refresh before acting. CSV export uses the displayed Delivery / Schedule rule and the current filtered exception set.',
     },
   ],
 };

@@ -8847,7 +8847,11 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
       .toLowerCase()
       .includes(normalizedCompanyKeyword.toLowerCase());
   const companyCondition = normalizedCompanyKeyword ? (companyMode === 'supplier' ? `Id IN (SELECT STEM__c FROM STEM_Line_Item__c WHERE Supplier_Name__c LIKE '${companyLike}' AND Cancelled__c = false)` : buyerNameField ? [`${buyerNameField} LIKE '${companyLike}'`, accountField ? `Account__r.Group_Name__c LIKE '${companyLike}'` : '', accountField ? `Account__r.Parent.Name LIKE '${companyLike}'` : ''].filter(Boolean).join(' OR ') : '') : '';
-  const baseWhereConditions = [effectiveWhere, companyCondition, interofficeCondition].filter(Boolean);
+  const cursor = exceptionReviewMode ? body.exceptionAfterId : null;
+  if (cursor != null && (typeof cursor !== 'string' || !/^[A-Za-z0-9]{18}$/.test(cursor))) {
+    throw appError('Invalid review cursor.', 400, 'INVALID_REVIEW_CURSOR');
+  }
+  const baseWhereConditions = [effectiveWhere, cursor ? `Id > '${cursor}'` : '', companyCondition, interofficeCondition].filter(Boolean);
   const baseWhere = combineWhereConditions(baseWhereConditions);
   const combinedWhere = combineWhereConditions([...baseWhereConditions, disputeCondition]);
   const whereClause = combinedWhere ? `WHERE ${combinedWhere}` : '';
@@ -8884,6 +8888,9 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
   if (fieldNames.includes('QLIK_Costs_Total_Cost__c')) plFields.push('QLIK_Costs_Total_Cost__c');
   if (fieldNames.includes('KeyStem__c')) plFields.push('KeyStem__c');
   if (fieldNames.includes('Port__c')) plFields.push('Port__c', 'Port__r.Name', 'Port__r.Country__c');
+  if (exceptionReviewMode && fieldNames.includes('Invoice_Status__c')) {
+    plFields.push('Invoice_Status__c', '(SELECT Id FROM Invoices__r LIMIT 1)', '(SELECT Id FROM Supplier_Invoices__r LIMIT 1)');
+  }
   if (exceptionScheduleMode) {
     for (const field of EXCEPTION_SCHEDULE_FIELDS) {
       if (!plFields.includes(field)) plFields.push(field);
@@ -8893,72 +8900,74 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
   const queries = [
     {
       soql: `SELECT COUNT(Id) total FROM stem__c ${whereClause}`,
-      softFail: true,
+      softFail: !exceptionReviewMode,
     },
     !exceptionReviewMode && hasStatus
       ? {
           soql: `SELECT Status__c val, COUNT(Id) total FROM stem__c ${whereClause} GROUP BY Status__c`,
-          softFail: true,
+          softFail: !exceptionReviewMode,
         }
       : null,
     !exceptionReviewMode && hasType
       ? {
           soql: `SELECT Type__c val, COUNT(Id) total FROM stem__c ${whereClause} GROUP BY Type__c`,
-          softFail: true,
+          softFail: !exceptionReviewMode,
         }
       : null,
     {
-      soql: `SELECT ${plFields.join(', ')} FROM stem__c ${whereClause} ORDER BY Delivery_Date__c DESC NULLS LAST, CreatedDate DESC LIMIT 3000`,
+      soql: exceptionReviewMode
+        ? `SELECT ${plFields.join(', ')} FROM stem__c ${whereClause} ORDER BY Id ASC LIMIT 750`
+        : `SELECT ${plFields.join(', ')} FROM stem__c ${whereClause} ORDER BY Delivery_Date__c DESC NULLS LAST, CreatedDate DESC LIMIT 3000`,
       limit: 3000,
-      softFail: true,
+      softFail: !exceptionReviewMode,
     },
     !exceptionReviewMode && hasDisputeStatus
       ? {
           soql: `SELECT COUNT(Id) total FROM stem__c WHERE Dispute_Status__c != 'No Dispute' AND Dispute_Status__c != null${baseWhere ? ` AND (${baseWhere})` : ''}`,
-          softFail: true,
+          softFail: !exceptionReviewMode,
         }
       : !exceptionReviewMode && hasDispute
         ? {
             soql: `SELECT COUNT(Id) total FROM stem__c WHERE Dispute__c = true${baseWhere ? ` AND (${baseWhere})` : ''}`,
-            softFail: true,
+            softFail: !exceptionReviewMode,
           }
         : null,
     !exceptionReviewMode && accountField
       ? {
           soql: `SELECT ${accountField} acct, COUNT(Id) cnt FROM stem__c ${whereClause} GROUP BY ${accountField}`,
-          softFail: true,
+          softFail: !exceptionReviewMode,
         }
       : null,
     !exceptionReviewMode && buyerAmountField
       ? {
           soql: `SELECT SUM(${buyerAmountField}) total FROM stem__c ${whereClause}`,
-          softFail: true,
+          softFail: !exceptionReviewMode,
         }
       : null,
     !exceptionReviewMode && supplierAmountField
       ? {
           soql: `SELECT SUM(${supplierAmountField}) total FROM stem__c ${whereClause}`,
-          softFail: true,
+          softFail: !exceptionReviewMode,
         }
       : null,
     !exceptionReviewMode && totalCostsField
       ? {
           soql: `SELECT SUM(${totalCostsField}) total FROM stem__c ${whereClause}`,
-          softFail: true,
+          softFail: !exceptionReviewMode,
         }
       : null,
     !exceptionReviewMode
       ? {
           soql: `SELECT Id, Delivery_Date__c, ${buyerAmountField || 'Total_Invoice_Amount__c'}, ${supplierAmountField || 'Total_Invoiced_Amount_From_Suppliers__c'}, ${totalCostsField || 'Costs_Total__c'}, QLIK_STEM_Line_Item_Total_Cost__c, QLIK_Costs_Total_Cost__c FROM stem__c ${whereClause} LIMIT 3000`,
           limit: 3000,
-          softFail: true,
+          softFail: !exceptionReviewMode,
         }
       : null,
     !exceptionReviewMode
       ? {
           soql: `SELECT Id, Delivery_Date__c${expectedDeliveryField ? `, ${expectedDeliveryField}` : ''}, ${buyerNameField ? `${buyerNameField}, ` : ''}${buyerAmountField || 'Total_Invoice_Amount__c'}, ${supplierAmountField || 'Total_Invoiced_Amount_From_Suppliers__c'}, QLIK_STEM_Line_Item_Total_Cost__c, QLIK_Costs_Total_Cost__c FROM stem__c ${monthlyWhereClause} LIMIT 3000`,
           limit: 3000,
-          softFail: true,
+          softFail: !exceptionReviewMode,
         }
       : null,
   ];
@@ -8973,6 +8982,12 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
   const allStemsRes = exceptionReviewMode ? recentRes : results[9];
   const monthlyStemsRes = results[10];
 
+  if (exceptionReviewMode) {
+    const remaining = totalRes.records?.[0]?.total;
+    if (!Number.isSafeInteger(remaining) || remaining < 0 || recentRes.records.length !== Math.min(750, remaining)) {
+      throw new Error('Incomplete Salesforce exception scan. Refresh the review.');
+    }
+  }
   const allStemIds = [...new Set([...(allStemsRes.records || []).map((s) => s.Id), ...(monthlyStemsRes.records || []).map((s) => s.Id)])];
   const stemById = {};
   for (const stem of [...(allStemsRes.records || []), ...(monthlyStemsRes.records || [])]) stemById[stem.Id] = stem;
@@ -8998,24 +9013,26 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
     if (hasSalesforceFormulaUom && lineItemUomField !== 'Unit_of_Measure__c') lineItemFields.push('Unit_of_Measure__c');
     if (productUomField) lineItemFields.push(`Product__r.${productUomField}`);
     const stemChunks = chunkIds(allStemIds);
+    const readBroker = !exceptionReviewMode || (await salesforceObjectFields({ objectName: 'STEM_Buyer_Broker__c' }))
+      .fields.some(field => field.name === 'Commission_Lumpsum__c');
     const [lineItemChunks, buyerBrokerChunks, extraCostChunks] = await Promise.all([
       compositeQueryRows(
         stemChunks.map((chunk) => {
           const inList = chunk.map((id) => `'${id}'`).join(',');
           return {
-            soql: `SELECT ${lineItemFields.join(', ')} FROM STEM_Line_Item__c WHERE STEM__c IN (${inList}) LIMIT 2000`,
-            limit: 2000,
-            softFail: true,
+            soql: `SELECT ${lineItemFields.join(', ')} FROM STEM_Line_Item__c WHERE STEM__c IN (${inList})${exceptionReviewMode ? '' : ' LIMIT 2000'}`,
+            limit: exceptionReviewMode ? Number.MAX_SAFE_INTEGER : 2000,
+            softFail: !exceptionReviewMode,
           };
         }),
       ),
-      compositeQueryRows(
+      !readBroker ? [] : compositeQueryRows(
         stemChunks.map((chunk) => {
           const inList = chunk.map((id) => `'${id}'`).join(',');
           return {
-            soql: `SELECT STEM__c, Commission_Lumpsum__c FROM STEM_Buyer_Broker__c WHERE STEM__c IN (${inList}) LIMIT 2000`,
-            limit: 2000,
-            softFail: true,
+            soql: `SELECT STEM__c, Commission_Lumpsum__c FROM STEM_Buyer_Broker__c WHERE STEM__c IN (${inList})${exceptionReviewMode ? '' : ' LIMIT 2000'}`,
+            limit: exceptionReviewMode ? Number.MAX_SAFE_INTEGER : 2000,
+            softFail: !exceptionReviewMode,
           };
         }),
       ),
@@ -9024,9 +9041,9 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
           const inList = chunk.map((id) => `'${id}'`).join(',');
           const identityFields = [extraCostFieldNames.has('Name') ? 'Name' : '', extraCostFieldNames.has('Description__c') ? 'Description__c' : '', extraCostProductLookup ? `${extraCostProductLookup.relationshipName}.Name` : '', extraCostSupplierLookup.valid ? extraCostSupplierField : '', extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Name` : '', extraCostSupplierLookup.valid && extraCostSupplierRelationship && accountFieldNameSet.has('Company_Code__c') ? `${extraCostSupplierRelationship}.Company_Code__c` : '', extraCostSupplierLookup.valid && extraCostSupplierRelationship && accountFieldNameSet.has('Inactive_Suspended__c') ? `${extraCostSupplierRelationship}.Inactive_Suspended__c` : ''].filter(Boolean);
           return {
-            soql: `SELECT Id, STEM__c, Supplier_Name__c, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Fixed__c, Unit_Price__c, Unit_Cost__c, Line_Total__c, Line_Total_Buy__c, Supplier_Invoice__c, Cancelled__c${identityFields.length ? `, ${identityFields.join(', ')}` : ''} FROM STEM_Extra_Cost__c WHERE STEM__c IN (${inList}) LIMIT 2000`,
-            limit: 2000,
-            softFail: true,
+            soql: `SELECT Id, STEM__c, Supplier_Name__c, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Fixed__c, Unit_Price__c, Unit_Cost__c, Line_Total__c, Line_Total_Buy__c, Supplier_Invoice__c, Cancelled__c${identityFields.length ? `, ${identityFields.join(', ')}` : ''} FROM STEM_Extra_Cost__c WHERE STEM__c IN (${inList})${exceptionReviewMode ? '' : ' LIMIT 2000'}`,
+            limit: exceptionReviewMode ? Number.MAX_SAFE_INTEGER : 2000,
+            softFail: !exceptionReviewMode,
           };
         }),
       ),
@@ -9036,6 +9053,7 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
     extraCosts = extraCostChunks.flat();
   }
 
+  const activeExtras = new Set(extraCosts.filter(row => row.Cancelled__c === false).map(row => row.STEM__c));
   const lineItemSellByStem = {};
   const extraCostSellByStem = {};
   const extraCostBuyByStem = {};
@@ -9305,9 +9323,15 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
         });
       }
     }
+    const { Invoices__r, Supplier_Invoices__r, ...reviewStem } = stem;
     return {
-      ...stem,
+      ...reviewStem,
       ...(buyerNameField && buyerAccount.Inactive_Suspended__c === true ? { [buyerNameField]: 'Account unavailable' } : {}),
+      ...(exceptionReviewMode ? {
+        _ReviewNoDocuments: (Invoices__r === null || Invoices__r?.totalSize === 0) && (Supplier_Invoices__r === null || Supplier_Invoices__r?.totalSize === 0),
+        _ReviewNoActiveItems: !stem.Delivery_Date__c && !stemsWithUncancelledLineProductItems.has(stem.Id)
+          && !activeExtras.has(stem.Id) && !Number(stem[bf]) && !Number(stem[sf2]),
+      } : {}),
       [bf]: calc.buyer ?? null,
       [sf2]: calc.supplier || null,
       _Buyer_Group: buyerGroup,
@@ -9478,6 +9502,8 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
   }).length;
 
   return {
+    ...(exceptionReviewMode ? { exceptionNextId: totalRes.records[0].total > recentRes.records.length
+      ? recentRes.records.at(-1).Id : null } : {}),
     mode: requestMode,
     stemTotal: totalRes.records?.[0]?.total ?? 0,
     accountCount: accountsRes.records ? accountsRes.records.filter((r) => r.acct != null).length : null,
