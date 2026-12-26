@@ -29,7 +29,7 @@ import { TRADE_FX_SIGNED_RUNTIME_PROFILE, TRADE_FX_CONTINUATION_RUNTIME_PROFILE,
   usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, usesTradeFxDedicatedReporter, usesStaffPaymentReporterSuccessor, activatesStaffPaymentReporter, retainsStaffPaymentReporter, stemFixedPaymentLayoutReleaseId, STEM_FIXED_STAFF_PAYMENT_BASELINE, staffPaymentReleaseSuffix,
   tradeFxRuntimeProfileBinding, assertTradeFxRuntimeContinuity, assertTradeFxRuntimeDeployment, inheritsStemFixedReporter,
   appReporterReleaseForCandidate, dedicatedReporterSchemaDigest, isReleaseListReporterContinuation, isTermsPilot,
-  isPostInvoiceGmReasonContinuation,
+  isContractRegister, isPostInvoiceGmReasonContinuation,
   isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, ordinaryAppReporterReleaseId } from './lib/rapid-release/trade-fx-runtime-profile.mjs';
 import { withTradeFxNativeEntrySettings } from './lib/rapid-release/trade-fx-entry-settings.mjs';
 import { withTradeFxNativeReportingGrant } from './lib/rapid-release/trade-fx-reporting-grant.mjs';
@@ -68,7 +68,7 @@ async function context(manifest, env) {
 // the prerequisite result is known. The later promotion check requires its schema digest.
 export function canReadBackReleaseListMigration({ manifest, manifestHash, phase, staged, current, records }) {
   if (phase !== 'pre-prerequisites' || (!isReleaseListReporterContinuation(manifest) && !isTermsPilot(manifest)
-    && !isPostInvoiceGmReasonContinuation(manifest))
+    && !isContractRegister(manifest) && !isPostInvoiceGmReasonContinuation(manifest))
     || manifestHash !== digest(manifest) || !staged?.id || staged.sha !== manifest.candidate.sha
     || staged.buildId !== manifest.build.buildId || current.currentDeploymentId !== manifest.previous.deploymentId
     || current.sha !== manifest.previous.sha || current.configurationDigest !== manifest.previous.configurationDigest) return false;

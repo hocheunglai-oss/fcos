@@ -827,13 +827,15 @@ export function carriesTermsPilot(manifest) {
   return isPortClearanceCurrencyEvidence(manifest) || isHkItemizedVariableCharges(manifest) || isVariableChargeGmEditor(manifest) || isDisabledNomBFilingClient(manifest) || isDashboardSelectedYearLineageRecovery(manifest) || isTermsPilot(manifest) || isEmailRouterDestinationContinuation(manifest)
     || isAiModelCatalogContinuation(manifest) || isBuyerInvoiceOverdueContinuation(manifest)
     || isOutlookTermsRecovery(manifest) || isOutlookNativeHandoffFix(manifest) || isBimcoReview(manifest)
-    || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest) || isPostInvoiceGmReasonContinuation(manifest)
+    || isVariableChargeBdnDelivery(manifest) || isVariableChargePairedGmContinuation(manifest) || isContractRegister(manifest) || isPostInvoiceGmReasonContinuation(manifest)
     || isDecemberDashboardPilotRecovery(manifest) || isOutlookStartupContinuation(manifest) || isKenNomBWeeklyContinuation(manifest) || isPendingTraderContinuation(manifest);
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
+  if (isContractRegister(manifest) && deployment.id !== manifest.previous.deploymentId)
+    enforce(Array.isArray(deployment.env) && deployment.env.includes('FCOS_CONTRACT_REGISTER'), 'CONTRACT_REGISTER_DISABLED');
   if ((!isPortClearanceCurrencyEvidence(manifest) && !isHkItemizedVariableCharges(manifest) && !isVariableChargeGmEditor(manifest) && !isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
-    && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest) && !isPostInvoiceGmReasonContinuation(manifest)
+    && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest) && !isContractRegister(manifest) && !isPostInvoiceGmReasonContinuation(manifest)
     && !isDecemberDashboardPilotRecovery(manifest) && !isOutlookStartupContinuation(manifest) && !isKenNomBWeeklyContinuation(manifest) && !isPendingTraderContinuation(manifest))
     || (deployment.meta?.githubCommitSha !== manifest.candidate.sha
     && deployment.id !== manifest.previous.deploymentId)) return;
@@ -1082,6 +1084,7 @@ export const NOM_B_DEVEE_POST_HK_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-de
 export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-worker-409';
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
 export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
+export const CONTRACT_REGISTER_QUALIFICATION_ID = 'rapid-ff7fc24903f5-contract-register-qualification';
 export const JOURNAL_DIAGNOSTIC_QUALIFICATION_ID = 'rapid-ff7fc24903f5-salesforce-journal-diagnostic';
 export const BUYER_ASSIGNMENT_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-buyer-sales-support-assignment';
 export const INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID = 'rapid-3fe4ba1ff2ec-invoice-trigger-devee-recovery-admission-v2';
@@ -1103,6 +1106,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID
   || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
+  || releaseId === CONTRACT_REGISTER_QUALIFICATION_ID
   || releaseId === JOURNAL_DIAGNOSTIC_QUALIFICATION_ID
   || releaseId === BUYER_ASSIGNMENT_QUALIFICATION_ID
   || releaseId === INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID
@@ -1264,12 +1268,35 @@ export function isPostInvoiceGmReasonContinuation(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, POST_INVOICE_GM_REASON_RELEASE));
 }
 
+reporterHandoverAnchors.set(CONTRACT_REGISTER_QUALIFICATION_ID,
+  [POST_INVOICE_GM_REASON_RELEASE.candidate, POST_GM_LIVE, 'CONTRACT_REGISTER']);
+export const CONTRACT_REGISTER_PREREQUISITES = Object.freeze({
+  adapter: 'contract-renewal-migration',
+  adapterDigest: '2b0245d60652c27af12bfd2fda4f298cd85956f6b04b0652b40c68c5571fc2e4',
+  plan: { migrations: [{ path: 'supabase/migrations/20261226000100_terms_claim_renewal.sql', digest: 'bf0b7fdd28fd79597d4e101e5c280dae809183d131a39f1ce27c4f6afe758709' }] },
+});
+export const CONTRACT_REGISTER_RELEASE = Object.freeze({
+  releaseId: 'rapid-96754bc57725-contract-register',
+  candidate: {
+    sha: '96754bc577253fb521959497972e1a66065fe301',
+    sourceDigest: '7efba943093f5e9f26676982f686a0b3e60ca1299c98ff53357647b6b7c612c6',
+    lockDigest: POST_INVOICE_GM_REASON_RELEASE.candidate.lockDigest,
+  },
+  previous: POST_GM_LIVE,
+  paths: ['api/_contractRegister.js', 'api/_termsManagement.js', 'scripts/archive-terms-private.mjs',
+    'src/components/terms/ContractRegister.jsx', 'src/pages/TermsManagement.jsx',
+    'supabase/migrations/20261226000100_terms_claim_renewal.sql', 'tests/contractRegister.test.js'],
+});
+export function isContractRegister(manifest) {
+  return Boolean(manifest && matchesReporterContinuation(manifest, CONTRACT_REGISTER_RELEASE));
+}
+
 const outlookNativeHandoffBaselines = new Map([
   ['a778db43dc2ea60677f052e9844d6e51d8308c90', OUTLOOK_NATIVE_HANDOFF_LIVE],
   ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
 ]);
 
-const appReporterReleases = [POST_INVOICE_GM_REASON_RELEASE, PENDING_TRADER_RELEASE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
+const appReporterReleases = [CONTRACT_REGISTER_RELEASE, POST_INVOICE_GM_REASON_RELEASE, PENDING_TRADER_RELEASE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -1481,7 +1508,7 @@ export function isReleaseListControllerQualification(manifest) {
 }
 
 export function requiresMonthlyOfficeWorkbookSmoke(manifest) {
-  return isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
+  return isContractRegister(manifest) || isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isMonthlyOfficeReporterContinuation(manifest) || isDashboardReporterContinuation(manifest)
     || isNomBWeeklyReporterContinuation(manifest) || isCiaReporterContinuation(manifest)
     || isReleaseListReporterContinuation(manifest) || isOrdinaryAppReporterContinuation(manifest)
     || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
@@ -1492,7 +1519,7 @@ export function requiresDedicatedReporterPrerequisiteReadback(manifest) {
   return isReleaseListReporterContinuation(manifest) || isTermsPilot(manifest)
     || isEmailRouterDestinationContinuation(manifest) || isAiModelCatalogContinuation(manifest)
     || isVariableChargePairedGmContinuation(manifest) || isPendingTraderContinuation(manifest)
-    || isPostInvoiceGmReasonContinuation(manifest);
+    || isContractRegister(manifest) || isPostInvoiceGmReasonContinuation(manifest);
 }
 
 export function dedicatedReporterSchemaDigest(manifest, phase, manifestHash, prerequisite) {
@@ -1740,6 +1767,16 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && isDeepStrictEqual(paths, pin.paths), 'PENDING_TRADER_REPORTER_SCOPE_INVALID');
     return;
   }
+  if (pin === CONTRACT_REGISTER_RELEASE) {
+    enforce(isContractRegister({ runtimeProfile: profile, releaseId, candidate, previous })
+      && isDeepStrictEqual(prerequisites, CONTRACT_REGISTER_PREREQUISITES)
+      && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === true && selection.normalRole === true
+      && selection.broad === true && isDeepStrictEqual(selection.modules, pilotModules)
+      && isDeepStrictEqual(paths, pin.paths), 'CONTRACT_REGISTER_REPORTER_SCOPE_INVALID');
+    return;
+  }
   if (pin === POST_INVOICE_GM_REASON_RELEASE) {
     enforce(isPostInvoiceGmReasonContinuation({ runtimeProfile: profile, releaseId, candidate, previous })
       && isDeepStrictEqual(prerequisites, POST_INVOICE_GM_REASON_PREREQUISITES)
@@ -1916,6 +1953,7 @@ export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
     enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
   }
   return [
+    ...(isContractRegister(manifest) ? ['--env', 'FCOS_CONTRACT_REGISTER=enabled'] : []),
     ...(carriesTermsPilot(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
       '--env', 'FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'] : []),
     ...(isDisabledNomBFilingClient(manifest) ? ['--env', 'FCOS_ENABLE_NOMINATION_FILING=false'] : []),

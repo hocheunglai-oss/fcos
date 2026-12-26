@@ -143,6 +143,16 @@
       "databaseWrite": true
     },
     {
+      "id": "contract-renewal-migration",
+      "status": "qualified",
+      "sourceDigest": "2b0245d60652c27af12bfd2fda4f298cd85956f6b04b0652b40c68c5571fc2e4",
+      "path": "scripts/lib/rapid-release/contract-renewal-adapter.mjs",
+      "salesforce": false,
+      "database": true,
+      "databaseWrite": true,
+      "supportsDeferredStage": false
+    },
+    {
       "id": "terms-pilot-migration",
       "status": "qualified",
       "sourceDigest": "cd83c36e12f151375b43d0c3fd1dc47e0b9384090ddc6e131818c956aa3bd625",

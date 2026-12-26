@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 10,
+  "previousSupplementSha256": "fd1e22aef89b183521dbee6723839cc817b0fd2329209e290b774ad281cece9f",
+  "sourceBindingsSha256": "75207edeeba173c6bee65c72a74ced848da8c8c13d8b476ffda7d8074621fceb",
+  "sources": [
+    {
+      "path": ".codex/control-policy.json",
+      "retainedSource": "installation-controls-v1.json",
+      "currentOid": "ec7d6c062afd1aa3c9126cfed5d13af5da3f1e87",
+      "currentSha256": "c85ca072f0dd1a239ab1531be84c9d9842c2287be2db7d35f7ea9a8982711e60",
+      "currentByteLength": 1423
+    },
+    {
+      "path": ".codex/control-validation.mjs",
+      "retainedSource": "installation-controls-v1.json",
+      "currentOid": "a42ac98414a49c7abc8c43ea531046d65b06d2ac",
+      "currentSha256": "f352ead69ccf6ad07899906df5adbcef31ab8742ad1076989cbb2747b204be2c",
+      "currentByteLength": 5447
+    },
+    {
+      "path": ".codex/setup.mjs",
+      "retainedSource": "installation-setup-v7.pack",
+      "currentOid": "cfc04f0e96bc5887186465f0e5a2bcaa5f7213ab",
+      "currentSha256": "6c76899decacf9137f3d505cd2c98f7ff03868775e3102986b58a4e45abe78d4",
+      "currentByteLength": 9861
+    }
+  ]
+}

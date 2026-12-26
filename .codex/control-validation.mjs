@@ -62,6 +62,7 @@ export function verifyCodexControls(root) {
       'salesforce.production', 'salesforce.sharedMirror', 'googleDrive.marketReports'];
     const outlookPilot = 'outlook.pilot.sha256.cfe1d790d2f567134cc9b1a5432e7f25b4c7b48b7f9fbada2c5c88d2168b5968';
     if (policy.revision >= 8) connections.push(outlookPilot);
+    if (policy.revision >= 14) connections.push('salesforce.fcosfxuat');
     if (!profiles || Object.keys(profiles).length !== connections.length
         || connections.some((connection) => !['Otto', 'Vincent'].includes(profiles[connection]))
         || (policy.revision >= 8 && profiles[outlookPilot] !== 'Otto')) {
