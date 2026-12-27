@@ -7,7 +7,7 @@ import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
-  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
+  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview, nomBPairedPilotStage, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
   outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
@@ -808,7 +808,9 @@ function isKenNomBWeeklyContinuation(manifest) {
 
 function isDisabledNomBFilingClient(manifest) {
   const scope = routineReporterScope(manifest?.paths);
-  return scope === 'nom-b-disabled-filing-client' || scope === nomBDisabledFilingHongKong.scope;
+  return scope === 'nom-b-disabled-filing-client' || scope === nomBDisabledFilingHongKong.scope || scope === nomBPairedPilotStage.scope
+    || manifest?.candidate?.sha === nomBPairedPilotStage.candidate.sha
+    || manifest?.releaseId === routineReporterReleaseId(nomBPairedPilotStage.candidate.sha);
 }
 
 function isPortClearanceCurrencyEvidence(manifest) {
@@ -1354,7 +1356,8 @@ reporterHandoverAnchors.set(DISABLED_REVIEW_QUALIFICATION_ID,
   [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'DISABLED_OUTLOOK_AFTER_REVIEW']);
 
 export function isDisabledAfterReview(manifest) {
-  return manifest?.candidate?.sha === nomBDisabledAfterReview.candidate.sha
+  const candidate = manifest?.candidate?.sha;
+  return [nomBDisabledAfterReview.candidate.sha, nomBPairedPilotStage.candidate.sha].includes(candidate)
     && isRoutineAppReporterContinuation(manifest) && isDisabledNomBFilingClient(manifest);
 }
 
@@ -1678,6 +1681,14 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     return;
   }
   const routineScope = routineReporterScope(paths);
+  const pilot = nomBPairedPilotStage;
+  if (routineScope === pilot.scope || candidate?.sha === pilot.candidate.sha
+    || releaseId === routineReporterReleaseId(pilot.candidate.sha)) {
+    enforce(routineScope === pilot.scope && releaseId === routineReporterReleaseId(pilot.candidate.sha)
+      && Object.entries(pilot.candidate).every(([key, value]) => candidate?.[key] === value)
+      && Object.entries(EXCEPTION_REVIEW_LIVE).every(([key, value]) => previous?.[key] === value)
+      && isDeepStrictEqual(selection?.modules, pilotModules), 'NOM_B_PAIRED_PILOT_STAGE_SCOPE_INVALID');
+  }
   if (routineScope === outlookStartupScope || candidate?.sha === outlookStartupRelease.candidate.sha
     || releaseId === routineReporterReleaseId(outlookStartupRelease.candidate.sha)) {
     enforce(isOutlookStartupContinuation({ runtimeProfile: profile, releaseId, candidate, paths })

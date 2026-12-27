@@ -23,6 +23,7 @@ export const dashboardGpAxisPaths = Object.freeze([
 ]);
 
 export const outlookStartupScope = 'outlook-startup-nom-b';
+export const nomBPairedPilotScope = 'nom-b-paired-pilot-stage';
 
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
@@ -60,6 +61,29 @@ export const reviewedRoutineReporterBlobs = Object.freeze({
     ['api/outlook/nomination-filing.js', '06db09870ea8c2b321fe87750582eb9755700a1f', '1a8087bf5afd4143796f0ab34527835fa82ca4c6'],
     ['tests/outlookNominationPilotSalesforce.test.js', null, '484ba3078061ccc553c1b07533c3015695bdf59e'],
     ['tests/outlookPilotMailbox.test.js', '3529a4f3dc375a34890ec1284be358a25efebf13', '9dfbc33581102c5b465e0401871198787ceb26bd'],
+  ],
+  [nomBPairedPilotScope]: [
+    ['api/_nominationFiling.js', '17618cc2dab482e198374d6b8382ec56cbaf547f', '2e609816192611a3d9a2a47ed6bfb458a30f914f'],
+    ['api/_nominationFilingLedger.js', '77ddf7453495865fca486313427ed8b64e4b9440', '77b995c5afc1a23ac1557702566462f1e7f97c24'],
+    ['api/_nominationPilotPair.js', null, 'e47e9b8b6ed34b8109ebe8521cc5cfc4f9063225'],
+    ['api/_nominationPilotSalesforce.js', null, '76aa6cdd6fbeb2fa847abb893a8da8558e39d886'],
+    ['api/outlook/nomination-filing.js', '06db09870ea8c2b321fe87750582eb9755700a1f', '8d9a9d01af2ecab0fc94ceaa111d318ec9417af1'],
+    ['e2e/outlook-pilot-review.spec.js', null, '97e7b88e4f1f57071a3d269d5e0310f95a394c18'],
+    ['scripts/lib/nom-b-pilot-grants.mjs', null, '4e0fe6490b5e33b9a52afb2e505885c956ef41d7'],
+    ['src/outlook/hostedSources.js', 'f6ff30314ddfe119b8d348c2ab0b05cff7f5d8c3', '8da52d713ab4164555af30acca7be92ea132834e'],
+    ['src/outlookFiling/api.js', '058aa6d22005ae748ff1900e0aa87752215bed35', 'bcd10f89279f5d2f906a86e70ab444729920dc56'],
+    ['src/outlookFiling/review.jsx', '2cb75f488b17e24f092a12b53c53d6d99b577e6d', '01376fd6b5cc0aa4dac5cc99fabce1c90d5d095f'],
+    ['src/outlookFiling/startupReview.jsx', '038b480fa23abb8b803ea2e9ef7cd25e04a04ce3', '947c92c238c7129cb775e049526fef6c8d3143b7'],
+    ['tests/authenticatedBodyLimits.test.js', '0958cc06faad8969b81e9e7fb723f98d68a69f07', '148f03fd9e391bffb304d1515dfbb6b3054f10b7'],
+    ['tests/outlookHostedFilingConnection.test.js', 'fbb9db16f90560009cab5c534b111b5372e60d16', '09c56fd17bcc602eb0876d32f760335a8094a6d7'],
+    ['tests/outlookHostedSources.test.js', '4ab56e2a1a343f48515a06027bd4367d6bb713d4', '1ed8ffd0b6a67442999e398b5b4d9b345fc49927'],
+    ['tests/outlookNominationPilotSalesforce.test.js', null, '72f75b07037a924d59e2fe50ea681f41df6c9ab6'],
+    ['tests/outlookPilotGrantPlan.test.js', null, '3412025b4d08f6806a2b97021c0542318ee7e6a7'],
+    ['tests/outlookPilotLifecycle.test.js', null, 'de0ef6b1f2208bdeab5cdc75ef92a5e916b056e4'],
+    ['tests/outlookPilotMailbox.test.js', '3529a4f3dc375a34890ec1284be358a25efebf13', '261d347ed4b73c5c777cb37e4ec8500b4fdbecda'],
+    ['tests/outlookPilotPair.test.js', null, 'ba7b89a3b669fba78d67a2be6edf8e8a32df4258'],
+    ['tests/outlookPilotPdf.test.js', null, 'a81d582f22a4ed41d5690cf45a0ca1bde01bd79b'],
+    ['tests/outlookStartupIdentity.test.js', '946e22f8f3b2aca4c6b6c63e193abab9e1ba1956', '437eae6599dc3dd222401fd08000d6a9d1c18332'],
   ],
   'nom-b-disabled-filing-hong-kong': [
     ['api/_nominationPilotSalesforce.js', null, '7d878e95335a2ab81412b578e585a277f3702c7c'],
@@ -286,6 +310,20 @@ export const nomBDisabledAfterReview = Object.freeze({
     sha: '00d0d3f474bd3cce2e3df71c1fb421648c69876b',
     sourceDigest: '7f78bef120c46ead78ee0f7d5924fe84b81c1c4483a65bff639529a3c492976f',
     lockDigest: nomBDisabledFilingHongKong.candidate.lockDigest,
+  }),
+});
+export const nomBPairedPilotStage = Object.freeze({
+  scope: nomBPairedPilotScope,
+  prNumber: 578,
+  previousSha: 'f8c2d64b9f8b33631c5ee7507083d06bbd323aee',
+  previousRef: 'codex/exception-review-completeness',
+  intermediateRef: 'codex/nom-b-disabled-after-exceptions',
+  headRef: 'codex/nom-b-pilot-pdf-binding',
+  commits: Object.freeze([nomBDisabledAfterReview.candidate.sha, 'b348132fbe53e9e9c17d08c7374a0f7f721b4204', '1e30b4b3470bb8952b9ca49e0a46c8f78c19dc02']),
+  candidate: Object.freeze({
+    sha: '1e30b4b3470bb8952b9ca49e0a46c8f78c19dc02',
+    sourceDigest: '75cfeccf555c264b5eea2dd7d5c069c8964c18543b908c3c7bd45f07172b42f5',
+    lockDigest: '8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5',
   }),
 });
 // The original Dashboard staging journal contains only its preflight failure.
