@@ -7,7 +7,7 @@ import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
-  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
+  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
   outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
@@ -832,7 +832,7 @@ export function carriesTermsPilot(manifest) {
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if (isExceptionReviewRelease(manifest) || isRenewalScheduler(manifest) || (isContractRegister(manifest) && deployment.id !== manifest.previous.deploymentId))
+  if (isDisabledAfterReview(manifest) || isExceptionReviewRelease(manifest) || isRenewalScheduler(manifest) || (isContractRegister(manifest) && deployment.id !== manifest.previous.deploymentId))
     enforce(Array.isArray(deployment.env) && deployment.env.includes('FCOS_CONTRACT_REGISTER'), 'CONTRACT_REGISTER_DISABLED');
   if ((!isPortClearanceCurrencyEvidence(manifest) && !isHkItemizedVariableCharges(manifest) && !isVariableChargeGmEditor(manifest) && !isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest) && !usesContractRegister(manifest) && !isPostInvoiceGmReasonContinuation(manifest)
@@ -1084,6 +1084,7 @@ export const NOM_B_DEVEE_POST_HK_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-de
 export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-worker-409';
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
 export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
+export const DISABLED_REVIEW_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-disabled-outlook-qualification';
 export const REVIEW_QUALIFICATION_ID = 'rapid-8e4eabef4c20-exception-review-qualification';
 export const RENEWAL_QUALIFICATION_ID = 'rapid-96754bc57725-renewal-qualification';
 export const CONTRACT_REGISTER_QUALIFICATION_ID = 'rapid-ff7fc24903f5-contract-register-qualification';
@@ -1108,6 +1109,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID
   || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
+  || releaseId === DISABLED_REVIEW_QUALIFICATION_ID
   || releaseId === REVIEW_QUALIFICATION_ID
   || releaseId === RENEWAL_QUALIFICATION_ID
   || releaseId === CONTRACT_REGISTER_QUALIFICATION_ID
@@ -1344,8 +1346,20 @@ export function isExceptionReviewRelease(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, REVIEW_RELEASE));
 }
 
+export const EXCEPTION_REVIEW_LIVE = Object.freeze({
+  ...RENEWAL_LIVE, sha: REVIEW_RELEASE.candidate.sha,
+  deploymentId: 'dpl_EWNkTPHMSQxd2sHZWPrg5KA2JYk6',
+});
+reporterHandoverAnchors.set(DISABLED_REVIEW_QUALIFICATION_ID,
+  [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'DISABLED_OUTLOOK_AFTER_REVIEW']);
+
+export function isDisabledAfterReview(manifest) {
+  return manifest?.candidate?.sha === nomBDisabledAfterReview.candidate.sha
+    && isRoutineAppReporterContinuation(manifest) && isDisabledNomBFilingClient(manifest);
+}
+
 export function usesContractRegister(manifest) {
-  return isContractRegister(manifest) || isRenewalScheduler(manifest) || isExceptionReviewRelease(manifest);
+  return isContractRegister(manifest) || isRenewalScheduler(manifest) || isExceptionReviewRelease(manifest) || isDisabledAfterReview(manifest);
 }
 
 const outlookNativeHandoffBaselines = new Map([
@@ -1690,10 +1704,11 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, dashboardSelectedYearLineageRecoveryId].includes(releaseId)
     || /^rapid-[a-f0-9]{12}-routine-app-v1$/u.test(releaseId || '')) {
     const needed = ['cashflow_forecast', 'dashboard', 'markets', 'settings', 'buyer_invoices'];
+    const afterReview = candidate.sha === nomBDisabledAfterReview.candidate.sha;
     const afterPortClearance = candidate.sha === nomBDisabledFilingAfterPortClearance.candidate.sha;
-    if (routineScope === nomBDisabledFilingHongKong.scope || candidate.sha === nomBDisabledFilingHongKong.candidate.sha || afterPortClearance) {
-      const reviewed = afterPortClearance ? nomBDisabledFilingAfterPortClearance : nomBDisabledFilingHongKong;
-      const baseline = afterPortClearance ? NOM_B_OAUTH_PORT_CLEARANCE_LIVE : NOM_B_DEVEE_POST_HK_LIVE;
+    if (routineScope === nomBDisabledFilingHongKong.scope || candidate.sha === nomBDisabledFilingHongKong.candidate.sha || afterPortClearance || afterReview) {
+      const reviewed = afterReview ? nomBDisabledAfterReview : afterPortClearance ? nomBDisabledFilingAfterPortClearance : nomBDisabledFilingHongKong;
+      const baseline = afterReview ? EXCEPTION_REVIEW_LIVE : afterPortClearance ? NOM_B_OAUTH_PORT_CLEARANCE_LIVE : NOM_B_DEVEE_POST_HK_LIVE;
       enforce(routineScope === reviewed.scope
         && Object.entries(reviewed.candidate).every(([key, value]) => candidate[key] === value)
         && Object.entries(baseline).every(([key, value]) => previous?.[key] === value)
