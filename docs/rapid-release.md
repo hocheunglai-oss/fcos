@@ -290,6 +290,14 @@ Original Salesforce run `52132287754`, attempt 1, installed the two reviewed Ape
 
 After protected activation use the routine Salesforce preparation command on the original manifest (`9bdf7ee1`) and frozen review source `11aed656`. Reconcile validation `0AfHF000007SmTt0AK` and Quick Deploy `0AfHF000007SmVV0A0` before publishing to the shared mirror. The recovery refuses a DEVEE resubmission, preserves the submitted package and source bytes, and permits only one continuation. A changed journal, mismatched export, second continuation or unverified original job requires reconciliation before any further write. The Production decision remains separate.
 
+### Signed Outlook rehearsal for PR #578
+
+Use the dedicated hosted-pair handover on unchanged FCOS `f8c2d64b`. Verify the previous activation, the closed rehearsal, the disabled Preview smoke receipt and the installed bridge release before acquiring both locks. The active checkout must match the controller. Keep both FCOS Previews protected and leave Production Outlook filing off.
+
+Run `node scripts/release-outlook-devee-pair.mjs preflight <private-input-path>` to verify the exact install and removal archives, successful check-only job and absence of temporary components. The isolated Outlook startup project serves the pinned worker only during its supervised window. It accepts one signed body and one PDF from the dedicated pilot. The only filing endpoint available to the worker rolls back each transaction. Keep the signing key on the operator Mac.
+
+After verifying both signed captures, run the same command with `rehearse`. It binds the journal to this deployment, enrollment, operation and deadline, and checks that the related and unrelated nominations are distinct. The grant must reject the unrelated nomination and both swapped documents. Both positive cases require received status and restored snapshots. A lost response permits reading the original operation only. Use `cleanup` for recovery. Verify Salesforce access removal, fixture removal and metadata removal independently of retirement of the operator, uploads, identity settings and isolated alias. Retain the sanitized journal. This rehearsal has no Production activation step.
+
 ### DEVEE-only NOM B rollback rehearsal
 
 The dedicated rehearsal uses the exact install and removal package digests and the two reviewed PDF hashes in the protected controller. It requires a finalized handover for this rehearsal on the active controller, the shared staging and DEVEE locks, the isolated GitHub identity and the verified DEVEE administrator CLI. The handover qualifies the unchanged live FCOS build. The rehearsal changes temporary DEVEE metadata, access and synthetic fixtures only.

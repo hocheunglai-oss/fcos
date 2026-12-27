@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, requireCondition as check } from './contract.mjs';
+import { pair, pairHash } from './outlook-devee-pair.mjs';
 import { deveeRollbackMetadata } from './outlook-devee-wire.mjs';
 export { deveeRollbackMetadata } from './outlook-devee-wire.mjs';
 
@@ -77,10 +78,11 @@ export function originalInstallOwnerReceipt(intentRecord, submissionRecord) {
 const toArray = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const sameMembers = members => [...members].sort().join(',') === [...expectedMembers].sort().join(',');
 
-export function readDeveeRollbackArchives({ installPath, removePath }) {
+export function readDeveeRollbackArchives({ installPath, removePath }, planHash) {
+  const selected = planHash === pairHash ? pair.metadata : deveeRollbackMetadata;
   const install = readFileSync(installPath), remove = readFileSync(removePath);
-  check(digest(install) === deveeRollbackMetadata.installSha256
-    && digest(remove) === deveeRollbackMetadata.removeSha256, 'DEVEE_ROLLBACK_ARCHIVE_MISMATCH');
+  check(digest(install) === selected.installSha256
+    && digest(remove) === selected.removeSha256, 'DEVEE_ROLLBACK_ARCHIVE_MISMATCH');
   return { install, remove };
 }
 
@@ -161,7 +163,9 @@ export async function assertDeveeDependencyQueries({ queries, submitBatch }) {
   }
 }
 
-export function createDeveeRollbackMetadataClient({ command = 'sf', env, cwd }) {
+export function createDeveeRollbackMetadataClient({ command = 'sf', env, cwd, planHash }) {
+  const scoped = planHash === pairHash;
+  const selected = scoped ? pair.metadata : deveeRollbackMetadata;
   function sf(args, timeout = 60000) {
     let raw;
     try {
@@ -211,10 +215,15 @@ export function createDeveeRollbackMetadataClient({ command = 'sf', env, cwd }) 
 
   function assertInstalled(installed) {
     verifyIdentity();
+    if (scoped) {
+      const tests = query("SELECT Body,Status,ApiVersion FROM ApexClass WHERE Name='FCOSNominationFilingRestTest'", true);
+      check(tests.length === 1 && tests[0].Status === 'Active' && tests[0].ApiVersion === 67
+        && matchesDeveeRollbackClassBody(tests[0].Body, pair.bridgeTest), 'DEVEE_PAIR_PERMANENT_TEST_DRIFT');
+    }
     const rows = query(`SELECT Id,Name,Body,Status,ApiVersion FROM ApexClass WHERE Name IN ('${endpoint}','${endpointTest}','FCOSNominationFilingRest')`, true);
     const bridge = rows.find(row => row.Name === 'FCOSNominationFilingRest');
     const [guard, otherGuard] = query("SELECT Body,Status FROM ApexTrigger WHERE Name='FCOSNominationReceiptGuard'", true);
-    check(bridge?.Status === 'Active' && bridge.ApiVersion === 67 && hashSource(bridge.Body) === bridgeDigest
+    check(bridge?.Status === 'Active' && bridge.ApiVersion === 67 && (scoped ? matchesDeveeRollbackClassBody(bridge.Body, pair.bridgeBody) : hashSource(bridge.Body) === bridgeDigest)
       && !otherGuard && guard?.Status === 'Active' && hashSource(guard.Body.replace(/\n$/, '')) === guardDigest,
     'DEVEE_ROLLBACK_PERMANENT_METADATA_DRIFT');
     const own = rows.filter(row => row.Name !== bridge.Name);
@@ -223,7 +232,7 @@ export function createDeveeRollbackMetadataClient({ command = 'sf', env, cwd }) 
       check(own.length === 0 && sets.length === 0, 'DEVEE_ROLLBACK_COMPONENTS_PRESENT');
       return;
     }
-    check(own.length === 2 && own.every(row => matchesDeveeRollbackClassBody(row.Body, classHashes[row.Name])
+    check(own.length === 2 && own.every(row => matchesDeveeRollbackClassBody(row.Body, (scoped ? selected.classHashes : classHashes)[row.Name])
       && row.Status === 'Active' && row.ApiVersion === 67) && sets.length === 1, 'DEVEE_ROLLBACK_INSTALLED_BODY_MISMATCH');
     const permissions = query(`SELECT SetupEntityId FROM SetupEntityAccess WHERE ParentId='${sets[0].Id}'`);
     check(permissions.length === 1 && permissions[0].SetupEntityId === own.find(row => row.Name === endpoint)?.Id
@@ -257,7 +266,7 @@ export function createDeveeRollbackMetadataClient({ command = 'sf', env, cwd }) 
       }
       const install = kind === 'install';
       check(Buffer.isBuffer(archive) && digest(archive) === (install
-        ? deveeRollbackMetadata.installSha256 : deveeRollbackMetadata.removeSha256), 'DEVEE_ROLLBACK_ARCHIVE_MISMATCH');
+        ? selected.installSha256 : selected.removeSha256), 'DEVEE_ROLLBACK_ARCHIVE_MISMATCH');
       const directory = mkdtempSync(join(tmpdir(), 'fcos-devee-rollback-'));
       const zip = join(directory, 'exact.zip');
       try {
@@ -288,7 +297,8 @@ export async function advanceDeveeRollbackMetadata({
   check(kinds.includes(kind) && typeof planHash === 'string' && /^[a-f0-9]{64}$/u.test(planHash)
     && typeof assertOwner === 'function', 'DEVEE_ROLLBACK_METADATA_OWNER_REQUIRED');
   const archive = kind === 'install' ? archives.install : archives.remove;
-  const archiveSha256 = kind === 'install' ? deveeRollbackMetadata.installSha256 : deveeRollbackMetadata.removeSha256;
+  const selected = planHash === pairHash ? pair.metadata : deveeRollbackMetadata;
+  const archiveSha256 = kind === 'install' ? selected.installSha256 : selected.removeSha256;
   check(Buffer.isBuffer(archive) && digest(archive) === archiveSha256, 'DEVEE_ROLLBACK_ARCHIVE_MISMATCH');
 
   const owner = await assertOwner({ kind, planHash });
@@ -407,7 +417,7 @@ export async function advanceDeveeRollbackMetadata({
   await provider.assertInstalled(kind !== 'install');
   await beforeNewSubmission?.();
   const validationId = kind === 'remove' ? validation.jobId : kind === 'install' && eligibleInstallValidation === true
-    ? deveeRollbackMetadata.qualifiedInstallJob : null;
+    ? selected.qualifiedInstallJob : null;
   const submittedAt = new Date(now()).toISOString();
   const intent = await journal.append(event + '.intent', { ...binding, validationId, submittedAt },
     { expectedPreviousHash: previousHash(rows), idempotent: true });
