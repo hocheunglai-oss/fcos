@@ -43,6 +43,17 @@ export function filingBytes(file, identity) {
   return bytes;
 }
 
+// Only the protected grant issuer supplies the reviewed digest. Never derive a grant from an upload.
+export function pilotPdfProof({ userId, orgId, recordId, slot, salesforceUserId, expiresAt }, pdfSha256) {
+  return filingHash(['nom-b-pilot-pdf/v1', userId, orgId, recordId, slot, salesforceUserId, expiresAt, pdfSha256]);
+}
+
+function requirePilotPdf(environment, grant, files) {
+  if (environment.key !== 'production') return;
+  if (grant.slot !== 'NOM B' || files?.length !== 1 || files[0]?.mime !== 'application/pdf'
+    || !equal(grant.proofHash, pilotPdfProof(grant, files[0].sha256))) throw filingError('PILOT_PDF_NOT_GRANTED', 403);
+}
+
 // Dependencies are explicitly supplied; importing this module cannot make a provider call.
 export function createNominationFilingService({ ledger, gateway, authorize, targets = async (_context) => [], now = Date.now }) {
   async function access(context, destination) {
@@ -77,6 +88,7 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
     async proposal(context, body) {
       const files = filingManifest(body.files);
       const { environment, grant } = await access(context, body.destination);
+      requirePilotPdf(environment, grant, files);
       const snapshot = await gateway.snapshot({ ...body.destination, salesforceUserId: grant.salesforceUserId }, environment);
       if (snapshot.currentMime && snapshot.currentMime !== files[0].mime) throw filingError('MIXED_FORMAT_VERSIONS_UNVERIFIED');
       const prior = await ledger.completed(context.profile.id, environment.orgId, body.destination, files);
@@ -94,7 +106,8 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
       return { operationId: operation.id, token, proposalHash: filingHash(proposal) };
     },
     async upload(context, body) {
-      const { op, environment } = await bound(context, body);
+      const { op, environment, grant } = await bound(context, body);
+      requirePilotPdf(environment, grant, op.proposal.files);
       if (op.state === 'cancelled') throw filingError('OPERATION_CANCELLED');
       const file = op.proposal.files[op.cursor];
       if (!file || file.id !== body.file?.id || ['sourceId', 'name', 'mime', 'sha256'].some((k) => body.file?.[k] !== file[k])) throw filingError('FILE_ORDER_OR_IDENTITY_CHANGED');
