@@ -1087,6 +1087,7 @@ export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
 export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
 export const DISABLED_REVIEW_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-disabled-outlook-qualification';
+export const NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-nom-b-bridge-devee-recovery';
 export const REVIEW_QUALIFICATION_ID = 'rapid-8e4eabef4c20-exception-review-qualification';
 export const RENEWAL_QUALIFICATION_ID = 'rapid-96754bc57725-renewal-qualification';
 export const CONTRACT_REGISTER_QUALIFICATION_ID = 'rapid-ff7fc24903f5-contract-register-qualification';
@@ -1112,6 +1113,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
   || releaseId === DISABLED_REVIEW_QUALIFICATION_ID
+  || releaseId === NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID
   || releaseId === REVIEW_QUALIFICATION_ID
   || releaseId === RENEWAL_QUALIFICATION_ID
   || releaseId === CONTRACT_REGISTER_QUALIFICATION_ID
@@ -1354,6 +1356,8 @@ export const EXCEPTION_REVIEW_LIVE = Object.freeze({
 });
 reporterHandoverAnchors.set(DISABLED_REVIEW_QUALIFICATION_ID,
   [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'DISABLED_OUTLOOK_AFTER_REVIEW']);
+reporterHandoverAnchors.set(NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID,
+  [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'NOM_B_BRIDGE_DEVEE_RECOVERY']);
 
 export function isDisabledAfterReview(manifest) {
   const candidate = manifest?.candidate?.sha;

@@ -10,6 +10,10 @@ import { githubConfigDirectory } from './fcos-connections.mjs';
 import { canonical, digest, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { readActiveHandover } from './lib/rapid-release/handover-adapter.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
+import {
+  assertNomBBridgeJournal, assertNomBBridgeNativeOriginal, isNomBBridgeOriginal, isOriginalNomBBridgePendingChain,
+  nomBBridgeRecovery, withNomBBridgeNativeReadback,
+} from './lib/rapid-release/nom-b-bridge-devee-recovery.mjs';
 import { assertInvoiceTriggerJournal, assertInvoiceTriggerNativeOriginal, invoiceTriggerRecovery, isInvoiceTriggerOriginal } from './lib/rapid-release/invoice-trigger-devee-recovery.mjs';
 import { assertFrozenWorkflow, nativeWorkflowPath } from './lib/rapid-release/providers.mjs';
 import { salesforceMetadataDecision, salesforceMetadataWorkflow, verifyRetiredSalesforceProduction } from './lib/rapid-release/salesforce-metadata-release-owner.mjs';
@@ -185,11 +189,21 @@ async function prepare({ mode, manifest, candidate }) {
   const { github, intentDirectory } = ownerGitHub();
   const active = await readActiveHandover({ get: github.read });
   const manifestHash = digest(manifest);
-  const recoverInvoiceTrigger = isInvoiceTriggerOriginal({ ...manifest, manifestHash }) && active?.controllerSha && active.controllerSha !== manifest.controllerSha;
+  const original = { ...manifest, manifestHash };
+  const isNomBBridge = isNomBBridgeOriginal(original);
+  check(manifest.releaseId !== nomBBridgeRecovery.releaseId || isNomBBridge, 'SALESFORCE_NOM_B_BRIDGE_ORIGINAL_MANIFEST_CHANGED');
+  check(!isNomBBridge || active?.controllerSha && active.controllerSha !== manifest.controllerSha,
+    'SALESFORCE_NOM_B_BRIDGE_RECOVERY_CONTROLLER_REQUIRED');
+  const recovery = isNomBBridge ? {
+    anchor: nomBBridgeRecovery, assertJournal: assertNomBBridgeJournal, assertNative: assertNomBBridgeNativeOriginal,
+  } : isInvoiceTriggerOriginal(original) && active?.controllerSha && active.controllerSha !== manifest.controllerSha ? {
+    anchor: invoiceTriggerRecovery, assertJournal: assertInvoiceTriggerJournal, assertNative: assertInvoiceTriggerNativeOriginal,
+  } : null;
   const scope = { ...verifySalesforceMetadataReleasePlan({ manifest, manifestHash,
-    activeController: recoverInvoiceTrigger ? manifest.controllerSha : active?.controllerSha, candidateSha: manifest.candidateSha }),
-    ...(recoverInvoiceTrigger && { executorControllerSha: active.controllerSha }) };
-  loadRoutineSalesforceMetadataCandidate({ cwd: candidate, binding: scope });
+    activeController: recovery ? manifest.controllerSha : active?.controllerSha, candidateSha: manifest.candidateSha }),
+    ...(recovery && { executorControllerSha: active.controllerSha }) };
+  const reviewed = loadRoutineSalesforceMetadataCandidate({ cwd: candidate, binding: scope });
+  if (isNomBBridge) withNomBBridgeNativeReadback(reviewed, scope);
   check(!scope.sandboxPreflightOnly, 'SALESFORCE_ROUTINE_SANDBOX_PREFLIGHT_REQUIRES_EXPLICIT_NATIVE_DISPATCH');
   check(!scope.nomBSchemaSandbox, 'SALESFORCE_NOM_B_SCHEMA_REQUIRES_SANDBOX_DISPATCH');
 
@@ -222,15 +236,15 @@ async function prepare({ mode, manifest, candidate }) {
       }
     }
     const sandboxDecision = salesforceMetadataDecision({ phase: 'sandbox', manifestHash: sourceScope.manifestHash, sandboxReceiptId: null });
-    const eligibleRuns = recoverInvoiceTrigger ? runs.filter(row => row.id !== invoiceTriggerRecovery.runId) : runs;
-    if (recoverInvoiceTrigger) {
-      assertInvoiceTriggerJournal(chain, scope);
-      const path = repo + '/actions/runs/' + invoiceTriggerRecovery.runId;
-      assertInvoiceTriggerNativeOriginal({ run: github.read(path), jobs: github.read(path + '/attempts/1/jobs?per_page=100').jobs,
+    const eligibleRuns = recovery ? runs.filter(row => row.id !== recovery.anchor.runId) : runs;
+    if (recovery) {
+      recovery.assertJournal(chain, scope);
+      const path = repo + '/actions/runs/' + recovery.anchor.runId;
+      recovery.assertNative({ run: github.read(path), jobs: github.read(path + '/attempts/1/jobs?per_page=100').jobs,
         reviews: github.read(path + '/approvals'), pending: github.read(path + '/pending_deployments'),
         workflow: salesforceMetadataWorkflow, title: sandboxDecision.title });
-      await assertFrozenWorkflow({ github, controllerSha: invoiceTriggerRecovery.controllerSha,
-        dispatcherSha: invoiceTriggerRecovery.dispatcherSha, path: salesforceMetadataWorkflow });
+      await assertFrozenWorkflow({ github, controllerSha: recovery.anchor.controllerSha,
+        dispatcherSha: recovery.anchor.dispatcherSha, path: salesforceMetadataWorkflow });
     }
     const sandbox = exactRoutineRun(eligibleRuns, sandboxDecision);
     if (receipt) {
@@ -261,9 +275,9 @@ async function prepare({ mode, manifest, candidate }) {
         console.error(priorProgress);
       }
     } else {
-      const invoiceRecoveryDispatch = recoverInvoiceTrigger && phase === 'sandbox';
+      const recoveryDispatch = recovery && phase === 'sandbox';
       const request = { phase, manifestHash, candidateSha: scope.candidateSha, controllerSha: scope.controllerSha, sandboxReceiptId,
-        ...(invoiceRecoveryDispatch && { recoveryRunId: invoiceTriggerRecovery.runId, executorControllerSha: scope.executorControllerSha }) };
+        ...(recoveryDispatch && { recoveryRunId: recovery.anchor.runId, executorControllerSha: scope.executorControllerSha }) };
       const intent = savedIntent(intentDirectory, request);
       if (intent.submittedAt) {
         if (mode === 'status' || Date.now() - Date.parse(intent.submittedAt) > 60000) {
@@ -273,11 +287,12 @@ async function prepare({ mode, manifest, candidate }) {
         continue;
       }
       check(receipt ? !pendingOperations(chain).length && !chain.some(row => row.payload.data.stage === 'production')
-        : invoiceRecoveryDispatch ? chain.at(-1)?.id === invoiceTriggerRecovery.pendingId : chain.length === 0,
+        : recoveryDispatch ? isNomBBridge ? isOriginalNomBBridgePendingChain(chain)
+          : chain.at(-1)?.id === recovery.anchor.pendingId : chain.length === 0,
         'SALESFORCE_ROUTINE_ORIGINAL_RUN_REQUIRED');
       await verifyDispatch({ github, scope, receipt, active });
       if (mode === 'status') return { status: 'ready_to_prepare', ...request };
-      const latestRuns = currentRuns(github).filter(row => !invoiceRecoveryDispatch || row.id !== invoiceTriggerRecovery.runId);
+      const latestRuns = currentRuns(github).filter(row => !recoveryDispatch || row.id !== recovery.anchor.runId);
       if (exactRoutineRun(latestRuns, decision)) continue;
 
       mkdirSync(intentDirectory, { recursive: true, mode: 0o700 });
