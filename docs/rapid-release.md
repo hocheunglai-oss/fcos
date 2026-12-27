@@ -282,6 +282,14 @@ For the Outlook startup pages in PR #514, use the routine application release wi
 
 Protected smoke checks both startup pages and their framing headers on the exact unaliased deployment, confirms the original Preview still requires Vercel authentication, and verifies that both FCOS startup identity routes and Production filing remain disabled. The same application artifact is eligible for promotion only through the exact final Production decision. Leave the original Preview and the isolated pilot deployment in place.
 
+### NOM B pilot staging and DEVEE readback
+
+For PR #578, preserve the two open reviews (#576 and #578) and all three pinned branches until protected staging has verified the exact 21 paths. Candidate `1e30b4b3` can be staged only against `f8c2d64b`. The ordinary Preview keeps Outlook filing off. Its smoke check cannot establish signed filing or authorize go-live.
+
+Original Salesforce run `52132287754`, attempt 1, installed the two reviewed Apex classes in DEVEE. Salesforce omitted the terminal line feed from each exported class. The exact native inventory and the independent Apex source check must both pass. The recovery qualification `rapid-f8c2d64b9f8b-nom-b-bridge-devee-recovery` retains the original six journal records through `8883812930` in its audit. It does not close the pending deployment.
+
+After protected activation use the routine Salesforce preparation command on the original manifest (`9bdf7ee1`) and frozen review source `11aed656`. Reconcile validation `0AfHF000007SmTt0AK` and Quick Deploy `0AfHF000007SmVV0A0` before publishing to the shared mirror. The recovery refuses a DEVEE resubmission, preserves the submitted package and source bytes, and permits only one continuation. A changed journal, mismatched export, second continuation or unverified original job requires reconciliation before any further write. The Production decision remains separate.
+
 ### DEVEE-only NOM B rollback rehearsal
 
 The dedicated rehearsal uses the exact install and removal package digests and the two reviewed PDF hashes in the protected controller. It requires a finalized handover for this rehearsal on the active controller, the shared staging and DEVEE locks, the isolated GitHub identity and the verified DEVEE administrator CLI. The handover qualifies the unchanged live FCOS build. The rehearsal changes temporary DEVEE metadata, access and synthetic fixtures only.

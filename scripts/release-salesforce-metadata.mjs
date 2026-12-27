@@ -12,6 +12,7 @@ import { applyExactReviewedMetadata, sameReviewedComponents } from './lib/rapid-
 import { digest, git, isDigest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { isOriginalNomBOAuthRelease, verifyOriginalNomBOAuthRun } from './lib/rapid-release/outlook-nom-b-oauth-journal-recovery.mjs';
 import { isMayshenOriginal, assertMayshenOriginalRun } from './lib/rapid-release/mayshen-original-journal.mjs';
+import { isNomBBridgeOriginal, nomBBridgeRecovery as nomBBridgeAnchor, verifyNomBBridgeOriginal, withNomBBridgeNativeReadback, refuseNomBBridgeDeveeResubmit } from './lib/rapid-release/nom-b-bridge-devee-recovery.mjs';
 import { isInvoiceTriggerOriginal, verifyInvoiceTriggerOriginal, withInvoiceTriggerNativeReadback, refuseInvoiceTriggerDeveeResubmit } from './lib/rapid-release/invoice-trigger-devee-recovery.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { assertFrozenWorkflow, githubClient, nativeWorkflowPath } from './lib/rapid-release/providers.mjs';
@@ -61,7 +62,10 @@ function readInputs(env, cwd) {
   const nomBOAuthRecovery = isOriginalNomBOAuthRelease(original) && activeController !== manifest.controllerSha;
   const invoiceTriggerRecovery = isInvoiceTriggerOriginal(original);
   check(!invoiceTriggerRecovery || activeController !== manifest.controllerSha, 'SALESFORCE_INVOICE_TRIGGER_RECOVERY_CONTROLLER_REQUIRED');
-  const anchored = isMayshenOriginal(original) || nomBRecovery || nomBOAuthRecovery || invoiceTriggerRecovery;
+  const nomBBridgeRecovery = isNomBBridgeOriginal(original);
+  check(manifest.releaseId !== nomBBridgeAnchor.releaseId || nomBBridgeRecovery, 'SALESFORCE_NOM_B_BRIDGE_ORIGINAL_MANIFEST_CHANGED');
+  check(!nomBBridgeRecovery || activeController !== manifest.controllerSha, 'SALESFORCE_NOM_B_BRIDGE_RECOVERY_CONTROLLER_REQUIRED');
+  const anchored = isMayshenOriginal(original) || nomBRecovery || nomBOAuthRecovery || invoiceTriggerRecovery || nomBBridgeRecovery;
   if (anchored && activeController !== manifest.controllerSha) {
     // Only a descendant of the frozen original may recover its journal.
     execFileSync('git', ['merge-base', '--is-ancestor', manifest.controllerSha, activeController], { cwd, stdio: 'ignore' });
@@ -76,12 +80,14 @@ function readInputs(env, cwd) {
   const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
   return { ...binding, phase, sandboxReceiptId, decision, ...(nomBRecovery && { nomBRecovery }), ...(nomBOAuthRecovery && { nomBOAuthRecovery }),
     ...(anchored && activeController !== binding.controllerSha ? { executorControllerSha: activeController } : {}),
-    ...(invoiceTriggerRecovery && { invoiceTriggerRecovery: true, recoveryRunId: Number(env.GITHUB_RUN_ID) }) };
+    ...(invoiceTriggerRecovery && { invoiceTriggerRecovery: true, recoveryRunId: Number(env.GITHUB_RUN_ID) }),
+    ...(nomBBridgeRecovery && { nomBBridgeRecovery: true, recoveryRunId: Number(env.GITHUB_RUN_ID) }) };
 }
 
 function setupCandidate({ cwd, scope }) {
   const candidate = resolve(cwd, '../candidate');
   const reviewed = loadRoutineSalesforceMetadataCandidate({ cwd: candidate, binding: scope });
+  if (scope.nomBBridgeRecovery) return { candidate, plan: withNomBBridgeNativeReadback(reviewed, scope) };
   return { candidate, plan: scope.invoiceTriggerRecovery ? withInvoiceTriggerNativeReadback(reviewed, scope) : reviewed };
 }
 
@@ -225,7 +231,9 @@ async function readProductionSandbox(github, scope, chain, source) {
 async function assertRoutineExecutorRecovery({ github, scope, chain }) {
   if (!scope.executorControllerSha) return;
   const proof = { github, scope, chain, workflow: salesforceMetadataWorkflow };
-  if (scope.invoiceTriggerRecovery) {
+  if (scope.nomBBridgeRecovery) {
+    await verifyNomBBridgeOriginal({ ...proof, runId: scope.recoveryRunId });
+  } else if (scope.invoiceTriggerRecovery) {
     await verifyInvoiceTriggerOriginal({ ...proof, runId: scope.recoveryRunId });
   } else if (scope.nomBOAuthRecovery) {
     await verifyOriginalNomBOAuthRun({ ...proof, requireClosure: true });
@@ -469,7 +477,11 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
         assertSharedMirrorHead({ pullRequest: mirror.pullRequest, commit: mirror.commit });
       }, provider: {
         ...provider,
-        ...(scope.invoiceTriggerRecovery && stage === 'devee' ? {
+        ...(scope.nomBBridgeRecovery && stage === 'devee' ? {
+          prepareValidation: refuseNomBBridgeDeveeResubmit,
+          validate: refuseNomBBridgeDeveeResubmit,
+          deploy: refuseNomBBridgeDeveeResubmit,
+        } : scope.invoiceTriggerRecovery && stage === 'devee' ? {
           prepareValidation: refuseInvoiceTriggerDeveeResubmit,
           deploy: refuseInvoiceTriggerDeveeResubmit,
         } : { prepareValidation: (target, reviewed) => preparePackage().forTarget(target, reviewed) }),

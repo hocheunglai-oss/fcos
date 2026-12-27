@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   reviewedRoutineReporterBlobs, routineReporterScope, matchesRoutineRelease, workNotificationActionPaths,
   outlookStartupRelease, outlookStartupScope, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview,
+  nomBPairedPilotStage, routineReporterReleaseId,
 } from './routine-reporter-scope.mjs';
 import { isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
@@ -24,6 +25,12 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const scope = v1 ? routineReporterScope(manifest?.paths) : null;
   check(!v1 || scope !== null, fail);
   const outlookStartup = scope === outlookStartupScope;
+  const pilot = nomBPairedPilotStage;
+  const pairedPilot = scope === pilot.scope;
+  if (pairedPilot || candidate === pilot.candidate.sha || manifest?.releaseId === routineReporterReleaseId(pilot.candidate.sha)) {
+    check(pairedPilot && previous === pilot.previousSha
+      && Object.entries(pilot.candidate).every(([key, value]) => manifest.candidate[key] === value), fail);
+  }
   if (outlookStartup || candidate === outlookStartupRelease.candidate.sha) {
     check(outlookStartup && previous === outlookStartupRelease.previousSha
       && Object.entries(outlookStartupRelease.candidate).every(([key, value]) => manifest.candidate[key] === value), fail);
@@ -47,15 +54,32 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const nomBPr = candidate === nomBDisabledAfterReview.candidate.sha ? nomBDisabledAfterReview.prNumber
     : candidate === nomBDisabledFilingAfterPortClearance.candidate.sha
     ? nomBDisabledFilingAfterPortClearance.prNumber : nomBDisabledFilingHongKong.prNumber;
-  const validPr = pr => pr?.state === 'open' && pr.draft === false && pr.user?.login === account && pr.user?.id === 265701760
+  const ownedOpenPr = pr => pr?.state === 'open' && pr.draft === false && pr.user?.login === account && pr.user?.id === 265701760
     && Number.isSafeInteger(pr.number) && pr.number > 0
-    && (!outlookStartup || pr.number === outlookStartupRelease.prNumber)
-    && (scope !== nomBDisabledFilingHongKong.scope || pr.number === nomBPr)
-    && pr.head?.sha === candidate && pr.base?.sha === previous
     && pr.head?.repo?.id === repo.id && pr.base?.repo?.id === repo.id
     && pr.head?.repo?.full_name === repository && pr.base?.repo?.full_name === repository;
+  const intermediate = pilot.commits[0];
+  const validIntermediatePr = pr => ownedOpenPr(pr) && pr.number === nomBDisabledAfterReview.prNumber
+    && pr.head?.sha === intermediate && pr.head?.ref === pilot.intermediateRef
+    && pr.base?.sha === previous && pr.base?.ref === pilot.previousRef;
+  const validPr = pr => ownedOpenPr(pr) && pr.head?.sha === candidate
+    && (!outlookStartup || pr.number === outlookStartupRelease.prNumber)
+    && (scope !== nomBDisabledFilingHongKong.scope || pr.number === nomBPr)
+    && (pairedPilot ? pr.number === pilot.prNumber && pr.head?.ref === pilot.headRef
+      && pr.base?.sha === intermediate && pr.base?.ref === pilot.intermediateRef : pr.base?.sha === previous);
   check(validPr(matches[0]), fail);
-  if (v1) {
+  const verifyPilotRefs = async () => {
+    const refs = [[pilot.previousRef, previous], [pilot.intermediateRef, intermediate], [pilot.headRef, candidate]];
+    await Promise.all(refs.map(async ([branch, sha]) => {
+      const ref = await github.read(`${route}/git/ref/heads/${branch}`);
+      check(ref?.ref === `refs/heads/${branch}` && ref.object?.type === 'commit' && ref.object.sha === sha, fail);
+    }));
+  };
+  if (pairedPilot) {
+    const stack = prs.filter(pr => pr?.head?.sha === intermediate);
+    check(stack.length === 1 && validIntermediatePr(stack[0]), fail);
+    await verifyPilotRefs();
+  } else if (v1) {
     check(typeof matches[0].base?.ref === 'string' && /^[A-Za-z0-9._/-]+$/u.test(matches[0].base.ref), fail);
     const baseRef = await github.read(`${route}/git/ref/heads/${matches[0].base.ref}`);
     check(baseRef?.ref === `refs/heads/${matches[0].base.ref}` && baseRef.object?.type === 'commit'
@@ -78,6 +102,8 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
       && row.parents[0]?.sha === (i === 0 ? previous : history[i - 1].sha))
     && history.at(-1).sha === candidate && commit.parents[0].sha === history.at(-1).parents[0].sha
     && Array.isArray(compare.files), fail);
+  if (pairedPilot) check(history.length === pilot.commits.length
+    && history.every((row, index) => row.sha === pilot.commits[index]), fail);
   const [baseTree, candidateTree] = await Promise.all([
     github.read(`${route}/git/trees/${baseCommit.tree.sha}?recursive=1`),
     github.read(`${route}/git/trees/${commit.tree.sha}?recursive=1`),
@@ -150,7 +176,11 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const latest = await github.read(`${route}/pulls/${matches[0].number}`);
   check(validPr(latest) && latest.number === matches[0].number
     && (!v1 || latest.base.ref === matches[0].base.ref), fail);
-  if (v1) {
+  if (pairedPilot) {
+    const latestIntermediate = await github.read(`${route}/pulls/${nomBDisabledAfterReview.prNumber}`);
+    check(validIntermediatePr(latestIntermediate), fail);
+    await verifyPilotRefs();
+  } else if (v1) {
     const finalRef = await github.read(`${route}/git/ref/heads/${latest.base.ref}`);
     check(finalRef?.ref === `refs/heads/${latest.base.ref}` && finalRef.object?.type === 'commit'
       && finalRef.object.sha === previous, fail);
