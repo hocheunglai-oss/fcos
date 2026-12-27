@@ -229,66 +229,427 @@ private class FCOSNominationFilingRestTest {
         System.assertEquals('{}',[SELECT Result__c FROM FCOS_Nomination_Filing__c WHERE Id=:stored.Id WITH SYSTEM_MODE].Result__c);
     }
 
-    private static FCOS_NomB_Pilot_Scope__c enrollment(Id recordId, String digest, Datetime expiry) {
+    private static final String BRIDGE = '/services/apexrest/fcos/nomination-filing/v1';
+    private static final String PILOT_BYTES = '%PDF-1.5\nFCOS synthetic scoped filing';
+
+    private static User pilotActor(Boolean granted) {
+        Profile profile = [SELECT Id, PermissionsViewAllData, PermissionsModifyAllData, PermissionsApiEnabled, PermissionsApiUserOnly
+            FROM Profile WHERE Name = 'Minimum Access - API Only Integrations' AND UserLicense.Name = 'Salesforce Integration' LIMIT 1];
+        System.assert(!profile.PermissionsViewAllData && !profile.PermissionsModifyAllData
+            && profile.PermissionsApiEnabled && profile.PermissionsApiUserOnly, 'Require the minimal integration profile');
+        String marker = 'fcos.nom-b.' + (granted ? 'pilot' : 'declined');
+        User actor = new User(LastName=marker, Alias='nombtest', ProfileId=profile.Id,
+            Username=marker+'.'+UserInfo.getOrganizationId()+'.'+Crypto.getRandomInteger()+'@example.invalid', Email='test@example.invalid',
+            TimeZoneSidKey='Asia/Hong_Kong', LocaleSidKey='en_US', EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US');
+        System.runAs(new User(Id=UserInfo.getUserId())) {
+            insert actor;
+            if (granted) {
+                PermissionSetLicense license = [SELECT Id FROM PermissionSetLicense WHERE MasterLabel = 'Salesforce API Integration' LIMIT 1];
+                PermissionSet bridge = [SELECT Id FROM PermissionSet WHERE Name = 'FCOS_Nomination_Filing' LIMIT 1];
+                insert new PermissionSetLicenseAssign(AssigneeId=actor.Id, PermissionSetLicenseId=license.Id);
+                insert new PermissionSetAssignment(AssigneeId=actor.Id, PermissionSetId=bridge.Id);
+            }
+        }
+        return actor;
+    }
+
+    private static FCOS_NomB_Pilot_Scope__c enrollment(Id recordId, Id actorId, String digest, Datetime expiry) {
         return new FCOS_NomB_Pilot_Scope__c(
-            Organization_Id__c = UserInfo.getOrganizationId(), Actor_Id__c = UserInfo.getUserId(),
+            Organization_Id__c = UserInfo.getOrganizationId(), Actor_Id__c = String.valueOf(actorId),
             Nomination_Id__c = String.valueOf(recordId), File_SHA256__c = digest, Expires_At__c = expiry
         );
     }
 
-    private static void assertPilotRefused(Id recordId, String slot, FCOSNominationFilingRest.FileInput file) {
-        try {
-            FCOSNominationFilingRest.requirePilotFile(recordId, slot, file);
-        } catch (Exception expected) {
-            System.assert(expected.getMessage().startsWith('PILOT_'), expected.getMessage());
-            return;
+    private static Map<String,Object> snapshotRequest(Id recordId, String slot, Id actorId, Integer status) {
+        RestRequest request = new RestRequest();
+        request.requestURI = BRIDGE + '/snapshot';
+        request.httpMethod = 'GET';
+        request.addParameter('recordId', String.valueOf(recordId));
+        request.addParameter('slot', slot);
+        request.addParameter('userId', String.valueOf(actorId));
+        RestContext.request = request;
+        RestContext.response = new RestResponse();
+        FCOSNominationFilingRest.get();
+        System.assertEquals(status, RestContext.response.statusCode, RestContext.response.responseBody.toString());
+        return (Map<String,Object>)JSON.deserializeUntyped(RestContext.response.responseBody.toString());
+    }
+
+    private static Map<String,Object> receiptRequest(String key, Integer status) {
+        RestRequest request = new RestRequest();
+        request.requestURI = BRIDGE + '/receipt';
+        request.httpMethod = 'GET';
+        request.addParameter('key', key);
+        RestContext.request = request;
+        RestContext.response = new RestResponse();
+        FCOSNominationFilingRest.get();
+        System.assertEquals(status, RestContext.response.statusCode, RestContext.response.responseBody.toString());
+        return (Map<String,Object>)JSON.deserializeUntyped(RestContext.response.responseBody.toString());
+    }
+
+    private static Map<String,Object> postRequest(FCOSNominationFilingRest.RequestInput input, Integer status) {
+        RestRequest request = new RestRequest();
+        request.requestURI = BRIDGE;
+        request.httpMethod = 'POST';
+        request.requestBody = Blob.valueOf(JSON.serialize(input));
+        RestContext.request = request;
+        RestContext.response = new RestResponse();
+        FCOSNominationFilingRest.post();
+        String diagnostic = FCOSNominationFilingRest.postTestFailure;
+        System.assertEquals(status, RestContext.response.statusCode, diagnostic == null ? 'Filing REST status' : diagnostic);
+        Map<String,Object> payload = (Map<String,Object>)JSON.deserializeUntyped(RestContext.response.responseBody.toString());
+        if (status == 409) {
+            System.assertEquals('FCOS_FILING_ROLLED_BACK', payload.get('errorCode'));
+            System.assertEquals('FCOS_FILING_ROLLED_BACK', payload.get('code'));
         }
-        System.assert(false, 'The non-enrolled pilot request was accepted');
+        return payload;
+    }
+
+    private static Integer documentCount() {
+        return [SELECT COUNT() FROM ContentDocument WITH SYSTEM_MODE];
+    }
+
+    private static Set<Id> actorOwnedDocuments(Id actorId) {
+        return new Map<Id,ContentDocument>([SELECT Id FROM ContentDocument WHERE OwnerId = :actorId WITH SYSTEM_MODE]).keySet();
+    }
+
+    private static void assertNoFiling(Id recordId, Integer documents, String status) {
+        System.assertEquals(documents, documentCount());
+        System.assertEquals(0, [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :recordId WITH SYSTEM_MODE]);
+        System.assertEquals(0, [SELECT COUNT() FROM FCOS_Nomination_Filing__c WHERE Nomination__c = :recordId WITH SYSTEM_MODE]);
+        System.assertEquals(status, [SELECT Received__c FROM Nomination__c WHERE Id = :recordId WITH SYSTEM_MODE].Received__c);
     }
 
     @IsTest static void pilotRefusesMissingExpiredAmbiguousAndForeignEnrollment() {
-        Nomination__c nomination = fixtureNomination('Buyer');
-        FCOSNominationFilingRest.RequestInput request = intent(nomination, 'NOM B', 'pilot.pdf', '%PDF-pilot', 'pilot-scope');
-        assertPilotRefused(nomination.Id, 'NOM B', request.file);
-        insert enrollment(nomination.Id, request.file.sha256, System.now().addMinutes(-1));
-        assertPilotRefused(nomination.Id, 'NOM B', request.file);
-        FCOS_NomB_Pilot_Scope__c active = enrollment(nomination.Id, request.file.sha256, System.now().addMinutes(5));
-        active.Actor_Id__c = '005000000000001AAA';
-        insert active;
-        assertPilotRefused(nomination.Id, 'NOM B', request.file);
-        active.Actor_Id__c = UserInfo.getUserId();
-        active.Organization_Id__c = '00D000000000001AAA';
-        update active;
-        assertPilotRefused(nomination.Id, 'NOM B', request.file);
-        active.Organization_Id__c = UserInfo.getOrganizationId();
-        active.Expires_At__c = System.now().addMinutes(16);
-        update active;
-        assertPilotRefused(nomination.Id, 'NOM B', request.file);
-        active.Expires_At__c = System.now().addMinutes(5);
-        update active;
-        assertPilotRefused(nomination.Id, 'Others', request.file);
-        insert enrollment(nomination.Id, request.file.sha256, System.now().addMinutes(5));
-        assertPilotRefused(nomination.Id, 'NOM B', request.file);
+        User actor = pilotActor(true);
+        Nomination__c target = fixtureNomination('Buyer');
+        Nomination__c unrelated = fixtureNomination('Buyer');
+        FCOSNominationFilingRest.RequestInput input = intent(target, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-scope');
+        input.salesforceUserId = actor.Id;
+        Integer documents = documentCount();
+        System.runAs(actor) { postRequest(input,409); }
+        insert enrollment(target.Id, actor.Id, input.file.sha256, System.now().addMinutes(-1));
+        System.runAs(actor) { postRequest(input,409); }
+
+        FCOS_NomB_Pilot_Scope__c scope = enrollment(target.Id, UserInfo.getUserId(), input.file.sha256, System.now().addMinutes(5));
+        insert scope;
+        System.runAs(actor) { postRequest(input,409); }
+        scope.Actor_Id__c = String.valueOf(actor.Id);
+        scope.Organization_Id__c = '00D000000000001AAA';
+        update scope;
+        System.runAs(actor) { postRequest(input,409); }
+        scope.Organization_Id__c = UserInfo.getOrganizationId();
+        scope.Expires_At__c = System.now().addMinutes(16);
+        update scope;
+        System.runAs(actor) { postRequest(input,409); }
+        scope.Expires_At__c = System.now().addMinutes(5);
+        update scope;
+        insert enrollment(unrelated.Id, actor.Id, input.file.sha256, System.now().addMinutes(5));
+        System.runAs(actor) {
+            snapshotRequest(target.Id, 'NOM B', actor.Id, 200);
+            snapshotRequest(unrelated.Id, 'NOM B', actor.Id, 200);
+        }
+        insert enrollment(target.Id, actor.Id, input.file.sha256, System.now().addMinutes(5));
+        System.runAs(actor) {
+            postRequest(input,409);
+            snapshotRequest(target.Id, 'NOM B', actor.Id, 403);
+            snapshotRequest(unrelated.Id, 'NOM B', actor.Id, 200);
+        }
+        assertNoFiling(target.Id, documents, '🔴');
+        assertNoFiling(unrelated.Id, documents, '🔴');
+    }
+
+    @IsTest static void pilotRejectsWrongActorPermissionDestinationAndScopeEdits() {
+        User actor = pilotActor(true);
+        User denied = pilotActor(false);
+        Nomination__c target = fixtureNomination('Buyer');
+        Nomination__c unrelated = fixtureNomination('Buyer');
+        FCOSNominationFilingRest.RequestInput input = intent(target, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-actor');
+        Integer documents = documentCount();
+        insert enrollment(target.Id, denied.Id, input.file.sha256, System.now().addMinutes(5));
+        FCOS_NomB_Pilot_Scope__c scope = enrollment(target.Id, actor.Id, input.file.sha256, System.now().addMinutes(5));
+        insert scope;
+        scope = [SELECT Expires_At__c FROM FCOS_NomB_Pilot_Scope__c WHERE Id = :scope.Id WITH SYSTEM_MODE];
+        input.salesforceUserId = denied.Id;
+        System.runAs(denied) {
+            System.assert(!FeatureManagement.checkPermission('FCOS_Nomination_Filing'));
+            postRequest(input,409);
+            snapshotRequest(target.Id, 'NOM B', denied.Id, 403);
+        }
+        System.runAs(actor) {
+            System.assert(FeatureManagement.checkPermission('FCOS_Nomination_Filing'));
+            postRequest(input,409);
+            snapshotRequest(target.Id, 'NOM B', denied.Id, 403);
+            input.salesforceUserId = actor.Id;
+            input.destination.recordId = unrelated.Id;
+            postRequest(input,409);
+            snapshotRequest(unrelated.Id, 'NOM B', actor.Id, 403);
+            input.destination.recordId = target.Id;
+            input.destination.slot = 'Others';
+            postRequest(input,409);
+            snapshotRequest(target.Id, 'Others', actor.Id, 403);
+            input.destination.slot = 'NOM B';
+            snapshotRequest(target.Id, 'NOM B', actor.Id, 200);
+            System.assert(!Schema.sObjectType.FCOS_NomB_Pilot_Scope__c.isUpdateable());
+            Boolean scopeEditDenied;
+            try {
+                Database.SaveResult edit = Database.update(new FCOS_NomB_Pilot_Scope__c(
+                    Id=scope.Id, Expires_At__c=System.now().addMinutes(4)), false, AccessLevel.USER_MODE);
+                scopeEditDenied = !edit.isSuccess();
+            } catch (DmlException accessDenied) {
+                scopeEditDenied = true;
+            }
+            System.assert(scopeEditDenied, 'The pilot cannot edit the independent enrollment');
+            snapshotRequest(target.Id, 'NOM B', actor.Id, 200);
+        }
+        FCOS_NomB_Pilot_Scope__c unchanged = [SELECT CreatedById, LastModifiedById, Expires_At__c
+            FROM FCOS_NomB_Pilot_Scope__c WHERE Id = :scope.Id WITH SYSTEM_MODE];
+        System.assertEquals(scope.Expires_At__c, unchanged.Expires_At__c);
+        System.assert(FCOSNominationFilingRest.hasIndependentScopeProvenance(actor.Id, unchanged.CreatedById, unchanged.LastModifiedById));
+        System.assert(!FCOSNominationFilingRest.hasIndependentScopeProvenance(actor.Id, actor.Id, unchanged.LastModifiedById));
+        System.assert(!FCOSNominationFilingRest.hasIndependentScopeProvenance(actor.Id, unchanged.CreatedById, actor.Id));
+        assertNoFiling(target.Id, documents, '🔴');
+        assertNoFiling(unrelated.Id, documents, '🔴');
+    }
+
+    @IsTest static void pilotRejectsSubstitutedBytesMimeDigestAndSnapshot() {
+        User actor = pilotActor(true);
+        Nomination__c target = fixtureNomination('Buyer');
+        FCOSNominationFilingRest.RequestInput input = intent(target, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-tamper');
+        input.salesforceUserId = actor.Id;
+        Integer documents = documentCount();
+        String approved = input.file.sha256;
+        String approvedBase64 = input.file.base64;
+        insert enrollment(target.Id, actor.Id, approved, System.now().addMinutes(5));
+        System.runAs(actor) {
+            input.file.sha256 = EncodingUtil.convertToHex(Crypto.generateDigest('SHA-256',Blob.valueOf('%PDF-other')));
+            postRequest(input,409);
+            System.assert(FCOSNominationFilingRest.postTestFailure.contains('PILOT_FILE_NOT_ENROLLED'));
+            input.file.sha256 = approved;
+            input.file.base64 = EncodingUtil.base64Encode(Blob.valueOf(PILOT_BYTES.replace('scoped', 'shared')));
+            postRequest(input,409);
+            System.assert(FCOSNominationFilingRest.postTestFailure.contains('FILE_CHANGED'));
+            input.file.base64 = approvedBase64;
+            input.file.mime = 'image/png';
+            postRequest(input,409);
+            input.file.mime = 'application/pdf';
+            input.expectedSnapshot = input.requestHash;
+            postRequest(input,409);
+            System.assert(FCOSNominationFilingRest.postTestFailure.contains('SLOT_CHANGED'));
+        }
+        assertNoFiling(target.Id, documents, '🔴');
     }
 
     @IsTest static void pilotFilesOnlyEnrolledBytesOnceAndReplaysOriginalReceipt() {
-        Nomination__c nomination = fixtureNomination('Buyer');
-        FCOSNominationFilingRest.RequestInput request = intent(nomination, 'NOM B', 'pilot.pdf', '%PDF-pilot', 'pilot-file');
-        insert enrollment(nomination.Id, request.file.sha256, System.now().addMinutes(5));
-        FCOSNominationFilingRest.RequestInput changed = intent(nomination, 'NOM B', 'pilot.pdf', '%PDF-changed', 'pilot-changed');
-        assertPilotRefused(nomination.Id, 'NOM B', changed.file);
-        Map<String,Object> first = FCOSNominationFilingRest.commitAuthorizedFile(request, true);
-        Map<String,Object> replay = FCOSNominationFilingRest.commitAuthorizedFile(request, true);
-        Map<String,Object> receipt = (Map<String,Object>)first.get('receipt');
-        System.assertEquals(receipt.get('contentVersionId'), ((Map<String,Object>)replay.get('receipt')).get('contentVersionId'));
-        System.assertEquals(1, [SELECT COUNT() FROM FCOS_Nomination_Filing__c WHERE Nomination__c = :nomination.Id WITH SYSTEM_MODE]);
-        FCOSNominationFilingRest.RequestInput second = intent(nomination, 'NOM B', 'pilot.pdf', '%PDF-pilot', 'pilot-second');
-        try {
-            FCOSNominationFilingRest.commitAuthorizedFile(second, true);
-            System.assert(false, 'The used pilot slot accepted a second request');
-        } catch (Exception expected) {
-            System.assertEquals('PILOT_DESTINATION_ALREADY_USED', expected.getMessage());
+        User actor = pilotActor(true);
+        User other = pilotActor(true);
+        Nomination__c target = fixtureNomination('Buyer');
+        FCOSNominationFilingRest.RequestInput input = intent(target, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-file');
+        FCOSNominationFilingRest.RequestInput second = intent(target, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-second');
+        input.salesforceUserId = actor.Id;
+        second.salesforceUserId = actor.Id;
+        FCOS_NomB_Pilot_Scope__c firstScope = enrollment(target.Id, actor.Id, input.file.sha256, System.now().addMinutes(5));
+        insert firstScope;
+        insert enrollment(target.Id, other.Id, input.file.sha256, System.now().addMinutes(5));
+        Set<Id> ownerDocumentsBefore;
+        Id documentId;
+        Id versionId;
+        Test.startTest();
+        System.runAs(actor) {
+            ownerDocumentsBefore = actorOwnedDocuments(actor.Id);
+            System.assert(FeatureManagement.checkPermission('FCOS_Nomination_Filing'));
+            System.assert(!Schema.sObjectType.Account.isAccessible());
+            System.assert(!Schema.sObjectType.Nomination__c.isAccessible() && !Schema.sObjectType.Nomination__c.isUpdateable());
+            System.assert(!Schema.sObjectType.STEM__c.isAccessible());
+            System.assert(!Schema.sObjectType.FCOS_Nomination_Filing__c.isAccessible());
+            System.assert(!ContextManager.skipTriggers && !ContextManager.avoidNominationFiring);
+            System.assertEquals(null, receiptRequest(input.requestKey, 200));
+            Map<String,Object> before = snapshotRequest(target.Id, 'NOM B', actor.Id, 200);
+            System.assertEquals(input.expectedSnapshot, before.get('fingerprint'));
+            System.assertEquals('🔴', before.get('receivedStatus'));
+            System.assertEquals(null, before.get('documentId'));
+            Map<String,Object> first = postRequest(input,200);
+            Map<String,Object> receipt = (Map<String,Object>)first.get('receipt');
+            Map<String,Object> after = (Map<String,Object>)first.get('snapshot');
+            documentId = (Id)(String)receipt.get('contentDocumentId');
+            versionId = (Id)(String)receipt.get('contentVersionId');
+            System.assertEquals(input.file.sha256, receipt.get('sha256'));
+            System.assertEquals(input.file.name, receipt.get('fileName'));
+            System.assertEquals(input.file.size, receipt.get('size'));
+            System.assertEquals('🟢', receipt.get('receivedStatus'));
+            System.assertEquals(true, receipt.get('receivedVerified'));
+            System.assertEquals(true, receipt.get('slotVerified'));
+            System.assertEquals(1, receipt.get('versionNumber'));
+            System.assertEquals(String.valueOf(actor.Id), receipt.get('salesforceUserId'));
+            System.assertEquals(String.valueOf(target.Id), receipt.get('recordId'));
+            System.assertEquals(after.get('fingerprint'), receipt.get('snapshotFingerprint'));
+            System.assertEquals(after, snapshotRequest(target.Id, 'NOM B', actor.Id, 200));
+            System.assertEquals(receipt, ((Map<String,Object>)receiptRequest(input.requestKey,200).get('receipt')));
+            System.assertEquals(receipt, ((Map<String,Object>)postRequest(input,200).get('receipt')));
+            postRequest(second,409);
+            System.assert(FCOSNominationFilingRest.postTestFailure.contains('PILOT_DESTINATION_ALREADY_USED'));
+            System.assertEquals(0, Limits.getEmailInvocations());
+            System.assertEquals(0, Limits.getQueueableJobs());
+            System.assertEquals(0, Limits.getFutureCalls());
+            System.assertEquals(0, Limits.getCallouts());
         }
+        System.runAs(other) {
+            System.assert(FeatureManagement.checkPermission('FCOS_Nomination_Filing'));
+            System.assertEquals(null, receiptRequest(input.requestKey,200));
+            snapshotRequest(target.Id, 'NOM B', other.Id, 403);
+        }
+        Test.stopTest();
+        System.assertEquals('🟢', [SELECT Received__c FROM Nomination__c WHERE Id = :target.Id WITH SYSTEM_MODE].Received__c);
+        System.assert(!ownerDocumentsBefore.contains(documentId), 'The receipt identifies a new document');
+        System.runAs(actor) {
+            Set<Id> ownerDocumentsAfter = actorOwnedDocuments(actor.Id);
+            System.assert(ownerDocumentsAfter.containsAll(ownerDocumentsBefore), 'Prior documents remain');
+            System.assert(ownerDocumentsAfter.contains(documentId), 'The original receipt document remains');
+            System.assertEquals(ownerDocumentsBefore.size() + 1, ownerDocumentsAfter.size(), 'No duplicate or orphaned document');
+            ContentDocument document = [SELECT OwnerId, LatestPublishedVersionId FROM ContentDocument
+                WHERE Id = :documentId WITH SYSTEM_MODE];
+            System.assertEquals(actor.Id, document.OwnerId);
+            System.assertEquals(versionId, document.LatestPublishedVersionId);
+            List<ContentVersion> versions = [SELECT Id, FirstPublishLocationId, VersionData, Title, PathOnClient, VersionNumber
+                FROM ContentVersion WHERE ContentDocumentId = :documentId WITH SYSTEM_MODE];
+            System.assertEquals(1, versions.size());
+            System.assertEquals(versionId, versions[0].Id);
+            System.assertEquals(actor.Id, versions[0].FirstPublishLocationId);
+            System.assertEquals(PILOT_BYTES, versions[0].VersionData.toString());
+            System.assertEquals('FCOSFILINGBuyer - NOM B.pdf', versions[0].Title);
+            System.assertEquals(input.file.name, versions[0].PathOnClient);
+            System.assertEquals('1', versions[0].VersionNumber);
+            System.assertEquals(0, [SELECT COUNT() FROM ContentDistribution WHERE ContentDocumentId = :documentId WITH SYSTEM_MODE]);
+            Integer nominationLinks = 0;
+            for (ContentDocumentLink link : [SELECT LinkedEntityId, ShareType, Visibility FROM ContentDocumentLink
+                WHERE ContentDocumentId = :documentId WITH SYSTEM_MODE]) {
+                if (link.LinkedEntityId == target.Id) {
+                    nominationLinks++;
+                    System.assertEquals('V', link.ShareType);
+                    System.assertEquals('AllUsers', link.Visibility);
+                } else {
+                    System.assertEquals(actor.Id, link.LinkedEntityId);
+                }
+            }
+            System.assertEquals(1, nominationLinks);
+        }
+        List<FCOS_Nomination_Filing__c> stored = [SELECT Actor__c, Request_Key__c, Slot__c
+            FROM FCOS_Nomination_Filing__c WHERE Nomination__c = :target.Id WITH SYSTEM_MODE];
+        System.assertEquals(1, stored.size());
+        System.assertEquals(actor.Id, stored[0].Actor__c);
+        System.assertEquals(input.requestKey, stored[0].Request_Key__c);
+        System.assertEquals('NOM B', stored[0].Slot__c);
+        firstScope.Expires_At__c = System.now().addMinutes(-1);
+        update firstScope;
+        System.runAs(actor) { receiptRequest(input.requestKey,403); }
+    }
+
+    @IsTest static void pilotAcceptsTwoSeparatelyEnrolledPdfDigestsWithoutSwappingDestinations() {
+        User actor = pilotActor(true);
+        Nomination__c bodyTarget = fixtureNomination('Buyer');
+        Nomination__c attachmentTarget = fixtureNomination('Buyer');
+        FCOSNominationFilingRest.RequestInput body = intent(bodyTarget, 'NOM B', 'body.pdf', PILOT_BYTES, 'pilot-email-body');
+        FCOSNominationFilingRest.RequestInput attachment = intent(attachmentTarget, 'NOM B', 'attachment.pdf',
+            '%PDF-distinct synthetic Outlook attachment', 'pilot-attachment');
+        body.salesforceUserId = actor.Id;
+        attachment.salesforceUserId = actor.Id;
+        Datetime expires = System.now().addMinutes(5);
+        insert new List<FCOS_NomB_Pilot_Scope__c>{
+            enrollment(bodyTarget.Id, actor.Id, body.file.sha256, expires),
+            enrollment(attachmentTarget.Id, actor.Id, attachment.file.sha256, expires)
+        };
+
+        FCOSNominationFilingRest.FileInput enrolledAttachment = attachment.file;
+        Test.startTest();
+        System.runAs(actor) {
+            attachment.file = body.file;
+            postRequest(attachment, 409);
+            System.assert(FCOSNominationFilingRest.postTestFailure.contains('PILOT_FILE_NOT_ENROLLED'));
+            attachment.file = enrolledAttachment;
+            Map<String,Object> bodyReceipt = (Map<String,Object>)postRequest(body, 200).get('receipt');
+            Map<String,Object> attachmentReceipt = (Map<String,Object>)postRequest(attachment, 200).get('receipt');
+            System.assertEquals(String.valueOf(bodyTarget.Id), bodyReceipt.get('recordId'));
+            System.assertEquals(String.valueOf(attachmentTarget.Id), attachmentReceipt.get('recordId'));
+            System.assertEquals(body.file.sha256, bodyReceipt.get('sha256'));
+            System.assertEquals(attachment.file.sha256, attachmentReceipt.get('sha256'));
+            System.assertNotEquals(bodyReceipt.get('contentDocumentId'), attachmentReceipt.get('contentDocumentId'));
+        }
+        Test.stopTest();
+    }
+
+    @IsTest static void pilotRollsBackFileLinkAndStatusWhenGuardedReceiptInsertFails() {
+        User actor = pilotActor(true);
+        Nomination__c target = fixtureNomination('Buyer');
+        FCOSNominationFilingRest.RequestInput input = intent(target, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-rollback');
+        input.salesforceUserId = actor.Id;
+        insert enrollment(target.Id, actor.Id, input.file.sha256, System.now().addMinutes(5));
+        // Force the unique receipt insert to fail after the file, link, and Received update.
+        FCOSNominationFilingRest.writingReceipt = true;
+        try {
+            Database.insert(new FCOS_Nomination_Filing__c(Request_Key__c=input.requestKey, Result__c='{}'), AccessLevel.SYSTEM_MODE);
+        }
+        finally { FCOSNominationFilingRest.writingReceipt = false; }
+        Integer documents = documentCount();
+        System.runAs(actor) {
+            Set<Id> ownerDocuments = actorOwnedDocuments(actor.Id);
+            Integer ownerVersions = [SELECT COUNT() FROM ContentVersion WHERE CreatedById = :actor.Id WITH SYSTEM_MODE];
+            postRequest(input,409);
+            System.assert(FCOSNominationFilingRest.postTestFailure.contains('DUPLICATE_VALUE'), FCOSNominationFilingRest.postTestFailure);
+            System.assertEquals(null, receiptRequest(input.requestKey,200));
+            System.assertEquals(ownerDocuments, actorOwnedDocuments(actor.Id), 'Rollback leaves no actor-owned document');
+            System.assertEquals(ownerVersions, [SELECT COUNT() FROM ContentVersion WHERE CreatedById = :actor.Id WITH SYSTEM_MODE]);
+        }
+        assertNoFiling(target.Id, documents, '🔴');
+    }
+
+    @IsTest static void pilotRejectsOccupiedSlotEvenWhenTheActorHasNoFileAccess() {
+        User actor = pilotActor(true);
+        Nomination__c target = fixtureNomination('Buyer');
+        FCOSNominationFilingRest.RequestInput input = intent(target, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-occupied');
+        input.salesforceUserId = actor.Id;
+        insert enrollment(target.Id, actor.Id, input.file.sha256, System.now().addMinutes(5));
+        ContentVersion existing = new ContentVersion(Title='FCOSFILINGBuyer - NOM B.pdf', PathOnClient='original.pdf',
+            VersionData=Blob.valueOf('%PDF-authored by staff'));
+        insert existing;
+        Id docId = [SELECT ContentDocumentId FROM ContentVersion WHERE Id=:existing.Id].ContentDocumentId;
+        insert new ContentDocumentLink(ContentDocumentId=docId, LinkedEntityId=target.Id, ShareType='V', Visibility='AllUsers');
+        Integer documents = documentCount();
+        System.runAs(actor) {
+            System.assertEquals(0, [SELECT COUNT() FROM ContentVersion WHERE Id = :existing.Id WITH USER_MODE]);
+            postRequest(input,409);
+            System.assert(FCOSNominationFilingRest.postTestFailure.contains('PILOT_DESTINATION_ALREADY_USED'), FCOSNominationFilingRest.postTestFailure);
+            snapshotRequest(target.Id, 'NOM B', actor.Id, 403);
+        }
+        System.assertEquals(documents, documentCount());
+        System.assertEquals(1, [SELECT COUNT() FROM ContentDocumentLink WHERE LinkedEntityId = :target.Id WITH SYSTEM_MODE]);
+        System.assertEquals(1, [SELECT COUNT() FROM ContentVersion WHERE ContentDocumentId = :docId WITH SYSTEM_MODE]);
+        System.assertEquals(0, [SELECT COUNT() FROM FCOS_Nomination_Filing__c WHERE Nomination__c = :target.Id WITH SYSTEM_MODE]);
+        System.assertEquals('🔴', [SELECT Received__c FROM Nomination__c WHERE Id = :target.Id WITH SYSTEM_MODE].Received__c);
+    }
+
+    @IsTest static void pilotRejectsIneligibleRoleAndNonRedStatusBeforeCreatingFile() {
+        User actor = pilotActor(true);
+        Nomination__c buyer = fixtureNomination('Buyer');
+        Nomination__c supplier = fixtureNomination('Supplier');
+        FCOSNominationFilingRest.RequestInput wrongStatus = intent(buyer, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-status');
+        wrongStatus.salesforceUserId = actor.Id;
+        FCOSNominationFilingRest.RequestInput wrongRole = intent(supplier, 'CON S', 'pilot.pdf', PILOT_BYTES, 'pilot-role');
+        wrongRole.salesforceUserId = actor.Id;
+        wrongRole.destination.slot = 'NOM B';
+        update new Nomination__c(Id=buyer.Id, Received__c='🟡');
+        insert new List<FCOS_NomB_Pilot_Scope__c>{
+            enrollment(buyer.Id, actor.Id, wrongStatus.file.sha256, System.now().addMinutes(5)),
+            enrollment(supplier.Id, actor.Id, wrongRole.file.sha256, System.now().addMinutes(5))
+        };
+        Integer documents = documentCount();
+        System.runAs(actor) {
+            postRequest(wrongRole,409);
+            System.assert(FCOSNominationFilingRest.postTestFailure.contains('INELIGIBLE_NOMINATION'), FCOSNominationFilingRest.postTestFailure);
+            System.assertEquals('🟡', snapshotRequest(buyer.Id, 'NOM B', actor.Id, 200).get('receivedStatus'));
+            postRequest(wrongStatus,409);
+            System.assert(FCOSNominationFilingRest.postTestFailure.contains('PILOT_DESTINATION_ALREADY_USED'), FCOSNominationFilingRest.postTestFailure);
+        }
+        assertNoFiling(buyer.Id, documents, '🟡');
+        assertNoFiling(supplier.Id, documents, '🔴');
     }
 
 }

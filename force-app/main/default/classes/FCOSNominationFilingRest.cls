@@ -2,7 +2,12 @@
 @RestResource(urlMapping='/fcos/nomination-filing/v1/*')
 global with sharing class FCOSNominationFilingRest {
     private static final Integer MAX_BYTES = 524288;
+    private static final String NOM_B = 'NOM B';
+    private static final String PDF = 'application/pdf';
+    private static final String REST_PATH = '/fcos/nomination-filing/v1';
+    private static final String ROLLED_BACK = 'FCOS_FILING_ROLLED_BACK';
     @TestVisible private static Boolean writingReceipt = false;
+    @TestVisible private static String postTestFailure;
     public static Boolean permitsReceiptInsert() { return writingReceipt; }
     global class Destination { public Id recordId; public String slot; public String environment; }
     global class FileInput { public String id; public String sourceId; public String name; public String mime; public Integer size; public String sha256; public String base64; }
@@ -12,18 +17,6 @@ global with sharing class FCOSNominationFilingRest {
     private static void requireUser(Id userId) {
         if (!FeatureManagement.checkPermission('FCOS_Nomination_Filing') || userId == null || userId != UserInfo.getUserId()) {
             throw new FilingRejectedException('ORIGINATING_USER_NOT_AUTHORIZED');
-        }
-        if (!Schema.sObjectType.ContentVersion.isCreateable() || !Schema.sObjectType.ContentVersion.isAccessible()
-            || !Schema.sObjectType.ContentDocument.isAccessible() || !Schema.sObjectType.ContentDocument.isUpdateable() || !Schema.sObjectType.ContentDocument.isDeletable()
-            || !Schema.sObjectType.ContentDocumentLink.isAccessible() || !Schema.sObjectType.ContentDocumentLink.isCreateable()
-            || !Schema.sObjectType.ContentDocumentLink.fields.ContentDocumentId.isCreateable() || !Schema.sObjectType.ContentDocumentLink.fields.LinkedEntityId.isCreateable()
-            || !Schema.sObjectType.ContentDocumentLink.fields.ShareType.isCreateable() || !Schema.sObjectType.ContentDocumentLink.fields.Visibility.isCreateable()
-            || !Schema.sObjectType.ContentDistribution.isAccessible() || !Schema.sObjectType.ContentDistribution.fields.ContentDocumentId.isAccessible()
-            || !Schema.sObjectType.Nomination__c.isAccessible() || !Schema.sObjectType.Nomination__c.isUpdateable()
-            || !Schema.sObjectType.ContentVersion.fields.Title.isCreateable() || !Schema.sObjectType.ContentVersion.fields.PathOnClient.isCreateable()
-            || !Schema.sObjectType.ContentVersion.fields.VersionData.isCreateable() || !Schema.sObjectType.ContentVersion.fields.ContentDocumentId.isCreateable()
-            || !Schema.sObjectType.ContentVersion.fields.FirstPublishLocationId.isCreateable() || !Schema.sObjectType.ContentDocument.fields.Title.isUpdateable()) {
-            throw new FilingRejectedException('FILES_OR_FIELD_PERMISSION_DENIED');
         }
     }
     @TestVisible private static Boolean eligibleRecordType(String developerName,String slot) {
@@ -61,9 +54,8 @@ global with sharing class FCOSNominationFilingRest {
         return bytes;
     }
     @TestVisible private static Map<String,Object> snapshot(Nomination__c n,String slot,Boolean lockDocument) {
-        String base=n.STEM__r.Name+' - '+slot;
-        if(base.contains('%') || base.contains('_') || base.contains('\\')) throw new FilingRejectedException('LEGACY_SLOT_PATTERN_UNSAFE');
-        String legacyPattern='%'+base.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%';
+        String base=slotBase(n,slot);
+        String legacyPattern='%'+base+'%';
         List<ContentDocumentLink> links=[SELECT Id,ContentDocumentId,Visibility,ShareType,ContentDocument.Title FROM ContentDocumentLink WHERE LinkedEntityId=:n.Id AND ContentDocument.Title LIKE :legacyPattern WITH USER_MODE];
         // The existing binder itself uses LIKE/LIMIT1. Refuse all ambiguous/substr matches before invoking it.
         if (links.size()>1 || (links.size()==1 && !links[0].ContentDocument.Title.startsWith(base+'.'))) throw new FilingRejectedException('AMBIGUOUS_SLOT');
@@ -95,40 +87,27 @@ global with sharing class FCOSNominationFilingRest {
             mime=ext=='pdf'?'application/pdf':ext=='png'?'image/png':(ext=='jpg'||ext=='jpeg')?'image/jpeg':'unsupported';
             audience=links[0].Visibility+':'+links[0].ShareType;
         }
-        String fingerprint=digest(Blob.valueOf(JSON.serialize(new List<Object>{n.Id,n.Name,n.STEM__c,n.STEM__r.Name,n.RecordType.Name,n.RecordType.DeveloperName,n.Received__c,slot,documentId,versionId,versionNumber,mime,audience,audienceFingerprint})));
-        return new Map<String,Object>{'fingerprint'=>fingerprint,'audienceFingerprint'=>audienceFingerprint,'recordAudience'=>audience,'ownerId'=>ownerId,'sharingPrivacy'=>privacy,'sharingOption'=>sharingOption,'documentId'=>documentId,'versionId'=>versionId,'versionNumber'=>versionNumber,'currentMime'=>mime,'latestName'=>latestName,'receivedStatus'=>n.Received__c,'slotBase'=>base,'recordName'=>n.Name,'recordType'=>n.RecordType.Name,'recordTypeDeveloperName'=>n.RecordType.DeveloperName,'stemName'=>n.STEM__r.Name,'recordId'=>n.Id,'slot'=>slot,'salesforceUserId'=>UserInfo.getUserId()};
+        return snapshotResult(n,slot,base,documentId,versionId,versionNumber,mime,latestName,audience,audienceFingerprint,ownerId,privacy,sharingOption);
     }
-    @TestVisible private static FCOS_NomB_Pilot_Scope__c requireScope(Id recordId, String slot) {
-        if (recordId == null || slot != 'NOM B') throw new FilingRejectedException('PILOT_DESTINATION_REFUSED');
-        String actorId = UserInfo.getUserId();
-        String orgId = UserInfo.getOrganizationId();
-        String nominationId = String.valueOf(recordId);
-        Datetime now = System.now();
-        // Read only the server-owned enrollment. The bridge permission set has no access to this object.
-        List<FCOS_NomB_Pilot_Scope__c> scopes = [
-            SELECT File_SHA256__c, Expires_At__c FROM FCOS_NomB_Pilot_Scope__c
-            WHERE Organization_Id__c = :orgId AND Actor_Id__c = :actorId AND Nomination_Id__c = :nominationId
-            AND Expires_At__c > :now WITH SYSTEM_MODE LIMIT 2
-        ];
-        if (scopes.size() != 1 || scopes[0].Expires_At__c > now.addMinutes(15)
-            || !Pattern.matches('[a-f0-9]{64}', scopes[0].File_SHA256__c)) {
-            throw new FilingRejectedException('PILOT_SCOPE_NOT_VERIFIED');
-        }
-        return scopes[0];
+    private static String slotBase(Nomination__c nomination, String slot) {
+        String base = nomination.STEM__r.Name + ' - ' + slot;
+        if (base.contains('%') || base.contains('_') || base.contains('\\')) throw new FilingRejectedException('LEGACY_SLOT_PATTERN_UNSAFE');
+        return base;
     }
 
-    @TestVisible private static void requirePilotFile(Id recordId, String slot, FileInput file) {
-        FCOS_NomB_Pilot_Scope__c scope = requireScope(recordId, slot);
-        if (file == null || file.mime != 'application/pdf' || !scope.File_SHA256__c.equals(file.sha256)) {
-            throw new FilingRejectedException('PILOT_FILE_NOT_ENROLLED');
-        }
+    private static Map<String,Object> snapshotResult(Nomination__c n, String slot, String base, String documentId,
+        String versionId, Integer versionNumber, String mime, String latestName, String audience,
+        String audienceFingerprint, Id ownerId, String privacy, String sharingOption) {
+        String fingerprint = digest(Blob.valueOf(JSON.serialize(new List<Object>{n.Id,n.Name,n.STEM__c,n.STEM__r.Name,
+            n.RecordType.Name,n.RecordType.DeveloperName,n.Received__c,slot,documentId,versionId,versionNumber,mime,audience,audienceFingerprint})));
+        return new Map<String,Object>{'fingerprint'=>fingerprint,'audienceFingerprint'=>audienceFingerprint,'recordAudience'=>audience,
+            'ownerId'=>ownerId,'sharingPrivacy'=>privacy,'sharingOption'=>sharingOption,'documentId'=>documentId,'versionId'=>versionId,
+            'versionNumber'=>versionNumber,'currentMime'=>mime,'latestName'=>latestName,'receivedStatus'=>n.Received__c,'slotBase'=>base,
+            'recordName'=>n.Name,'recordType'=>n.RecordType.Name,'recordTypeDeveloperName'=>n.RecordType.DeveloperName,
+            'stemName'=>n.STEM__r.Name,'recordId'=>n.Id,'slot'=>slot,'salesforceUserId'=>UserInfo.getUserId()};
     }
 
     @TestVisible private static Map<String,Object> saved(String key) {
-        return saved(key, false);
-    }
-
-    private static Map<String,Object> saved(String key, Boolean pilotOnly) {
         Id actor=UserInfo.getUserId();
         // Narrow system read of bridge-private immutable receipts. Actor/record/file checks follow.
         List<FCOS_Nomination_Filing__c> rows=[SELECT Request_Key__c,Request_Hash__c,Actor__c,Nomination__c,Slot__c,Result__c FROM FCOS_Nomination_Filing__c WHERE Request_Key__c=:key AND Actor__c=:actor WITH SYSTEM_MODE LIMIT 2];
@@ -136,12 +115,6 @@ global with sharing class FCOSNominationFilingRest {
         if(rows.size()!=1 || rows[0].Actor__c!=UserInfo.getUserId()) throw new FilingRejectedException('RECEIPT_NOT_AUTHORIZED');
         Map<String,Object> result=(Map<String,Object>)JSON.deserializeUntyped(rows[0].Result__c);
         Map<String,Object> receipt=(Map<String,Object>)result.get('receipt');
-        if (pilotOnly) {
-            FileInput enrolledFile = new FileInput();
-            enrolledFile.mime = (String)receipt.get('mime');
-            enrolledFile.sha256 = (String)receipt.get('sha256');
-            requirePilotFile(rows[0].Nomination__c, rows[0].Slot__c, enrolledFile);
-        }
         Id versionId=(Id)(String)receipt.get('contentVersionId');
         ContentVersion version=[SELECT Id,ContentDocumentId,VersionData,VersionNumber,PathOnClient,FileExtension,Title FROM ContentVersion WHERE Id=:versionId WITH USER_MODE];
         if(digest(version.VersionData)!=(String)receipt.get('sha256') || String.valueOf(version.ContentDocumentId)!=(String)receipt.get('contentDocumentId')
@@ -161,45 +134,283 @@ global with sharing class FCOSNominationFilingRest {
         result.put('requestHash',rows[0].Request_Hash__c);
         return result;
     }
+
+    private static Boolean validDigest(String value) {
+        return value != null && Pattern.matches('[a-f0-9]{64}', value);
+    }
+
+    @TestVisible private static Boolean hasIndependentScopeProvenance(Id actorId, Id createdBy, Id modifiedBy) {
+        return createdBy != actorId && modifiedBy != actorId;
+    }
+
+    private class VerifiedPilotFile {
+        Map<String,Object> snapshot;
+        ContentVersion version;
+    }
+
+    // The request principal has no Nomination, STEM, Account, or receipt grants. This class uses only
+    // the enrolled Id, its canonical slot, and the file Ids Salesforce derives from that slot.
+    private without sharing class ScopedNomB {
+        private Id actorId;
+        private Id nominationId;
+        private String approvedSha;
+        private Datetime expiresAt;
+
+        ScopedNomB(Id recordId, String slot, Boolean lockScope) {
+            actorId = UserInfo.getUserId();
+            enroll(recordId, slot, lockScope);
+        }
+
+        ScopedNomB(String key) {
+            actorId = UserInfo.getUserId();
+            if (!validDigest(key)) throw new FilingRejectedException('INVALID_INTENT');
+            // Resolve only an exact, actor-owned receipt target. This read returns no file, receipt body or nomination data.
+            List<FCOS_Nomination_Filing__c> targets = [SELECT Nomination__c, Slot__c FROM FCOS_Nomination_Filing__c
+                WHERE Request_Key__c = :key AND Actor__c = :actorId WITH SYSTEM_MODE LIMIT 2];
+            if (targets.isEmpty()) return;
+            if (targets.size() != 1) throw new FilingRejectedException('RECEIPT_NOT_AUTHORIZED');
+            enroll(targets[0].Nomination__c, targets[0].Slot__c, false);
+        }
+
+        private void enroll(Id recordId, String slot, Boolean lockScope) {
+            if (recordId == null || recordId.getSObjectType() != Nomination__c.SObjectType || !NOM_B.equals(slot)) {
+                throw new FilingRejectedException('PILOT_DESTINATION_REFUSED');
+            }
+            String actor = String.valueOf(actorId);
+            String recordKey = String.valueOf(recordId);
+            String org = UserInfo.getOrganizationId();
+            Datetime now = System.now();
+            String query = 'SELECT Organization_Id__c, Actor_Id__c, Nomination_Id__c, File_SHA256__c, Expires_At__c, CreatedById, LastModifiedById'
+                + ' FROM FCOS_NomB_Pilot_Scope__c WHERE Organization_Id__c = :org AND Actor_Id__c = :actor'
+                + ' AND Nomination_Id__c = :recordKey AND Expires_At__c > :now WITH SYSTEM_MODE LIMIT 2';
+            if (lockScope) query += ' FOR UPDATE';
+            List<FCOS_NomB_Pilot_Scope__c> scopes = Database.query(query);
+            if (scopes.size() != 1) throw new FilingRejectedException('PILOT_SCOPE_NOT_VERIFIED');
+            FCOS_NomB_Pilot_Scope__c scope = scopes[0];
+            if (!org.equals(scope.Organization_Id__c) || !actor.equals(scope.Actor_Id__c)
+                || !hasIndependentScopeProvenance(actorId, scope.CreatedById, scope.LastModifiedById)
+                || scope.Expires_At__c > now.addMinutes(15) || !validDigest(scope.File_SHA256__c)
+                || !recordKey.equals(scope.Nomination_Id__c)) {
+                throw new FilingRejectedException('PILOT_SCOPE_NOT_VERIFIED');
+            }
+            nominationId = recordId;
+            approvedSha = scope.File_SHA256__c;
+            expiresAt = scope.Expires_At__c;
+            requireActive();
+        }
+
+        private void requireActive() {
+            if (expiresAt == null || expiresAt <= System.now()) throw new FilingRejectedException('PILOT_SCOPE_NOT_VERIFIED');
+        }
+
+        private void requireDestination(Id requestedId, String requestedSlot) {
+            if (requestedId != nominationId || !NOM_B.equals(requestedSlot)) throw new FilingRejectedException('PILOT_DESTINATION_REFUSED');
+        }
+
+        private Nomination__c readNomination(Boolean lockRecord) {
+            requireActive();
+            Id recordId = nominationId;
+            String query = 'SELECT Id, Name, STEM__c, STEM__r.Name, RecordType.Name, RecordType.DeveloperName, Received__c, Deprecated__c'
+                + ' FROM Nomination__c WHERE Id = :recordId WITH SYSTEM_MODE';
+            if (lockRecord) query += ' FOR UPDATE';
+            List<Nomination__c> rows = Database.query(query);
+            if (rows.size() != 1 || rows[0].Deprecated__c || rows[0].STEM__c == null || rows[0].STEM__r == null
+                || String.isBlank(rows[0].STEM__r.Name) || rows[0].RecordType == null || !'Buyer'.equals(rows[0].RecordType.DeveloperName)) {
+                throw new FilingRejectedException('INELIGIBLE_NOMINATION');
+            }
+            return rows[0];
+        }
+
+        private List<ContentDocumentLink> slotLinks(String base) {
+            // Same title boundary as the normal binder. Any existing match prevents a new filing.
+            String pattern = '%' + base + '%';
+            return [SELECT ContentDocumentId, Visibility, ShareType FROM ContentDocumentLink
+                WHERE LinkedEntityId = :nominationId AND ContentDocument.Title LIKE :pattern WITH SYSTEM_MODE LIMIT 2];
+        }
+
+        private VerifiedPilotFile verifyFile(Nomination__c row, String base, List<ContentDocumentLink> links) {
+            if (links.size() != 1 || !'🟢'.equals(row.Received__c)
+                || links[0].ShareType != 'V' || links[0].Visibility != 'AllUsers') {
+                throw new FilingRejectedException('NEW_FILE_AUDIENCE_NOT_VERIFIED');
+            }
+            Id documentId = links[0].ContentDocumentId;
+            ContentDocument document = [SELECT Id, OwnerId, Title, LatestPublishedVersionId, SharingPrivacy, SharingOption
+                FROM ContentDocument WHERE Id = :documentId WITH SYSTEM_MODE];
+            if (document.OwnerId != actorId || !(base + '.pdf').equals(document.Title) || document.LatestPublishedVersionId == null
+                || document.SharingPrivacy != 'N' || document.SharingOption != 'A'
+                || [SELECT COUNT() FROM ContentDistribution WHERE ContentDocumentId = :documentId WITH SYSTEM_MODE] != 0) {
+                throw new FilingRejectedException('NEW_FILE_AUDIENCE_NOT_VERIFIED');
+            }
+            List<String> topology = new List<String>();
+            for (ContentDocumentLink link : [SELECT LinkedEntityId, Visibility, ShareType FROM ContentDocumentLink
+                WHERE ContentDocumentId = :documentId WITH SYSTEM_MODE LIMIT 3]) {
+                if (link.LinkedEntityId != nominationId && link.LinkedEntityId != actorId) {
+                    throw new FilingRejectedException('NEW_FILE_AUDIENCE_NOT_VERIFIED');
+                }
+                topology.add(String.valueOf(link.LinkedEntityId) + ':' + link.Visibility + ':' + link.ShareType);
+            }
+            if (topology.isEmpty() || topology.size() > 2) throw new FilingRejectedException('NEW_FILE_AUDIENCE_NOT_VERIFIED');
+            topology.sort();
+            String audienceFingerprint = digest(Blob.valueOf(JSON.serialize(new List<Object>{document.OwnerId,
+                document.SharingPrivacy, document.SharingOption, topology})));
+            Id versionId = document.LatestPublishedVersionId;
+            ContentVersion nativeVersion = [SELECT CreatedById, FirstPublishLocationId, IsLatest, PublishStatus, VersionNumber, FileExtension
+                FROM ContentVersion WHERE Id = :versionId AND ContentDocumentId = :documentId WITH SYSTEM_MODE];
+            if (nativeVersion.CreatedById != actorId || nativeVersion.FirstPublishLocationId != actorId || !nativeVersion.IsLatest
+                || nativeVersion.PublishStatus != 'P' || nativeVersion.VersionNumber != '1' || !'pdf'.equalsIgnoreCase(nativeVersion.FileExtension)
+                || [SELECT COUNT() FROM ContentVersion WHERE ContentDocumentId = :documentId WITH SYSTEM_MODE] != 1) {
+                throw new FilingRejectedException('PILOT_VERSION_NOT_VERIFIED');
+            }
+            ContentVersion version = [SELECT Id, ContentDocumentId, VersionData, PathOnClient
+                FROM ContentVersion WHERE Id = :versionId WITH USER_MODE];
+            if (version.ContentDocumentId != documentId || !approvedSha.equals(digest(version.VersionData))) {
+                throw new FilingRejectedException('COMMITTED_BYTES_NOT_VERIFIED');
+            }
+            VerifiedPilotFile proof = new VerifiedPilotFile();
+            proof.version = version;
+            proof.snapshot = snapshotResult(row,NOM_B,base,String.valueOf(documentId),String.valueOf(versionId),1,PDF,
+                version.PathOnClient,'AllUsers:V',audienceFingerprint,actorId,document.SharingPrivacy,document.SharingOption);
+            return proof;
+        }
+
+        Map<String,Object> readSnapshot() {
+            Nomination__c row = readNomination(false);
+            String base = slotBase(row, NOM_B);
+            List<ContentDocumentLink> links = slotLinks(base);
+            if (links.isEmpty()) return snapshotResult(row,NOM_B,base,null,null,0,null,null,null,null,null,null,null);
+            return verifyFile(row, base, links).snapshot;
+        }
+
+        private FCOS_Nomination_Filing__c receiptRow(String key) {
+            if (!validDigest(key)) throw new FilingRejectedException('INVALID_INTENT');
+            requireActive();
+            List<FCOS_Nomination_Filing__c> rows = [SELECT Request_Key__c, Request_Hash__c, Result__c
+                FROM FCOS_Nomination_Filing__c WHERE Request_Key__c = :key AND Actor__c = :actorId
+                AND Nomination__c = :nominationId AND Slot__c = :NOM_B WITH SYSTEM_MODE LIMIT 2];
+            if (rows.isEmpty()) return null;
+            if (rows.size() != 1) throw new FilingRejectedException('RECEIPT_NOT_AUTHORIZED');
+            return rows[0];
+        }
+
+        private Map<String,Object> proofResult(String key, String createdAt, VerifiedPilotFile proof) {
+            ContentVersion version = proof.version;
+            String baseUrl = URL.getOrgDomainUrl().toExternalForm();
+            Map<String,Object> receipt = new Map<String,Object>{'key'=>key,'fileName'=>version.PathOnClient,'mime'=>PDF,
+                'size'=>version.VersionData.size(),'sha256'=>approvedSha,'recordId'=>nominationId,'slot'=>NOM_B,'salesforceUserId'=>actorId,
+                'contentDocumentId'=>version.ContentDocumentId,'contentVersionId'=>version.Id,'versionNumber'=>1,'slotVerified'=>true,
+                'receivedVerified'=>true,'receivedStatus'=>proof.snapshot.get('receivedStatus'),'mock'=>false,
+                'snapshotFingerprint'=>proof.snapshot.get('fingerprint'),'title'=>proof.snapshot.get('slotBase')+'.pdf',
+                'recordUrl'=>baseUrl+'/lightning/r/Nomination__c/'+nominationId+'/view',
+                'fileUrl'=>baseUrl+'/lightning/r/ContentDocument/'+version.ContentDocumentId+'/view','createdAt'=>createdAt};
+            return new Map<String,Object>{'receipt'=>receipt,'snapshot'=>proof.snapshot};
+        }
+
+        private Map<String,Object> replay(FCOS_Nomination_Filing__c stored, Nomination__c row, FileInput inputFile) {
+            Map<String,Object> result = (Map<String,Object>)JSON.deserializeUntyped(stored.Result__c);
+            Map<String,Object> original = (Map<String,Object>)result.get('receipt');
+            if (!approvedSha.equals((String)original.get('sha256')) || !PDF.equals((String)original.get('mime'))
+                || !stored.Request_Key__c.equals((String)original.get('key'))) throw new FilingRejectedException('RECEIPT_NOT_AUTHORIZED');
+            Nomination__c current = row == null ? readNomination(false) : row;
+            String base = slotBase(current, NOM_B);
+            VerifiedPilotFile proof = verifyFile(current, base, slotLinks(base));
+            ContentVersion version = proof.version;
+            if (version.Id != (Id)(String)original.get('contentVersionId')
+                || version.ContentDocumentId != (Id)(String)original.get('contentDocumentId')
+                || !version.PathOnClient.equals((String)original.get('fileName'))
+                || version.VersionData.size() != Integer.valueOf(String.valueOf(original.get('size')))
+                || !((String)proof.snapshot.get('fingerprint')).equals((String)original.get('snapshotFingerprint'))
+                || (inputFile != null && (!version.PathOnClient.equals(inputFile.name) || version.VersionData.size() != inputFile.size))) {
+                throw new FilingRejectedException('RECEIPT_FILE_CHANGED');
+            }
+            result = proofResult(stored.Request_Key__c, (String)original.get('createdAt'), proof);
+            result.put('requestHash', stored.Request_Hash__c);
+            return result;
+        }
+
+        Map<String,Object> readReceipt(String key) {
+            if (nominationId == null) return null;
+            FCOS_Nomination_Filing__c stored = receiptRow(key);
+            if (stored == null) return null;
+            return replay(stored, null, null);
+        }
+
+        Map<String,Object> file(RequestInput input) {
+            if (input.destination == null) throw new FilingRejectedException('PILOT_DESTINATION_REFUSED');
+            requireDestination(input.destination.recordId, input.destination.slot);
+            if (!validDigest(input.requestKey) || !validDigest(input.requestHash) || !validDigest(input.expectedSnapshot)) {
+                throw new FilingRejectedException('INVALID_INTENT');
+            }
+            if (input.file == null || !PDF.equals(input.file.mime) || !approvedSha.equals(input.file.sha256)) {
+                throw new FilingRejectedException('PILOT_FILE_NOT_ENROLLED');
+            }
+            Blob bytes = validateFile(input.file);
+            Nomination__c row = readNomination(true);
+            FCOS_Nomination_Filing__c stored = receiptRow(input.requestKey);
+            if (stored != null) {
+                if (!stored.Request_Hash__c.equals(input.requestHash)) throw new FilingRejectedException('INTENT_CHANGED');
+                return replay(stored, row, input.file);
+            }
+            String base = slotBase(row, NOM_B);
+            if (!'🔴'.equals(row.Received__c) || !slotLinks(base).isEmpty()
+                || [SELECT COUNT() FROM FCOS_Nomination_Filing__c WHERE Nomination__c = :nominationId AND Slot__c = :NOM_B WITH SYSTEM_MODE] != 0) {
+                throw new FilingRejectedException('PILOT_DESTINATION_ALREADY_USED');
+            }
+            Map<String,Object> before = snapshotResult(row,NOM_B,base,null,null,0,null,null,null,null,null,null,null);
+            if (!input.expectedSnapshot.equals((String)before.get('fingerprint'))) throw new FilingRejectedException('SLOT_CHANGED');
+
+            requireActive();
+            ContentVersion version = new ContentVersion(Title = base + '.pdf', PathOnClient = input.file.name, VersionData = bytes);
+            Database.insert(version, AccessLevel.USER_MODE);
+            bytes = null;
+            ContentVersion inserted = [SELECT ContentDocumentId FROM ContentVersion WHERE Id = :version.Id WITH USER_MODE];
+            Database.insert(new ContentDocumentLink(ContentDocumentId = inserted.ContentDocumentId, LinkedEntityId = nominationId,
+                ShareType = 'V', Visibility = 'AllUsers'), AccessLevel.SYSTEM_MODE);
+            Database.update(new Nomination__c(Id = nominationId, Received__c = '🟢'), AccessLevel.SYSTEM_MODE);
+
+            Nomination__c after = readNomination(false);
+            VerifiedPilotFile proof = verifyFile(after, base, slotLinks(base));
+            if (after.STEM__c != row.STEM__c || !base.equals(slotBase(after,NOM_B)) || proof.version.Id != version.Id
+                || !input.file.name.equals(proof.version.PathOnClient) || input.file.size != proof.version.VersionData.size()) {
+                throw new FilingRejectedException('COMMITTED_BYTES_NOT_VERIFIED');
+            }
+            Map<String,Object> result = proofResult(input.requestKey, Datetime.now().formatGMT('yyyy-MM-dd\'T\'HH:mm:ss\'Z\''), proof);
+            requireActive();
+            insertReceipt(input, nominationId, NOM_B, result);
+            return result;
+        }
+    }
+
     private static void writeJson(Integer statusCode,Object value) {
         RestContext.response.statusCode=statusCode;
         RestContext.response.addHeader('Content-Type','application/json');
+        RestContext.response.addHeader('Cache-Control','no-store');
         RestContext.response.responseBody=Blob.valueOf(JSON.serialize(value));
     }
     @HttpGet global static void get() {
         try {
             requireUser((Id)(RestContext.request.params.get('userId')==null?UserInfo.getUserId():RestContext.request.params.get('userId')));
             String uri = RestContext.request.requestURI;
-            if (uri.endsWith('/receipt')) {
-                writeJson(200, saved(RestContext.request.params.get('key'), true));
+            if (uri.endsWith(REST_PATH + '/receipt')) {
+                String key = RestContext.request.params.get('key');
+                writeJson(200, new ScopedNomB(key).readReceipt(key));
                 return;
             }
-            if (!uri.endsWith('/snapshot')) throw new FilingRejectedException('INVALID_PILOT_RESOURCE');
+            if (!uri.endsWith(REST_PATH + '/snapshot')) throw new FilingRejectedException('INVALID_PILOT_RESOURCE');
             String slot = RestContext.request.params.get('slot');
             Id recordId = (Id)RestContext.request.params.get('recordId');
-            requireScope(recordId, slot);
-            writeJson(200, snapshot(nomination(recordId,slot,false),slot,false));
+            writeJson(200, new ScopedNomB(recordId,slot,false).readSnapshot());
         } catch(Exception failure) { writeJson(403,new Map<String,Object>{'code'=>'FILING_READ_REJECTED'}); }
     }
-    // Private domain operation; the sole production caller checks requireUser first.
-    // Tests exercise real binder/snapshot/receipt behavior without assigning any permissions.
+    // Tests preserve the normal user-mode binder, versioning and receipt behavior independently of the scoped REST path.
     @TestVisible private static Map<String,Object> commitAuthorizedFile(RequestInput input) {
-        return commitAuthorizedFile(input, false);
-    }
-
-    @TestVisible private static Map<String,Object> commitAuthorizedFile(RequestInput input, Boolean pilotOnly) {
             if(!Pattern.matches('[a-f0-9]{64}',input.requestKey) || !Pattern.matches('[a-f0-9]{64}',input.requestHash)) throw new FilingRejectedException('INVALID_INTENT');
             Nomination__c n=nomination(input.destination.recordId,input.destination.slot,true);
-            if (pilotOnly) requirePilotFile(n.Id, input.destination.slot, input.file);
-            Map<String,Object> existing=saved(input.requestKey, pilotOnly);
+            Map<String,Object> existing=saved(input.requestKey);
             if(existing!=null) {
                 if(existing.get('requestHash')!=input.requestHash) throw new FilingRejectedException('INTENT_CHANGED');
                 return existing;
             }
             Map<String,Object> before=snapshot(n,input.destination.slot,true);
-            if (pilotOnly && (before.get('documentId') != null || n.Received__c != '🔴')) {
-                throw new FilingRejectedException('PILOT_DESTINATION_ALREADY_USED');
-            }
             if(before.get('fingerprint')!=input.expectedSnapshot) throw new FilingRejectedException('SLOT_CHANGED');
             Blob bytes=validateFile(input.file);
             if(before.get('currentMime')!=null && before.get('currentMime')!=input.file.mime) throw new FilingRejectedException('MIXED_FORMAT_UNVERIFIED');
@@ -229,22 +440,37 @@ global with sharing class FCOSNominationFilingRest {
                 'snapshotFingerprint'=>after.get('fingerprint'),'title'=>after.get('slotBase')+'.'+input.file.name.substringAfterLast('.').toLowerCase(),
                 'recordUrl'=>baseUrl+'/lightning/r/Nomination__c/'+n.Id+'/view','fileUrl'=>baseUrl+'/lightning/r/ContentDocument/'+after.get('documentId')+'/view','createdAt'=>Datetime.now().formatGMT('yyyy-MM-dd\'T\'HH:mm:ss\'Z\'')};
             Map<String,Object> result=new Map<String,Object>{'receipt'=>receipt,'snapshot'=>after};
-            // The pilot has no receipt-object CRUD. Only this guarded insert uses system DML.
-            writingReceipt=true;
-            try { Database.insert(new FCOS_Nomination_Filing__c(Request_Key__c=input.requestKey,Request_Hash__c=input.requestHash,Actor__c=UserInfo.getUserId(),Nomination__c=n.Id,Slot__c=input.destination.slot,Result__c=JSON.serialize(result)),AccessLevel.SYSTEM_MODE); }
-            finally { writingReceipt=false; }
+            insertReceipt(input, n.Id, input.destination.slot, result);
             return result;
     }
+
+    private static void insertReceipt(RequestInput input, Id recordId, String slot, Map<String,Object> result) {
+        writingReceipt = true;
+        try {
+            Database.insert(new FCOS_Nomination_Filing__c(Request_Key__c=input.requestKey, Request_Hash__c=input.requestHash,
+                Actor__c=UserInfo.getUserId(), Nomination__c=recordId, Slot__c=slot, Result__c=JSON.serialize(result)), AccessLevel.SYSTEM_MODE);
+        } finally { writingReceipt = false; }
+    }
+
     @HttpPost global static void post() {
+        if (Test.isRunningTest()) postTestFailure = null;
         Savepoint point=Database.setSavepoint();
         try {
-            if(RestContext.request.requestBody.size()>1048576) throw new FilingRejectedException('REQUEST_TOO_LARGE');
-            RequestInput input=(RequestInput)JSON.deserializeStrict(RestContext.request.requestBody.toString(),RequestInput.class);
+            String uri = RestContext.request.requestURI;
+            if (!uri.endsWith(REST_PATH) && !uri.endsWith(REST_PATH + '/')) throw new FilingRejectedException('INVALID_PILOT_RESOURCE');
+            Blob body = RestContext.request.requestBody;
+            if (body == null || body.size() > 1048576) throw new FilingRejectedException('REQUEST_TOO_LARGE');
+            RequestInput input=(RequestInput)JSON.deserializeStrict(body.toString(),RequestInput.class);
             requireUser(input.salesforceUserId);
-            writeJson(200, commitAuthorizedFile(input, true));
+            if (input.destination == null) throw new FilingRejectedException('PILOT_DESTINATION_REFUSED');
+            writeJson(200, new ScopedNomB(input.destination.recordId,input.destination.slot,true).file(input));
         } catch(Exception failure) {
             Database.rollback(point);
-            writeJson(409,new Map<String,Object>{'errorCode'=>'FCOS_FILING_ROLLED_BACK','message'=>'Filing was rejected and rolled back. Refresh or retry the exact reviewed file.'});
+            if (Test.isRunningTest()) postTestFailure = failure.getTypeName() + ' at ' + failure.getLineNumber() + ': ' + failure.getMessage();
+            writeJson(409,new Map<String,Object>{'code'=>ROLLED_BACK,'errorCode'=>ROLLED_BACK,
+                'message'=>'Filing was rejected and rolled back. Refresh or retry the exact reviewed file.'});
+        } finally {
+            Database.releaseSavepoint(point);
         }
     }
 }
