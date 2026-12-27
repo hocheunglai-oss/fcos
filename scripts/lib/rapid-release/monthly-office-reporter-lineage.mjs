@@ -13,7 +13,7 @@ import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER
   isBacklogAppReporterContinuation, isWeeklyOutcomeContinuation, WEEKLY_OUTCOME_RELEASE, isCiaReporterContinuation, NOM_B_WEEKLY_REPORTER_RELEASE,
   dashboardObservationRecoveryReleaseId, DASHBOARD_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, inheritsStemFixedReporter,
   isDashboardReporterContinuation, isMonthlyOfficeReporterContinuation, isNomBWeeklyReporterContinuation,
-  RENEWAL_LIVE, isExceptionReviewRelease, REGISTER_LIVE, isRenewalScheduler, POST_GM_LIVE, isContractRegister, AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation, isPostInvoiceGmReasonContinuation,
+  EXCEPTION_REVIEW_LIVE, isDisabledAfterReview, RENEWAL_LIVE, isExceptionReviewRelease, REGISTER_LIVE, isRenewalScheduler, POST_GM_LIVE, isContractRegister, AI_MODEL_CATALOG_LIVE, AI_MODEL_CATALOG_RELEASE, isBuyerInvoiceOverdueContinuation, isVariableChargePairedGmContinuation, isPostInvoiceGmReasonContinuation,
   NOM_B_POST_PENDING_TRADER_LIVE, PENDING_TRADER_LIVE, PENDING_TRADER_RELEASE, isPendingTraderContinuation, isDashboardSelectedYearLineageRecovery, KEN_NOM_B_WEEKLY_LIVE,
   ELEKTRA_POST_DOLPHIN_LIVE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, isOutlookStartupContinuation, OUTLOOK_STARTUP_BASE_SOURCE,
   isTermsPilot, isEmailRouterDestinationContinuation, isAiModelCatalogContinuation, isOrdinaryAppReporterContinuation, isRoutineAppReporterContinuation, isNomBWeeklyActivationContinuation, isReleaseListAutomation, isReleaseListReporterContinuation, monthlyOfficeWorkbookRecoveryReleaseId,
@@ -413,6 +413,10 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       ? KEN_NOM_B_WEEKLY_LIVE.configurationDigest : configurationDigest), error);
     if (requiresKenNomB) {
       requireCondition(isRoutineAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (isDisabledAfterReview(successor)) {
+      requireCondition(isExceptionReviewRelease(original)
+        && Object.entries(EXCEPTION_REVIEW_LIVE).every(([key, value]) => successor.previous[key] === value), error);
     }
     else if (isExceptionReviewRelease(successor)) {
       requireCondition(isRenewalScheduler(original)
