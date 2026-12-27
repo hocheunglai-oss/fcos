@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   reviewedRoutineReporterBlobs, routineReporterScope, matchesRoutineRelease, workNotificationActionPaths,
-  outlookStartupRelease, outlookStartupScope, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance,
+  outlookStartupRelease, outlookStartupScope, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview,
 } from './routine-reporter-scope.mjs';
 import { isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
@@ -44,7 +44,8 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   }
   const matches = prs.filter(pr => pr?.head?.sha === candidate);
   check(matches.length === 1, fail);
-  const nomBPr = candidate === nomBDisabledFilingAfterPortClearance.candidate.sha
+  const nomBPr = candidate === nomBDisabledAfterReview.candidate.sha ? nomBDisabledAfterReview.prNumber
+    : candidate === nomBDisabledFilingAfterPortClearance.candidate.sha
     ? nomBDisabledFilingAfterPortClearance.prNumber : nomBDisabledFilingHongKong.prNumber;
   const validPr = pr => pr?.state === 'open' && pr.draft === false && pr.user?.login === account && pr.user?.id === 265701760
     && Number.isSafeInteger(pr.number) && pr.number > 0

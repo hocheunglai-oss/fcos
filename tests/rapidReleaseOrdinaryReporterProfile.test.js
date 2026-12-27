@@ -485,3 +485,32 @@ test('Salesforce journal diagnostics qualify only against unchanged NEW GLOBAL',
     assert.throws(() => createManifest({ ...options, ...change }), /SALESFORCE_JOURNAL_DIAGNOSTIC_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
   }
 });
+
+test('NOM B can qualify and stage on the exact Exception Review baseline with filing disabled', async () => {
+  const { DISABLED_REVIEW_QUALIFICATION_ID, EXCEPTION_REVIEW_LIVE, REVIEW_RELEASE, usesContractRegister } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const { nomBDisabledAfterReview } =
+    await import('../scripts/lib/rapid-release/routine-reporter-scope.mjs');
+  const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
+    { id: 'terms_management', path: '/terms-management' }];
+  const baseline = EXCEPTION_REVIEW_LIVE;
+  const qualificationOptions = {
+    controllerSha, candidate: REVIEW_RELEASE.candidate, previous: baseline, paths: [], publicEnvironment,
+    releaseId: DISABLED_REVIEW_QUALIFICATION_ID, moduleInventory,
+  };
+  const qualification = createManifest(qualificationOptions);
+  await requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'promote' }), /QUALIFICATION_ONLY/u);
+  assert.throws(() => createManifest({ ...qualificationOptions, previous: NOM_B_DEVEE_POST_HK_LIVE }),
+    /DISABLED_OUTLOOK_AFTER_REVIEW_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+
+  const { candidate, scope } = nomBDisabledAfterReview;
+  const stageOptions = { ...base, candidate, previous: baseline, moduleInventory,
+    releaseId: routineReporterReleaseId(candidate.sha), paths: reviewedRoutineReporterBlobs[scope].map(([path]) => path) };
+  const stage = createManifest(stageOptions);
+  assert.ok(usesContractRegister(stage));
+  assert.ok(tradeFxRuntimeProfileArgs(stage, validateManifest(stage)).includes('FCOS_ENABLE_NOMINATION_FILING=false'));
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: stage, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/u);
+  assert.throws(() => createManifest({ ...stageOptions, previous: NOM_B_DEVEE_POST_HK_LIVE }),
+    /NOM_B_DISABLED_FILING_CLIENT_SCOPE_INVALID/u);
+});
