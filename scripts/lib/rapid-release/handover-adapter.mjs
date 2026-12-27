@@ -11,8 +11,9 @@ import { runStagedSmoke } from './smoke.mjs';
 import { qualifyDownloadedArtifact } from '../../rapid-release-artifact.mjs';
 import { isCurrentPendingTraderBaselineQualification, NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID,
   NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
-  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
+  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID, NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
 import { isOriginalInvoiceTriggerPendingChain } from './invoice-trigger-devee-recovery.mjs';
+import { isOriginalNomBBridgePendingChain } from './nom-b-bridge-devee-recovery.mjs';
 import { isOriginalDeveeRollbackInstallChain, isOriginalDeveeQuickRemovalChain } from './outlook-devee-rollback-metadata.mjs';
 import { isHistoricalDeveeFixtureCleanupChain } from './outlook-devee-rollback-historical-fixture.mjs';
 
@@ -75,7 +76,11 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
       && isOriginalDeveeQuickRemovalChain(chain);
     const recoveringInvoiceTrigger = ignoredQualification.releaseId === INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID
       && isOriginalInvoiceTriggerPendingChain(chain);
-    if (!recoveringDeveeInstall && !recoveringDeveeFixture && !closingDeveeQuickRemoval && !recoveringInvoiceTrigger) {
+    // The original Quick Deploy succeeded. Keep its six hash-linked records in
+    // the audit digest and admit only its scoped readback and continuation.
+    const recoveringNomBBridge = ignoredQualification.releaseId === NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID
+      && isOriginalNomBBridgePendingChain(chain);
+    if (!recoveringDeveeInstall && !recoveringDeveeFixture && !closingDeveeQuickRemoval && !recoveringInvoiceTrigger && !recoveringNomBBridge) {
       unresolvedProduction += pendingOperations(chain).length;
     }
     evidence.push(...chain.map(row => row.payload));
