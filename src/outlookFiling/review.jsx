@@ -114,6 +114,12 @@ function Review() {
         if (!isVerifiedReceipt(saved,file,destination)) throw new Error();
         setReceipt(saved);
       } catch(error) {
+        if (error.uploadClosedWithoutWrite) {
+          operation.current=null;
+          setProposal(null);
+          setLocked(false);
+          throw error;
+        }
         if (error.code==='PROPOSAL_CHANGED' && !operation.current) {
           setProposal(null);
           setLocked(false);

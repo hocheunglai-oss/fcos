@@ -12,7 +12,8 @@ function canonical(value) {
   return JSON.stringify(value ?? null);
 }
 export const filingHash = (value) => createHash('sha256').update(Buffer.isBuffer(value) || typeof value === 'string' ? value : canonical(value)).digest('hex');
-const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const equal = (a, b) => typeof a === 'string' && typeof b === 'string'
+  && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export function filingManifest(files) {
   if (!Array.isArray(files) || !files.length || files.length > FILING_LIMITS.count) throw filingError('INVALID_FILE_COUNT', 400);
@@ -43,25 +44,65 @@ export function filingBytes(file, identity) {
   return bytes;
 }
 
+// Only the protected grant issuer supplies the reviewed digest. Never derive a grant from an upload.
+export function pilotPdfProof({ userId, orgId, recordId, companionRecordId, slot, salesforceUserId, expiresAt }, pdfSha256) {
+  return filingHash(['nom-b-pilot-pdf/v1', userId, orgId, recordId, companionRecordId, slot, salesforceUserId, expiresAt, pdfSha256]);
+}
+
+function requirePilotPdf(grant, files) {
+  if (grant.slot !== 'NOM B' || files?.length !== 1 || files[0]?.mime !== 'application/pdf'
+    || !equal(grant.proofHash, pilotPdfProof(grant, files[0].sha256))) throw filingError('PILOT_PDF_NOT_GRANTED', 403);
+}
+
 // Dependencies are explicitly supplied; importing this module cannot make a provider call.
 export function createNominationFilingService({ ledger, gateway, authorize, targets = async (_context) => [], now = Date.now }) {
-  async function access(context, destination) {
+  async function readGrant(context, destination) {
     if (!context?.profile?.active || !context.profile.id) throw filingError('ACTIVE_USER_REQUIRED', 403);
-    if (!destination || Object.keys(destination).some((key) => !['environment', 'recordId', 'slot'].includes(key)) || !['NOM B', 'CON S', 'Others'].includes(destination.slot) || !/^[a-zA-Z0-9]{18}$/.test(destination.recordId || '')) throw filingError('INVALID_DESTINATION', 400);
+    if (!destination || Object.keys(destination).some((key) => !['environment', 'recordId', 'slot'].includes(key))
+      || !['devee', 'production'].includes(destination.environment) || destination.slot !== 'NOM B'
+      || !/^[a-zA-Z0-9]{18}$/.test(destination.recordId || '')) throw filingError('INVALID_DESTINATION', 400);
     const environment = fcosSalesforceEnvironment(destination.environment);
     const grant = await authorize(context, { ...destination, orgId: environment.orgId });
+    const checkedAt = now();
     if (!grant || grant.userId !== context.profile.id || grant.orgId !== environment.orgId || grant.recordId !== destination.recordId || grant.slot !== destination.slot
-      || !/^005[a-zA-Z0-9]{15}$/.test(grant.salesforceUserId || '') || !/^[a-f0-9]{64}$/.test(grant.proofHash || '') || grant.permissionsVerified !== true || grant.audienceVerified !== true || !Number.isFinite(grant.expiresAt) || grant.expiresAt <= now() || grant.expiresAt > now() + 10 * 60_000) throw filingError('RECORD_SLOT_FORBIDDEN', 403);
-    await gateway.verifyEnvironment(environment);
+      || !/^005[a-zA-Z0-9]{15}$/.test(grant.salesforceUserId || '') || !/^[a-f0-9]{64}$/.test(grant.proofHash || '') || grant.permissionsVerified !== true || grant.audienceVerified !== true || !Number.isFinite(grant.expiresAt) || grant.expiresAt <= checkedAt || grant.expiresAt > checkedAt + 10 * 60_000) throw filingError('RECORD_SLOT_FORBIDDEN', 403);
     return { environment, grant };
+  }
+  async function access(context, destination) {
+    const verified = await readGrant(context, destination);
+    await gateway.verifyEnvironment(verified.environment);
+    return verified;
+  }
+  function requireSameGrant(verified, orgId, salesforceUserId, proofHash) {
+    if (verified.environment.orgId !== orgId || verified.grant.salesforceUserId !== salesforceUserId
+      || !equal(verified.grant.proofHash, proofHash)) throw filingError('AUTHORIZATION_CHANGED', 403);
+  }
+  async function closeUnwrittenOperation(op, claim) {
+    // Mark cancellation before resolving the claim so the ledger also releases the slot lock.
+    await ledger.cancel(op.id, op.userId);
+    const closed = await ledger.failed(op.id, claim);
+    if (closed?.state !== 'cancelled') throw filingError('RECONCILIATION_REQUIRED');
+    throw filingError('FILING_NO_WRITE_NEW_CONFIRMATION_REQUIRED');
   }
   async function bound(context, body) {
     const op = await ledger.read(body.operationId);
     if (!op || op.userId !== context?.profile?.id || !equal(op.tokenHash, filingHash(String(body.token || '')))) throw filingError('CONFIRMATION_INVALID', 403);
     if (filingHash(body.destination) !== filingHash(op.destination)) throw filingError('DESTINATION_CHANGED');
     const verified = await access(context, op.destination);
-    if (verified.grant.salesforceUserId !== op.salesforceUserId || verified.grant.proofHash !== op.grantProofHash) throw filingError('AUTHORIZATION_CHANGED', 403);
+    requireSameGrant(verified, op.orgId, op.salesforceUserId, op.grantProofHash);
     return { op, ...verified };
+  }
+  async function buildProposal(context, body) {
+    const files = filingManifest(body.files);
+    const { environment, grant } = await access(context, body.destination);
+    requirePilotPdf(grant, files);
+    const snapshot = await gateway.snapshot({ ...body.destination, salesforceUserId: grant.salesforceUserId }, environment);
+    if (snapshot.currentMime && snapshot.currentMime !== files[0].mime) throw filingError('MIXED_FORMAT_VERSIONS_UNVERIFIED');
+    const prior = await ledger.completed(context.profile.id, environment.orgId, body.destination, files);
+    let version = snapshot.versionNumber || 0;
+    const entries = files.map((f, index) => ({ ...f, index, action: prior[index] ? 'already-filed' : 'new-version', historicalReceipt: prior[index] || null, projectedVersion: prior[index] ? prior[index].versionNumber : ++version }));
+    const proposal = { destination: body.destination, orgId: environment.orgId, snapshot, files: entries, workflow: entries.some(f => f.action === 'new-version') ? 'set-received-green' : 'unchanged', projectedLatest: [...entries].reverse().find(f => f.action === 'new-version')?.name || snapshot.latestName || null };
+    return { grant, proposal };
   }
   return {
     async destinations(context) {
@@ -75,26 +116,23 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
       return result;
     },
     async proposal(context, body) {
-      const files = filingManifest(body.files);
-      const { environment, grant } = await access(context, body.destination);
-      const snapshot = await gateway.snapshot({ ...body.destination, salesforceUserId: grant.salesforceUserId }, environment);
-      if (snapshot.currentMime && snapshot.currentMime !== files[0].mime) throw filingError('MIXED_FORMAT_VERSIONS_UNVERIFIED');
-      const prior = await ledger.completed(context.profile.id, environment.orgId, body.destination, files);
-      let version = snapshot.versionNumber || 0;
-      const entries = files.map((f, index) => ({ ...f, index, action: prior[index] ? 'already-filed' : 'new-version', historicalReceipt: prior[index] || null, projectedVersion: prior[index] ? prior[index].versionNumber : ++version }));
-      return { destination: body.destination, orgId: environment.orgId, snapshot, files: entries, workflow: body.destination.slot === 'Others' || !entries.some((f) => f.action === 'new-version') ? 'unchanged' : 'set-received-green', projectedLatest: [...entries].reverse().find((f) => f.action === 'new-version')?.name || snapshot.latestName || null };
+      return (await buildProposal(context, body)).proposal;
     },
     async confirm(context, body) {
-      const proposal = await this.proposal(context, body);
+      const { grant: reviewedGrant, proposal } = await buildProposal(context, body);
       if (!equal(filingHash(proposal), body.proposalHash)) throw filingError('PROPOSAL_CHANGED');
-      const { grant } = await access(context, body.destination);
+      const verified = await readGrant(context, body.destination);
+      requireSameGrant(verified, proposal.orgId, reviewedGrant.salesforceUserId, reviewedGrant.proofHash);
+      const { grant } = verified;
+      requirePilotPdf(grant, proposal.files);
       const token = randomBytes(32).toString('hex');
-      const operation = { id: randomUUID(), userId: context.profile.id, destination: body.destination, orgId: proposal.orgId, salesforceUserId: grant.salesforceUserId, grantProofHash: grant.proofHash, tokenHash: filingHash(token), expiresAt: now() + 10 * 60_000, proposal, snapshot: proposal.snapshot, cursor: 0, state: 'confirmed', receipts: [] };
+      const operation = { id: randomUUID(), userId: context.profile.id, destination: body.destination, orgId: proposal.orgId, salesforceUserId: grant.salesforceUserId, grantProofHash: grant.proofHash, tokenHash: filingHash(token), expiresAt: Math.min(grant.expiresAt, now() + 10 * 60_000), proposal, snapshot: proposal.snapshot, cursor: 0, state: 'confirmed', receipts: [] };
       await ledger.create(operation);
       return { operationId: operation.id, token, proposalHash: filingHash(proposal) };
     },
     async upload(context, body) {
-      const { op, environment } = await bound(context, body);
+      const { op, environment, grant } = await bound(context, body);
+      requirePilotPdf(grant, op.proposal.files);
       if (op.state === 'cancelled') throw filingError('OPERATION_CANCELLED');
       const file = op.proposal.files[op.cursor];
       if (!file || file.id !== body.file?.id || ['sourceId', 'name', 'mime', 'sha256'].some((k) => body.file?.[k] !== file[k])) throw filingError('FILE_ORDER_OR_IDENTITY_CHANGED');
@@ -103,6 +141,15 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
       const requestKey = filingHash([op.userId, op.orgId, op.destination.recordId, op.destination.slot, file.name, file.sha256]);
       const claim = await ledger.claim(op.id, op.userId, op.cursor, { requestKey });
       if (!claim) throw filingError('OPERATION_BUSY_OR_RECONCILIATION_REQUIRED');
+      try {
+        const verified = await readGrant(context, op.destination);
+        requireSameGrant(verified, op.orgId, op.salesforceUserId, op.grantProofHash);
+        requirePilotPdf(verified.grant, op.proposal.files);
+        if (op.expiresAt <= now()) throw filingError('CONFIRMATION_EXPIRED');
+      } catch {
+        return closeUnwrittenOperation(op, claim);
+      }
+      let writePossible = false;
       try {
         let result;
         if (file.action === 'already-filed') {
@@ -113,18 +160,21 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
           if (verified.snapshot.fingerprint !== op.snapshot.fingerprint) throw filingError('SLOT_CHANGED');
           result = verified;
         } else {
-          result = await gateway.commit({ requestKey, requestHash: filingHash([op.id, file, op.snapshot]), destination: op.destination, salesforceUserId: op.salesforceUserId, expectedSnapshot: op.snapshot.fingerprint, file: { ...body.file, size: file.size } }, environment);
+          const request = { requestKey, requestHash: filingHash([op.id, file, op.snapshot]), destination: op.destination, salesforceUserId: op.salesforceUserId, expectedSnapshot: op.snapshot.fingerprint, file: { ...body.file, size: file.size } };
+          writePossible = true;
+          try {
+            result = await gateway.commit(request, environment);
+          } catch (error) {
+            writePossible = !(error?.code === 'FCOS_FILING_ROLLED_BACK' && error?.status === 409);
+            throw error;
+          }
         }
-        result.receipt = { ...result.receipt, action: file.action, workflow: file.action === 'already-filed' || op.destination.slot === 'Others' ? 'unchanged' : 'set-received-green' };
+        result.receipt = { ...result.receipt, action: file.action, workflow: file.action === 'already-filed' ? 'unchanged' : 'set-received-green' };
         validateFilingReceipt(result, file, op, environment);
         await ledger.advance(op.id, claim, result);
         return result.receipt;
       } catch (error) {
-        if (error?.code === 'FCOS_FILING_ROLLED_BACK') {
-          const resolved = await ledger.failed(op.id, claim);
-          if (resolved?.state === 'cancelled') throw filingError('OPERATION_CANCELLED');
-          throw filingError('FILING_FAILED_SAFE_TO_RETRY');
-        }
+        if (!writePossible) return closeUnwrittenOperation(op, claim);
         // Persist uncertainty before releasing the slot. A failed/unknown RPC never permits another create.
         await ledger.uncertain(op.id, claim, { requestKey, code: String(error?.code || 'PROVIDER_OUTCOME_UNKNOWN') });
         throw filingError('RECONCILIATION_REQUIRED');
@@ -136,7 +186,7 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
       const result = await gateway.reconcile(op.pending.requestKey, environment);
       if (!result) return { state: 'uncertain', receipts: op.receipts, cursor: op.cursor };
       const file = op.proposal.files[op.cursor];
-      result.receipt = { ...result.receipt, action: file.action, workflow: file.action === 'already-filed' || op.destination.slot === 'Others' ? 'unchanged' : 'set-received-green' };
+      result.receipt = { ...result.receipt, action: file.action, workflow: file.action === 'already-filed' ? 'unchanged' : 'set-received-green' };
       validateFilingReceipt(result, file, op, environment);
       if (result.receipt.sha256 !== file.sha256 || result.receipt.fileName !== file.name || result.receipt.recordId !== op.destination.recordId || result.receipt.slot !== op.destination.slot || result.receipt.salesforceUserId !== op.salesforceUserId) throw filingError('RECONCILIATION_IDENTITY_MISMATCH');
       const recovered = await ledger.recover(op.id, { cursor: op.cursor, requestKey: op.pending.requestKey, attemptId: op.pending.attemptId }, result);

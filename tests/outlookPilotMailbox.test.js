@@ -85,14 +85,14 @@ test('Production with a flag but no mailbox binding still returns disabled befor
   assert.equal(res.body.code, 'NOMINATION_FILING_NOT_ACTIVATED');
 });
 
-test('only an enabled, fully bound Production configuration exposes public auth settings', t => {
+test('enabled and fully bound pilot environments expose only public auth settings', t => {
   const pilotConnection = {
     FCOS_NOM_B_SALESFORCE_USERNAME: 'nom-b-fixture@example.test',
     FCOS_NOM_B_SALESFORCE_USER_ID: '005000000000001AAA',
     FCOS_NOM_B_SALESFORCE_CLIENT_ID: 'test-filing-client',
     FCOS_NOM_B_SALESFORCE_PRIVATE_KEY: 'test-filing-key',
   };
-  const keys=['FCOS_ENABLE_NOMINATION_FILING','FCOS_NOMINATION_FILING_ENVIRONMENT',...Object.keys(env),...Object.keys(pilotConnection)];
+  const keys=['FCOS_ENABLE_NOMINATION_FILING','FCOS_NOMINATION_FILING_ENVIRONMENT','VERCEL_ENV',...Object.keys(env),...Object.keys(pilotConnection)];
   const previous=new Map(keys.map(name=>[name,process.env[name]]));
   t.after(()=>{for(const [name,value] of previous) value===undefined ? delete process.env[name] : process.env[name]=value;});
   Object.assign(process.env,env,{FCOS_ENABLE_NOMINATION_FILING:'true',FCOS_NOMINATION_FILING_ENVIRONMENT:'production'});
@@ -106,4 +106,14 @@ test('only an enabled, fully bound Production configuration exposes public auth 
   assert.deepEqual(res.body,{enabled:true,mailboxAuth:{tenantId:binding.tenantId,clientId:binding.applicationId,scope:binding.scope}});
   assert.equal(JSON.stringify(res.body).includes(binding.mailboxId),false);
   assert.equal(JSON.stringify(res.body).includes(binding.fcosUserId),false);
+  process.env.FCOS_NOMINATION_FILING_ENVIRONMENT = 'devee';
+  nominationFilingHandler({ method: 'GET' }, res);
+  assert.equal(res.statusCode, 200);
+  process.env.VERCEL_ENV = 'production';
+  nominationFilingHandler({ method: 'GET', headers: { host: 'fcos.fcuno.com' } }, res);
+  assert.equal(res.statusCode, 503);
+  process.env.FCOS_NOMINATION_FILING_ENVIRONMENT = 'production';
+  process.env.VERCEL_ENV = 'preview';
+  nominationFilingHandler({ method: 'GET', headers: { host: 'fcos.fcuno.com' } }, res);
+  assert.equal(res.statusCode, 503);
 });
