@@ -3,41 +3,54 @@ import { requireExternalActionGate } from './_externalActionGates.js';
 import { filingError } from './_nominationFiling.js';
 import { requestSalesforceJwtToken, salesforceServiceUrl } from './_salesforce.js';
 
-const production = fcosSalesforceEnvironment('production');
 const bridge = '/apexrest/fcos/nomination-filing/v1';
 const organizationQuery = '/query/?q=' + encodeURIComponent('SELECT Id, IsSandbox FROM Organization LIMIT 1');
+const rollbackCode = 'FCOS_FILING_ROLLED_BACK';
+const environments = ['devee', 'production'];
+const sharedUsernames = ['devee', 'qat', 'production'].map(key => fcosSalesforceEnvironment(key).username);
 
-export function productionNominationPilotConnection(env = process.env) {
+export function nominationPilotConnection(env = process.env) {
+  const key = env.FCOS_NOMINATION_FILING_ENVIRONMENT;
+  if (!environments.includes(key) || (env.VERCEL_ENV === 'production' && key !== 'production')) return null;
+  const environment = fcosSalesforceEnvironment(key);
   const username = env.FCOS_NOM_B_SALESFORCE_USERNAME;
   const userId = env.FCOS_NOM_B_SALESFORCE_USER_ID;
   const clientId = env.FCOS_NOM_B_SALESFORCE_CLIENT_ID;
   const privateKey = env.FCOS_NOM_B_SALESFORCE_PRIVATE_KEY;
   if (!/^[^\s@]+@[^\s@]+$/.test(username || '') || !/^005[A-Za-z0-9]{15}$/.test(userId || '')
     || !clientId?.trim() || !privateKey?.trim()
-    || [production.username, env.SALESFORCE_JWT_USERNAME, env.SALESFORCE_USERNAME]
+    || [...sharedUsernames, env.SALESFORCE_JWT_USERNAME, env.SALESFORCE_USERNAME]
       .some(shared => shared?.trim().toLowerCase() === username.toLowerCase())
     || [env.SALESFORCE_JWT_CLIENT_ID, env.SALESFORCE_CLIENT_ID].some(shared => shared?.trim() === clientId.trim())
     || privateKey.trim() === env.SALESFORCE_JWT_PRIVATE_KEY?.trim()) return null;
-  return { username, userId, clientId, privateKey };
+  return { environment, username, userId, clientId, privateKey };
 }
 
-export function createProductionNominationPilotTransport({
+function verifiedRollback(result) {
+  const error = Array.isArray(result) ? (result.length === 1 ? result[0] : null) : result;
+  return (error?.errorCode === rollbackCode || error?.code === rollbackCode)
+    && (error.errorCode === undefined || error.errorCode === rollbackCode)
+    && (error.code === undefined || error.code === rollbackCode);
+}
+
+export function createNominationPilotTransport({
   env = process.env, fetchImpl = fetch, requestToken = requestSalesforceJwtToken,
 } = {}) {
   const unavailable = () => filingError('NOMINATION_PILOT_SALESFORCE_UNAVAILABLE', 503);
-  const config = productionNominationPilotConnection(env);
+  const config = nominationPilotConnection(env);
   if (!config) throw unavailable();
+  const { environment } = config;
+  const loginHost = environment.isSandbox ? 'https://test.salesforce.com' : 'https://login.salesforce.com';
+  const identityPath = '/id/' + environment.orgId + '/' + config.userId;
   let accessToken;
   async function load() {
     try {
       const data = await requestToken({
         clientId: config.clientId, username: config.username, privateKey: config.privateKey,
-        loginUrl: production.instanceUrl, fetchImpl, signal: AbortSignal.timeout(12000),
+        loginUrl: environment.instanceUrl, fetchImpl, signal: AbortSignal.timeout(12000),
       });
-      const identity = new URL(data.id);
-      if (identity.href !== 'https://login.salesforce.com/id/' + production.orgId + '/' + config.userId
-        && identity.href !== production.instanceUrl + '/id/' + production.orgId + '/' + config.userId) throw unavailable();
-      if (data.instance_url !== production.instanceUrl || !/^[\x21-\x7e]+$/.test(data.access_token || '')
+      if (![loginHost + identityPath, environment.instanceUrl + identityPath].includes(data.id)) throw unavailable();
+      if (data.instance_url !== environment.instanceUrl || typeof data.access_token !== 'string' || !/^[\x21-\x7e]+$/.test(data.access_token)
         || data.access_token.length > 8192) throw unavailable();
       return data.access_token;
     } catch {
@@ -46,24 +59,30 @@ export function createProductionNominationPilotTransport({
   }
 
   return {
-    instance: () => production.instanceUrl,
+    instance: () => environment.instanceUrl,
     async request(path, { method = 'GET', body } = {}) {
       const commit = method === 'POST' && path === bridge;
       const read = method === 'GET' && (path === organizationQuery || path.startsWith(bridge + '/snapshot?')
         || path.startsWith(bridge + '/receipt?'));
       if ((!read && !commit) || (read && body !== undefined)) throw unavailable();
-      if ((commit && body?.salesforceUserId !== config.userId)
-        || (path.startsWith(bridge + '/snapshot?') && new URLSearchParams(path.split('?')[1]).get('userId') !== config.userId)) throw unavailable();
+      if (commit && (body?.salesforceUserId !== config.userId || body?.destination?.slot !== 'NOM B'
+        || body.destination.environment !== environment.key)) throw unavailable();
+      if (path.startsWith(bridge + '/snapshot?')) {
+        const query = new URLSearchParams(path.split('?')[1]);
+        if (query.getAll('userId').length !== 1 || query.get('userId') !== config.userId
+          || query.getAll('slot').length !== 1 || query.get('slot') !== 'NOM B') throw unavailable();
+      }
       if (commit) requireExternalActionGate('salesforce_write', env);
       accessToken ??= load();
       const token = await accessToken;
-      const response = await fetchImpl(salesforceServiceUrl(path, production.instanceUrl), {
+      const response = await fetchImpl(salesforceServiceUrl(path, environment.instanceUrl), {
         method, headers: { Authorization: 'Bearer ' + token, ...(commit && { 'Content-Type': 'application/json' }) },
         ...(commit && { body: JSON.stringify(body) }), redirect: 'error', signal: AbortSignal.timeout(25000),
       });
       const result = await response.json();
       if (!response.ok) {
-        const code = result?.code === 'FCOS_FILING_ROLLED_BACK' ? result.code : 'NOMINATION_PILOT_SALESFORCE_REFUSED';
+        const code = commit && response.status === 409 && verifiedRollback(result)
+          ? rollbackCode : 'NOMINATION_PILOT_SALESFORCE_REFUSED';
         throw filingError(code, response.status);
       }
       return result;

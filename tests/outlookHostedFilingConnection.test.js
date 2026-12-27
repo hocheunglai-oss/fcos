@@ -42,6 +42,26 @@ test('filing receipts must identify the reviewed bytes and locked destination',(
   assert.equal(isVerifiedReceipt({...receipt,sha256:'c'.repeat(64)},file,destination),false);
 });
 
+test('only an exact upload conflict with a closed unwritten operation allows fresh review',async()=>{
+  const closed='FILING_NO_WRITE_NEW_CONFIRMATION_REQUIRED';
+  for (const [action,status,code,mayReview] of [
+    ['upload',409,closed,true],
+    ['upload',500,closed,false],
+    ['upload',409,'RECONCILIATION_REQUIRED',false],
+    ['confirm',409,closed,false],
+    ['reconcile',409,closed,false],
+  ]) {
+    const request=createFilingConnection({auth:{getSession:async()=>({data:{session:{user:{id:'pilot'},access_token:'fcos'}}})},
+      fetcher:async()=>Response.json({code},{status})});
+    await assert.rejects(request(action),error=>{
+      assert.equal(error.code,code);
+      assert.equal(error.uploadClosedWithoutWrite===true,mayReview);
+      if (mayReview) assert.match(error.message,/Review the destination again/);
+      return true;
+    });
+  }
+});
+
 test('production public config and in-memory mailbox proof use the same-origin filing route',async()=>{
   const config={tenantId:'60cd7946-7dbf-4e94-8da4-537f72d1f833',clientId:'935cafef-5d3d-4dd8-83db-7f929818a5dc',scope:'NomB.Pilot'};
   assert.deepEqual(await readFilingAvailability(async()=>Response.json({enabled:true,mailboxAuth:config})),{enabled:true,mailboxAuth:config});

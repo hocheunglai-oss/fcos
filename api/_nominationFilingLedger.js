@@ -1,6 +1,7 @@
 // @ts-check
 import { filingError } from './_nominationFiling.js';
-import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
+import { readPilotPair } from './_nominationPilotPair.js';
+import { nominationPilotConnection } from './_nominationPilotSalesforce.js';
 
 export function createNominationLedger(client) {
   async function rpc(action, operationId, userId = null, data = {}) {
@@ -21,18 +22,21 @@ export function createNominationLedger(client) {
   };
 }
 
-export async function authorizeNominationGrant(context, target) {
-  const { data, error } = await context.client.from('fcos_nomination_filing_grants').select('user_id,org_id,record_id,slot,salesforce_user_id,proof_hash,permissions_verified,audience_verified,expires_at')
-    .eq('user_id', context.profile.id).eq('org_id', target.orgId).eq('record_id', target.recordId).eq('slot', target.slot).maybeSingle();
-  if (error) throw filingError('FILING_AUTHORIZATION_UNAVAILABLE', 503);
-  if (!data) return null;
-  return { userId: data.user_id, orgId: data.org_id, recordId: data.record_id, slot: data.slot, salesforceUserId: data.salesforce_user_id, proofHash: data.proof_hash, permissionsVerified: data.permissions_verified, audienceVerified: data.audience_verified, expiresAt: Date.parse(data.expires_at) };
+async function currentPilotGrants(context, env) {
+  const connection = nominationPilotConnection(env);
+  if (!connection) return [];
+  const grants = await readPilotPair(context, env);
+  return grants.length === 2 && grants.every(grant => grant.userId === context.profile.id
+    && grant.environment === connection.environment.key && grant.orgId === connection.environment.orgId
+    && grant.salesforceUserId === connection.userId && grant.slot === 'NOM B') ? grants : [];
+}
+
+export async function authorizeNominationGrant(context, target, env = process.env) {
+  const grants = await currentPilotGrants(context, env);
+  return grants.find(grant => grant.environment === target.environment && grant.orgId === target.orgId
+    && grant.recordId === target.recordId && grant.slot === target.slot) || null;
 }
 
 export async function nominationGrantTargets(context, env = process.env) {
-  const environment = fcosSalesforceEnvironment(env.FCOS_NOMINATION_FILING_ENVIRONMENT);
-  const { data, error } = await context.client.from('fcos_nomination_filing_grants').select('record_id,slot')
-    .eq('user_id', context.profile.id).eq('org_id', environment.orgId).eq('permissions_verified', true).eq('audience_verified', true).gt('expires_at', new Date().toISOString()).limit(20);
-  if (error) throw filingError('FILING_AUTHORIZATION_UNAVAILABLE', 503);
-  return (data || []).map((row) => ({ environment: environment.key, recordId: row.record_id, slot: row.slot }));
+  return (await currentPilotGrants(context, env)).map(({ environment, recordId, slot }) => ({ environment, recordId, slot }));
 }
