@@ -12,6 +12,7 @@ import { pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs'
 export { pr542DeveeRehearsal, pr542DeveeRehearsalScopeHash, rollbackOwnerScope, rollbackScopeHash } from './outlook-devee-wire.mjs';
 import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
 import { runDeveeJwtRollback } from './outlook-devee-jwt-rollback-client.mjs';
+import { pair, pairHandoverId, pairHash, assertPairParent, verifyPairHistory } from './outlook-devee-pair.mjs';
 import { historicalDeveeFixture } from './outlook-devee-rollback-historical-fixture.mjs';
 
 const ownerId = 265701760;
@@ -46,9 +47,10 @@ export function assertPriorDeveeRehearsalClean(chain, prior = pr542DeveeRehearsa
   'DEVEE_PR542_PREVIOUS_REHEARSAL_CLEANUP_REQUIRED');
 }
 
-export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, pr542 = false }) {
+export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, pr542 = false, pr578 = false }) {
+  check(!(pr542 && pr578), 'DEVEE_PAIR_MIXED_SCOPES');
   verifyOutlookDeveePilotCredentials(env);
-  check(typeof run === 'function' && github.candidateSha === rollbackOwnerScope.candidateSha
+  check(typeof run === 'function' && github.candidateSha === (pr578 ? pair.applicationSha : rollbackOwnerScope.candidateSha)
     && !git(cwd, ['status', '--porcelain', '--untracked-files=no']), 'DEVEE_ROLLBACK_CLEAN_OWNER_REQUIRED');
   const controllerSha = git(cwd, ['rev-parse', 'HEAD']);
   await verifyProformaDateDeveeGithub(github);
@@ -66,9 +68,10 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
       && cleanup.payload.data.outcome === 'verified'
       && cleanup.payload.data.jobId === originalDeveeQuickRemoval.jobId, 'DEVEE_PR542_PRIOR_CLEANUP_UNVERIFIED');
   }
-  const scopeHash = pr542 ? pr542DeveeRehearsalScopeHash : rollbackScopeHash;
-  const live = pr542 ? pr542DeveeRehearsalLive : { sha: rollbackOwnerScope.candidateSha, deploymentId: rollbackOwnerScope.liveDeployment };
-  const expectedHandoverId = pr542 ? pr542DeveeRehearsalHandoverId(controllerSha) : rollbackHandoverId(controllerSha);
+  if (pr578) await verifyPairHistory(github);
+  const scopeHash = pr578 ? pairHash : pr542 ? pr542DeveeRehearsalScopeHash : rollbackScopeHash;
+  const live = pr578 ? pair.live : pr542 ? pr542DeveeRehearsalLive : { sha: rollbackOwnerScope.candidateSha, deploymentId: rollbackOwnerScope.liveDeployment };
+  const expectedHandoverId = pr578 ? pairHandoverId(controllerSha) : pr542 ? pr542DeveeRehearsalHandoverId(controllerSha) : rollbackHandoverId(controllerSha);
   const journal = new DeploymentJournal({
     github, releaseId: 'outlook-devee-rollback-' + scopeHash.slice(0, 24),
     manifestHash: scopeHash, actorIds: [ownerId], otherReleaseActorIds: [ownerId, botId],
@@ -109,6 +112,7 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
           return verified;
         }
         const previous = await verifyLinkedHandover(parent);
+        if (pr578) assertPairParent(parent, previous);
         if (pr542) {
           check(previous.plan.candidateSha === live.sha && previous.plan.previousProductionId === live.deploymentId
             && previous.plan.supersedes?.deploymentId === pr542DeveeRehearsal.cleanupControllerReceipt
@@ -122,11 +126,11 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
         assertFrozenWorkflow({ github, controllerSha, dispatcherSha: branch.commit.sha,
           path: '.github/workflows/fcos-outlook-devee-pilot.yml' }),
       ]);
-      const quickRemovalOwner = !pr542 && parent.deploymentId === originalDeveeQuickRemoval.ownerReceiptId
+      const quickRemovalOwner = !pr542 && !pr578 && parent.deploymentId === originalDeveeQuickRemoval.ownerReceiptId
         && parent.controllerSha === originalDeveeQuickRemoval.controllerSha
         && parent.handoverId === rollbackHandoverId(originalDeveeQuickRemoval.controllerSha);
       return { receiptId, orgId: deveeRollbackMetadata.orgId, planHash: scopeHash,
-        historicalCleanup: quickRemovalOwner || (!pr542 && parent.deploymentId === historicalDeveeFixture.controllerReceipt
+        historicalCleanup: quickRemovalOwner || (!pr542 && !pr578 && parent.deploymentId === historicalDeveeFixture.controllerReceipt
           && parent.controllerSha === historicalDeveeFixture.controllerSha
           && parent.handoverId === rollbackHandoverId(historicalDeveeFixture.controllerSha)),
         adoptOriginalRemoval: kind === 'remove' && quickRemovalOwner,
@@ -146,7 +150,7 @@ export async function withProtectedDeveeRollbackOwner({ env, cwd, github, run, p
     const admission = await assertOwner({ kind: 'admission', planHash: scopeHash });
     await journal.assertNoUnresolvedOtherRelease();
     return run({
-      journal, assertOwner, scopeHash, pr542, historicalCleanup: admission.historicalCleanup,
+      journal, assertOwner, scopeHash, pr542, pr578, historicalCleanup: admission.historicalCleanup,
       assertFilingOff: () => verifyNomBProductionFilingOff(live.sha),
     });
   });
@@ -170,9 +174,10 @@ export async function advanceProtectedDeveeRollback({
   check(['rehearse', 'cleanup'].includes(mode) && typeof assertFilingOff === 'function',
     'DEVEE_ROLLBACK_BAD_MODE');
   check(!owner.historicalCleanup || mode === 'cleanup', 'DEVEE_ROLLBACK_HISTORICAL_CLEANUP_ONLY');
-  check(!owner.pr542 || mode === 'cleanup' || typeof hosted === 'function', 'DEVEE_PR542_PROTECTED_HOST_REQUIRED');
+  const isHosted = owner.pr542 || owner.pr578;
+  check(!isHosted || mode === 'cleanup' || typeof hosted === 'function', 'DEVEE_PR542_PROTECTED_HOST_REQUIRED');
   const { journal, assertOwner } = owner;
-  const planHash = owner.pr542 ? pr542DeveeRehearsalScopeHash : rollbackScopeHash;
+  const planHash = owner.pr578 ? pairHash : owner.pr542 ? pr542DeveeRehearsalScopeHash : rollbackScopeHash;
   check(owner.scopeHash === undefined || owner.scopeHash === planHash, 'DEVEE_ROLLBACK_OWNER_SCOPE_MISMATCH');
   const assertBefore = deadline => check(now() < deadline, 'DEVEE_ROLLBACK_REHEARSAL_WINDOW_CLOSED');
   const operation = planHash + ':scenario';
@@ -211,7 +216,7 @@ export async function advanceProtectedDeveeRollback({
         if (name === 'jwt') diagnostics?.recordFailure(error);
         // Reconcile the exact original intent below.
       }
-      if (owner.pr542 && name === 'jwt' && submitted) {
+      if (isHosted && name === 'jwt' && submitted) {
         const { actorId, orgId, rolledBack, unrelatedRefused, swappedRefused, cases, traceDigest, receiptDigest } = submitted;
         markFiling('filing-witness-append');
         await journal.append(eventRoot + '.witness', { operationId, proof: {
@@ -221,7 +226,7 @@ export async function advanceProtectedDeveeRollback({
       }
     }
     if (!intent && options.reconcileOnly) return null;
-    if (owner.pr542 && name === 'jwt' && !submitted && intent && options.recover) {
+    if (isHosted && name === 'jwt' && !submitted && intent && options.recover) {
       try { submitted = await options.recover(intent); } catch { /* No verified hosted receipt yet. */ }
     }
     markFiling('filing-original-readback');
@@ -263,7 +268,7 @@ export async function advanceProtectedDeveeRollback({
         && row.payload.data.operationId === operation + ':jwt');
       if (Date.parse(enrolled.expiresAt) > now() || alreadySubmitted) {
         jwtResult = await step('jwt', {
-          apply: sent => owner.pr542 ? hosted({
+          apply: sent => isHosted ? hosted({
             enrollment: enrolled, files, operationDigest: sent.payload.recordHash, deadline: filingDeadline,
           }) : jwt({
             signal: AbortSignal.timeout(Math.max(1, Math.min(60000, Date.parse(enrolled.expiresAt) - now(), filingDeadline - now()))),
@@ -289,7 +294,7 @@ export async function advanceProtectedDeveeRollback({
     const installed = chain.some(row => row.payload.event === 'outlook_devee_rollback_metadata.result'
       && row.payload.data.operationId === planHash + ':install' && row.payload.data.outcome === 'verified');
     if (!installed) {
-      if (!owner.pr542) return { state: 'reconcile_install_before_cleanup' };
+      if (!isHosted) return { state: 'reconcile_install_before_cleanup' };
       const installIntent = chain.some(row => row.payload.event === 'outlook_devee_rollback_metadata.intent'
         && row.payload.data.operationId === planHash + ':install');
       if (!installIntent) {
@@ -311,7 +316,7 @@ export async function advanceProtectedDeveeRollback({
       try {
         enrolled = await step('enroll', { reconcileOnly: true, observe: args => fixtures.readEnrollment({ ...args, cleanupOnly: true }) });
       } catch (error) {
-        if (owner.pr542 && !exists('jwt') && error.message === 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH') {
+        if (isHosted && !exists('jwt') && error.message === 'DEVEE_ROLLBACK_FRESH_POSTIMAGE_MISMATCH') {
           await fixtures.revokeKnownAccess();
         }
         throw error;
@@ -339,7 +344,7 @@ export async function advanceProtectedDeveeRollback({
     && cleaned.noResidualScopes === true && cleaned.pilotInactive === true
     && cleaned.noResidualGrants === true && cleaned.noResidualLicenses === true
     && cleaned.noOpenSession === true, 'DEVEE_ROLLBACK_CLEANUP_NOT_VERIFIED');
-  if (owner.pr542) {
+  if (isHosted) {
     const validation = await phase('remove-validation', { beforeNewSubmission: undefined });
     if (validation.state !== 'verified') return validation;
   }
@@ -347,5 +352,5 @@ export async function advanceProtectedDeveeRollback({
   if (remove.state !== 'verified') return remove;
   await assertFilingOff();
   return { state: 'complete', liveJwtVerified: jwtResult?.passed === true, cleanupVerified: true,
-    ...(owner.pr542 && jwtResult?.passed === true ? { cases: jwtResult.cases } : {}) };
+    ...(isHosted && jwtResult?.passed === true ? { cases: jwtResult.cases } : {}) };
 }
