@@ -832,7 +832,7 @@ export function carriesTermsPilot(manifest) {
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if (isRenewalScheduler(manifest) || (isContractRegister(manifest) && deployment.id !== manifest.previous.deploymentId))
+  if (isExceptionReviewRelease(manifest) || isRenewalScheduler(manifest) || (isContractRegister(manifest) && deployment.id !== manifest.previous.deploymentId))
     enforce(Array.isArray(deployment.env) && deployment.env.includes('FCOS_CONTRACT_REGISTER'), 'CONTRACT_REGISTER_DISABLED');
   if ((!isPortClearanceCurrencyEvidence(manifest) && !isHkItemizedVariableCharges(manifest) && !isVariableChargeGmEditor(manifest) && !isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest) && !usesContractRegister(manifest) && !isPostInvoiceGmReasonContinuation(manifest)
@@ -1084,6 +1084,7 @@ export const NOM_B_DEVEE_POST_HK_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-de
 export const NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-devee-worker-409';
 export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-disabled-filing-stage-admission';
 export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
+export const REVIEW_QUALIFICATION_ID = 'rapid-8e4eabef4c20-exception-review-qualification';
 export const RENEWAL_QUALIFICATION_ID = 'rapid-96754bc57725-renewal-qualification';
 export const CONTRACT_REGISTER_QUALIFICATION_ID = 'rapid-ff7fc24903f5-contract-register-qualification';
 export const JOURNAL_DIAGNOSTIC_QUALIFICATION_ID = 'rapid-ff7fc24903f5-salesforce-journal-diagnostic';
@@ -1107,6 +1108,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_DEVEE_WORKER_409_QUALIFICATION_ID
   || releaseId === NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID
   || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
+  || releaseId === REVIEW_QUALIFICATION_ID
   || releaseId === RENEWAL_QUALIFICATION_ID
   || releaseId === CONTRACT_REGISTER_QUALIFICATION_ID
   || releaseId === JOURNAL_DIAGNOSTIC_QUALIFICATION_ID
@@ -1313,8 +1315,37 @@ export const RENEWAL_RELEASE = Object.freeze({
 export function isRenewalScheduler(manifest) {
   return Boolean(manifest && matchesReporterContinuation(manifest, RENEWAL_RELEASE));
 }
+export const RENEWAL_LIVE = Object.freeze({
+  ...REGISTER_LIVE, sha: RENEWAL_RELEASE.candidate.sha,
+  deploymentId: 'dpl_GQECFkexumuMi64TypJRyxiiMcg1',
+});
+reporterHandoverAnchors.set(REVIEW_QUALIFICATION_ID,
+  [RENEWAL_RELEASE.candidate, RENEWAL_LIVE, 'EXCEPTION_REVIEW']);
+export const REVIEW_RELEASE = Object.freeze({
+  releaseId: 'rapid-f8c2d64b9f8b-exception-review',
+  candidate: {
+    sha: 'f8c2d64b9f8b33631c5ee7507083d06bbd323aee',
+    sourceDigest: '8b88f695688a26467d87891053e11db33ff12ca702089bae8482b8f94b504456',
+    lockDigest: RENEWAL_RELEASE.candidate.lockDigest,
+  },
+  previous: RENEWAL_LIVE,
+  paths: [
+    'api/_dashboardReviewQueries.js',
+    'api/functions/[name].js',
+    'src/content/page-methodologies.json',
+    'src/lib/exceptionReviewClassifier.js',
+    'src/lib/exceptionReviewWorkflow.js',
+    'src/lib/pageMethodologies.js',
+    'src/pages/ReviewQueue.jsx',
+    'tests/exceptionReviewPaging.test.js'
+],
+});
+export function isExceptionReviewRelease(manifest) {
+  return Boolean(manifest && matchesReporterContinuation(manifest, REVIEW_RELEASE));
+}
+
 export function usesContractRegister(manifest) {
-  return isContractRegister(manifest) || isRenewalScheduler(manifest);
+  return isContractRegister(manifest) || isRenewalScheduler(manifest) || isExceptionReviewRelease(manifest);
 }
 
 const outlookNativeHandoffBaselines = new Map([
@@ -1322,7 +1353,7 @@ const outlookNativeHandoffBaselines = new Map([
   ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
 ]);
 
-const appReporterReleases = [RENEWAL_RELEASE, CONTRACT_REGISTER_RELEASE, POST_INVOICE_GM_REASON_RELEASE, PENDING_TRADER_RELEASE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
+const appReporterReleases = [REVIEW_RELEASE, RENEWAL_RELEASE, CONTRACT_REGISTER_RELEASE, POST_INVOICE_GM_REASON_RELEASE, PENDING_TRADER_RELEASE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
 export function appReporterReleaseForCandidate(sha) {
   return appReporterReleases.find(pin => pin.candidate.sha === sha);
@@ -1791,6 +1822,16 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && selection?.salesforce === false && selection.database === true && selection.normalRole === true
       && selection.broad === true && isDeepStrictEqual(selection.modules, pilotModules)
       && isDeepStrictEqual(paths, pin.paths), 'PENDING_TRADER_REPORTER_SCOPE_INVALID');
+    return;
+  }
+  if (pin === REVIEW_RELEASE) {
+    enforce(isExceptionReviewRelease({ runtimeProfile: profile, releaseId, candidate, previous })
+      && prerequisites === null
+      && reportingActorHash === STAFF_PAYMENT_REPORTER_PREDECESSOR.reportingActorHash
+      && reporterConfigDigest === STAFF_PAYMENT_REPORTER_PREDECESSOR.reporterConfigDigest
+      && selection?.salesforce === false && selection.database === false && selection.normalRole === true
+      && selection.broad === true && isDeepStrictEqual(selection.modules, pilotModules)
+      && isDeepStrictEqual(paths, pin.paths), 'EXCEPTION_REVIEW_REPORTER_SCOPE_INVALID');
     return;
   }
   if (pin === RENEWAL_RELEASE) {
