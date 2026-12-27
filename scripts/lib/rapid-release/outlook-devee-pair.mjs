@@ -1,4 +1,5 @@
 import { digest, requireCondition as check, targets } from './contract.mjs';
+import { DeploymentJournal } from './journal.mjs';
 import { rollbackOwnerScope } from './outlook-devee-wire.mjs';
 
 // A separate rehearsal. No earlier install, approval or hosted lease is reusable.
@@ -6,9 +7,14 @@ export const pair = Object.freeze({
   applicationSha: '1e30b4b3470bb8952b9ca49e0a46c8f78c19dc02',
   bridgeSha: '03b89b321e0ac93b43485cc1df3e26ac5cce7988',
   live: Object.freeze({ sha: 'f8c2d64b9f8b33631c5ee7507083d06bbd323aee', deploymentId: 'dpl_EWNkTPHMSQxd2sHZWPrg5KA2JYk6' }),
-  predecessor: Object.freeze({controllerSha: '5fe1b0bb6edf89168a8cbc28d89e3478be991665', deploymentId: 8884439562, databaseReceiptId: 406}),
+  predecessor: Object.freeze({controllerSha: '498b77b83caad8f6c08e0794971058de68b255ce', deploymentId: 8886685730, databaseReceiptId: 408}),
   projectId: 'prj_dviygOrSrbDYtWgIJdkSUYr18ekr',
   origin: 'https://fcos-outlook-startup-pilot.vercel.app',
+  priorAttempt: Object.freeze({
+    manifestHash: '210802952e960fd64b9eddf50aa28f153c064f0c1ed66fcfb3dde9133feb5eff',
+    terminalHash: '012f09979cdf281d9454c0aace8deae8c1030e9c955d5e99b98b8514bcc115ca',
+    removalReceipt: 8886941363,
+  }),
   mailbox: 'fcos-outlook-pilot@cosulich.com.hk',
   actorId: rollbackOwnerScope.actorId, cases: rollbackOwnerScope.cases,
   bridgeBody: '58504812801575269270547a86e0cc4c690b1262aff3d7de04476be32f0339e7',
@@ -26,7 +32,7 @@ export const pair = Object.freeze({
   workerSha256: '4c0e90ea1cd8980d650b686da3c72efb58b6889d31128a8ff4aef973d4921be2',
 });
 export const pairHash = digest(pair);
-export const pairHandoverId = sha => 'fcos-nomb578-hosted-' + sha.slice(0, 12);
+export const pairHandoverId = sha => 'fcos-nomb578-split-' + sha.slice(0, 12);
 
 export function assertPairParent(parent, previous) {
   check(Object.entries(pair.predecessor).every(([k,v]) => parent?.[k] === v)
@@ -57,4 +63,25 @@ export async function verifyPairHistory(github) {
     && stage.sha === pair.applicationSha && stage.payload.event === 'smoke.passed' && stage.payload.data.businessWrites === 0
     && stage.payload.data.deploymentId === 'dpl_ECoYejKrcwQKJ3Ji5w7JPM6BxGTJ'
     && installed.sha === pair.bridgeSha && installed.payload.event === 'release.complete', 'DEVEE_PAIR_EVIDENCE_CHANGED');
+
+  // The earlier scope stopped during enrollment. Require its exact closed
+  // journal, including cleanup and removal, before starting a distinct run.
+  const { manifestHash } = pair.priorAttempt;
+  const original = new DeploymentJournal({ github, manifestHash, actorIds: [265701760],
+    releaseId: 'outlook-devee-rollback-' + manifestHash.slice(0, 24) });
+  assertClosedPairAttempt(await original.read());
+}
+
+export function assertClosedPairAttempt(records) {
+  const { terminalHash, removalReceipt } = pair.priorAttempt;
+  const final = records.at(-1), clean = records.at(-4), enrollment = records.at(-6);
+  check(records.length === 15 && final?.id === removalReceipt && final.payload.recordHash === terminalHash
+    && final.payload.event === 'outlook_devee_rollback_metadata.result' && final.payload.data.outcome === 'verified'
+    && final.payload.data.operationId?.endsWith(':remove') && clean?.id === 8886912049
+    && clean.payload.data.operationId?.endsWith(':fixtures-cleanup')
+    && ['exactFixtureIdsRemoved', 'noOpenSession', 'noResidualFiles', 'noResidualGrants', 'noResidualLicenses',
+      'noResidualScopes', 'pilotInactive'].every(key => clean.payload.data.result?.[key] === true)
+    && enrollment?.id === 8886900246 && enrollment.payload.data.result?.status === 'partial'
+    && !records.some(row => [':access-on', ':data-on', ':jwt'].some(suffix =>
+      row.payload.data.operationId?.endsWith(suffix))), 'DEVEE_PAIR_PREVIOUS_ATTEMPT_UNRESOLVED');
 }

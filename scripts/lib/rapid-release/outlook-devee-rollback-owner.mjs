@@ -170,12 +170,15 @@ function verifyEnrollment(enrollment, { now }) {
 export async function advanceProtectedDeveeRollback({
   mode, owner, metadata, fixtures, archives, files, jwtCredentials, jwtRequester, assertFilingOff = owner?.assertFilingOff, now = Date.now,
   jwt = runDeveeJwtRollback, hosted, hostedRead, prepareDeadline = Infinity, filingDeadline = Infinity, diagnostics,
+  capturePrepared,
 }) {
   check(['rehearse', 'cleanup'].includes(mode) && typeof assertFilingOff === 'function',
     'DEVEE_ROLLBACK_BAD_MODE');
   check(!owner.historicalCleanup || mode === 'cleanup', 'DEVEE_ROLLBACK_HISTORICAL_CLEANUP_ONLY');
+  check(capturePrepared === undefined || (owner.pr578 && mode === 'rehearse' && typeof capturePrepared === 'function'),
+    'DEVEE_PAIR_CAPTURE_BINDING_INVALID');
   const isHosted = owner.pr542 || owner.pr578;
-  check(!isHosted || mode === 'cleanup' || typeof hosted === 'function', 'DEVEE_PR542_PROTECTED_HOST_REQUIRED');
+  check(!isHosted || mode === 'cleanup' || typeof hosted === 'function' || capturePrepared, 'DEVEE_PR542_PROTECTED_HOST_REQUIRED');
   const { journal, assertOwner } = owner;
   const planHash = owner.pr578 ? pairHash : owner.pr542 ? pr542DeveeRehearsalScopeHash : rollbackScopeHash;
   check(owner.scopeHash === undefined || owner.scopeHash === planHash, 'DEVEE_ROLLBACK_OWNER_SCOPE_MISMATCH');
@@ -183,6 +186,7 @@ export async function advanceProtectedDeveeRollback({
   const operation = planHash + ':scenario';
   const assertScenarioOwner = () => assertOwner({ kind: 'scenario', planHash });
   const setStage = stage => diagnostics?.setStage(stage);
+  let beforeEnrollment;
   setStage('owner-admission');
   await assertScenarioOwner();
   const phase = (kind, extras = {}) => advanceDeveeRollbackMetadata({
@@ -200,20 +204,26 @@ export async function advanceProtectedDeveeRollback({
     if (result) return result.payload.data.result;
     let submitted = events.find(row => row.payload.event === eventRoot + '.witness'
       && row.payload.data.operationId === operationId)?.payload.data.proof;
+    let enrollmentFailure;
     if (!intent && !options.reconcileOnly) {
       markFiling('filing-owner-check');
       await assertScenarioOwner();
       markFiling('filing-deadline-check');
-      if (name === 'enroll') assertBefore(prepareDeadline);
+      if (name === 'enroll') {
+        assertBefore(prepareDeadline);
+        beforeEnrollment?.();
+      }
       if (name === 'jwt') assertBefore(filingDeadline);
       markFiling('filing-intent-append');
       const sent = await journal.append(eventRoot + '.intent', { operationId, planHash, name },
         { expectedPreviousHash: latest, idempotent: true });
       markFiling('filing-submit');
       try {
+        if (name === 'enroll') beforeEnrollment?.();
         submitted = await options.apply(sent);
       } catch (error) {
         if (name === 'jwt') diagnostics?.recordFailure(error);
+        if (name === 'enroll') enrollmentFailure = error;
         // Reconcile the exact original intent below.
       }
       if (isHosted && name === 'jwt' && submitted) {
@@ -235,6 +245,7 @@ export async function advanceProtectedDeveeRollback({
     const after = await journal.read();
     await journal.append(eventRoot + '.result', { operationId, planHash, name, result: readback.result },
       { expectedPreviousHash: after.at(-1)?.payload.recordHash ?? null, idempotent: true });
+    if (enrollmentFailure) diagnostics?.recordFailure(enrollmentFailure);
     return readback.result;
   };
 
@@ -252,6 +263,12 @@ export async function advanceProtectedDeveeRollback({
     setStage('removal-validation');
     const removalCheck = await phase('remove-validation');
     if (removalCheck.state !== 'verified') return removalCheck;
+    if (capturePrepared) {
+      setStage('capture-handoff');
+      ({ files, hosted, hostedRead, filingDeadline, beforeEnrollment } = await capturePrepared());
+      check(typeof hosted === 'function' && typeof beforeEnrollment === 'function',
+        'DEVEE_PAIR_CAPTURE_BINDING_INVALID');
+    }
     check(files?.length === 2 && files.every((file, index) => file.sha256 === rollbackOwnerScope.cases[index]),
       'DEVEE_ROLLBACK_REVIEWED_PDFS_REQUIRED');
     setStage('fixture-enrollment');

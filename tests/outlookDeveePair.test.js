@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { assertPairParent, pair, pairHash, verifyPairHistory } from '../scripts/lib/rapid-release/outlook-devee-pair.mjs';
+import { assertClosedPairAttempt, assertPairParent, pair, pairHash, verifyPairHistory } from '../scripts/lib/rapid-release/outlook-devee-pair.mjs';
 import { checkProviders } from '../scripts/lib/rapid-release/devee-pair/lease.mjs';
 import { asHostedOwnerProof, sendOperatorCommand, signOperatorCommand } from '../scripts/lib/rapid-release/devee-pair/operator.mjs';
 import { caseFlags, hashText, hostedLeaseDigest, kinds, pinnedFiles, proofFlags } from '../scripts/lib/rapid-release/devee-pair/protocol.mjs';
@@ -72,4 +72,28 @@ test('both provider checks bind the dedicated alias and owner to the exact compi
   await check();
   for (const k of Object.keys(meta))await assert.rejects(check({[k]:'changed'}),/HOST_DRIFT/);
   await assert.rejects(check({},'dpl_changed'),/HOST_DRIFT/);
+});
+
+test('a separate rehearsal is blocked by missing removal, prior access or an incomplete cleanup', () => {
+  assert.notEqual(pairHash, pair.priorAttempt.manifestHash);
+  const chain = Array.from({ length: 15 }, () => ({ payload: { data: {} } }));
+  chain[9] = { id: 8886900246, payload: { data: { result: { status: 'partial' } } } };
+  const clean = { exactFixtureIdsRemoved: true, noOpenSession: true, noResidualFiles: true, noResidualGrants: true,
+    noResidualLicenses: true, noResidualScopes: true, pilotInactive: true };
+  chain[11] = { id: 8886912049, payload: { data: { operationId: 'op:fixtures-cleanup', result: clean } } };
+  chain[14] = { id: pair.priorAttempt.removalReceipt, payload: { recordHash: pair.priorAttempt.terminalHash,
+    event: 'outlook_devee_rollback_metadata.result', data: { outcome: 'verified', operationId: 'op:remove' } } };
+  assertClosedPairAttempt(chain);
+  const refused = rows => assert.throws(() => assertClosedPairAttempt(rows), /PREVIOUS_ATTEMPT_UNRESOLVED/);
+  refused(chain.slice(0, -1));
+  refused([...chain, chain[0]]);
+  for (const flag of Object.keys(clean)) {
+    clean[flag] = false;
+    refused(chain);
+    clean[flag] = true;
+  }
+  for (const effect of ['access-on', 'data-on', 'jwt']) {
+    chain[7].payload.data.operationId = 'op:' + effect;
+    refused(chain);
+  }
 });
