@@ -232,25 +232,79 @@ private class FCOSNominationFilingRestTest {
     private static final String BRIDGE = '/services/apexrest/fcos/nomination-filing/v1';
     private static final String PILOT_BYTES = '%PDF-1.5\nFCOS synthetic scoped filing';
 
+    private static final String QAT_SANDBOX_ORG = '00D1s0000008lFEEAY';
+    private static Profile pilotFixtureProfile;
+    private static Id pilotFixtureIntegrationLicense;
+    private static Id pilotFixtureBridgePermission;
+
+    private static void loadPilotFixture() {
+        if (pilotFixtureProfile != null) return;
+        Id orgId = UserInfo.getOrganizationId();
+        Boolean qatWithoutIntegrations = QAT_SANDBOX_ORG.equals(String.valueOf(orgId));
+        List<Profile> integration = [SELECT Id, PermissionsViewAllData, PermissionsModifyAllData,
+            PermissionsApiEnabled, PermissionsApiUserOnly FROM Profile
+            WHERE Name = 'Minimum Access - API Only Integrations' AND UserLicense.Name = 'Salesforce Integration' LIMIT 2];
+        List<PermissionSetLicense> apiLicenses = [SELECT Id FROM PermissionSetLicense
+            WHERE MasterLabel = 'Salesforce API Integration' LIMIT 2];
+        if (qatWithoutIntegrations) {
+            System.assert([SELECT IsSandbox FROM Organization WHERE Id = :orgId].IsSandbox,
+                'The ordinary fixture is permitted only in the pinned QAT sandbox');
+            System.assert(integration.isEmpty() && apiLicenses.isEmpty()
+                && [SELECT COUNT() FROM UserLicense WHERE Name = 'Salesforce Integration'] == 0,
+                'QAT integration entitlements changed; review the fixture instead of using the ordinary actor');
+            List<Profile> restricted = [SELECT Id, PermissionsViewAllData, PermissionsModifyAllData,
+                PermissionsApiEnabled, PermissionsApiUserOnly FROM Profile
+                WHERE Name = 'Minimum Access - Salesforce' AND UserLicense.Name = 'Salesforce' LIMIT 2];
+            System.assertEquals(1, restricted.size(), 'Require one exact QAT minimum-access Salesforce profile');
+            pilotFixtureProfile = restricted[0];
+        } else {
+            System.assertEquals(1, integration.size(), 'Require one exact minimum-access integration profile');
+            System.assertEquals(1, apiLicenses.size(), 'Require one exact Salesforce API Integration permission-set license');
+            pilotFixtureProfile = integration[0];
+            pilotFixtureIntegrationLicense = apiLicenses[0].Id;
+        }
+        System.assert(!pilotFixtureProfile.PermissionsViewAllData && !pilotFixtureProfile.PermissionsModifyAllData,
+            'The filing fixture must have neither View All Data nor Modify All Data');
+        System.assertEquals(!qatWithoutIntegrations, pilotFixtureProfile.PermissionsApiEnabled,
+            'Only the true integration fixture may have API access');
+        System.assertEquals(!qatWithoutIntegrations, pilotFixtureProfile.PermissionsApiUserOnly,
+            'Only the true integration fixture is API-only');
+    }
+
     private static User pilotActor(Boolean granted) {
-        Profile profile = [SELECT Id, PermissionsViewAllData, PermissionsModifyAllData, PermissionsApiEnabled, PermissionsApiUserOnly
-            FROM Profile WHERE Name = 'Minimum Access - API Only Integrations' AND UserLicense.Name = 'Salesforce Integration' LIMIT 1];
-        System.assert(!profile.PermissionsViewAllData && !profile.PermissionsModifyAllData
-            && profile.PermissionsApiEnabled && profile.PermissionsApiUserOnly, 'Require the minimal integration profile');
+        loadPilotFixture();
         String marker = 'fcos.nom-b.' + (granted ? 'pilot' : 'declined');
-        User actor = new User(LastName=marker, Alias='nombtest', ProfileId=profile.Id,
+        User actor = new User(LastName=marker, Alias='nombtest', ProfileId=pilotFixtureProfile.Id,
             Username=marker+'.'+UserInfo.getOrganizationId()+'.'+Crypto.getRandomInteger()+'@example.invalid', Email='test@example.invalid',
             TimeZoneSidKey='Asia/Hong_Kong', LocaleSidKey='en_US', EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US');
         System.runAs(new User(Id=UserInfo.getUserId())) {
             insert actor;
             if (granted) {
-                PermissionSetLicense license = [SELECT Id FROM PermissionSetLicense WHERE MasterLabel = 'Salesforce API Integration' LIMIT 1];
-                PermissionSet bridge = [SELECT Id FROM PermissionSet WHERE Name = 'FCOS_Nomination_Filing' LIMIT 1];
-                insert new PermissionSetLicenseAssign(AssigneeId=actor.Id, PermissionSetLicenseId=license.Id);
-                insert new PermissionSetAssignment(AssigneeId=actor.Id, PermissionSetId=bridge.Id);
+                if (pilotFixtureIntegrationLicense != null) {
+                    insert new PermissionSetLicenseAssign(AssigneeId=actor.Id, PermissionSetLicenseId=pilotFixtureIntegrationLicense);
+                }
+                if (pilotFixtureBridgePermission == null) {
+                    pilotFixtureBridgePermission = [SELECT Id FROM PermissionSet WHERE Name = 'FCOS_Nomination_Filing'].Id;
+                }
+                insert new PermissionSetAssignment(AssigneeId=actor.Id, PermissionSetId=pilotFixtureBridgePermission);
+            }
+        }
+        if (pilotFixtureIntegrationLicense == null) {
+            System.runAs(actor) {
+                System.assertEquals(granted, FeatureManagement.checkPermission('FCOS_Nomination_Filing'));
+                assertNoFixtureObjectAccess(Account.SObjectType.getDescribe());
+                assertNoFixtureObjectAccess(STEM__c.SObjectType.getDescribe());
+                assertNoFixtureObjectAccess(Nomination__c.SObjectType.getDescribe());
+                assertNoFixtureObjectAccess(FCOS_Nomination_Filing__c.SObjectType.getDescribe());
+                assertNoFixtureObjectAccess(FCOS_NomB_Pilot_Scope__c.SObjectType.getDescribe());
             }
         }
         return actor;
+    }
+
+    private static void assertNoFixtureObjectAccess(Schema.DescribeSObjectResult description) {
+        System.assert(!description.isAccessible() && !description.isCreateable()
+            && !description.isUpdateable() && !description.isDeletable(), description.getName());
     }
 
     private static FCOS_NomB_Pilot_Scope__c enrollment(Id recordId, Id actorId, String digest, Datetime expiry) {
