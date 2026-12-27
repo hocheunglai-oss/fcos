@@ -53,3 +53,14 @@ test('body preview creates a PDF on demand', async () => {
  assert.equal(new TextDecoder().decode(prepared.bytes.slice(0,5)),'%PDF-');
  assert.equal(prepared.sourceId,selected.snapshot);
 });
+test('the same reviewed body reproduces its exact PDF bytes and hash', async () => {
+ const {office,item}=setup();
+ const source={kind:'body'};
+ const first=await prepareSource(office,await readCurrent(office),source);
+ const second=await prepareSource(office,await readCurrent(office),source);
+ assert.deepEqual(second.bytes,first.bytes);
+ assert.equal(second.sha256,first.sha256);
+ item.subject='Revised nomination';
+ const changed=await prepareSource(office,await readCurrent(office),source);
+ assert.notEqual(changed.sha256,first.sha256);
+});

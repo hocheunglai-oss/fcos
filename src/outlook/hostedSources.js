@@ -29,6 +29,10 @@ export async function renderBodyPdf(email) {
   if (/[^\x09\x0a\x0d\x20-\x7e\xa0-\xff]/.test(text)) throw new Error('This email contains characters that cannot be faithfully rendered in the local PDF. Choose a PDF attachment instead.');
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
+  // The displayed Date comes from Outlook. Canonical PDF metadata keeps the
+  // reviewed bytes reproducible locally without using the render clock.
+  pdf.setCreationDate("D:20000101000000+00'00'");
+  pdf.setFileId((await digest(encoder.encode(text))).slice(0, 32));
   pdf.setFont('helvetica', 'normal'); pdf.setFontSize(10);
   let y = 42;
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
