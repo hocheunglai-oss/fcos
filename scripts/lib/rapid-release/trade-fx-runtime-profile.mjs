@@ -1398,8 +1398,8 @@ reporterHandoverAnchors.set(NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID,
   [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'NOM_B_BRIDGE_DEVEE_RECOVERY']);
 
 export function isAlignedNomBPilotStage(manifest) {
-  return isRoutineAppReporterContinuation(manifest) && alignedNomBPilotStages.some(release =>
-    manifest?.candidate?.sha === release.candidate.sha && routineReporterScope(manifest.paths) === release.scope);
+  return alignedNomBPilotStages.some(release => manifest?.candidate?.sha === release.candidate.sha
+    && routineReporterScope(manifest.paths) === release.scope) && isRoutineAppReporterContinuation(manifest);
 }
 
 export function isDisabledAfterReview(manifest) {

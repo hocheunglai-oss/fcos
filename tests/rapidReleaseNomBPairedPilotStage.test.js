@@ -8,7 +8,7 @@ import {
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import {
   EXCEPTION_REVIEW_LIVE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE,
-  assertOutlookTermsPilotDeployment, requireTradeFxRuntimeAdmission, tradeFxRuntimeProfileArgs,
+  assertOutlookTermsPilotDeployment, isAlignedNomBPilotStage, requireTradeFxRuntimeAdmission, tradeFxRuntimeProfileArgs,
   tradeFxRuntimeProfileBinding, usesContractRegister,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
@@ -44,6 +44,11 @@ for (const aligned of alignedNomBPilotStages) test(`${aligned.scope} binds live 
   assert.ok(usesContractRegister(manifest));
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/u);
   assert.throws(() => createManifest({ ...manifestInput, previous: EXCEPTION_REVIEW_LIVE }), /NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID/u);
+});
+
+test('baseline and generic smoke can classify a request before a manifest exists', () => {
+  assert.equal(isAlignedNomBPilotStage(undefined), false);
+  assert.equal(isAlignedNomBPilotStage({candidate:{sha:'0'.repeat(40)}}), false);
 });
 
 test('the aligned pilot cannot use a replacement DEVEE result or a changed cleanup receipt', async () => {
