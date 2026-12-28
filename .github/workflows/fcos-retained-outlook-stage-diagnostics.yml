@@ -1,0 +1,66 @@
+name: FCOS retained Outlook stage diagnostics
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  diagnose-existing-stage:
+    if: github.repository == 'hocheunglai-oss/fcos' && github.actor == 'hocheunglai-oss' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.FCOS_RAPID_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: fcos-hosted-preview
+    timeout-minutes: 22
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    concurrency:
+      group: fcos-unaliased-staging
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: bash scripts/rapid-release-browser.sh
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52367714424
+          name: rapid-build-52367714424
+          path: artifact
+      - name: Admit the frozen controller and original stage before protected credentials
+        run: node scripts/diagnose-retained-outlook-stage.mjs preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+      - name: Prepare pinned database CA
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+        run: node --input-type=module -e 'import fs from "node:fs";fs.writeFileSync(process.env.RUNNER_TEMP+"/rapid-database-ca.pem",process.env.FCOS_CA,{mode:0o600})'
+      - name: Diagnose the retained stage without deploy credentials
+        run: node scripts/diagnose-retained-outlook-stage.mjs diagnose
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/rapid-database-ca.pem
+          FCOS_E2E_VERCEL_BYPASS: ${{ secrets.FCOS_E2E_VERCEL_BYPASS }}
+          FCOS_AUTH_E2E_ENABLED: 'true'
+          FCOS_E2E_EMAIL: ${{ secrets.FCOS_E2E_EMAIL }}
+          FCOS_E2E_PASSWORD: ${{ secrets.FCOS_E2E_PASSWORD }}
+          FCOS_RAPID_NORMAL_EMAIL: ${{ secrets.FCOS_HOSTED_RUNTIME_EMAIL }}
+          FCOS_RAPID_NORMAL_PASSWORD: ${{ secrets.FCOS_HOSTED_RUNTIME_PASSWORD }}
+          FCOS_NORMAL_ROLE_APPROVED_EMAIL: ${{ vars.FCOS_NORMAL_ROLE_APPROVED_EMAIL }}
+          FCOS_HOSTED_NORMAL_EXPECTED_ROLE: ${{ vars.FCOS_HOSTED_NORMAL_EXPECTED_ROLE }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: retained-outlook-diagnostics-${{ github.run_id }}
+          path: retained-outlook-diagnostics.json
+          if-no-files-found: error

@@ -1092,6 +1092,7 @@ export const DISABLED_REVIEW_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-disabled-out
 export const GM_DIRECT_CHARGES_QUALIFICATION_ID = 'rapid-a8491e1e4ffc-gm-direct-charges-qualification';
 export const ALIGNED_NOM_B_PILOT_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-pilot-stage-qualification';
 export const NOM_B_PILOT_CSP_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-pilot-csp-stage-qualification';
+export const NOM_B_RETAINED_OUTLOOK_DIAGNOSTICS_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-retained-outlook-diagnostics';
 export const HK_AGENT_CHARGES_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-hk-agent-charges-qualification';
 export const NOM_B_ROUTE_PAIR_ID = 'rapid-f8c2d64b9f8b-nom-b-route-pair';
 export const NOM_B_RESTRICTED_PAIR_ID = 'rapid-f8c2d64b9f8b-nom-b-restricted-pair';
@@ -1126,6 +1127,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === GM_DIRECT_CHARGES_QUALIFICATION_ID
   || releaseId === ALIGNED_NOM_B_PILOT_QUALIFICATION_ID
   || releaseId === NOM_B_PILOT_CSP_QUALIFICATION_ID
+  || releaseId === NOM_B_RETAINED_OUTLOOK_DIAGNOSTICS_QUALIFICATION_ID
   || releaseId === HK_AGENT_CHARGES_QUALIFICATION_ID
   || releaseId === NOM_B_ROUTE_PAIR_ID
   || releaseId === NOM_B_RESTRICTED_PAIR_ID
@@ -1386,6 +1388,8 @@ reporterHandoverAnchors.set(ALIGNED_NOM_B_PILOT_QUALIFICATION_ID,
   [gmDirectCharges.candidate, ALIGNED_NOM_B_PILOT_LIVE, 'ALIGNED_NOM_B_PILOT']);
 reporterHandoverAnchors.set(NOM_B_PILOT_CSP_QUALIFICATION_ID,
   [gmDirectCharges.candidate, ALIGNED_NOM_B_PILOT_LIVE, 'NOM_B_PILOT_CSP']);
+reporterHandoverAnchors.set(NOM_B_RETAINED_OUTLOOK_DIAGNOSTICS_QUALIFICATION_ID,
+  [gmDirectCharges.candidate, ALIGNED_NOM_B_PILOT_LIVE, 'NOM_B_RETAINED_OUTLOOK_DIAGNOSTICS']);
 reporterHandoverAnchors.set(DISABLED_REVIEW_QUALIFICATION_ID,
   [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'DISABLED_OUTLOOK_AFTER_REVIEW']);
 reporterHandoverAnchors.set(HK_AGENT_CHARGES_QUALIFICATION_ID,

@@ -386,6 +386,16 @@ async function verifyMonthlyOfficeExport(page, origin, year) {
 }
 
 async function installGate(context, policy, onAuthRequest, signals) {
+  function recordCdpFailure(command, error) {
+    signals.cdp_failure = true;
+    if (signals.cdp) return;
+    const message = typeof error?.message === 'string' ? error.message.slice(0, 1024) : '';
+    const reason = /session (?:with given id not found|closed|detached)/i.test(message) ? 'session_closed'
+      : /target closed|target page, context or browser has been closed|browser has disconnected/i.test(message) ? 'target_closed'
+      : /invalid interception ?id|no resource with given identifier|request is not paused/i.test(message) ? 'stale_request'
+      : 'other';
+    signals.cdp = { command, reason };
+  }
   let page, gateFailed = false, blocked = 0, excludedTelemetry = 0, excludedBackgroundSync = 0, excludedAutoReconciliation = 0, excludedExternalMappings = 0;
   const excludedOptionalReads = new Set();
   const allowed = request => {
@@ -428,16 +438,20 @@ async function installGate(context, policy, onAuthRequest, signals) {
   page.on('pageerror', () => { gateFailed = true; signals.runtime_error = true; });
   let native;
   try { native = await context.newCDPSession(page); }
-  catch (error) { signals.cdp_failure = true; throw error; }
+  catch (error) { recordCdpFailure('session', error); throw error; }
   native.on('Fetch.requestPaused', async event => {
     const request = { url: () => event.request.url, method: () => event.request.method, headers: () => event.request.headers,
       postData: () => event.request.postData, resourceType: () => String(event.resourceType).toLowerCase() };
     const permitted = allowed(request);
     try { await native.send(permitted ? 'Fetch.continueRequest' : 'Fetch.failRequest', permitted ? { requestId: event.requestId } : { requestId: event.requestId, errorReason: 'BlockedByClient' }); }
-    catch { gateFailed = true; signals.cdp_failure = true; await context.close().catch(() => {}); }
+    catch (error) {
+      gateFailed = true;
+      recordCdpFailure(permitted ? 'continue_request' : 'fail_request', error);
+      await context.close().catch(() => {});
+    }
   });
   try { await native.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }); }
-  catch (error) { signals.cdp_failure = true; throw error; }
+  catch (error) { recordCdpFailure('enable', error); throw error; }
   return { page, assertHealthy: () => requireFact(!gateFailed && blocked === 0, 'SMOKE_BROWSER_NETWORK_OR_RUNTIME_FAILURE'),
     summary: () => ({ blockedRequests: blocked, excludedTelemetry, excludedBackgroundSync, excludedAutoReconciliation, excludedExternalMappings,
       excludedFeatures: ['speed_insights', ...(excludedBackgroundSync ? ['automatic_mailbox_sync'] : []), ...(excludedAutoReconciliation ? ['automatic_payment_reconciliation'] : []), ...(excludedExternalMappings ? ['external_xero_mapping_options'] : []), ...[...excludedOptionalReads].sort()] }) };
@@ -1032,7 +1046,10 @@ async function browserRun({ origin, manifest, staged, credentials, normal, modul
     const failure = fail(/^(?:SMOKE_|NORMAL_ROLE_)[A-Z0-9_]+$/.test(effectiveCause?.code || '') ? effectiveCause.code : `SMOKE_BROWSER_${phase}_FAILED`);
     const kind = ['cdp_failure', 'runtime_error', 'websocket', 'gate_denial'].find(value => signals[value]) || 'unknown';
     const diagnosticPhase = phase.startsWith('BASELINE_') ? 'baseline' : phase.startsWith('DESKTOP_') ? 'desktop' : phase.toLowerCase();
-    failure.smokeBrowserDiagnostic = { kind, role: normal ? 'normal' : 'restricted', phase: diagnosticPhase };
+    failure.smokeBrowserDiagnostic = { kind, role: normal ? 'normal' : 'restricted', phase: diagnosticPhase,
+      ...(kind === 'cdp_failure' && signals.cdp && { cdp: { ...signals.cdp, gateDenial: signals.gate_denial,
+        runtimeError: signals.runtime_error, websocket: signals.websocket } }),
+    };
     if (Object.hasOwn(moduleReaders, cause?.smokeModule) && ['read', 'desktop'].includes(cause.smokeSurface)) {
       Object.assign(failure, { smokeModule: cause.smokeModule, smokeSurface: cause.smokeSurface });
       if (failure.code === 'SMOKE_BASELINE_NAVIGATION_FAILED' && BASELINE_NAVIGATION_CATEGORIES.includes(cause.smokeNavigationCategory)) {

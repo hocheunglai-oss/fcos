@@ -157,3 +157,21 @@ test('browser failure classification survives persistence and never retains arbi
   assert.doesNotMatch(await readFile(outputFile, 'utf8'), /PRIVATE_CONTENT|private\.invalid/);
   assert.doesNotMatch(JSON.stringify(j.records), /PRIVATE_CONTENT|private\.invalid/);
 }));
+
+
+test('only the bounded CDP command, category and gate flags reach the incident journal', async () => fixture(async ({ outputFile }) => {
+  const j = journal();
+  const safe = { kind: 'cdp_failure', role: 'normal', phase: 'baseline', cdp: {
+    command: 'fail_request', reason: 'stale_request', gateDenial: true, runtimeError: false, websocket: false,
+  } };
+  const report = smokeBrowserDiagnostic => call({ error: { code: 'SMOKE_BROWSER_NETWORK_OR_RUNTIME_FAILURE',
+    smokeBrowserDiagnostic, message: 'Bearer PRIVATE_CONTENT' }, outputFile, journal: j });
+  const { incident } = await report(safe);
+  assert.deepEqual(Object.fromEntries(Object.entries(incident.inputs).filter(([key]) => key.startsWith('smokeCdp'))), {
+    smokeCdpCommand: 'fail_request', smokeCdpReason: 'stale_request',
+    smokeCdpGateDenial: 'true', smokeCdpRuntimeError: 'false', smokeCdpWebsocket: 'false',
+  });
+  const rejected = await report({ ...safe, cdp: { ...safe.cdp, reason: 'Bearer PRIVATE_CDP_REASON' } });
+  assert.equal(rejected.incident.inputs.smokeCdpCommand, undefined);
+  assert.doesNotMatch(JSON.stringify(j.records), /PRIVATE_CONTENT|PRIVATE_CDP_REASON/);
+}));
