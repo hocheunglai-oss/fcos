@@ -74,26 +74,47 @@ test('both provider checks bind the dedicated alias and owner to the exact compi
   await assert.rejects(check({},'dpl_changed'),/HOST_DRIFT/);
 });
 
-test('a separate rehearsal is blocked by missing removal, prior access or an incomplete cleanup', () => {
+test('restricted worker requires the exact previous exchange, revocation and cleanup before a fresh claim', () => {
   assert.notEqual(pairHash, pair.priorAttempt.manifestHash);
-  const chain = Array.from({ length: 15 }, () => ({ payload: { data: {} } }));
-  chain[9] = { id: 8886900246, payload: { data: { result: { status: 'partial' } } } };
+  const chain = Array.from({ length: 26 }, () => ({ payload: { data: {} } }));
+  const effect = (id, name, data = {}) => ({ id, payload: {
+    event: 'outlook_devee_rollback_rehearsal.result', data: { operationId: 'op:' + name, ...data },
+  } });
   const clean = { exactFixtureIdsRemoved: true, noOpenSession: true, noResidualFiles: true, noResidualGrants: true,
     noResidualLicenses: true, noResidualScopes: true, pilotInactive: true };
-  chain[11] = { id: 8886912049, payload: { data: { operationId: 'op:fixtures-cleanup', result: clean } } };
-  chain[14] = { id: pair.priorAttempt.removalReceipt, payload: { recordHash: pair.priorAttempt.terminalHash,
-    event: 'outlook_devee_rollback_metadata.result', data: { outcome: 'verified', operationId: 'op:remove' } } };
+  chain[14] = effect(8887646378, 'enroll', { result: { status: 'complete', noAccountAccess: true } });
+  chain[16] = effect(8887682429, 'jwt', { result: { passed: false } });
+  chain[19] = effect(8887702556, 'access-off');
+  chain[21] = effect(8887733308, 'data-off');
+  chain[22] = effect(8887741690, 'fixtures-cleanup', { result: clean });
+  chain[25] = effect(pair.priorAttempt.removalReceipt, 'remove', { outcome: 'verified', jobId: '0AfHF000007SpBd0AK' });
+  chain[25].payload.recordHash = pair.priorAttempt.terminalHash;
+  chain[25].payload.event = 'outlook_devee_rollback_metadata.result';
   assertClosedPairAttempt(chain);
   const refused = rows => assert.throws(() => assertClosedPairAttempt(rows), /PREVIOUS_ATTEMPT_UNRESOLVED/);
   refused(chain.slice(0, -1));
   refused([...chain, chain[0]]);
+  for (const n of [14,16,19,21,22,25]) {
+    for (const field of ['id', 'event', 'operationId']) {
+      const next = structuredClone(chain);
+      const where = field === 'id' ? next[n] : field === 'event' ? next[n].payload : next[n].payload.data;
+      where[field] = 'wrong';
+      refused(next);
+    }
+  }
   for (const flag of Object.keys(clean)) {
     clean[flag] = false;
     refused(chain);
     clean[flag] = true;
   }
-  for (const effect of ['access-on', 'data-on', 'jwt']) {
-    chain[7].payload.data.operationId = 'op:' + effect;
-    refused(chain);
+  for (const mutate of [
+    rows => { rows[14].payload.data.result.noAccountAccess = false; },
+    rows => { rows[16].payload.data.result.passed = true; },
+    rows => { rows[25].payload.data.jobId = 'wrong'; },
+    rows => { rows[25].payload.recordHash = 'wrong'; },
+  ]) {
+    const next = structuredClone(chain);
+    mutate(next);
+    refused(next);
   }
 });

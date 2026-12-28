@@ -7,13 +7,13 @@ export const pair = Object.freeze({
   applicationSha: '1e30b4b3470bb8952b9ca49e0a46c8f78c19dc02',
   bridgeSha: '03b89b321e0ac93b43485cc1df3e26ac5cce7988',
   live: Object.freeze({ sha: 'f8c2d64b9f8b33631c5ee7507083d06bbd323aee', deploymentId: 'dpl_EWNkTPHMSQxd2sHZWPrg5KA2JYk6' }),
-  predecessor: Object.freeze({controllerSha: '498b77b83caad8f6c08e0794971058de68b255ce', deploymentId: 8886685730, databaseReceiptId: 408}),
+  predecessor: Object.freeze({controllerSha: 'daf1b6b34dcede6c88000430a4e9949364c6737e', deploymentId: 8887440536, databaseReceiptId: 410}),
   projectId: 'prj_dviygOrSrbDYtWgIJdkSUYr18ekr',
   origin: 'https://fcos-outlook-startup-pilot.vercel.app',
   priorAttempt: Object.freeze({
-    manifestHash: '210802952e960fd64b9eddf50aa28f153c064f0c1ed66fcfb3dde9133feb5eff',
-    terminalHash: '012f09979cdf281d9454c0aace8deae8c1030e9c955d5e99b98b8514bcc115ca',
-    removalReceipt: 8886941363,
+    manifestHash: '0e203589a487915fb59f30532b8cf1accf9fc459322b1caaf92a0137846161e2',
+    terminalHash: 'bc9fee822b69c923eef37dee37cb3ceab6acbbf4c0124a3f0a4349c16e38e40f',
+    removalReceipt: 8887775779,
   }),
   mailbox: 'fcos-outlook-pilot@cosulich.com.hk',
   actorId: rollbackOwnerScope.actorId, cases: rollbackOwnerScope.cases,
@@ -22,17 +22,17 @@ export const pair = Object.freeze({
   pilotSha256: '71a0352ac433830998d545ebafa276b22aa3c8f19619cdc790ddc78520bf4016',
   clientIdSha256: '740dffb16c9166021279f02cb49a4dd803abef2dfdfdad0af6ed49f20efa00df',
   metadata: Object.freeze({
-    checkedAt: '2026-12-27T18:32:02.760Z',
-    validationDigest: 'e15344ef5748771dd03191985afd36adf2c65f9553884a6865ab2a73fcc6d448',
-    installSha256: '2ffdb6b521447063002eb45120c1a70301e23d7fe579863bf546cc61cbeb71da',
+    checkedAt: '2026-12-28T01:27:56.764Z',
+    validationDigest: 'c75c362d1413a8ade1590d3c134304883ca7634692a637a5484126e569c5a278',
+    installSha256: '05cf392332cb8a0157c74380a8044f8a4ca466d1e8e7786fe775117aa3565ea2',
     removeSha256: 'b067fb3b701bdb447e8884ca4470397e6f5eb175542be8f6bfc7a89b13219f81',
-    classHashes: Object.freeze({ FCOSDeveeNomBRollback: '8152cbc1af80ef906388973883edddd2a443a1284d7f198bfea3593cd95bc93a', FCOSDeveeNomBRollbackTest: '4c4de283d8feb12b4375c2f537584765f1bef227791311aec5e6c7102bb2a8b1' }),
-    qualifiedInstallJob: '0AfHF000007Snkx0AC',
+    classHashes: Object.freeze({ FCOSDeveeNomBRollback: '5b64847adf55f319764b0b1cca9668db13ef73f6a58cfc2b9687d7823301e7d7', FCOSDeveeNomBRollbackTest: '1196587d423fc4e4f8c7797886cfdced5b98fc8beae8f7ba4cc76e853094f42f' }),
+    qualifiedInstallJob: '0AfHF000007SrOj0AK',
   }),
-  workerSha256: '4c0e90ea1cd8980d650b686da3c72efb58b6889d31128a8ff4aef973d4921be2',
+  workerSha256: 'fc900ffc436fdaf0f1d92fefeda1082a26995241434957e686f4296e963bdfba',
 });
 export const pairHash = digest(pair);
-export const pairHandoverId = sha => 'fcos-nomb578-split-' + sha.slice(0, 12);
+export const pairHandoverId = sha => 'fcos-nomb578-restricted-' + sha.slice(0, 12);
 
 export function assertPairParent(parent, previous) {
   check(Object.entries(pair.predecessor).every(([k,v]) => parent?.[k] === v)
@@ -64,7 +64,7 @@ export async function verifyPairHistory(github) {
     && stage.payload.data.deploymentId === 'dpl_ECoYejKrcwQKJ3Ji5w7JPM6BxGTJ'
     && installed.sha === pair.bridgeSha && installed.payload.event === 'release.complete', 'DEVEE_PAIR_EVIDENCE_CHANGED');
 
-  // The earlier scope stopped during enrollment. Require its exact closed
+  // The last worker stopped at the organization check. Require its exact closed
   // journal, including cleanup and removal, before starting a distinct run.
   const { manifestHash } = pair.priorAttempt;
   const original = new DeploymentJournal({ github, manifestHash, actorIds: [265701760],
@@ -74,14 +74,25 @@ export async function verifyPairHistory(github) {
 
 export function assertClosedPairAttempt(records) {
   const { terminalHash, removalReceipt } = pair.priorAttempt;
-  const final = records.at(-1), clean = records.at(-4), enrollment = records.at(-6);
-  check(records.length === 15 && final?.id === removalReceipt && final.payload.recordHash === terminalHash
-    && final.payload.event === 'outlook_devee_rollback_metadata.result' && final.payload.data.outcome === 'verified'
-    && final.payload.data.operationId?.endsWith(':remove') && clean?.id === 8886912049
-    && clean.payload.data.operationId?.endsWith(':fixtures-cleanup')
+  // Validate the terminal hash of the authenticated journal and the critical
+  // effects. A failed exchange alone is never evidence of cleanup.
+  const result = (index, id, operation) => {
+    const row = records[index];
+    if (row?.id === id && row.payload.event?.endsWith('.result')
+      && row.payload.data.operationId?.endsWith(':' + operation)) return row.payload.data;
+    return null;
+  };
+  const enrolled = result(14, 8887646378, 'enroll');
+  const jwt = result(16, 8887682429, 'jwt');
+  const clean = result(22, 8887741690, 'fixtures-cleanup');
+  const removed = result(25, removalReceipt, 'remove');
+  check(records.length === 26 && records[25].payload.recordHash === terminalHash
+    && records[25].payload.event === 'outlook_devee_rollback_metadata.result'
+    && removed?.outcome === 'verified' && removed.jobId === '0AfHF000007SpBd0AK'
+    && enrolled?.result?.status === 'complete' && enrolled.result.noAccountAccess === true
+    && jwt?.result?.passed === false
+    && result(19, 8887702556, 'access-off') && result(21, 8887733308, 'data-off')
     && ['exactFixtureIdsRemoved', 'noOpenSession', 'noResidualFiles', 'noResidualGrants', 'noResidualLicenses',
-      'noResidualScopes', 'pilotInactive'].every(key => clean.payload.data.result?.[key] === true)
-    && enrollment?.id === 8886900246 && enrollment.payload.data.result?.status === 'partial'
-    && !records.some(row => [':access-on', ':data-on', ':jwt'].some(suffix =>
-      row.payload.data.operationId?.endsWith(suffix))), 'DEVEE_PAIR_PREVIOUS_ATTEMPT_UNRESOLVED');
+      'noResidualScopes', 'pilotInactive'].every(key => clean?.result?.[key] === true),
+  'DEVEE_PAIR_PREVIOUS_ATTEMPT_UNRESOLVED');
 }
