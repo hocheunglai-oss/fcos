@@ -4,7 +4,7 @@ import { pendingOperations, validateChain } from './journal.mjs';
 import { verifyWeeklyConfigurationLineage } from './nom-b-weekly-activation/configuration-lineage.mjs';
 import { decemberDashboardPilotRecoveryId, nomBDisabledFilingCandidate } from './routine-reporter-scope.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
-  REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation, isHkAgentChargeReview,
+  REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation, isHkAgentChargeReview, isGmDirectChargeReview, HK_AGENT_CHARGES_LIVE,
   FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
   BUYER_SCOPE_RELEASE, isBuyerScopeContinuation,
@@ -413,6 +413,10 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       ? KEN_NOM_B_WEEKLY_LIVE.configurationDigest : configurationDigest), error);
     if (requiresKenNomB) {
       requireCondition(isRoutineAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (isGmDirectChargeReview(successor)) {
+      requireCondition(isHkAgentChargeReview(original)
+        && Object.entries(HK_AGENT_CHARGES_LIVE).every(([key, value]) => successor.previous[key] === value), error);
     }
     else if (isDisabledAfterReview(successor) || isHkAgentChargeReview(successor)) {
       requireCondition(isExceptionReviewRelease(original)

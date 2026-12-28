@@ -24,6 +24,14 @@ export const dashboardGpAxisPaths = Object.freeze([
 
 export const outlookStartupScope = 'outlook-startup-nom-b';
 export const nomBPairedPilotScope = 'nom-b-paired-pilot-stage';
+export const gmDirectCharges = Object.freeze({
+  scope: 'gm-direct-charges',
+  candidate: Object.freeze({
+    sha: '163e32fb499a451e1360d289ac406d6e76b37d41',
+    sourceDigest: '1a6b34ed72475216d9b36bc784b4230c174f9eadd89bb7863b5aab3209a16d72',
+    lockDigest: '8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5',
+  }),
+});
 export const hkAgentCharges = Object.freeze({
   scope: 'hk-agent-charge-readiness',
   candidate: Object.freeze({
@@ -36,6 +44,15 @@ export const hkAgentCharges = Object.freeze({
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  [gmDirectCharges.scope]: [
+    ['e2e/fixtures/variable-charge-review.jsx', '10c96d7531db8bb51f66e8162d83883f1af3dd2d', '6a769381c84e74fb3a4b5f35d8be6c028db7265f'],
+    ['e2e/variable-charge-review.spec.js', 'dfeb3a460561e74e913bfeffdba9da86ad3bf9a7', '38ad8bc9ed91c048ca7fdac66650f5a2e37e8e0b'],
+    ['src/components/payments/VariableCharges.jsx', 'bb39ce2711af1c2549141f86554e2f373d97cd77', '17c69fb133af5d995807070878d9960fb19ff57a'],
+    ['src/content/page-methodologies.json', 'ca2fbf40378687798735953d4168d8ac001304c7', 'a24b0a721d24c5a510814641b0966da18640b0f0'],
+    ['src/content/page-user-manuals.json', '062b617d63d16df685541b05434d9c3baad36207', 'a76d28de849e7fa54b6a3e4c881b2532ca47d12b'],
+    ['src/lib/pageMethodologies.js', '4c50e9ddb6cf4d0c77d38b3446cc10dfa3b82c60', 'ad1e835215d231461373894f8799cb45f08f031a'],
+    ['src/lib/pageUserManuals.js', '46cd38162d47c2ede7efab8961759a7db26435c4', '840c60468b7720467aa326f721a4350fed73f747'],
+  ],
   [hkAgentCharges.scope]: [
     ['api/_variableCharges.js', '1f95b834b7b6d8bb6d75c590a3b5972e71161c5f', '77b9bffd8b05553a27057fae30b35d45e1a279d6'],
     ['e2e/fixtures/variable-charge-review.jsx', 'c257ca8ac50075ccf8c2b84c8f51dff242187391', '10c96d7531db8bb51f66e8162d83883f1af3dd2d'],
