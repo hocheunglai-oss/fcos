@@ -52,7 +52,7 @@ if (scenario === 'post-invoice-gm' || scenario === 'post-invoice-trader') {
     capabilities: { canEdit: !gm, canGmOverride: gm, canResolvePostInvoice: true },
   });
 }
-const agentReview = scenario === 'hk-agent' || scenario === 'hk-agent-approved';
+const agentReview = ['hk-agent', 'hk-agent-approved', 'hk-agent-gm', 'gm-denied', 'gm-wrong-id', 'gm-missing-id', 'gm-delayed'].includes(scenario);
 const completeBundle = scenario === 'dolphin-complete-bundle' || agentReview;
 const dolphin = scenario === 'dolphin' || completeBundle;
 const lightDuesId = 'a042x0000000003AAA';
@@ -125,6 +125,36 @@ if (agentReview) {
     buyer.permissions.canEdit = false;
   }
 }
+const { cost, buyerCharge } = caseRow.supplierRequirements[0].sides;
+if (scenario === 'hk-agent-gm' || scenario?.startsWith('gm-')) {
+  for (const leg of [cost, buyerCharge]) {
+    leg.permissions.canEdit = false;
+    leg.status = 'invalidated';
+  }
+}
+if (scenario === 'viewer') {
+  caseRow.canGmOverride = caseRow.capabilities.canGmOverride = false;
+  cost.permissions.canGmOverride = buyerCharge.permissions.canGmOverride = false;
+}
+if (scenario === 'partial') buyerCharge.permissions.canGmOverride = false;
+if (scenario === 'unsynchronized') cost.revision = 0;
+if (scenario === 'split') cost.permissions.canEdit = true;
+if (scenario === 'survey') {
+  caseRow.supplierAccounts[0].isAgent = false;
+  detail.extraCosts[0].productName = 'SURVEY FEE';
+  delete detail.extraCosts[0].buyerChargeDecision;
+  for (const leg of [cost, buyerCharge]) {
+    leg.status = 'invalidated';
+    leg.currentAssignee = { id: 'other', name: 'Other trader' };
+  }
+}
+if (scenario === 'other-supplier') {
+  const second = structuredClone(caseRow.supplierRequirements[0]);
+  second.supplierId = '0012x0000000002AAA';
+  second.supplierName = 'Second supplier';
+  caseRow.supplierRequirements.push(second);
+  detail.extraCosts.push({ ...detail.extraCosts[0], id: 'a042x0000000002AAA', supplierId: second.supplierId });
+}
 window.variableChargeFixture = { requests: [], statutorySaves: [], gmReviews: [], resolutions: [] };
 appClient.functions.invoke = async (name, body) => {
   if (name === 'variableChargesList') return { data: { cases: [caseRow], capabilities: caseRow.capabilities } };
@@ -135,7 +165,11 @@ appClient.functions.invoke = async (name, body) => {
   }
   if (name === 'variableChargesGmReviewBoth') {
     window.variableChargeFixture.gmReviews.push(structuredClone(body));
-    return { data: { gmReviewId: 'synthetic-paired-review' } };
+    if (scenario === 'gm-denied') return { data: { error: 'GM permission no longer active.' } };
+    if (scenario === 'gm-missing-id') return { data: {} };
+    if (scenario === 'gm-wrong-id') return { data: { gmReviewId: 'other-review' } };
+    if (scenario === 'gm-delayed') await new Promise((resolve) => { window.releaseReview = resolve; });
+    return { data: { gmReviewId: body.operationId } };
   }
   if (dolphin && ['variableChargesStatutorySave', 'variableChargesLightDuesSave'].includes(name)) {
     window.variableChargeFixture.statutorySaves.push({ name, ...structuredClone(body) });
@@ -153,7 +187,7 @@ appClient.functions.invoke = async (name, body) => {
         leg.status = 'verified';
         leg.permissions.canEdit = false;
       }
-      return { data: { buyerChargesConfirmed: true } };
+      return { data: { stemId, supplierId, operationId: body.operationId, buyerChargesConfirmed: true } };
     }
     return { data: { error: 'Synthetic approval captured; no external write performed.' } };
   }

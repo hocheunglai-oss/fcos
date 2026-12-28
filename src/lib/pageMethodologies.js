@@ -467,7 +467,7 @@ export const PAYMENT_COLLECTIONS_METHODOLOGIES = {
       },
       {
         title: 'Hong Kong agent charge defaults',
-        body: 'For each supplier marked Is Agent on a Hong Kong supply, FCOS preselects Correct when the supplier calculation is complete for Agency Fee, Port Clearance Fee, Light Dues, Anchorage Dues and Basic Calling Cost. On the buyer side, a zero charge defaults to Do Not Charge and a positive charge defaults to Charge Buyer. Basic Calling Cost defaults to Charge Buyer even at zero. Missing inputs stay pending. Check each choice and adjust permitted amounts before approval. Choose Approve Both once if you own both legs. Separate owners approve their own legs.',
+        body: 'For each supplier marked Is Agent on a Hong Kong supply, FCOS preselects Correct when the supplier calculation is complete for Agency Fee, Port Clearance Fee, Light Dues, Anchorage Dues and Basic Calling Cost. On the buyer side, a zero charge defaults to Do Not Charge and a positive charge defaults to Charge Buyer. Basic Calling Cost defaults to Charge Buyer even at zero. Missing inputs stay pending. Check each choice and adjust permitted amounts before approval. The active General Manager or a trader who owns both legs can choose Approve Both once per supplier. Other traders approve their own leg.',
       },
       {
         title: 'Hong Kong Basic Calling Cost bundle',
@@ -487,7 +487,7 @@ export const PAYMENT_COLLECTIONS_METHODOLOGIES = {
       },
       {
         title: 'Permissions and overrides',
-        body: 'All Payment Collections users may view. Only a side’s current assignee may edit or confirm it. The original Supplier Trader may delegate or take back an unconfirmed side. Finance and Administrators remain read-only. The one active UUID-backed General Manager may override either side only with a mandatory audited reason.',
+        body: 'Payment Collections users can view charges. Traders can edit and approve their assigned legs. The original Supplier Trader may delegate or take back an unconfirmed leg. Finance and Administrators remain read-only. On desktop, the active General Manager can edit both open legs directly, even with separate assignees. Approve Both records the GM review and verifies both revisions before confirming. The paired reason is optional. A single-leg GM override requires a reason. Trader assignments stay unchanged.',
       },
       {
         title: 'Invoice gate and later changes',

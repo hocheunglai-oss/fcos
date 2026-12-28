@@ -150,7 +150,7 @@ export const VARIABLE_CHARGES_USER_MANUAL = Object.freeze({
         'Review the supplier statutory HKD amount and USD equivalent, then review the separate buyer default calculated at USD 0.002 per NRT-hour.',
         'Save the statutory evidence separately before approving the affected charge row.',
         'For a Hong Kong agent, check the preselected costs and buyer choices. Basic Calling Cost defaults to Charge Buyer. The four supporting charges default to Do Not Charge at zero and Charge Buyer above zero.',
-        'If you own both legs, choose Approve Both once for the supplier. Otherwise, approve your assigned leg.',
+        'The active General Manager and traders who own both legs can choose Approve Both once for the supplier. Other traders approve their assigned leg.',
         'Check the Buyer Invoice status after approval. If it changes, open the STEM again to see the latest Salesforce result.',
       ],
       note: 'The statutory calculation verifies the charge. It does not overwrite a reviewed supplier or buyer financial amount automatically.',
@@ -171,7 +171,7 @@ export const VARIABLE_CHARGES_USER_MANUAL = Object.freeze({
       steps: [
         'Confirm each required supplier independently; this unlocks only that supplier invoice.',
         'Complete the Buyer Leg after all required supplier reviews are approved.',
-        'If you own both legs, use Approve Both only after both notes and all row decisions are complete.',
+        'If both legs are open, the active General Manager can edit them directly on desktop. Check the assigned traders, finish each decision and select Continue to review, then Approve Both.',
         'If an invoice already exists, follow the red action-required panel instead of changing history silently.',
       ],
     },
@@ -189,7 +189,7 @@ export const VARIABLE_CHARGES_USER_MANUAL = Object.freeze({
   reminders: [
     'Pending always blocks approval.',
     'Refresh after editing a product line or other source record in Salesforce.',
-    'A General Manager review requires a specific reason and does not replace the original trader assignment.',
+    'Approve Both records the GM review without reassigning either trader. The reason is optional for both legs. To override just one leg, select Review one leg as GM and enter a reason of at least five characters.',
     'Use the Review Starts information icon for the detailed timing rules.',
   ],
 });

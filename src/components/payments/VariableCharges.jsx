@@ -550,6 +550,8 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
   const [gmDraft, setGmDraft] = useState({ sides: 'both', reason: '' });
   const [gmSaving, setGmSaving] = useState(false);
   const [gmReviewId, setGmReviewId] = useState('');
+  const [pairedReason, setPairedReason] = useState('');
+  const confirmingSides = useRef(false);
   const mobileReview = useIsMobile();
   const [postResolution, setPostResolution] = useState({ resolution: 'no_adjustment', note: '' });
   const [postSaving, setPostSaving] = useState(false);
@@ -720,6 +722,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
     setGmReviewSides([]);
     setGmReviewSupplierId('');
     setGmReviewId('');
+    setPairedReason('');
     setAmendDialog({ open: false, sides: [], label: '', reason: '' });
     setShowAllBuyerRows(false);
     const requirements = Array.isArray(nextDetail.case?.supplierRequirements) ? nextDetail.case.supplierRequirements : [];
@@ -821,8 +824,31 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
   const activeBuyerSide = activeSupplierStage?.sides?.buyerCharge || null;
   const canSupplierEdit = !recordDraft.recovery && (activeSupplierStage?.canVerify === true || (canGmOverride && text(gmActionReason).length >= 5));
   const gmReviewAppliesToActiveSupplier = Boolean(activeSupplierId) && gmReviewSupplierId === activeSupplierId && gmReviewSides.length > 0;
-  const canCostSideEdit = !recordDraft.recovery && (activeCostSide?.permissions?.canEdit === true || (activeCostSide?.permissions?.canGmOverride === true && gmReviewAppliesToActiveSupplier && gmReviewSides.includes('cost')));
-  const canBuyerSideEdit = !recordDraft.recovery && (activeBuyerSide?.permissions?.canEdit === true || (activeBuyerSide?.permissions?.canGmOverride === true && gmReviewAppliesToActiveSupplier && gmReviewSides.includes('buyer_charge')));
+  // A paired GM review changes who may act, never who owns either leg.
+  const directGmEligible = !mobileReview && pairedWorkflow && canGmOverride && !recordDraft.recovery
+    && activeSupplierStage?.effectiveRequired === true && activeCase.status !== 'post_invoice_changes'
+    && [activeCostSide, activeBuyerSide].every((side) => side?.permissions?.canGmOverride === true
+      && ['pending', 'invalidated'].includes(side.status) && Number.isInteger(side.revision) && side.revision > 0)
+    && !(activeCostSide.permissions.canEdit === true && activeBuyerSide.permissions.canEdit === true);
+  const directGmReview = directGmEligible && !gmReviewAppliesToActiveSupplier;
+  const reviewingBothAsGeneralManager = directGmReview || (gmReviewAppliesToActiveSupplier && Boolean(gmReviewId));
+  const canEditLeg = (side, name) => {
+    if (recordDraft.recovery || side?.status === 'verified') return false;
+    if (gmReviewAppliesToActiveSupplier) {
+      return canGmOverride && side?.permissions?.canGmOverride === true && gmReviewSides.includes(name);
+    }
+    return directGmReview || side?.permissions?.canEdit === true;
+  };
+  const canCostSideEdit = canEditLeg(activeCostSide, 'cost');
+  const canBuyerSideEdit = canEditLeg(activeBuyerSide, 'buyer_charge');
+  const resetGmScope = () => {
+    setGmReviewSides([]);
+    setGmReviewSupplierId('');
+    setGmReviewId('');
+    setGmActionReason('');
+    setPairedReason('');
+    setGmOpen(false);
+  };
   const allSuppliersVerified = supplierRequirements.length > 0 && supplierRequirements.every((row) => row.status === 'Verified');
   const canBuyerConfirm = !recordDraft.recovery && (allSuppliersVerified && (effectiveCapabilities.canBuyerConfirm === true || canEditNormally || (canGmOverride && text(gmActionReason).length >= 5)));
   const canResolvePostInvoice = effectiveCapabilities.canResolvePostInvoice === true
@@ -1019,9 +1045,22 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
     setAmendSaving(false);
   };
 
+  const recordGmReview = async (supplierId, reason) => {
+    const id = operationId('variable_charge_gm_review_both');
+    const response = await appClient.functions.invoke('variableChargesGmReviewBoth', {
+      stemId: selectedStemId, supplierId, operationId: id, gmOverrideReason: reason || null,
+    }, { force: true });
+    if (response?.data?.error || response?.data?.gmReviewId !== id) {
+      throw new Error(response?.data?.error || 'Unable to verify the GM audit record. Neither leg was submitted.');
+    }
+    return id;
+  };
+
   const confirmPairedSides = async (requirement, sides) => {
     const supplierId = text(requirement?.supplierId);
-    if (!supplierId || supplierSavingId || saving) return;
+    if (!supplierId || supplierId !== activeSupplierId || supplierSavingId || saving || confirmingSides.current) return;
+    if ((sides.includes('cost') && !canCostSideEdit) || (sides.includes('buyer_charge') && !canBuyerSideEdit)
+      || (reviewingBothAsGeneralManager && sides.length !== 2)) return;
     const stageRows = reviewRows.filter((row) => rowSupplierId(row) === supplierId);
     const lightDuesBlocker = variableChargeLightDuesBlocker(stageRows);
     if (lightDuesBlocker) { setSaveError(lightDuesBlocker); return; }
@@ -1084,10 +1123,8 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
       referenceOrNote: buyerNote,
       evidenceDocumentIds: draft.evidenceDocumentIds || [],
     }));
-    setSupplierSavingId(supplierId);
-    setSaving(buyerSelected);
-    setSaveError('');
-    const response = await appClient.functions.invoke('variableChargesSideConfirm', {
+    const gmOverrideReason = directGmReview ? text(pairedReason) : gmReviewAppliesToActiveSupplier ? text(gmActionReason) : '';
+    const payload = {
       stemId: selectedStemId,
       supplierId,
       sides,
@@ -1111,19 +1148,43 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
         rowChargeDecisions: stageRows.map((row) => ({ sourceId: row.sourceId, decision: reviews[row.key]?.buyerChargeDecision, evidenceDocumentIds: reviews[row.key]?.evidenceDocumentIds || [] })),
         extraCostUpdates: buyerUpdates, extraCostAdds: additions, cancellations: [],
       } : undefined,
-      gmOverrideReason: text(gmActionReason) || null,
-      ...(costSelected && buyerSelected && gmReviewAppliesToActiveSupplier && gmReviewId
-        ? { gmReviewBoth: true, gmReviewId }
-        : {}),
-    }, { force: true });
-    if (response.data?.error) setSaveError(response.data.error);
-    else {
+      gmOverrideReason: gmOverrideReason || null,
+    };
+    confirmingSides.current = true;
+    setSupplierSavingId(supplierId);
+    setSaving(buyerSelected);
+    setSaveError('');
+    let submitted = false;
+    try {
+      // Use one immutable selection for the audit and confirmation. Never fall back
+      // to an ordinary confirmation if the server refused the paired review.
+      if (reviewingBothAsGeneralManager) {
+        payload.gmReviewId = directGmReview ? await recordGmReview(supplierId, gmOverrideReason) : gmReviewId;
+        if (selectedStemIdRef.current !== selectedStemId || closeRequestedRef.current) return;
+        payload.gmReviewBoth = true;
+      }
+      submitted = true;
+      const response = await appClient.functions.invoke('variableChargesSideConfirm', payload, { force: true });
+      if (response?.data?.error) {
+        setSaveError(response.data.error);
+        return;
+      }
+      if (response?.data?.operationId !== payload.operationId || response.data.stemId !== selectedStemId
+        || response.data.supplierId !== supplierId) {
+        setSaveError('Approval could not be verified. Refresh and check both legs before trying again.');
+        return;
+      }
       acknowledgeSide(supplierId, sides);
       setAddDrafts((current) => current.filter((draft) => text(draft.supplierAccountId) !== supplierId));
       await Promise.all([loadDetail(selectedStemId, { force: true }), loadCases()]);
+    } catch (error) {
+      setSaveError(submitted ? 'Refresh and check the approval status before trying again.'
+        : error?.message || 'Unable to verify the GM audit record. Neither leg was submitted.');
+    } finally {
+      confirmingSides.current = false;
+      setSaving(false);
+      setSupplierSavingId('');
     }
-    setSaving(false);
-    setSupplierSavingId('');
   };
 
   const saveConfirmation = async () => {
@@ -1182,6 +1243,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
     const reason = text(gmDraft.reason);
     const sides = requestedSides === 'cost' ? ['cost'] : requestedSides === 'buyer_charge' ? ['buyer_charge'] : ['cost', 'buyer_charge'];
     const openSides = sides.filter((side) => side === 'cost' ? activeCostSide?.status !== 'verified' : activeBuyerSide?.status !== 'verified');
+    if (confirmingSides.current || recordDraft.recovery || (requestedSides === 'both' && !mobileReview)) return;
     if (!canGmOverride || (requestedSides !== 'both' && reason.length < 5) || !openSides.length || (requestedSides === 'both' && openSides.length !== 2)) {
       setSaveError(!openSides.length ? 'The selected leg is already approved.' : 'Enter a specific General Manager review reason (at least 5 characters).');
       return;
@@ -1190,15 +1252,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
     setSaveError('');
     try {
       if (requestedSides === 'both') {
-        const response = await appClient.functions.invoke('variableChargesGmReviewBoth', {
-          stemId: selectedStemId, supplierId: activeSupplierId,
-          operationId: operationId('variable_charge_gm_review_both'), gmOverrideReason: reason || null,
-        }, { force: true });
-        if (response.data?.error || !response.data?.gmReviewId) {
-          setSaveError(response.data?.error || 'Unable to start GM review.');
-          return;
-        }
-        setGmReviewId(response.data.gmReviewId);
+        setGmReviewId(await recordGmReview(activeSupplierId, reason));
       } else setGmReviewId('');
       setGmReviewSides(openSides);
       setGmReviewSupplierId(activeSupplierId);
@@ -1347,7 +1401,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
       ) : detail ? (
         <div className={pairedWorkflow && !mobileReview ? 'space-y-3' : 'space-y-5'}>
           {pairedWorkflow ? <CommonReviewSummary caseRow={activeCase} compact={!mobileReview} /> : <><GuidedProgress currentStep={currentStep} progress={workflow.progress} /><SimpleCaseSummary caseRow={activeCase} onOpenStem={onOpenStem} /></>}
-          {pairedWorkflow && !mobileReview && <nav aria-label="Variable charge sections" className="flex gap-5 border-b"><button type="button" className={cn('border-b-2 px-1 py-2 text-sm font-semibold', pairedTab === 'charges' ? 'border-blue-600 text-blue-700' : 'border-transparent')} onClick={() => setPairedTab('charges')}>Charges</button><button type="button" className={cn('border-b-2 px-1 py-2 text-sm font-semibold', pairedTab === 'review' ? 'border-blue-600 text-blue-700' : 'border-transparent')} onClick={() => setPairedTab('review')}>Review</button></nav>}
+          {pairedWorkflow && !mobileReview && <nav aria-label="Variable charge sections" className="flex gap-5 border-b"><button type="button" className={cn('border-b-2 px-1 py-2 text-sm font-semibold', pairedTab === 'charges' ? 'border-blue-600 text-blue-700' : 'border-transparent')} disabled={saving || Boolean(supplierSavingId)} onClick={() => setPairedTab('charges')}>Charges</button><button type="button" className={cn('border-b-2 px-1 py-2 text-sm font-semibold', pairedTab === 'review' ? 'border-blue-600 text-blue-700' : 'border-transparent')} onClick={() => setPairedTab('review')}>Review</button></nav>}
           {activeCase.hongKongVariableCharges === true && (detail.vessel?.canSaveNrt || detail.anchorage || detail.lightDues) && (!pairedWorkflow || mobileReview || pairedTab === 'charges') && <details className="rounded-lg border bg-slate-50 p-3"><summary className="cursor-pointer font-semibold">Anchorage &amp; Light Dues · Calculation details</summary>{activeCase.hongKongVariableCharges === true && (detail.vessel?.canSaveNrt || detail.anchorage || detail.lightDues) && <HongKongStatutoryChargesPanel combined={pairedWorkflow && !mobileReview} vessel={detail.vessel} nrtDraft={vesselNrtDraft} onNrtChange={setVesselNrtDraft} nrtSaving={vesselNrtSaving} onSaveNrt={saveVesselNrt} anchorage={detail.anchorage} anchorageDrafts={anchorageDrafts} anchorageSaving={anchorageSaving} onAnchorageChange={(id, patch) => setAnchorageDrafts((current) => ({ ...current, [id]: { ...current[id], ...patch } }))} onSaveAnchorage={saveAnchorageDetails} lightDues={detail.lightDues} lightDuesSaving={lightDuesSaving} onSaveLightDues={saveLightDues} canEdit={canCostSideEdit || canBuyerSideEdit || detail.variableChargeSettings?.canSave === true} canEditRate={detail.variableChargeSettings?.canSave === true} onEditRate={() => setRateSettingsOpen(true)} />}</details>}
           {pairedWorkflow && (mobileReview || pairedTab === 'charges') && activeCase.hongKongVariableCharges === true && (() => {
             const total = selectedHongKongSupplierTotal;
@@ -1359,7 +1413,10 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
               <span className="font-medium">Selected Supplier Total</span><span className="font-semibold tabular-nums">{totalText}</span>
             </div>;
           })()}
-          {pairedWorkflow && (mobileReview || pairedTab === 'review') && canGmOverride && <details className="text-sm"><summary className="cursor-pointer">Review one leg as GM</summary><div className="flex gap-2 pt-2">{activeCostSide?.status !== 'verified' && <Button type="button" size="sm" variant="outline" onClick={() => { setGmDraft({ sides: 'cost', reason: '' }); setGmOpen(true); }}>Review Supplier Leg as GM</Button>}{activeBuyerSide?.status !== 'verified' && <Button type="button" size="sm" variant="outline" onClick={() => { setGmDraft({ sides: 'buyer_charge', reason: '' }); setGmOpen(true); }}>Review Buyer Leg as GM</Button>}</div></details>}
+          {directGmEligible && gmReviewAppliesToActiveSupplier && (
+            <Button type="button" variant="outline" disabled={saving || Boolean(supplierSavingId)} onClick={resetGmScope}>Return to both legs</Button>
+          )}
+          {pairedWorkflow && (mobileReview || pairedTab === 'review') && canGmOverride && !saving && !supplierSavingId && !recordDraft.recovery && (activeCostSide?.permissions?.canGmOverride || activeBuyerSide?.permissions?.canGmOverride) && <details className="text-sm"><summary className="cursor-pointer">Review one leg as GM</summary><div className="flex gap-2 pt-2">{activeCostSide?.status !== 'verified' && <Button type="button" size="sm" variant="outline" onClick={() => { setGmDraft({ sides: 'cost', reason: '' }); setGmOpen(true); }}>Review Supplier Leg as GM</Button>}{activeBuyerSide?.status !== 'verified' && <Button type="button" size="sm" variant="outline" onClick={() => { setGmDraft({ sides: 'buyer_charge', reason: '' }); setGmOpen(true); }}>Review Buyer Leg as GM</Button>}</div></details>}
           {saveError && <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{saveError}</div>}
 
           {valueOf(activeCase, ['status']) === 'post_invoice_changes' && (
@@ -1370,11 +1427,9 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
             <PairedReviewWorkspace
               tab={mobileReview ? 'legacy' : pairedTab}
               onTabChange={setPairedTab}
-              gmSaving={gmSaving}
               saveError={saveError}
-              gmReason={gmDraft.reason}
-              onGmReason={(reason) => setGmDraft({ sides: 'both', reason })}
-              onGmReview={() => saveGmOverride('both')}
+              gmReason={pairedReason}
+              onGmReason={setPairedReason}
               statutoryAvailable={Boolean(detail.anchorage || detail.lightDues)}
               statutorySaving={anchorageSaving || lightDuesSaving}
               onSaveStatutory={saveStatutoryCharges}
@@ -1382,7 +1437,12 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
               requirement={activeSupplierStage}
               requirements={supplierRequirements}
               activeSupplierId={activeSupplierId}
-              onSupplierChange={setActiveSupplierId}
+              onSupplierChange={(id) => {
+                if (id !== activeSupplierId && !confirmingSides.current) {
+                  resetGmScope();
+                  setActiveSupplierId(id);
+                }
+              }}
               rows={activeSupplierRows}
               allRows={reviewRows}
               reviews={reviews}
@@ -1397,8 +1457,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
               buyerPaymentTerm={buyerPaymentTerm}
               canCostEdit={canCostSideEdit}
               canBuyerEdit={canBuyerSideEdit}
-              reviewingBothAsGeneralManager={gmReviewAppliesToActiveSupplier && gmReviewSides.includes('cost') && gmReviewSides.includes('buyer_charge')}
-              canGmOverride={canGmOverride}
+              reviewingBothAsGeneralManager={reviewingBothAsGeneralManager}
               saving={saving}
               supplierSaving={Boolean(supplierSavingId)}
               assignmentSaving={Boolean(sideAssignmentSaving)}
@@ -1490,7 +1549,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
       ) : null}
 
       <Dialog open={gmOpen} onOpenChange={setGmOpen}>
-        <DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>Review as General Manager</DialogTitle><DialogDescription>Assignments stay unchanged. Your reason is recorded when you approve the selected leg.</DialogDescription></DialogHeader><div className="space-y-4"><div className="space-y-2"><RequiredLabel>Review</RequiredLabel><Select value={gmDraft.sides} onValueChange={(sides) => setGmDraft((current) => ({ ...current, sides }))} disabled={gmSaving}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cost" disabled={activeCostSide?.status === 'verified'}>Supplier Leg</SelectItem><SelectItem value="buyer_charge" disabled={activeBuyerSide?.status === 'verified'}>Buyer Leg</SelectItem><SelectItem value="both" disabled={activeCostSide?.status === 'verified' || activeBuyerSide?.status === 'verified'}>Both legs</SelectItem></SelectContent></Select></div><div className="space-y-2"><RequiredLabel required={gmDraft.sides !== 'both'} htmlFor="variable-charge-gm-reason">Reason</RequiredLabel><Textarea id="variable-charge-gm-reason" aria-required={gmDraft.sides !== 'both'} value={gmDraft.reason} onChange={(event) => setGmDraft((current) => ({ ...current, reason: event.target.value }))} disabled={gmSaving} /></div></div><DialogFooter><Button type="button" variant="outline" onClick={() => setGmOpen(false)} disabled={gmSaving}>Cancel</Button><Button type="button" onClick={() => saveGmOverride()} disabled={gmSaving || (gmDraft.sides !== 'both' && text(gmDraft.reason).length < 5)}>{gmSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Start Review</Button></DialogFooter></DialogContent>
+        <DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>Review as General Manager</DialogTitle><DialogDescription>Assignments stay unchanged. Your reason is recorded when you approve the selected leg.</DialogDescription></DialogHeader><div className="space-y-4"><div className="space-y-2"><RequiredLabel>Review</RequiredLabel><Select value={gmDraft.sides} onValueChange={(sides) => setGmDraft((current) => ({ ...current, sides }))} disabled={gmSaving}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cost" disabled={activeCostSide?.status === 'verified'}>Supplier Leg</SelectItem><SelectItem value="buyer_charge" disabled={activeBuyerSide?.status === 'verified'}>Buyer Leg</SelectItem>{mobileReview && <SelectItem value="both" disabled={activeCostSide?.status === 'verified' || activeBuyerSide?.status === 'verified'}>Both legs</SelectItem>}</SelectContent></Select></div><div className="space-y-2"><RequiredLabel required={gmDraft.sides !== 'both'} htmlFor="variable-charge-gm-reason">Reason</RequiredLabel><Textarea id="variable-charge-gm-reason" aria-required={gmDraft.sides !== 'both'} value={gmDraft.reason} onChange={(event) => setGmDraft((current) => ({ ...current, reason: event.target.value }))} disabled={gmSaving} /></div></div><DialogFooter><Button type="button" variant="outline" onClick={() => setGmOpen(false)} disabled={gmSaving}>Cancel</Button><Button type="button" onClick={() => saveGmOverride()} disabled={gmSaving || (gmDraft.sides !== 'both' && text(gmDraft.reason).length < 5)}>{gmSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Start Review</Button></DialogFooter></DialogContent>
       </Dialog>
       <Dialog open={rateSettingsOpen} onOpenChange={setRateSettingsOpen}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl"><DialogHeader><DialogTitle>Company USD/HKD rate</DialogTitle><DialogDescription>Used for Hong Kong statutory-charge verification and Supplier Leg currency conversions.</DialogDescription></DialogHeader><div className="space-y-4"><div className="space-y-2"><RequiredLabel htmlFor="anchorage-usd-hkd-rate">USD 1 = HKD</RequiredLabel><Input id="anchorage-usd-hkd-rate" inputMode="decimal" value={rateSettingsDraft.usdHkdRate} onChange={(event) => setRateSettingsDraft((current) => ({ ...current, usdHkdRate: event.target.value }))} disabled={rateSettingsSaving} /></div><div className="space-y-2"><RequiredLabel htmlFor="anchorage-rate-reason">Reason</RequiredLabel><Textarea id="anchorage-rate-reason" value={rateSettingsDraft.reason} onChange={(event) => setRateSettingsDraft((current) => ({ ...current, reason: event.target.value }))} disabled={rateSettingsSaving} /></div></div><DialogFooter><Button type="button" variant="outline" onClick={() => setRateSettingsOpen(false)} disabled={rateSettingsSaving}>Cancel</Button><Button type="button" onClick={saveRateSettings} disabled={rateSettingsSaving}>{rateSettingsSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save rate</Button></DialogFooter>{rateSettingsOpen && <Suspense fallback={<p role="status">Loading rate history…</p>}><CompanyFxHistory /></Suspense>}</DialogContent>
@@ -1660,10 +1719,9 @@ function LegOptions({ side, disabled, onAssign }) {
   return <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" size="icon" variant="ghost" className="h-8 w-8" disabled={disabled} aria-label="Assignment options"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuLabel>Options</DropdownMenuLabel><DropdownMenuSeparator />{canAssign && <DropdownMenuItem onSelect={() => onAssign('buyer_trader')}>Assign to Buyer Trader</DropdownMenuItem>}{canTakeBack && <DropdownMenuItem onSelect={() => onAssign('supplier_trader')}>Take Back</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>;
 }
 
-function LegHeader({ leg, name, nameControl = null, traderLabel, side, paymentTerm, buyer = false, editable = false, assignmentSaving, amendSaving = false, canGmOverride = false, onReviewAsGm, onAssign, onAmend }) {
+function LegHeader({ leg, name, nameControl = null, traderLabel, side, paymentTerm, buyer = false, editable = false, assignmentSaving, amendSaving = false, gmReview = false, onAssign, onAmend }) {
   const assignee = side?.currentAssignee?.name || 'Needs assignment';
-  const canEdit = editable || side?.permissions?.canEdit === true || side?.permissions?.canConfirm === true;
-  return <header className={cn('sticky top-0 z-10 min-h-[168px] space-y-4 p-4', buyer ? 'bg-blue-50/95' : 'bg-slate-100/95')}><div className="flex items-start justify-between gap-3"><div className="min-w-0 flex-1"><div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{leg}</div>{nameControl || <div className="mt-1 truncate text-base font-semibold" title={name}>{name || 'Not set'}</div>}</div><div className="flex items-center gap-1">{side?.status === 'verified' && side?.permissions?.canReopen === true && <Button type="button" size="sm" variant="outline" onClick={onAmend} disabled={amendSaving}>{amendSaving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}{buyer ? 'Amend Buyer Charges' : 'Amend Supplier Costs'}</Button>}{canGmOverride && side?.status !== 'verified' && <Button type="button" size="sm" variant="outline" onClick={onReviewAsGm}><ShieldCheck className="mr-1.5 h-3.5 w-3.5" />Review as General Manager</Button>}<LegOptions side={side} disabled={assignmentSaving || amendSaving} onAssign={onAssign} /></div></div><div className="grid grid-cols-3 gap-3"><LegMetric label={traderLabel}>{assignee}</LegMetric><LegMetric label="Status"><Badge variant="outline" className={sideStatusTone(side)}>{sideStatusLabel(side)}</Badge></LegMetric><LegMetric label={buyer ? 'Buyer Payment Term' : 'Supplier Payment Term'}>{paymentTerm || 'Not set'}</LegMetric></div>{!canEdit && side?.status !== 'verified' && <div className="rounded-md border border-slate-200 bg-white/70 px-2.5 py-2 text-xs text-slate-700">View Only · Assigned to {assignee}</div>}{side?.status === 'verified' && side?.amendBlockedReason && <div className="rounded-md border border-slate-200 bg-white/70 px-2.5 py-2 text-xs text-slate-700">{side.amendBlockedReason}</div>}</header>;
+  return <header className={cn('sticky top-0 z-10 min-h-[168px] space-y-4 p-4', buyer ? 'bg-blue-50/95' : 'bg-slate-100/95')}><div className="flex items-start justify-between gap-3"><div className="min-w-0 flex-1"><div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{leg}</div>{nameControl || <div className="mt-1 truncate text-base font-semibold" title={name}>{name || 'Not set'}</div>}</div><div className="flex items-center gap-1">{side?.status === 'verified' && side?.permissions?.canReopen === true && <Button type="button" size="sm" variant="outline" onClick={onAmend} disabled={amendSaving}>{amendSaving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}{buyer ? 'Amend Buyer Charges' : 'Amend Supplier Costs'}</Button>}<LegOptions side={side} disabled={assignmentSaving || amendSaving} onAssign={onAssign} /></div></div><div className="grid grid-cols-3 gap-3"><LegMetric label={traderLabel}>{assignee}</LegMetric><LegMetric label="Status"><Badge variant="outline" className={sideStatusTone(side)}>{sideStatusLabel(side)}</Badge></LegMetric><LegMetric label={buyer ? 'Buyer Payment Term' : 'Supplier Payment Term'}>{paymentTerm || 'Not set'}</LegMetric></div>{(!editable || gmReview) && side?.status !== 'verified' && <div className="rounded-md border border-slate-200 bg-white/70 px-2.5 py-2 text-xs text-slate-700">{gmReview ? 'GM Review' : 'View Only'} · Assigned to {assignee}</div>}{side?.status === 'verified' && side?.amendBlockedReason && <div className="rounded-md border border-slate-200 bg-white/70 px-2.5 py-2 text-xs text-slate-700">{side.amendBlockedReason}</div>}</header>;
 }
 
 function selectedDecisionTone(value) {
@@ -1901,14 +1959,13 @@ function PairedNewChargeRow({ draft, products, canCostEdit, canBuyerEdit, common
   return <article className="border-t border-dashed border-blue-300"><div className="flex items-center justify-between border-b border-border bg-blue-50/40 px-4 py-3"><div><div className="font-semibold">New Extra Cost</div><div className="text-xs text-muted-foreground">Supplier and payment term are inherited.</div></div><Button type="button" size="sm" variant="ghost" onClick={onRemove} disabled={!canCostEdit}><X className="mr-1 h-4 w-4" />Remove</Button></div><div className="grid grid-cols-2"><section className="space-y-3 border-r-2 border-slate-300 bg-slate-50/30 p-4"><div className="grid gap-3 sm:grid-cols-2"><div className="space-y-2"><RequiredLabel>Product</RequiredLabel><Select value={draft.productId || undefined} disabled={!canCostEdit} onValueChange={(productId) => onChange({ productId })}><SelectTrigger><SelectValue placeholder="Select Product" /></SelectTrigger><SelectContent>{products.map((product) => <SelectItem key={valueOf(product, ['id', 'Id'])} value={String(valueOf(product, ['id', 'Id']))}>{valueOf(product, ['name', 'Name'], 'Product')}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><RequiredLabel>Description</RequiredLabel><Input value={draft.description || ''} disabled={!canCostEdit} onChange={(event) => onChange({ description: event.target.value })} /></div><div className="space-y-2"><RequiredLabel>Pricing Basis</RequiredLabel><Select value={pricingType} disabled={!canCostEdit} onValueChange={(value) => onChange({ pricingType: value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="fixed">Fixed</SelectItem><SelectItem value="per_unit">Per Unit</SelectItem></SelectContent></Select></div>{ui.showCurrencySelector && <div className="space-y-2"><RequiredLabel>{currencyLocked ? 'Agent Agreed Currency' : 'Input Currency'}</RequiredLabel><Select value={draft.inputCurrency || 'USD'} disabled={!canCostEdit || currencyLocked} onValueChange={(inputCurrency) => onChange({ inputCurrency })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="HKD">HKD</SelectItem><SelectItem value="USD">USD</SelectItem></SelectContent></Select>{currencyLocked && <div className="text-xs text-amber-900">All costs for this agent use the Account’s agreed currency.</div>}</div>}<div className="space-y-2"><RequiredLabel>{pricingType === 'fixed' ? 'Supplier Fixed Cost' : 'Supplier Unit Cost'} ({ui.hongKongVariableCharges ? draft.inputCurrency || 'USD' : 'USD'})</RequiredLabel><Input inputMode="decimal" value={draft.supplierCost ?? ''} disabled={!canCostEdit} onChange={(event) => onChange({ supplierCost: event.target.value })} /></div>{pricingType === 'per_unit' && <><div className="space-y-2"><RequiredLabel>Quantity</RequiredLabel><Input inputMode="decimal" value={draft.quantity ?? ''} disabled={!canCostEdit} onChange={(event) => onChange({ quantity: event.target.value })} /></div><div className="space-y-2"><RequiredLabel>UOM</RequiredLabel><Input value={draft.unitOfMeasure || ''} disabled={!canCostEdit} onChange={(event) => onChange({ unitOfMeasure: event.target.value })} /></div></>}</div></section><section className="space-y-3 bg-blue-50/20 p-4">{commonOwner ? <><DecisionButtons ariaLabel="New charge buyer review" selected={draft.buyerChargeDecision || ''} disabled={!canBuyerEdit} onChange={(buyerChargeDecision) => onChange({ buyerChargeDecision })} options={[{ value: '', label: 'Pending', tone: 'bg-slate-100 text-slate-800' }, { value: 'include', label: 'Charge Buyer', tone: 'bg-blue-100 text-blue-900' }, { value: 'exclude', label: 'Do Not Charge', tone: 'bg-slate-200 text-slate-900' }]} />{draft.buyerChargeDecision === 'include' && <div className="space-y-2"><RequiredLabel>Buyer {pricingType === 'fixed' ? 'Fixed Charge' : 'Unit Price'} (USD)</RequiredLabel><Input inputMode="decimal" value={draft.buyerPrice ?? ''} disabled={!canBuyerEdit} onChange={(event) => onChange({ buyerPrice: event.target.value })} /></div>}<div><div className="text-xs text-muted-foreground">Margin</div><MarginAmount value={draft.buyerChargeDecision === 'exclude' && supplierTotal != null ? -supplierTotal : margin} currency="USD" /></div></> : <div className="rounded-md border border-blue-200 bg-white/70 p-3 text-sm text-blue-950">Pending for Buyer Trader after Supplier approval.</div>}</section></div></article>;
 }
 
-function PairedReviewWorkspace({ tab, onTabChange, gmSaving, saveError, gmReason, onGmReason, onGmReview, statutoryAvailable, statutorySaving, onSaveStatutory, canGmOverride, caseRow, requirement, requirements, activeSupplierId, onSupplierChange, rows, allRows, reviews, extraDrafts, addDrafts, products, files, financials: rawFinancials, selectedHongKongSupplierTotal, currency, supplierPaymentTerm, buyerPaymentTerm, canCostEdit, canBuyerEdit, reviewingBothAsGeneralManager = false, saving, supplierSaving, assignmentSaving, amendSaving, supplierNote, buyerNote, salesforceInstanceUrl, anchorage, anchorageDrafts, anchorageSaving, canSaveAnchorage, onAnchorageChange, onSaveAnchorage, onReviewChange, onDraftChange, onAddDraftChange, onAdd, onRemoveAdd, onSupplierNote, onBuyerNote, onToggleEvidence, onAssign, onAmend, onApprove }) {
+function PairedReviewWorkspace({ tab, onTabChange, saveError, gmReason, onGmReason, statutoryAvailable, statutorySaving, onSaveStatutory, caseRow, requirement, requirements, activeSupplierId, onSupplierChange, rows, allRows, reviews, extraDrafts, addDrafts, products, files, financials: rawFinancials, selectedHongKongSupplierTotal, currency, supplierPaymentTerm, buyerPaymentTerm, canCostEdit, canBuyerEdit, reviewingBothAsGeneralManager = false, saving, supplierSaving, assignmentSaving, amendSaving, supplierNote, buyerNote, salesforceInstanceUrl, anchorage, anchorageDrafts, anchorageSaving, canSaveAnchorage, onAnchorageChange, onSaveAnchorage, onReviewChange, onDraftChange, onAddDraftChange, onAdd, onRemoveAdd, onSupplierNote, onBuyerNote, onToggleEvidence, onAssign, onAmend, onApprove }) {
   const [chargePage, setChargePage] = useState(0);
   const [chargeEditorOpen, setChargeEditorOpen] = useState(false);
   if (!requirement) return <StateBlock icon={AlertTriangle} title="Supplier review unavailable" description="Refresh to load the exact supplier work package." />;
   const costSide = requirement.sides?.cost || {};
   const buyerSide = requirement.sides?.buyerCharge || {};
-  const commonOwner = Boolean(costSide.currentAssignee?.id && costSide.currentAssignee.id === buyerSide.currentAssignee?.id)
-    || reviewingBothAsGeneralManager;
+  const commonOwner = Boolean(costSide.currentAssignee?.id && costSide.currentAssignee.id === buyerSide.currentAssignee?.id);
   const bothOpen = costSide.status !== 'verified' && buyerSide.status !== 'verified';
   const adjustFinancials = (summary, affectedRows) => {
     const adjustment = (affectedRows || []).reduce((total, row) => {
@@ -1967,23 +2024,16 @@ function PairedReviewWorkspace({ tab, onTabChange, gmSaving, saveError, gmReason
     !additionsCostReady || !additionsBuyerReady ? 'Complete the required fields on added charges.' : '',
   ].filter(Boolean);
   const supplierName = requirement.supplierName || 'Not set';
-  const supplierControl = requirements.length > 1 ? <Select value={activeSupplierId} onValueChange={onSupplierChange}><SelectTrigger className="mt-1 bg-white font-semibold"><SelectValue /></SelectTrigger><SelectContent>{requirements.map((row) => <SelectItem key={row.supplierId} value={String(row.supplierId)}>{row.supplierName || 'Supplier unavailable'} · Cost {sideStatusLabel(row.sides?.cost)} · Buyer {sideStatusLabel(row.sides?.buyerCharge)}</SelectItem>)}</SelectContent></Select> : null;
+  const supplierControl = requirements.length > 1 ? <Select disabled={busy} value={activeSupplierId} onValueChange={onSupplierChange}><SelectTrigger className="mt-1 bg-white font-semibold"><SelectValue /></SelectTrigger><SelectContent>{requirements.map((row) => <SelectItem key={row.supplierId} value={String(row.supplierId)}>{row.supplierName || 'Supplier unavailable'} · Cost {sideStatusLabel(row.sides?.cost)} · Buyer {sideStatusLabel(row.sides?.buyerCharge)}</SelectItem>)}</SelectContent></Select> : null;
   const rowsPerPage = 7;
   const pageCount = Math.max(1, Math.ceil(rows.length / rowsPerPage));
   const safePage = Math.min(chargePage, pageCount - 1);
   const displayedRows = rows.slice(safePage * rowsPerPage, (safePage + 1) * rowsPerPage);
-  const gmReviewPanel = canGmOverride && bothOpen && (
-    <section className="rounded-lg border bg-slate-50 p-3" aria-label="GM review">
-      <div className="font-semibold">GM review</div>
-      <div className="mt-2 flex flex-wrap gap-3">
-        <Input aria-label="Reason for both legs (optional)" placeholder="Reason for both legs (optional)"
-          value={gmReason} disabled={gmSaving || reviewingBothAsGeneralManager} onChange={(event) => onGmReason(event.target.value)} />
-        <Button type="button" variant="outline" onClick={onGmReview} disabled={busy || gmSaving || reviewingBothAsGeneralManager}>
-          {gmSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          Review Both Legs as GM
-        </Button>
-      </div>
-      {reviewingBothAsGeneralManager && <p role="status" className="mt-1 text-sm">GM review active for both legs.</p>}
+  const gmReviewPanel = reviewingBothAsGeneralManager && bothOpen && (
+    <section className="space-y-2 rounded-lg border bg-slate-50 p-3" aria-label="GM review">
+      <p className="text-sm"><strong>GM Review</strong> · Approve Both records your decision for this supplier. Trader assignments stay unchanged.</p>
+      <Input aria-label="Reason for both legs (optional)" placeholder="Reason for both legs (optional)"
+        maxLength={1000} value={gmReason} disabled={busy} onChange={(event) => onGmReason(event.target.value)} />
     </section>
   );
   if (tab === 'review') return <section className="space-y-3">
@@ -1991,13 +2041,13 @@ function PairedReviewWorkspace({ tab, onTabChange, gmSaving, saveError, gmReason
     {supplierControl}
     {blockers.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><strong>Before approval</strong><ul className="list-disc pl-5">{blockers.slice(0, 2).map((message) => <li key={message}>{message}</li>)}</ul><Button type="button" variant="outline" size="sm" onClick={() => onTabChange('charges')}>Edit charges</Button></div>}
     {gmReviewPanel}
-    <div className="sticky bottom-0 z-10 flex items-center justify-between gap-3 border-t bg-background p-3"><Button type="button" variant="outline" onClick={() => onTabChange('charges')}>Back to charges</Button><span className="text-sm text-muted-foreground">{blockers.length ? `${blockers.length} item(s) need attention` : costSide.status === 'verified' && buyerSide.status === 'verified' ? 'Both legs approved' : 'Ready for approval'}</span><Button type="button" onClick={() => onApprove(['cost', 'buyer_charge'])} disabled={!canApproveBoth || busy || Boolean(lightDuesBlocker) || !canSubmitCost || !buyerReady || !additionsCostReady || !additionsBuyerReady || !rows.length}>Approve Both</Button>{!canApproveBoth && canCostEdit && costSide.status !== 'verified' && <Button type="button" variant="outline" disabled={busy || Boolean(lightDuesBlocker) || !canSubmitCost || !additionsCostReady} onClick={() => onApprove(['cost'])}>Approve Supplier Costs</Button>}{!canApproveBoth && canBuyerEdit && buyerSide.status !== 'verified' && <Button type="button" variant="outline" disabled={busy || Boolean(lightDuesBlocker) || !buyerReady || !additionsBuyerReady} onClick={() => onApprove(['buyer_charge'])}>Approve Buyer Charges</Button>}</div>
+    <div className="sticky bottom-0 z-10 flex items-center justify-between gap-3 border-t bg-background p-3"><Button type="button" variant="outline" disabled={busy} onClick={() => onTabChange('charges')}>Back to charges</Button><span className="text-sm text-muted-foreground">{blockers.length ? `${blockers.length} item(s) need attention` : costSide.status === 'verified' && buyerSide.status === 'verified' ? 'Both legs approved' : 'Ready for approval'}</span><Button type="button" onClick={() => onApprove(['cost', 'buyer_charge'])} disabled={!canApproveBoth || busy || Boolean(lightDuesBlocker) || !canSubmitCost || !buyerReady || !additionsCostReady || !additionsBuyerReady || !rows.length}>Approve Both</Button>{!canApproveBoth && canCostEdit && costSide.status !== 'verified' && <Button type="button" variant="outline" disabled={busy || Boolean(lightDuesBlocker) || !canSubmitCost || !additionsCostReady} onClick={() => onApprove(['cost'])}>Approve Supplier Costs</Button>}{!canApproveBoth && canBuyerEdit && buyerSide.status !== 'verified' && <Button type="button" variant="outline" disabled={busy || Boolean(lightDuesBlocker) || !buyerReady || !additionsBuyerReady} onClick={() => onApprove(['buyer_charge'])}>Approve Buyer Charges</Button>}</div>
   </section>;
   const comparison = <section className="space-y-2"><h2 className="font-semibold">Charges by leg</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-slate-100"><tr><th className="p-2">Charge</th><th className="p-2">Pricing basis</th><th className="p-2">Supplier cost</th><th className="p-2">Buyer charge</th></tr></thead><tbody>{displayedRows.map((row) => { const draft = row.sourceType === 'extra_cost' ? extraDrafts[row.sourceId] || initialExtraDraft(row.item) : null; const values = rowFinancials(row, draft, currency); return <tr key={row.key} className="border-b"><td className="p-2 font-medium">{itemLabel(row)}</td><td className="p-2">{values.pricingType === 'per_unit' ? 'Per unit' : 'Fixed'}</td><td className="p-2">{values.supplierTotal == null ? 'Needs details' : formatMoney(values.supplierTotal, currency)}</td><td className="p-2">{values.buyerTotal == null ? 'Needs details' : formatMoney(values.buyerTotal, currency)}</td></tr>; })}</tbody></table></div>{pageCount > 1 && <div className="flex items-center justify-end gap-3 text-xs"><Button type="button" size="sm" variant="outline" disabled={safePage === 0} onClick={() => setChargePage(safePage - 1)}>Previous charges</Button><span>{safePage + 1} of {pageCount}</span><Button type="button" size="sm" variant="outline" disabled={safePage + 1 === pageCount} onClick={() => setChargePage(safePage + 1)}>Next charges</Button></div>}{supplierControl}</section>;
-  const detailedWorkspace = <section className="space-y-3">{blockers.length > 0 && <div className="rounded-lg border bg-muted/30 p-3 text-sm"><p className="font-medium">Before approval</p><ul className="mt-1 list-disc pl-5">{blockers.map((message) => <li key={message}>{message}</li>)}</ul></div>}<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3"><div className="text-sm font-medium">Total Margin</div><MarginAmount value={financials.margin} currency={financials.currency || currency} unavailableReason={financials.blockingReason} /></div><div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm [scrollbar-gutter:stable]"><div className="min-w-[960px]"><div className="grid grid-cols-2"><div className="border-r-2 border-slate-300"><LegHeader leg="Supplier Leg" name={supplierName} nameControl={supplierControl} traderLabel="Supplier Trader" side={costSide} paymentTerm={supplierPaymentTerm} editable={canCostEdit} assignmentSaving={assignmentSaving} amendSaving={amendSaving} onAmend={() => onAmend(['cost'], 'Amend Supplier Costs')} onAssign={(target) => onAssign(['cost'], target)} /></div><div><LegHeader leg="Buyer Leg" name={caseRow.buyerAccountName || 'Not set'} traderLabel="Buyer Trader" side={buyerSide} paymentTerm={buyerPaymentTerm} buyer editable={canBuyerEdit} assignmentSaving={assignmentSaving} amendSaving={amendSaving} onAmend={() => onAmend(['buyer_charge'], 'Amend Buyer Charges')} onAssign={(target) => onAssign(['buyer_charge'], target)} /></div></div><div className="grid grid-cols-2 border-t border-slate-300"><div className="border-r-2 border-slate-300 bg-slate-50/60 px-4 py-2"><Button type="button" variant="outline" size="sm" onClick={onAdd} disabled={!canCostEdit || costSide.status === 'verified' || busy} title={!canCostEdit ? 'Only the current Supplier Leg reviewer can add an extra cost.' : costSide.status === 'verified' ? 'Approved Supplier costs must be reopened before adding an extra cost.' : undefined}><PackagePlus className="mr-2 h-4 w-4" />Add Extra Cost</Button></div><div className="bg-blue-50/20" /></div>{tab === 'legacy' && anchorage && <AnchorageDuesPanel evidence={anchorage} drafts={anchorageDrafts} canEdit={canSaveAnchorage} saving={anchorageSaving} onChange={onAnchorageChange} onSave={onSaveAnchorage} />}{rows.length ? rows.map((row) => <PairedChargeRow key={row.key} row={row} review={reviews[row.key] || initialReview(row)} draft={row.sourceType === 'extra_cost' ? extraDrafts[row.sourceId] || initialExtraDraft(row.item) : null} currency={currency} companyRate={caseRow?.variableChargeSettings?.usdHkdRate} canCostEdit={canCostEdit && costSide.status !== 'verified'} canBuyerEdit={canBuyerEdit && buyerSide.status !== 'verified'} instanceUrl={salesforceInstanceUrl} onReviewChange={(patch) => onReviewChange(row.key, patch)} onDraftChange={(patch) => onDraftChange(row.sourceId, patch)} />) : <div className="border-t border-border px-4 py-10 text-center text-sm text-muted-foreground">No active charges for this supplier</div>}{addDrafts.map((draft) => <PairedNewChargeRow key={draft.localId} draft={draft} products={products} currency={currency} canCostEdit={canCostEdit && costSide.status !== 'verified'} canBuyerEdit={canBuyerEdit && buyerSide.status !== 'verified'} commonOwner={commonOwner} onChange={(patch) => onAddDraftChange(draft.localId, patch)} onRemove={() => onRemoveAdd(draft.localId)} />)}<p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">* Required fields</p><div className="grid grid-cols-2 border-t-2 border-slate-300"><footer className="space-y-3 border-r-2 border-slate-300 bg-slate-50/30 p-4"><div className="space-y-2"><RequiredLabel required={false} htmlFor={`supplier-review-note-${activeSupplierId}`}>Review Note</RequiredLabel><Textarea id={`supplier-review-note-${activeSupplierId}`} value={supplierNote} onChange={(event) => onSupplierNote(event.target.value.slice(0, 1000))} disabled={!canCostEdit || costSide.status === 'verified' || busy} /></div>{files.length > 0 && <OptionalEvidence files={files} selectedIds={rows[0] ? reviews[rows[0].key]?.evidenceDocumentIds || [] : []} disabled={!canCostEdit || costSide.status === 'verified' || busy} onToggle={onToggleEvidence} />}{tab === 'legacy' && !canApproveBoth && <div className="flex justify-end"><Button type="button" onClick={() => onApprove(['cost'])} disabled={!canCostEdit || costSide.status === 'verified' || busy || Boolean(lightDuesBlocker) || !canSubmitCost || !additionsCostReady || !rows.length}>{supplierSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Approve Supplier Costs</Button></div>}</footer><footer className="space-y-3 bg-blue-50/20 p-4"><div className="space-y-2"><RequiredLabel required={false} htmlFor={`buyer-review-note-${activeSupplierId}`}>Review Note</RequiredLabel><Textarea id={`buyer-review-note-${activeSupplierId}`} value={buyerNote} onChange={(event) => onBuyerNote(event.target.value.slice(0, 1000))} disabled={!canBuyerEdit || buyerSide.status === 'verified' || busy} /></div>{tab === 'legacy' && !canApproveBoth && <div className="flex justify-end"><Button type="button" onClick={() => onApprove(['buyer_charge'])} disabled={!canBuyerEdit || buyerSide.status === 'verified' || busy || Boolean(lightDuesBlocker) || !buyerReady || !rows.length}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Approve Buyer Charges</Button></div>}</footer></div>{tab === 'legacy' && canApproveBoth && <div className="flex justify-center border-t border-border bg-background p-4"><Button type="button" onClick={() => onApprove(['cost', 'buyer_charge'])} disabled={busy || Boolean(lightDuesBlocker) || !canSubmitCost || !buyerReady || !additionsCostReady || !additionsBuyerReady || !rows.length}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Approve Both</Button></div>}</div></div></section>;
+  const detailedWorkspace = <section className="space-y-3">{blockers.length > 0 && <div className="rounded-lg border bg-muted/30 p-3 text-sm"><p className="font-medium">Before approval</p><ul className="mt-1 list-disc pl-5">{blockers.map((message) => <li key={message}>{message}</li>)}</ul></div>}<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3"><div className="text-sm font-medium">Total Margin</div><MarginAmount value={financials.margin} currency={financials.currency || currency} unavailableReason={financials.blockingReason} /></div><div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm [scrollbar-gutter:stable]"><div className="min-w-[960px]"><div className="grid grid-cols-2"><div className="border-r-2 border-slate-300"><LegHeader gmReview={reviewingBothAsGeneralManager} leg="Supplier Leg" name={supplierName} nameControl={supplierControl} traderLabel="Supplier Trader" side={costSide} paymentTerm={supplierPaymentTerm} editable={canCostEdit} assignmentSaving={assignmentSaving} amendSaving={amendSaving} onAmend={() => onAmend(['cost'], 'Amend Supplier Costs')} onAssign={(target) => onAssign(['cost'], target)} /></div><div><LegHeader gmReview={reviewingBothAsGeneralManager} leg="Buyer Leg" name={caseRow.buyerAccountName || 'Not set'} traderLabel="Buyer Trader" side={buyerSide} paymentTerm={buyerPaymentTerm} buyer editable={canBuyerEdit} assignmentSaving={assignmentSaving} amendSaving={amendSaving} onAmend={() => onAmend(['buyer_charge'], 'Amend Buyer Charges')} onAssign={(target) => onAssign(['buyer_charge'], target)} /></div></div><div className="grid grid-cols-2 border-t border-slate-300"><div className="border-r-2 border-slate-300 bg-slate-50/60 px-4 py-2"><Button type="button" variant="outline" size="sm" onClick={onAdd} disabled={!canCostEdit || costSide.status === 'verified' || busy} title={!canCostEdit ? 'Only the current Supplier Leg reviewer can add an extra cost.' : costSide.status === 'verified' ? 'Approved Supplier costs must be reopened before adding an extra cost.' : undefined}><PackagePlus className="mr-2 h-4 w-4" />Add Extra Cost</Button></div><div className="bg-blue-50/20" /></div>{tab === 'legacy' && anchorage && <AnchorageDuesPanel evidence={anchorage} drafts={anchorageDrafts} canEdit={canSaveAnchorage} saving={anchorageSaving} onChange={onAnchorageChange} onSave={onSaveAnchorage} />}{rows.length ? rows.map((row) => <PairedChargeRow key={row.key} row={row} review={reviews[row.key] || initialReview(row)} draft={row.sourceType === 'extra_cost' ? extraDrafts[row.sourceId] || initialExtraDraft(row.item) : null} currency={currency} companyRate={caseRow?.variableChargeSettings?.usdHkdRate} canCostEdit={canCostEdit && costSide.status !== 'verified'} canBuyerEdit={canBuyerEdit && buyerSide.status !== 'verified'} instanceUrl={salesforceInstanceUrl} onReviewChange={(patch) => onReviewChange(row.key, patch)} onDraftChange={(patch) => onDraftChange(row.sourceId, patch)} />) : <div className="border-t border-border px-4 py-10 text-center text-sm text-muted-foreground">No active charges for this supplier</div>}{addDrafts.map((draft) => <PairedNewChargeRow key={draft.localId} draft={draft} products={products} currency={currency} canCostEdit={canCostEdit && costSide.status !== 'verified'} canBuyerEdit={canBuyerEdit && buyerSide.status !== 'verified'} commonOwner={commonOwner || reviewingBothAsGeneralManager} onChange={(patch) => onAddDraftChange(draft.localId, patch)} onRemove={() => onRemoveAdd(draft.localId)} />)}<p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">* Required fields</p><div className="grid grid-cols-2 border-t-2 border-slate-300"><footer className="space-y-3 border-r-2 border-slate-300 bg-slate-50/30 p-4"><div className="space-y-2"><RequiredLabel required={false} htmlFor={`supplier-review-note-${activeSupplierId}`}>Review Note</RequiredLabel><Textarea id={`supplier-review-note-${activeSupplierId}`} value={supplierNote} onChange={(event) => onSupplierNote(event.target.value.slice(0, 1000))} disabled={!canCostEdit || costSide.status === 'verified' || busy} /></div>{files.length > 0 && <OptionalEvidence files={files} selectedIds={rows[0] ? reviews[rows[0].key]?.evidenceDocumentIds || [] : []} disabled={!canCostEdit || costSide.status === 'verified' || busy} onToggle={onToggleEvidence} />}{tab === 'legacy' && !canApproveBoth && <div className="flex justify-end"><Button type="button" onClick={() => onApprove(['cost'])} disabled={!canCostEdit || costSide.status === 'verified' || busy || Boolean(lightDuesBlocker) || !canSubmitCost || !additionsCostReady || !rows.length}>{supplierSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Approve Supplier Costs</Button></div>}</footer><footer className="space-y-3 bg-blue-50/20 p-4"><div className="space-y-2"><RequiredLabel required={false} htmlFor={`buyer-review-note-${activeSupplierId}`}>Review Note</RequiredLabel><Textarea id={`buyer-review-note-${activeSupplierId}`} value={buyerNote} onChange={(event) => onBuyerNote(event.target.value.slice(0, 1000))} disabled={!canBuyerEdit || buyerSide.status === 'verified' || busy} /></div>{tab === 'legacy' && !canApproveBoth && <div className="flex justify-end"><Button type="button" onClick={() => onApprove(['buyer_charge'])} disabled={!canBuyerEdit || buyerSide.status === 'verified' || busy || Boolean(lightDuesBlocker) || !buyerReady || !rows.length}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Approve Buyer Charges</Button></div>}</footer></div>{tab === 'legacy' && canApproveBoth && <div className="flex justify-center border-t border-border bg-background p-4"><Button type="button" onClick={() => onApprove(['cost', 'buyer_charge'])} disabled={busy || Boolean(lightDuesBlocker) || !canSubmitCost || !buyerReady || !additionsCostReady || !additionsBuyerReady || !rows.length}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Approve Both</Button></div>}</div></div></section>;
   if (tab === 'legacy') return detailedWorkspace;
   return <>{comparison}<Button type="button" variant="outline" size="sm" onClick={() => setChargeEditorOpen(true)}>Edit charges, decisions and review notes</Button><Dialog open={chargeEditorOpen} onOpenChange={setChargeEditorOpen}><DialogContent className="max-h-[85dvh] max-w-[1100px] overflow-auto"><DialogHeader><DialogTitle>Edit charges and review notes</DialogTitle></DialogHeader>
-    {(!canCostEdit || !canBuyerEdit || reviewingBothAsGeneralManager) && gmReviewPanel}
+    {gmReviewPanel}
     {saveError && <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{saveError}</p>}
     {detailedWorkspace}
     <DialogFooter><Button type="button" onClick={() => setChargeEditorOpen(false)}>Done</Button></DialogFooter></DialogContent></Dialog><div className="sticky bottom-0 z-10 flex items-center justify-end gap-3 border-t bg-background p-3">{statutoryAvailable && <Button type="button" variant="outline" disabled={statutorySaving || !(canCostEdit || canBuyerEdit)} onClick={onSaveStatutory}>Save Anchorage &amp; Light Dues</Button>}<Button type="button" onClick={() => onTabChange('review')}>Continue to review</Button></div></>;
