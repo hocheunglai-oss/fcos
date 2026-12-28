@@ -232,7 +232,7 @@ function browserFixture({ labelOverride, missingLabelButton, badIdentity = false
       newCDPSession: async () => ({ on: (_name, handler) => { pausedHandler = handler; }, send: async command => {
         if (command === 'Fetch.failRequest') {
           observations.nativeAborts++;
-          if (blockCommandFailure) throw Error('Invalid interception id PRIVATE_CDP_BLOCK');
+          if (blockCommandFailure) throw Error('Protocol error (Fetch.failRequest): Invalid InterceptionId. PRIVATE_CDP_BLOCK');
         }
         if (nativeGateFailure && command === 'Fetch.continueRequest') throw Error('Target closed PRIVATE_CDP_CONTINUE');
       } }),

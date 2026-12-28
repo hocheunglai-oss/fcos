@@ -392,7 +392,7 @@ async function installGate(context, policy, onAuthRequest, signals) {
     const message = typeof error?.message === 'string' ? error.message.slice(0, 1024) : '';
     const reason = /session (?:with given id not found|closed|detached)/i.test(message) ? 'session_closed'
       : /target closed|target page, context or browser has been closed|browser has disconnected/i.test(message) ? 'target_closed'
-      : /invalid interception id|no resource with given identifier|request is not paused/i.test(message) ? 'stale_request'
+      : /invalid interception ?id|no resource with given identifier|request is not paused/i.test(message) ? 'stale_request'
       : 'other';
     signals.cdp = { command, reason };
   }
