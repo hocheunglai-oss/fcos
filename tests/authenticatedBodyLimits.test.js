@@ -116,6 +116,16 @@ test('Outlook filing requires an explicit module grant and refuses a privileged 
     SUPABASE_SECRET_KEY: 'fixture-only-key',
     FCOS_ENABLE_FCUNO_FEDERATION: 'false',
     FCOS_ENABLE_NOMINATION_FILING: 'true',
+    FCOS_NOMINATION_FILING_ENVIRONMENT: 'production',
+    FCOS_NOM_B_SALESFORCE_USERNAME: 'nom-b-fixture@example.test',
+    FCOS_NOM_B_SALESFORCE_USER_ID: '005000000000001AAA',
+    FCOS_NOM_B_SALESFORCE_CLIENT_ID: 'fixture-filing-client',
+    FCOS_NOM_B_SALESFORCE_PRIVATE_KEY: 'fixture-filing-key',
+    FCOS_OUTLOOK_PILOT_TENANT_ID: '00000000-0000-4000-8000-000000000002',
+    FCOS_OUTLOOK_PILOT_MAILBOX_ID: '00000000-0000-4000-8000-000000000003',
+    FCOS_OUTLOOK_PILOT_APP_ID: '00000000-0000-4000-8000-000000000004',
+    FCOS_OUTLOOK_PILOT_FCOS_USER_ID: user.id,
+    FCOS_OUTLOOK_PILOT_SCOPE: 'NomB.Pilot',
   })) {
     const previous = process.env[name];
     process.env[name] = value;
@@ -125,15 +135,16 @@ test('Outlook filing requires an explicit module grant and refuses a privileged 
     });
   }
   let userType = 'operations';
+  let moduleAllowed = false;
   const calls = [];
   t.mock.method(globalThis, 'fetch', async input => {
     const target = new URL(typeof input === 'string' ? input : input.url);
     assert.equal(target.origin, url);
     calls.push(target.pathname);
     if (target.pathname === '/auth/v1/user') return Response.json(user);
-    if (target.pathname === '/rest/v1/user_profiles') return Response.json({ ...user, active: true, user_type: userType });
+    if (target.pathname === '/rest/v1/user_profiles') return Response.json({ ...user, active: true, user_type: userType, email: 'fcos-outlook-pilot@cosulich.com.hk' });
     assert.equal(target.pathname, '/rest/v1/rpc/fcos_effective_access');
-    return Response.json({ user_id: user.id, permissions: { outlook_nomination_filing: userType === 'administrator' } });
+    return Response.json({ user_id: user.id, permissions: { outlook_nomination_filing: moduleAllowed } });
   });
   async function invoke() {
     const res = { setHeader() {}, end(text) { this.body = JSON.parse(text); } };
@@ -145,9 +156,14 @@ test('Outlook filing requires an explicit module grant and refuses a privileged 
     return res.body.code;
   }
   assert.equal(await invoke(), 'FCOS_MODULE_FORBIDDEN');
+  moduleAllowed = true;
   userType = 'administrator';
   assert.equal(await invoke(), 'NOMINATION_FILING_PILOT_ROLE_REQUIRED');
-  assert.deepEqual(calls, Array.from({ length: 2 }, () => [
+  userType = 'operations';
+  assert.equal(await invoke(), 'OUTLOOK_PILOT_IDENTITY_REQUIRED');
+  process.env.FCOS_NOMINATION_FILING_ENVIRONMENT = 'devee';
+  assert.equal(await invoke(), 'OUTLOOK_PILOT_IDENTITY_REQUIRED');
+  assert.deepEqual(calls, Array.from({ length: 4 }, () => [
     '/auth/v1/user', '/rest/v1/user_profiles', '/rest/v1/rpc/fcos_effective_access',
   ]).flat());
 });
