@@ -7,7 +7,7 @@ import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
-  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview, nomBPairedPilotStage, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
+  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview, nomBPairedPilotStage, alignedNomBPilotStage, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
   gmDirectCharges, hkAgentCharges, outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
@@ -808,7 +808,9 @@ function isKenNomBWeeklyContinuation(manifest) {
 
 function isDisabledNomBFilingClient(manifest) {
   const scope = routineReporterScope(manifest?.paths);
-  return scope === 'nom-b-disabled-filing-client' || scope === nomBDisabledFilingHongKong.scope || scope === nomBPairedPilotStage.scope
+  return scope === alignedNomBPilotStage.scope || manifest?.candidate?.sha === alignedNomBPilotStage.candidate.sha
+    || manifest?.releaseId === routineReporterReleaseId(alignedNomBPilotStage.candidate.sha)
+    || scope === 'nom-b-disabled-filing-client' || scope === nomBDisabledFilingHongKong.scope || scope === nomBPairedPilotStage.scope
     || manifest?.candidate?.sha === nomBPairedPilotStage.candidate.sha
     || manifest?.releaseId === routineReporterReleaseId(nomBPairedPilotStage.candidate.sha);
 }
@@ -834,7 +836,7 @@ export function carriesTermsPilot(manifest) {
 }
 
 export function assertOutlookTermsPilotDeployment(manifest, deployment) {
-  if (isGmDirectChargeReview(manifest) || isHkAgentChargeReview(manifest) || isDisabledAfterReview(manifest) || isExceptionReviewRelease(manifest) || isRenewalScheduler(manifest) || (isContractRegister(manifest) && deployment.id !== manifest.previous.deploymentId))
+  if (isGmDirectChargeReview(manifest) || isHkAgentChargeReview(manifest) || isAlignedNomBPilotStage(manifest) || isDisabledAfterReview(manifest) || isExceptionReviewRelease(manifest) || isRenewalScheduler(manifest) || (isContractRegister(manifest) && deployment.id !== manifest.previous.deploymentId))
     enforce(Array.isArray(deployment.env) && deployment.env.includes('FCOS_CONTRACT_REGISTER'), 'CONTRACT_REGISTER_DISABLED');
   if ((!isPortClearanceCurrencyEvidence(manifest) && !isHkItemizedVariableCharges(manifest) && !isVariableChargeGmEditor(manifest) && !isDisabledNomBFilingClient(manifest) && !isDashboardSelectedYearLineageRecovery(manifest) && !isOutlookTermsRecovery(manifest) && !isOutlookNativeHandoffFix(manifest) && !isBimcoReview(manifest)
     && !isVariableChargeBdnDelivery(manifest) && !isVariableChargePairedGmContinuation(manifest) && !usesContractRegister(manifest) && !isPostInvoiceGmReasonContinuation(manifest)
@@ -1088,6 +1090,7 @@ export const NOM_B_DISABLED_FILING_STAGE_ADMISSION_QUALIFICATION_ID = 'rapid-d56
 export const NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID = 'rapid-d560fd92788e-nom-b-oauth-registration';
 export const DISABLED_REVIEW_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-disabled-outlook-qualification';
 export const GM_DIRECT_CHARGES_QUALIFICATION_ID = 'rapid-a8491e1e4ffc-gm-direct-charges-qualification';
+export const ALIGNED_NOM_B_PILOT_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-pilot-stage-qualification';
 export const HK_AGENT_CHARGES_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-hk-agent-charges-qualification';
 export const NOM_B_ROUTE_PAIR_ID = 'rapid-f8c2d64b9f8b-nom-b-route-pair';
 export const NOM_B_RESTRICTED_PAIR_ID = 'rapid-f8c2d64b9f8b-nom-b-restricted-pair';
@@ -1120,6 +1123,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_OAUTH_REGISTRATION_QUALIFICATION_ID
   || releaseId === DISABLED_REVIEW_QUALIFICATION_ID
   || releaseId === GM_DIRECT_CHARGES_QUALIFICATION_ID
+  || releaseId === ALIGNED_NOM_B_PILOT_QUALIFICATION_ID
   || releaseId === HK_AGENT_CHARGES_QUALIFICATION_ID
   || releaseId === NOM_B_ROUTE_PAIR_ID
   || releaseId === NOM_B_RESTRICTED_PAIR_ID
@@ -1372,6 +1376,12 @@ export const HK_AGENT_CHARGES_LIVE = Object.freeze({
 });
 reporterHandoverAnchors.set(GM_DIRECT_CHARGES_QUALIFICATION_ID,
   [hkAgentCharges.candidate, HK_AGENT_CHARGES_LIVE, 'GM_DIRECT_CHARGES']);
+export const ALIGNED_NOM_B_PILOT_LIVE = Object.freeze({
+  ...HK_AGENT_CHARGES_LIVE, sha: alignedNomBPilotStage.previousSha,
+  deploymentId: alignedNomBPilotStage.previousDeploymentId,
+});
+reporterHandoverAnchors.set(ALIGNED_NOM_B_PILOT_QUALIFICATION_ID,
+  [gmDirectCharges.candidate, ALIGNED_NOM_B_PILOT_LIVE, 'ALIGNED_NOM_B_PILOT']);
 reporterHandoverAnchors.set(DISABLED_REVIEW_QUALIFICATION_ID,
   [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'DISABLED_OUTLOOK_AFTER_REVIEW']);
 reporterHandoverAnchors.set(HK_AGENT_CHARGES_QUALIFICATION_ID,
@@ -1386,6 +1396,12 @@ reporterHandoverAnchors.set(NOM_B_HOSTED_PAIR_ID,
   [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'NOM_B_HOSTED_PAIR']);
 reporterHandoverAnchors.set(NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID,
   [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'NOM_B_BRIDGE_DEVEE_RECOVERY']);
+
+export function isAlignedNomBPilotStage(manifest) {
+  return manifest?.candidate?.sha === alignedNomBPilotStage.candidate.sha
+    && isRoutineAppReporterContinuation(manifest)
+    && routineReporterScope(manifest.paths) === alignedNomBPilotStage.scope;
+}
 
 export function isDisabledAfterReview(manifest) {
   const candidate = manifest?.candidate?.sha;
@@ -1405,7 +1421,7 @@ export function isHkAgentChargeReview(manifest) {
 
 export function usesContractRegister(manifest) {
   return isContractRegister(manifest) || isRenewalScheduler(manifest) || isExceptionReviewRelease(manifest)
-    || isDisabledAfterReview(manifest) || isHkAgentChargeReview(manifest) || isGmDirectChargeReview(manifest);
+    || isAlignedNomBPilotStage(manifest) || isDisabledAfterReview(manifest) || isHkAgentChargeReview(manifest) || isGmDirectChargeReview(manifest);
 }
 
 const outlookNativeHandoffBaselines = new Map([
@@ -1737,6 +1753,14 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && Object.entries(hkAgentCharges.candidate).every(([key, value]) => candidate[key] === value)
       && Object.entries(EXCEPTION_REVIEW_LIVE).every(([key, value]) => previous?.[key] === value)
       && isDeepStrictEqual(selection?.modules, pilotModules), 'HK_AGENT_CHARGES_SCOPE_INVALID');
+  }
+  const aligned = alignedNomBPilotStage;
+  if (routineScope === aligned.scope || candidate?.sha === aligned.candidate.sha
+    || releaseId === routineReporterReleaseId(aligned.candidate.sha)) {
+    enforce(routineScope === aligned.scope && releaseId === routineReporterReleaseId(aligned.candidate.sha)
+      && Object.entries(aligned.candidate).every(([key, value]) => candidate?.[key] === value)
+      && Object.entries(ALIGNED_NOM_B_PILOT_LIVE).every(([key, value]) => previous?.[key] === value)
+      && isDeepStrictEqual(selection?.modules, pilotModules), 'NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID');
   }
   const pilot = nomBPairedPilotStage;
   if (routineScope === pilot.scope || candidate?.sha === pilot.candidate.sha

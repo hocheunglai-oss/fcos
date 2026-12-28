@@ -2,9 +2,9 @@ import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets
 import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
 import { verifyWeeklyConfigurationLineage } from './nom-b-weekly-activation/configuration-lineage.mjs';
-import { decemberDashboardPilotRecoveryId, nomBDisabledFilingCandidate } from './routine-reporter-scope.mjs';
+import { alignedNomBPilotStage, decemberDashboardPilotRecoveryId, nomBDisabledFilingCandidate } from './routine-reporter-scope.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
-  REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation, isHkAgentChargeReview, isGmDirectChargeReview, HK_AGENT_CHARGES_LIVE,
+  REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation, isHkAgentChargeReview, isGmDirectChargeReview, isAlignedNomBPilotStage, HK_AGENT_CHARGES_LIVE,
   FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
   BUYER_SCOPE_RELEASE, isBuyerScopeContinuation,
@@ -413,6 +413,12 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       ? KEN_NOM_B_WEEKLY_LIVE.configurationDigest : configurationDigest), error);
     if (requiresKenNomB) {
       requireCondition(isRoutineAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (isAlignedNomBPilotStage(successor)) {
+      requireCondition(isGmDirectChargeReview(original)
+        && successor.previous.sha === alignedNomBPilotStage.previousSha
+        && successor.previous.deploymentId === alignedNomBPilotStage.previousDeploymentId
+        && original.previous.schemaDigest === schemaDigest, error);
     }
     else if (isGmDirectChargeReview(successor)) {
       requireCondition(isHkAgentChargeReview(original)
