@@ -386,10 +386,35 @@ global with sharing class FCOSNominationFilingRest {
         RestContext.response.addHeader('Cache-Control','no-store');
         RestContext.response.responseBody=Blob.valueOf(JSON.serialize(value));
     }
+
+    // The immutable receipt is inserted in the filing transaction. This check
+    // confirms that transaction without reopening a scope or reading the file.
+    private without sharing class FilingReceiptStatus {
+        Boolean isCommitted(String key, String requestHash, Id recordId) {
+            if (!validDigest(key) || !validDigest(requestHash) || recordId == null
+                || recordId.getSObjectType() != Nomination__c.SObjectType) {
+                throw new FilingRejectedException('INVALID_INTENT');
+            }
+            Id actor = UserInfo.getUserId();
+            List<FCOS_Nomination_Filing__c> receipts = [SELECT Id FROM FCOS_Nomination_Filing__c
+                WHERE Request_Key__c = :key AND Request_Hash__c = :requestHash AND Actor__c = :actor
+                AND Nomination__c = :recordId AND Slot__c = :NOM_B WITH SYSTEM_MODE LIMIT 2];
+            if (receipts.size() > 1) throw new FilingRejectedException('RECEIPT_NOT_AUTHORIZED');
+            return receipts.size() == 1;
+        }
+    }
+
     @HttpGet global static void get() {
         try {
             requireUser((Id)(RestContext.request.params.get('userId')==null?UserInfo.getUserId():RestContext.request.params.get('userId')));
             String uri = RestContext.request.requestURI;
+            if (uri.endsWith(REST_PATH + '/receipt-status')) {
+                Map<String,String> params = RestContext.request.params;
+                Boolean committed = new FilingReceiptStatus().isCommitted(params.get('key'),
+                    params.get('requestHash'), (Id)params.get('recordId'));
+                writeJson(200, new Map<String,Object>{'committed' => committed});
+                return;
+            }
             if (uri.endsWith(REST_PATH + '/receipt')) {
                 String key = RestContext.request.params.get('key');
                 writeJson(200, new ScopedNomB(key).readReceipt(key));

@@ -340,6 +340,20 @@ private class FCOSNominationFilingRestTest {
         return (Map<String,Object>)JSON.deserializeUntyped(RestContext.response.responseBody.toString());
     }
 
+    private static Map<String,Object> receiptStatusRequest(String key, String requestHash, Id recordId, Integer status) {
+        RestRequest request = new RestRequest();
+        request.requestURI = BRIDGE + '/receipt-status';
+        request.httpMethod = 'GET';
+        request.addParameter('key', key);
+        request.addParameter('requestHash', requestHash);
+        request.addParameter('recordId', String.valueOf(recordId));
+        RestContext.request = request;
+        RestContext.response = new RestResponse();
+        FCOSNominationFilingRest.get();
+        System.assertEquals(status, RestContext.response.statusCode, RestContext.response.responseBody.toString());
+        return (Map<String,Object>)JSON.deserializeUntyped(RestContext.response.responseBody.toString());
+    }
+
     private static Map<String,Object> postRequest(FCOSNominationFilingRest.RequestInput input, Integer status) {
         RestRequest request = new RestRequest();
         request.requestURI = BRIDGE;
@@ -497,6 +511,7 @@ private class FCOSNominationFilingRestTest {
         User actor = pilotActor(true);
         User other = pilotActor(true);
         Nomination__c target = fixtureNomination('Buyer');
+        Nomination__c unrelated = fixtureNomination('Buyer');
         FCOSNominationFilingRest.RequestInput input = intent(target, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-file');
         FCOSNominationFilingRest.RequestInput second = intent(target, 'NOM B', 'pilot.pdf', PILOT_BYTES, 'pilot-second');
         input.salesforceUserId = actor.Id;
@@ -594,7 +609,33 @@ private class FCOSNominationFilingRestTest {
         System.assertEquals('NOM B', stored[0].Slot__c);
         firstScope.Expires_At__c = System.now().addMinutes(-1);
         update firstScope;
-        System.runAs(actor) { receiptRequest(input.requestKey,403); }
+        System.runAs(actor) {
+            receiptRequest(input.requestKey, 403);
+            snapshotRequest(target.Id, 'NOM B', actor.Id, 403);
+            Integer dmlBefore = Limits.getDmlStatements();
+            System.assertEquals(new Map<String,Object>{'committed' => true},
+                receiptStatusRequest(input.requestKey, input.requestHash, target.Id, 200));
+            System.assertEquals(new Map<String,Object>{'committed' => false},
+                receiptStatusRequest(input.requestKey, second.requestHash, target.Id, 200));
+            System.assertEquals(new Map<String,Object>{'committed' => false},
+                receiptStatusRequest(second.requestKey, input.requestHash, target.Id, 200));
+            System.assertEquals(new Map<String,Object>{'committed' => false},
+                receiptStatusRequest(input.requestKey, input.requestHash, unrelated.Id, 200));
+            receiptStatusRequest('invalid', input.requestHash, target.Id, 403);
+            receiptStatusRequest(input.requestKey, input.requestHash, actor.Id, 403);
+            System.assertEquals(dmlBefore, Limits.getDmlStatements());
+            postRequest(input, 409);
+        }
+        System.runAs(other) {
+            System.assertEquals(new Map<String,Object>{'committed' => false},
+                receiptStatusRequest(input.requestKey, input.requestHash, target.Id, 200));
+        }
+        delete firstScope;
+        System.runAs(actor) {
+            System.assertEquals(new Map<String,Object>{'committed' => true},
+                receiptStatusRequest(input.requestKey, input.requestHash, target.Id, 200));
+            receiptRequest(input.requestKey, 403);
+        }
     }
 
     @IsTest static void pilotAcceptsTwoSeparatelyEnrolledPdfDigestsWithoutSwappingDestinations() {
