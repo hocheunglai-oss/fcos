@@ -52,7 +52,8 @@ if (scenario === 'post-invoice-gm' || scenario === 'post-invoice-trader') {
     capabilities: { canEdit: !gm, canGmOverride: gm, canResolvePostInvoice: true },
   });
 }
-const completeBundle = scenario === 'dolphin-complete-bundle';
+const agentReview = scenario === 'hk-agent' || scenario === 'hk-agent-approved';
+const completeBundle = scenario === 'dolphin-complete-bundle' || agentReview;
 const dolphin = scenario === 'dolphin' || completeBundle;
 const lightDuesId = 'a042x0000000003AAA';
 if (dolphin) {
@@ -100,6 +101,30 @@ if (dolphin) {
     );
   }
 }
+if (agentReview) {
+  const [basic, anchorage, light, agency, clearance] = detail.extraCosts;
+  for (const item of detail.extraCosts) {
+    delete item.buyerChargeDecision;
+    item.hongKongAgentCharge = true;
+    item.supplierCurrency.requiredInputCurrency = 'HKD';
+    item.basicCallingBundleSupport = item !== basic;
+  }
+  basic.fixedCost = 0;
+  basic.buyerOnlySupplierCostPending = false;
+  anchorage.supplierCurrency.inputAmount = 0;
+  detail.anchorage.rows[0].allocationHkd = 0;
+  light.supplierCurrency.inputAmount = detail.lightDues.rows[0].calculation.amountHkd;
+  Object.assign(detail.lightDues.rows[0], { savedCalculationVersion: 'fixture', appliedEntryDate: detail.lightDues.rows[0].entryDate });
+  for (const item of [agency, clearance, light]) item.buyerDefault = { decision: 'exclude', unitOrFixedUsd: 0, locked: true };
+  clearance.portClearance = { complete: true, supplierHkd: 58, supplierTotalUsd: 7.40, buyerTotalUsd: 0 };
+  caseRow.invoiceReadiness = { buyer: { checked: true, ready: false, supplierId, reason: 'Review buyer charges.' } };
+  if (scenario === 'hk-agent-approved') {
+    anchorage.fixedPrice = 12.34;
+    const buyer = caseRow.supplierRequirements[0].sides.buyerCharge;
+    buyer.status = 'verified';
+    buyer.permissions.canEdit = false;
+  }
+}
 window.variableChargeFixture = { requests: [], statutorySaves: [], gmReviews: [], resolutions: [] };
 appClient.functions.invoke = async (name, body) => {
   if (name === 'variableChargesList') return { data: { cases: [caseRow], capabilities: caseRow.capabilities } };
@@ -121,6 +146,15 @@ appClient.functions.invoke = async (name, body) => {
   }
   if (name === 'variableChargesSideConfirm') {
     window.variableChargeFixture.requests.push(structuredClone(body));
+    if (agentReview) {
+      caseRow.status = 'ready_for_invoice';
+      caseRow.invoiceReadiness.buyer = { checked: true, ready: true };
+      for (const leg of Object.values(caseRow.supplierRequirements[0].sides)) {
+        leg.status = 'verified';
+        leg.permissions.canEdit = false;
+      }
+      return { data: { buyerChargesConfirmed: true } };
+    }
     return { data: { error: 'Synthetic approval captured; no external write performed.' } };
   }
   throw new Error(`Unexpected fixture operation: ${name}`);

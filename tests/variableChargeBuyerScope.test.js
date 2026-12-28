@@ -122,7 +122,8 @@ for (const mixed of [false, true]) {
 test('supplier A buyer-side confirmation writes and confirms its own reviewed charge', async () => {
   const f = fixture();
   const result = await f.variableChargesSideConfirm(sideRequest(f, [update(f.rows[0], 150)]), f);
-  assert.equal(result.buyerInvoiceReady, true);
+  assert.equal(result.buyerChargesConfirmed, true);
+  assert.equal('buyerInvoiceReady' in result, false, 'a successful write alone cannot establish invoice readiness');
   const composite = f.writes.find(row => row.path === '/composite');
   assert.equal(composite.body.allOrNone, true);
   assert.equal(composite.body.compositeRequest.length, 1);
