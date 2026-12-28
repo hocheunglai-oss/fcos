@@ -4,11 +4,12 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { verifyAlignedNomBPilotDeveeEvidence, verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordinary-reporter-source.mjs';
 import {
-  alignedNomBPilotStage, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
+  alignedNomBPilotStages, gmDirectCharges, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import {
+  ALIGNED_NOM_B_PILOT_LIVE, ALIGNED_NOM_B_PILOT_QUALIFICATION_ID, NOM_B_PILOT_CSP_QUALIFICATION_ID,
   EXCEPTION_REVIEW_LIVE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE,
-  assertOutlookTermsPilotDeployment, requireTradeFxRuntimeAdmission, tradeFxRuntimeProfileArgs,
+  assertOutlookTermsPilotDeployment, isAlignedNomBPilotStage, requireTradeFxRuntimeAdmission, tradeFxRuntimeProfileArgs,
   tradeFxRuntimeProfileBinding, usesContractRegister,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
@@ -21,9 +22,8 @@ const paths = reviewed.map(([path]) => path);
 const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
   { id: 'terms_management', path: '/terms-management' }];
 
-test('aligned pilot is bound to the live GM deployment, disabled in staging and barred from promotion', async () => {
+for (const aligned of alignedNomBPilotStages) test(`${aligned.scope} binds live GM and is eligible only for disabled staging`, async () => {
   const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
-  const aligned = alignedNomBPilotStage;
   const manifestInput = {
     controllerSha: 'a'.repeat(40),
     releaseId: routineReporterReleaseId(aligned.candidate.sha),
@@ -45,6 +45,27 @@ test('aligned pilot is bound to the live GM deployment, disabled in staging and 
   assert.ok(usesContractRegister(manifest));
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/u);
   assert.throws(() => createManifest({ ...manifestInput, previous: EXCEPTION_REVIEW_LIVE }), /NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID/u);
+});
+
+test('the CSP handover has a distinct qualification identity on the unchanged live application', () => {
+  const input = {
+    candidate: gmDirectCharges.candidate, controllerSha: 'a'.repeat(40), previous: ALIGNED_NOM_B_PILOT_LIVE,
+    paths: [], moduleInventory, publicEnvironment: {
+      VITE_SUPABASE_URL: 'https://' + targets().supabaseProject + '.supabase.co',
+      VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_qualification_only',
+    },
+  };
+  const historical = createManifest({ ...input, releaseId: ALIGNED_NOM_B_PILOT_QUALIFICATION_ID });
+  const successor = createManifest({ ...input, releaseId: NOM_B_PILOT_CSP_QUALIFICATION_ID });
+  assert.notEqual(historical.releaseId, successor.releaseId);
+  assert.equal(historical.build.buildId, successor.build.buildId);
+  assert.notEqual(validateManifest(historical), validateManifest(successor));
+  assert.deepEqual(successor.candidate, historical.candidate);
+});
+
+test('baseline and generic smoke can classify a request before a manifest exists', () => {
+  assert.equal(isAlignedNomBPilotStage(undefined), false);
+  assert.equal(isAlignedNomBPilotStage({candidate:{sha:'0'.repeat(40)}}), false);
 });
 
 test('the aligned pilot cannot use a replacement DEVEE result or a changed cleanup receipt', async () => {

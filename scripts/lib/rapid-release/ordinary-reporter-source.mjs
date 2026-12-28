@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   reviewedRoutineReporterBlobs, routineReporterScope, matchesRoutineRelease, workNotificationActionPaths,
   outlookStartupRelease, outlookStartupScope, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview,
-  alignedNomBPilotStage, nomBPairedPilotStage, routineReporterReleaseId,
+  alignedNomBPilotStages, nomBPairedPilotStage, routineReporterReleaseId,
 } from './routine-reporter-scope.mjs';
 import { digest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
@@ -48,10 +48,11 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const scope = v1 ? routineReporterScope(manifest?.paths) : null;
   check(!v1 || scope !== null, fail);
   const outlookStartup = scope === outlookStartupScope;
-  const aligned = alignedNomBPilotStage;
-  const alignedPilot = scope === aligned.scope;
-  if (alignedPilot || candidate === aligned.candidate.sha || manifest?.releaseId === routineReporterReleaseId(aligned.candidate.sha)) {
-    check(alignedPilot && previous === aligned.previousSha
+  const aligned = alignedNomBPilotStages.find(release => scope === release.scope
+    || candidate === release.candidate.sha || manifest?.releaseId === routineReporterReleaseId(release.candidate.sha));
+  const alignedPilot = Boolean(aligned);
+  if (alignedPilot) {
+    check(scope === aligned.scope && previous === aligned.previousSha
       && Object.entries(aligned.candidate).every(([key, value]) => manifest.candidate[key] === value), fail);
   }
   const pilot = nomBPairedPilotStage;
@@ -133,7 +134,10 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
       && row.parents[0]?.sha === (i === 0 ? previous : history[i - 1].sha))
     && history.at(-1).sha === candidate && commit.parents[0].sha === history.at(-1).parents[0].sha
     && Array.isArray(compare.files), fail);
-  if (alignedPilot) check(history.length === 1, fail);
+  if (alignedPilot) {
+    check(history.length === (aligned.parent ? 2 : 1)
+      && (!aligned.parent || history[0].sha === aligned.parent), fail);
+  }
   if (pairedPilot) check(history.length === pilot.commits.length
     && history.every((row, index) => row.sha === pilot.commits[index]), fail);
   const [baseTree, candidateTree] = await Promise.all([
