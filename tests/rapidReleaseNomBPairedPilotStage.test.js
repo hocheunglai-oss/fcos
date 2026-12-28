@@ -4,7 +4,7 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { verifyAlignedNomBPilotDeveeEvidence, verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordinary-reporter-source.mjs';
 import {
-  alignedNomBPilotStage, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
+  alignedNomBPilotStages, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import {
   EXCEPTION_REVIEW_LIVE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE,
@@ -21,9 +21,8 @@ const paths = reviewed.map(([path]) => path);
 const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
   { id: 'terms_management', path: '/terms-management' }];
 
-test('aligned pilot is bound to the live GM deployment, disabled in staging and barred from promotion', async () => {
+for (const aligned of alignedNomBPilotStages) test(`${aligned.scope} binds live GM and is eligible only for disabled staging`, async () => {
   const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
-  const aligned = alignedNomBPilotStage;
   const manifestInput = {
     controllerSha: 'a'.repeat(40),
     releaseId: routineReporterReleaseId(aligned.candidate.sha),
