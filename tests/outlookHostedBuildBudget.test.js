@@ -75,3 +75,46 @@ test('the generated protected Outlook add-in exposes the Message Read button on 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the filing pane permits the Microsoft identity origin only for connections and child frames', () => {
+  const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const policy = (path) => {
+    const header = config.headers.find(rule => rule.source === path).headers.find(({ key }) => key === 'Content-Security-Policy');
+    return Object.fromEntries(header.value.split(';').map(value => value.trim().split(/\s+/u))
+      .map(([directive, ...origins]) => [directive, origins]));
+  };
+  const login = 'https://login.microsoftonline.com';
+  const pane = policy('/outlook/nom-b.html');
+  const review = policy('/outlook/nom-b-review.html');
+  assert.deepEqual(Object.keys(pane).filter(key => pane[key].includes(login)).sort(), ['connect-src', 'frame-src']);
+  assert.deepEqual(pane['frame-src'], ["'self'", login]);
+  assert.deepEqual(pane['connect-src'].filter(origin => origin !== login), review['connect-src']);
+  assert.deepEqual(pane['script-src'], review['script-src']);
+  assert.deepEqual(pane['frame-ancestors'], ['https://outlook.cloud.microsoft', 'https://outlook.office.com', 'https://outlook.office365.com']);
+  assert.deepEqual(review['frame-ancestors'], ["'none'"]);
+  assert.ok(Object.values(review).every(origins => !origins.includes(login)));
+});
+
+test('explicit Production manifest mode pins the filing pane and leaves the Preview add-in distinct', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcos-outlook-production-manifest-'));
+  const file = join(dir, 'pilot.xml');
+  const origin = 'https://fcos.fcuno.com';
+  const render = (url) => spawnSync(process.execPath, ['scripts/render-outlook-nom-b-manifest.mjs', url, file, '--production-pilot']);
+  try {
+    for (const url of [origin + '/', origin + '/outlook/nom-b.html', origin + '?extra=1', 'http://fcos.fcuno.com',
+      'https://fcos-reviewed-example.vercel.app', 'https://fcos.fcuno.com.example.test']) {
+      assert.notEqual(render(url).status, 0, url);
+    }
+    assert.equal(render(origin).status, 0);
+    const xml = readFileSync(file, 'utf8');
+    assert.match(xml, /<Id>3d3cafb1-9740-54f5-a4f4-b8ce5b3c3fec<\/Id>/u);
+    assert.match(xml, /<Permissions>ReadItem<\/Permissions>/u);
+    assert.match(xml, /<ExtensionPoint xsi:type="MessageReadCommandSurface">/u);
+    assert.ok(xml.includes(`<AppDomain>${origin}</AppDomain>`));
+    assert.ok(xml.includes(`<bt:Url id="NomB.Pane" DefaultValue="${origin}/outlook/nom-b.html"/>`));
+    assert.doesNotMatch(xml, /nom-b-startup|vercel\.app|ReadWrite|1a222c7f-074c-4719-8273-55739554592a/u);
+    assert.notEqual(render(origin).status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

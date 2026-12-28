@@ -1,6 +1,7 @@
 const endpoint='/api/outlook/nomination-filing';
 const previewIdentityEndpoint='/api/outlook/nom-b-preview-identity';
 const supported=new Set(['destinations','proposal','confirm','upload','reconcile']);
+const uploadClosedWithoutWrite='FILING_NO_WRITE_NEW_CONFIRMATION_REQUIRED';
 const messages={
   NOMINATION_FILING_NOT_ACTIVATED:'NOM B filing is disabled in this environment.',
   FCOS_DEPLOYMENT_READ_ONLY:'NOM B filing is disabled in this environment.',
@@ -9,6 +10,9 @@ const messages={
   FCOS_MODULE_FORBIDDEN:'This FCOS account does not have Outlook filing access.',
   NOMINATION_FILING_PILOT_ROLE_REQUIRED:'This FCOS account cannot file from Outlook.',
   PROPOSAL_CHANGED:'The Salesforce destination changed. Review it again before filing.',
+  PILOT_PDF_NOT_GRANTED:'This PDF is outside the active NOM B pilot approval.',
+  RECORD_SLOT_FORBIDDEN:'This nomination is outside the active NOM B pilot approval.',
+  [uploadClosedWithoutWrite]:'The filing attempt closed without writing to Salesforce. Review the destination again before filing.',
 };
 
 function failure(code) {
@@ -70,7 +74,11 @@ export function createFilingConnection({auth,fetcher=fetch,mailboxToken=()=>null
       signal:AbortSignal.timeout(action==='upload'?45000:15000),
     });
     const value=await res.json();
-    if (!res.ok) throw failure(value.code);
+    if (!res.ok) {
+      const error=failure(value.code);
+      if (action==='upload' && res.status===409 && value.code===uploadClosedWithoutWrite) error.uploadClosedWithoutWrite=true;
+      throw error;
+    }
     return value;
   };
 }
