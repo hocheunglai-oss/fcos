@@ -74,7 +74,7 @@ test('both provider checks bind the dedicated alias and owner to the exact compi
   await assert.rejects(check({},'dpl_changed'),/HOST_DRIFT/);
 });
 
-test('restricted worker requires the exact previous exchange, revocation and cleanup before a fresh claim', () => {
+test('DEVEE route correction requires the exact previous exchange, revocation and cleanup before a fresh claim', () => {
   assert.notEqual(pairHash, pair.priorAttempt.manifestHash);
   const chain = Array.from({ length: 26 }, () => ({ payload: { data: {} } }));
   const effect = (id, name, data = {}) => ({ id, payload: {
@@ -82,12 +82,12 @@ test('restricted worker requires the exact previous exchange, revocation and cle
   } });
   const clean = { exactFixtureIdsRemoved: true, noOpenSession: true, noResidualFiles: true, noResidualGrants: true,
     noResidualLicenses: true, noResidualScopes: true, pilotInactive: true };
-  chain[14] = effect(8887646378, 'enroll', { result: { status: 'complete', noAccountAccess: true } });
-  chain[16] = effect(8887682429, 'jwt', { result: { passed: false } });
-  chain[19] = effect(8887702556, 'access-off');
-  chain[21] = effect(8887733308, 'data-off');
-  chain[22] = effect(8887741690, 'fixtures-cleanup', { result: clean });
-  chain[25] = effect(pair.priorAttempt.removalReceipt, 'remove', { outcome: 'verified', jobId: '0AfHF000007SpBd0AK' });
+  chain[14] = effect(8892696392, 'enroll', { result: { status: 'complete', noAccountAccess: true } });
+  chain[16] = effect(8892728634, 'jwt', { result: { passed: false } });
+  chain[19] = effect(8892750857, 'access-off');
+  chain[21] = effect(8892780857, 'data-off');
+  chain[22] = effect(8892789809, 'fixtures-cleanup', { result: clean });
+  chain[25] = effect(pair.priorAttempt.removalReceipt, 'remove', { outcome: 'verified', jobId: '0AfHF000007Srq90AC' });
   chain[25].payload.recordHash = pair.priorAttempt.terminalHash;
   chain[25].payload.event = 'outlook_devee_rollback_metadata.result';
   assertClosedPairAttempt(chain);
@@ -116,5 +116,17 @@ test('restricted worker requires the exact previous exchange, revocation and cle
     const next = structuredClone(chain);
     mutate(next);
     refused(next);
+  }
+});
+
+test('an identity refusal with verified revocation is not a filing or rollback receipt', () => {
+  const options = { ...wire, orgId: '00D1m0000008kioEAA', actorId: pair.actorId };
+  for (const stage of ['organization', 'identity-path', 'identity-body', 'identity-params',
+    'identity-method', 'identity-unclassified']) {
+    const execution = { state: 'failed', leaseDigest, error: {
+      code: 'DEVEE_ROLLBACK_UNVERIFIED', diagnostic: { stage, httpStatus: 400, revocation: 'verified' },
+    } };
+    assert.throws(() => asHostedOwnerProof(execution, options));
+    assert.throws(() => asHostedOwnerProof({ ...execution, proof }, options));
   }
 });
