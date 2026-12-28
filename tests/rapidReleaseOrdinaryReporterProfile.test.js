@@ -486,6 +486,41 @@ test('Salesforce journal diagnostics qualify only against unchanged NEW GLOBAL',
   }
 });
 
+test('Hong Kong agent review retains reporting and register access on the exact live application', async () => {
+  const { HK_AGENT_CHARGES_QUALIFICATION_ID, EXCEPTION_REVIEW_LIVE, REVIEW_RELEASE, usesContractRegister } =
+    await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');
+  const { hkAgentCharges: { candidate, scope } } =
+    await import('../scripts/lib/rapid-release/routine-reporter-scope.mjs');
+  const { moduleInventory } = pairedChargesOptions;
+  const previous = EXCEPTION_REVIEW_LIVE;
+  const qualification = {
+    controllerSha, candidate: REVIEW_RELEASE.candidate, previous, paths: [], publicEnvironment,
+    releaseId: HK_AGENT_CHARGES_QUALIFICATION_ID, moduleInventory,
+  };
+  const handover = createManifest(qualification);
+  await requireTradeFxRuntimeAdmission({ manifest: handover, phase: 'handover-qualification' });
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: handover, phase: 'promote' }), /QUALIFICATION_ONLY/);
+  assert.throws(() => createManifest({ ...qualification, candidate }), /HK_AGENT_CHARGES_CONTROLLER_QUALIFICATION_SCOPE_INVALID/);
+  const paths = reviewedRoutineReporterBlobs[scope].map(([path]) => path);
+  const options = { ...base, moduleInventory, candidate, previous, paths, releaseId: routineReporterReleaseId(candidate.sha) };
+  const stage = createManifest(options);
+  const args = tradeFxRuntimeProfileArgs(stage, validateManifest(stage));
+  assert.equal(stage.selection.modules.length, 18);
+  assert.ok(usesContractRegister(stage) && carriesTermsPilot(stage) && requiresStaffPaymentStageBinding(stage));
+  assert.ok(requiresMonthlyOfficeWorkbookSmoke(stage));
+  for (const flag of ['FCOS_ENABLE_NOMINATION_FILING=false', 'FCOS_CONTRACT_REGISTER=enabled',
+    'FCOS_TRADE_FX_DEDICATED_REPORTER=true', 'FCOS_ENABLE_TRADE_STAFF_PAYMENT_READ=true']) assert.ok(args.includes(flag), flag);
+  assert.throws(() => assertOutlookTermsPilotDeployment(stage, { id: previous.deploymentId, env: [] }), /CONTRACT_REGISTER_DISABLED/);
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: stage, phase: 'promote' }), /ACTIVATION_NOT_ADMITTED/);
+  for (const changed of [
+    { previous: { ...previous, deploymentId: 'dpl_Wrong' } },
+    { candidate: { ...candidate, sourceDigest: 'b'.repeat(64) } },
+    { candidate: { ...candidate, lockDigest: 'a'.repeat(64) } },
+    { paths: paths.slice(1) },
+    { paths: [...paths, 'api/not-reviewed.js'] },
+  ]) assert.throws(() => createManifest({ ...options, ...changed }), /HK_AGENT_CHARGES_SCOPE_INVALID/);
+});
+
 test('NOM B can qualify and stage on the exact Exception Review baseline with filing disabled', async () => {
   const { DISABLED_REVIEW_QUALIFICATION_ID, EXCEPTION_REVIEW_LIVE, REVIEW_RELEASE, usesContractRegister } =
     await import('../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs');

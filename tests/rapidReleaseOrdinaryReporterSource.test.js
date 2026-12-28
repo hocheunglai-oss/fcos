@@ -224,6 +224,26 @@ function reviewedBlobFixture(pins) {
   return f;
 }
 
+test('Hong Kong agent review requires all ten before and after blobs, including the two desktop files', async () => {
+  const scope = 'hk-agent-charge-readiness';
+  const pins = reviewedRoutineReporterBlobs[scope];
+  assert.equal(pins.length, 10);
+  const f = reviewedBlobFixture(pins);
+  assert.equal(routineReporterScope(f.manifest.paths), scope);
+  assert.deepEqual((await verifyOrdinaryReporterSource(f)).paths, [...f.manifest.paths].sort());
+  assert.equal(routineReporterScope(f.manifest.paths.slice(1)), null);
+  assert.equal(routineReporterScope([...f.manifest.paths, 'api/unrelated.js']), null);
+  for (const tree of [f.data.baseTree, f.data.newTree]) {
+    for (const [path] of pins) {
+      const row = tree.tree.find(entry => entry.path === path);
+      const original = row.sha;
+      row.sha = '9'.repeat(40);
+      await assert.rejects(verifyOrdinaryReporterSource(f), /ORDINARY_REPORTER_SOURCE_INVALID/);
+      row.sha = original;
+    }
+  }
+});
+
 test('NOM B source admission accepts an added helper alongside the reviewed existing filing endpoint', async () => {
   const scope = 'nom-b-disabled-filing-client';
   const f = reviewedBlobFixture(reviewedRoutineReporterBlobs[scope]);

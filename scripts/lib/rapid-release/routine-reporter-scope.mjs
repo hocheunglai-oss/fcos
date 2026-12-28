@@ -24,10 +24,30 @@ export const dashboardGpAxisPaths = Object.freeze([
 
 export const outlookStartupScope = 'outlook-startup-nom-b';
 export const nomBPairedPilotScope = 'nom-b-paired-pilot-stage';
+export const hkAgentCharges = Object.freeze({
+  scope: 'hk-agent-charge-readiness',
+  candidate: Object.freeze({
+    sha: 'a8491e1e4ffc4f3fe177776dc32eaa8e9fe1ac3f',
+    sourceDigest: '8b22ea7572c3694d93fdb3b0f8911e830eaffd112f43732ef299b914e5d4de0c',
+    lockDigest: '8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5',
+  }),
+});
 
 // These reviewed patches touch shared or security-relevant paths. Admit the
 // exact before/after blobs, including each regression test.
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  [hkAgentCharges.scope]: [
+    ['api/_variableCharges.js', '1f95b834b7b6d8bb6d75c590a3b5972e71161c5f', '77b9bffd8b05553a27057fae30b35d45e1a279d6'],
+    ['e2e/fixtures/variable-charge-review.jsx', 'c257ca8ac50075ccf8c2b84c8f51dff242187391', '10c96d7531db8bb51f66e8162d83883f1af3dd2d'],
+    ['e2e/variable-charge-review.spec.js', '2ce65f4c455c75f865dbc67a3b21cb8d3c5fdf80', 'dfeb3a460561e74e913bfeffdba9da86ad3bf9a7'],
+    ['src/components/payments/VariableCharges.jsx', 'ce50c026c364dc63cc39bfcf6b86ab90d550c6c8', 'bb39ce2711af1c2549141f86554e2f373d97cd77'],
+    ['src/content/page-methodologies.json', 'ab73cd07f0e8d42a69ce7dbb9919ccf6ec05c1df', 'ca2fbf40378687798735953d4168d8ac001304c7'],
+    ['src/content/page-user-manuals.json', '2877810c5ae6d95582acabb5bf3757a0de90ae97', '062b617d63d16df685541b05434d9c3baad36207'],
+    ['src/lib/pageMethodologies.js', '931955f24430f5c138a1bc3b88c1f4319303f156', '4c50e9ddb6cf4d0c77d38b3446cc10dfa3b82c60'],
+    ['src/lib/pageUserManuals.js', '7b08c6517fda069b89016f917c1bd2ad1d464b76', '46cd38162d47c2ede7efab8961759a7db26435c4'],
+    ['tests/variableChargeBuyerScope.test.js', 'f4d6e304fd4f063ddf6b4c523d0fda292a4f9a56', 'aa5518207c18422ffb5ed93835badb54367c6c0f'],
+    ['tests/variableChargeReviewToggle.test.js', 'd8292b94a58f48120330d3e98b78e2b588a3e62e', '25cd7bd9a1d2f6a677e9b485bfe5338fb8d8e6a7'],
+  ],
   'port-clearance-currency-evidence': [
     ['api/_variableCharges.js', '7aec1c552ddbbe18a51a7a4cd5a081ccc6f3a4d4', 'e11bbd804854571df81b691713961a14950b34ac'],
     ['e2e/fixtures/variable-charge-review.jsx', '2d031b11acca9808b98ee31bdf9b088a312fbc5b', 'c8569a1e0f68591dd0c426e4b44cb9543a23aee7'],
