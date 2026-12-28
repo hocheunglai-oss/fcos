@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
-import { verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordinary-reporter-source.mjs';
+import { verifyAlignedNomBPilotDeveeEvidence, verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordinary-reporter-source.mjs';
 import {
-  nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
+  alignedNomBPilotStage, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import {
   EXCEPTION_REVIEW_LIVE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE,
@@ -20,6 +20,44 @@ const reviewed = reviewedRoutineReporterBlobs[pilot.scope];
 const paths = reviewed.map(([path]) => path);
 const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
   { id: 'terms_management', path: '/terms-management' }];
+
+test('aligned pilot is bound to the live GM deployment, disabled in staging and barred from promotion', async () => {
+  const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+  const aligned = alignedNomBPilotStage;
+  const manifestInput = {
+    controllerSha: 'a'.repeat(40),
+    releaseId: routineReporterReleaseId(aligned.candidate.sha),
+    candidate: aligned.candidate,
+    previous: { ...EXCEPTION_REVIEW_LIVE, sha: aligned.previousSha, deploymentId: aligned.previousDeploymentId },
+    paths: reviewedRoutineReporterBlobs[aligned.scope].map(([path]) => path),
+    moduleInventory,
+    publicEnvironment: { VITE_SUPABASE_URL: 'https://' + targets().supabaseProject + '.supabase.co',
+      VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_qualification_only' },
+    runtimeProfile: TRADE_FX_DEDICATED_REPORTER_PROFILE, reportingActorHash, reporterConfigDigest,
+  };
+  const manifest = createManifest(manifestInput);
+  const manifestHash = validateManifest(manifest);
+  assert.deepEqual(tradeFxRuntimeProfileArgs(manifest, manifestHash).filter(value =>
+    value.startsWith('FCOS_ENABLE_NOMINATION_FILING=')), ['FCOS_ENABLE_NOMINATION_FILING=false']);
+  assert.equal(manifest.selection.database, false);
+  assert.equal(manifest.selection.salesforce, false);
+  assert.equal(manifest.selection.modules.length, 18);
+  assert.ok(usesContractRegister(manifest));
+  await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/u);
+  assert.throws(() => createManifest({ ...manifestInput, previous: EXCEPTION_REVIEW_LIVE }), /NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID/u);
+});
+
+test('the aligned pilot cannot use a replacement DEVEE result or a changed cleanup receipt', async () => {
+  const seen = [];
+  await assert.rejects(verifyAlignedNomBPilotDeveeEvidence({
+    route: '/repos/hocheunglai-oss/fcos',
+    github: { read: async path => { seen.push(path); return null; } },
+  }), /NOM_B_DEVEE_EVIDENCE_CHANGED/u);
+  assert.deepEqual(seen, [
+    '/repos/hocheunglai-oss/fcos/deployments/8893527016',
+    '/repos/hocheunglai-oss/fcos/deployments/8893634424',
+  ]);
+});
 
 function sourceFixture() {
   const root = '/repos/hocheunglai-oss/fcos';
