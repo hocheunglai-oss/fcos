@@ -4,9 +4,10 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { verifyAlignedNomBPilotDeveeEvidence, verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordinary-reporter-source.mjs';
 import {
-  alignedNomBPilotStages, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
+  alignedNomBPilotStages, gmDirectCharges, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import {
+  ALIGNED_NOM_B_PILOT_LIVE, ALIGNED_NOM_B_PILOT_QUALIFICATION_ID, NOM_B_PILOT_CSP_QUALIFICATION_ID,
   EXCEPTION_REVIEW_LIVE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE,
   assertOutlookTermsPilotDeployment, isAlignedNomBPilotStage, requireTradeFxRuntimeAdmission, tradeFxRuntimeProfileArgs,
   tradeFxRuntimeProfileBinding, usesContractRegister,
@@ -44,6 +45,22 @@ for (const aligned of alignedNomBPilotStages) test(`${aligned.scope} binds live 
   assert.ok(usesContractRegister(manifest));
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/u);
   assert.throws(() => createManifest({ ...manifestInput, previous: EXCEPTION_REVIEW_LIVE }), /NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID/u);
+});
+
+test('the CSP handover has a distinct qualification identity on the unchanged live application', () => {
+  const input = {
+    candidate: gmDirectCharges.candidate, controllerSha: 'a'.repeat(40), previous: ALIGNED_NOM_B_PILOT_LIVE,
+    paths: [], moduleInventory, publicEnvironment: {
+      VITE_SUPABASE_URL: 'https://' + targets().supabaseProject + '.supabase.co',
+      VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_qualification_only',
+    },
+  };
+  const historical = createManifest({ ...input, releaseId: ALIGNED_NOM_B_PILOT_QUALIFICATION_ID });
+  const successor = createManifest({ ...input, releaseId: NOM_B_PILOT_CSP_QUALIFICATION_ID });
+  assert.notEqual(historical.releaseId, successor.releaseId);
+  assert.equal(historical.build.buildId, successor.build.buildId);
+  assert.notEqual(validateManifest(historical), validateManifest(successor));
+  assert.deepEqual(successor.candidate, historical.candidate);
 });
 
 test('baseline and generic smoke can classify a request before a manifest exists', () => {
