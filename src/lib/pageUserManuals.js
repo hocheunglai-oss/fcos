@@ -128,7 +128,7 @@ export const VARIABLE_CHARGES_USER_MANUAL = Object.freeze({
         'Select the supplier shown in the Supplier Leg.',
         'For every charge, choose Pending, Correct, or Edit Cost.',
         'If editing an extra charge, enter the permitted cost fields and save the change. Existing product lines must be edited in Salesforce.',
-        'Enter one Review Note and choose Approve Supplier Costs when no rows remain Pending.',
+        'Add a note if needed and choose Approve Supplier Costs when no rows remain Pending.',
       ],
     },
     {
@@ -138,7 +138,7 @@ export const VARIABLE_CHARGES_USER_MANUAL = Object.freeze({
         'Review Total Supplier Cost, Total Buyer Charge, and Total Margin.',
         'For every charge, choose Pending, Charge Buyer, or Do Not Charge.',
         'Enter or amend the permitted buyer price in USD when required.',
-        'Enter one Review Note and choose Approve Buyer Charges when no rows remain Pending.',
+        'Add a note if needed and choose Approve Buyer Charges when no rows remain Pending.',
       ],
     },
     {
@@ -149,6 +149,9 @@ export const VARIABLE_CHARGES_USER_MANUAL = Object.freeze({
         'Enter the requested anchorage period, location, Light Dues details, or Port Clearance Extension application count.',
         'Review the supplier statutory HKD amount and USD equivalent, then review the separate buyer default calculated at USD 0.002 per NRT-hour.',
         'Save the statutory evidence separately before approving the affected charge row.',
+        'For a Hong Kong agent, check the preselected costs and buyer choices. Basic Calling Cost defaults to Charge Buyer. The four supporting charges default to Do Not Charge at zero and Charge Buyer above zero.',
+        'If you own both legs, choose Approve Both once for the supplier. Otherwise, approve your assigned leg.',
+        'Check the Buyer Invoice status after approval. If it changes, open the STEM again to see the latest Salesforce result.',
       ],
       note: 'The statutory calculation verifies the charge. It does not overwrite a reviewed supplier or buyer financial amount automatically.',
     },

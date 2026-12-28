@@ -73,7 +73,7 @@ import {
   calculateHongKongAnchorageDues,
 } from '@/lib/anchorageDues';
 import { LIGHT_DUES_CATEGORY_ALL_OTHER, calculateHongKongLightDues } from '@/lib/lightDues';
-import { calculatePortClearance } from '@/lib/hongKongBasicCalling';
+import { BASIC_CALLING_COST, LIGHT_DUES, calculatePortClearance, normalizedChargeProduct } from '@/lib/hongKongBasicCalling';
 import { createLatestRequestGate } from '@/lib/latestRequest';
 import { cn } from '@/lib/utils';
 import {
@@ -99,7 +99,7 @@ import {
 const VIEWS = [
   { id: 'my_tasks', label: 'My Tasks', tone: 'border-blue-300 bg-blue-50 text-blue-900' },
   { id: 'waiting', label: 'Waiting', tone: 'border-amber-300 bg-amber-50 text-amber-900' },
-  { id: 'ready_for_invoice', label: 'Ready for Invoice', tone: 'border-emerald-300 bg-emerald-50 text-emerald-900' },
+  { id: 'ready_for_invoice', label: 'Invoice checks', tone: 'border-slate-300 bg-slate-50 text-slate-800' },
   { id: 'completed', label: 'Completed', tone: 'border-slate-300 bg-slate-50 text-slate-800' },
   { id: 'all_cases', label: 'All Cases', tone: 'border-slate-300 bg-slate-50 text-slate-800' },
 ];
@@ -295,7 +295,11 @@ function caseStatus(caseRow) {
   if (status === 'post_invoice_changes') return 'Invoice Action Required';
   if (status === 'awaiting_delivery') return 'Waiting';
   if (status === 'needs_action') return 'In Review';
-  if (status === 'ready_for_invoice') return 'Ready for Invoice';
+  if (status === 'ready_for_invoice') {
+    const buyer = caseRow.invoiceReadiness?.buyer;
+    if (!buyer?.checked) return 'Invoice check required';
+    return buyer.ready === true ? 'Ready for Invoice' : 'Review required';
+  }
   if (status === 'completed') return 'Completed';
   return VIEWS.find((view) => view.id === status)?.label || status || 'In Review';
 }
@@ -312,17 +316,45 @@ function normalizeReviewRows(lineItems = [], extraCosts = []) {
   ];
 }
 
+function agentChargeChoices(row) {
+  const { item } = row;
+  if (row.sourceType !== 'extra_cost' || !usesHongKongChargeUi(item) || item.hongKongAgentCharge !== true) return null;
+  const draft = initialExtraDraft(item);
+  const pending = { outcome: '', buyerChargeDecision: '' };
+  const product = normalizedChargeProduct(item.productName);
+  const anchorage = item.anchorageVerification;
+  if (draft.cancelled || (draft.pricingType === 'per_unit' && !(finiteNumber(draft.quantity) > 0))
+    || (isHongKongPortClearanceItem(item) && item.portClearance?.complete !== true)
+    || (product === LIGHT_DUES && item.lightDuesVerification?.calculation?.complete !== true)
+    || (isHongKongAnchorageDuesItem(item) && (anchorage?.buyerDefault?.available !== true
+      || finiteNumber(anchorage.buyerDefault.amountUsd) == null
+      || finiteNumber(anchorage.allocationHkd) == null))) return pending;
+
+  const amount = value => (typeof value === 'number' || (typeof value === 'string' && value.trim()))
+    ? finiteNumber(value) : null;
+  const cost = amount(draft.supplierCost);
+  const costAvailable = cost != null && cost >= 0 && !item.agencyFeeSetupMissing
+    && Boolean(draft.requiredInputCurrency) && finiteNumber(item.supplierCurrency?.usdHkdRate) > 0;
+  const buyer = amount(draft.buyerPrice);
+  return {
+    outcome: !item.costReviewApproved && costAvailable ? 'correct' : '',
+    buyerChargeDecision: item.buyerReviewApproved || buyer == null || buyer < 0 ? ''
+      : product === BASIC_CALLING_COST || buyer > 0 ? 'include' : 'exclude',
+  };
+}
+
 function initialReview(row) {
   const item = row.item || {};
+  const choices = agentChargeChoices(row);
   const anchorageBuyerSuggestion = item?.anchorageVerification?.buyerDefault?.available === true
     ? finiteNumber(item.anchorageVerification.buyerDefault.amountUsd)
     : null;
   const recordedBuyerDecision = text(valueOf(item, ['buyerChargeDecision', 'buyer_charge_decision']));
   return {
-    outcome: '',
+    outcome: item.outcome ?? choices?.outcome ?? '',
     reviewed: item.reviewed === true,
     buyerChargeDecision: recordedBuyerDecision
-      || (anchorageBuyerSuggestion != null ? 'include' : buyerDecisionDefaultForItem(item)),
+      || (choices?.buyerChargeDecision ?? (anchorageBuyerSuggestion != null ? 'include' : buyerDecisionDefaultForItem(item))),
     referenceOrNote: text(valueOf(item, ['referenceOrNote', 'reference_or_note', 'reviewNote', 'review_note'])),
     evidenceDocumentIds: Array.isArray(item.evidenceDocumentIds || item.evidence_document_ids)
       ? (item.evidenceDocumentIds || item.evidence_document_ids).map(String)
@@ -340,7 +372,11 @@ function initialExtraDraft(item) {
   // drift when the buyer pays for one fewer application than the supplier.
   const pricingType = portClearance ? 'fixed' : storedPricingType;
   const statutoryDefault = statutorySupplierHkdDefault(item);
-  const storedBuyerPrice = buyerPriceWithAnchorageDefault(item, pricingType);
+  const preserveBuyerPrice = item.hongKongAgentCharge === true && (item.buyerReviewApproved
+    || Boolean(item.buyerChargeDecision || item.buyer_charge_decision));
+  const storedBuyerPrice = preserveBuyerPrice
+    ? (pricingType === 'fixed' ? item.fixedPrice : item.price) ?? ''
+    : buyerPriceWithAnchorageDefault(item, pricingType);
   const portClearanceCalculation = portClearance && item?.portClearance?.complete === true
     ? item.portClearance
     : null;
@@ -354,7 +390,7 @@ function initialExtraDraft(item) {
     ? valueOf(item, ['fixedCost', 'fixed_cost', 'Lumpsum_Cost__c'], '')
     : valueOf(item, ['cost', 'unitCost', 'unit_cost', 'Unit_Cost__c'], '');
   const anchorageBuyerDefault = item?.anchorageVerification?.buyerDefault;
-  const anchorageBuyerSuggestion = anchorageBuyerDefault?.available === true
+  const anchorageBuyerSuggestion = !preserveBuyerPrice && anchorageBuyerDefault?.available === true
     && anchorageBuyerDefault?.applyCalculatedDefault === true
     ? finiteNumber(anchorageBuyerDefault.amountUsd)
     : null;
@@ -374,9 +410,11 @@ function initialExtraDraft(item) {
       : statutoryDefault?.amountHkd ?? valueOf(item, ['supplierCurrency.inputAmount'], null) ?? (pricingType === 'fixed'
       ? valueOf(item, ['fixedCost', 'fixed_cost', 'Lumpsum_Cost__c'], '')
       : valueOf(item, ['cost', 'unitCost', 'unit_cost', 'Unit_Cost__c'], '')),
-    buyerPrice: portClearanceCalculation?.buyerTotalUsd
+    buyerPrice: preserveBuyerPrice ? storedBuyerPrice
+      : item.hongKongAgentCharge && isIncludedBasicCallingItem(item) ? 0
+      : portClearanceCalculation?.buyerTotalUsd
       ?? anchorageBuyerSuggestion
-      ?? (lightDues && finiteNumber(storedBuyerPrice) == null ? 0 : storedBuyerPrice),
+      ?? (lightDues && !item.hongKongAgentCharge && finiteNumber(storedBuyerPrice) == null ? 0 : storedBuyerPrice),
     quantity: portClearance
       ? portClearanceApplicationCount(valueOf(item, ['quantity', 'Quantity__c'], null))
       : valueOf(item, ['quantity', 'Quantity__c'], ''),
@@ -607,7 +645,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
     loadCases();
   }, [loadCases]);
 
-  const loadDetail = useCallback(async (stemId, { force = false } = {}) => {
+  const loadDetail = useCallback(async (stemId, { force = true } = {}) => {
     if (!stemId) return;
     const request = detailRequestGateRef.current.begin(stemId);
     const isActive = () => request.isCurrent() && selectedStemIdRef.current === stemId;
@@ -1294,7 +1332,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
           <h1 className="truncate text-xl font-semibold text-foreground">{caseStemName(activeCase)}</h1>
         </div>
         <div className="flex items-center gap-2">
-          {detail && <Badge variant="outline" className={viewTone(valueOf(activeCase, ['status']))}>{caseStatus(activeCase)}</Badge>}
+          {detail && !detailLoading && <Badge variant="outline" className={viewTone(valueOf(activeCase, ['status']))}>{caseStatus(activeCase)}</Badge>}
           <Button type="button" variant="outline" size="sm" onClick={() => loadDetail(selectedStemId, { force: true })} disabled={detailLoading || saving || Boolean(supplierSavingId)}>
             <RefreshCw className={cn('mr-2 h-4 w-4', detailLoading && 'animate-spin')} /> Refresh
           </Button>
@@ -1471,7 +1509,7 @@ export default function VariableCharges({ onOpenStem = null, initialStemId = '',
         <div>
           <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground"><ClipboardCheck className="h-3.5 w-3.5" /> Payment Collections</div>
           <h1 className="mt-1 text-xl font-semibold text-foreground">Variable Charges</h1>
-          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">See what needs your attention, what is waiting, and what is ready for invoice creation.</p>
+          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">Review outstanding charges. Open a STEM to check Buyer Invoice readiness in Salesforce.</p>
         </div>
         <div className="flex items-center gap-2 self-start">
           <Button type="button" variant="outline" className="gap-2" onClick={() => loadCases({ force: true })} disabled={refreshing || loading}>
@@ -1559,7 +1597,7 @@ function currentStepLabel(value) {
   if (value === 'supplier_costs') return 'Supplier costs';
   if (value === 'buyer_charges') return 'Buyer charges';
   if (value === 'paired_charges') return 'Costs & buyer charges';
-  if (value === 'ready_for_invoices') return 'Ready for invoices';
+  if (value === 'ready_for_invoices') return 'Invoice check';
   if (value === 'invoice_attention') return 'Invoice action required';
   return 'Waiting';
 }
@@ -1574,21 +1612,35 @@ function VariableChargeReviewSkeleton() {
   return <div className="space-y-4" aria-label="Loading Variable Charges review"><Skeleton className="h-28 w-full rounded-xl" /><Skeleton className="h-16 w-full rounded-xl" /><div className="min-w-0 overflow-hidden rounded-xl border border-border"><div className="grid min-w-[960px] grid-cols-2"><Skeleton className="h-40 rounded-none border-r border-border" /><Skeleton className="h-40 rounded-none" /></div>{[0, 1, 2].map((row) => <div key={row} className="grid min-w-[960px] grid-cols-2 border-t border-border"><Skeleton className="h-44 rounded-none border-r border-border" /><Skeleton className="h-44 rounded-none" /></div>)}</div></div>;
 }
 
+function BuyerInvoiceStatus({ caseRow }) {
+  const check = caseRow.invoiceReadiness?.buyer;
+  if (check?.checked !== true) return <span role="status" className="text-amber-800">{check?.reason || 'Buyer invoice check unavailable. Refresh to check again.'}</span>;
+  if (check.ready === true) return <span role="status" className="text-emerald-700">Buyer invoice ready</span>;
+  const blocker = caseRow.supplierRequirements?.find(row => row.supplierId === check.supplierId);
+  const invalidated = blocker?.sides?.buyerCharge?.status === 'invalidated';
+  const supplier = blocker?.supplierName;
+  return <span role="status" className="min-w-0 break-words text-amber-800">
+    <strong>Buyer invoice not ready.</strong>{' '}
+    {invalidated && 'The previous approval is no longer valid. '}
+    {supplier && !check.reason?.includes(supplier) && `${supplier} · `}
+    {check.reason || 'Review the current buyer charges.'}
+  </span>;
+}
+
 function CommonReviewSummary({ caseRow, compact = false }) {
   const deliveryDate = valueOf(caseRow, ['deliveryDate', 'delivery_date']);
   const cost = caseRow.sideProgress?.supplierCosts || {};
   const buyer = caseRow.sideProgress?.buyerCharges || {};
-  const buyerInvoiceReady = caseRow.invoiceReadiness?.buyer?.ready === true;
   const methodology = PAYMENT_COLLECTIONS_METHODOLOGIES['variable-charges'];
   if (compact) return <section aria-label="STEM review status" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-slate-50 px-3 py-2 text-sm">
     <span>{valueOf(caseRow, ['portName'], 'Port not set')}</span>
     <span>{deliveryDate ? 'Delivery' : 'Review starts'} · {formatDate(deliveryDate || valueOf(caseRow, ['actionableOn']))}</span>
     <span>Supplier costs {Number(cost.confirmed || 0)}/{Number(cost.required || 0)}</span>
     <span>Buyer charges {Number(buyer.confirmed || 0)}/{Number(buyer.required || 0)}</span>
-    <span className={buyerInvoiceReady ? 'text-emerald-700' : 'text-slate-600'}>{buyerInvoiceReady ? 'Buyer invoice ready' : 'Buyer invoice not ready'}</span>
+    <BuyerInvoiceStatus caseRow={caseRow} />
     <PageMethodology {...methodology} triggerIcon={Info} iconOnly triggerLabel="Review timing" className="h-6 w-6 rounded-full border-0 bg-transparent p-0 shadow-none" />
   </section>;
-  return <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">{caseRow?.hongKongVariableCharges === true ? <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-900">Hong Kong charge rules</Badge> : null}<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><SummaryField label="Vessel">{valueOf(caseRow, ['vesselName'], 'Not set') || 'Not set'}</SummaryField><SummaryField label="Port">{valueOf(caseRow, ['portName'], 'Not set') || 'Not set'}</SummaryField><SummaryField label={<span className="inline-flex items-center gap-1.5">{deliveryDate ? 'Delivery Date' : 'Review Starts'}<PageMethodology {...methodology} triggerIcon={Info} iconOnly triggerLabel="Review timing" className="h-6 w-6 rounded-full border-0 bg-transparent p-0 shadow-none" /></span>}>{formatDate(deliveryDate || valueOf(caseRow, ['actionableOn'])) === '—' ? 'Not set' : formatDate(deliveryDate || valueOf(caseRow, ['actionableOn']))}</SummaryField><SummaryField label="Next Action">{valueOf(caseRow, ['nextAction', 'workflow.nextAction'], 'Not set') || 'Not set'}</SummaryField></div><div className="border-t border-border pt-3 text-sm font-medium text-foreground"><span>Supplier Costs {Number(cost.confirmed || 0)}/{Number(cost.required || 0)}</span><span className="mx-2 text-muted-foreground">·</span><span>Buyer Charges {Number(buyer.confirmed || 0)}/{Number(buyer.required || 0)}</span><span className="mx-2 text-muted-foreground">·</span><span className={buyerInvoiceReady ? 'text-emerald-700' : 'text-slate-600'}>{buyerInvoiceReady ? 'Buyer Invoice Ready' : 'Buyer Invoice Not Ready'}</span></div></section>;
+  return <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">{caseRow?.hongKongVariableCharges === true ? <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-900">Hong Kong charge rules</Badge> : null}<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><SummaryField label="Vessel">{valueOf(caseRow, ['vesselName'], 'Not set') || 'Not set'}</SummaryField><SummaryField label="Port">{valueOf(caseRow, ['portName'], 'Not set') || 'Not set'}</SummaryField><SummaryField label={<span className="inline-flex items-center gap-1.5">{deliveryDate ? 'Delivery Date' : 'Review Starts'}<PageMethodology {...methodology} triggerIcon={Info} iconOnly triggerLabel="Review timing" className="h-6 w-6 rounded-full border-0 bg-transparent p-0 shadow-none" /></span>}>{formatDate(deliveryDate || valueOf(caseRow, ['actionableOn'])) === '—' ? 'Not set' : formatDate(deliveryDate || valueOf(caseRow, ['actionableOn']))}</SummaryField><SummaryField label="Next Action">{valueOf(caseRow, ['nextAction', 'workflow.nextAction'], 'Not set') || 'Not set'}</SummaryField></div><div className="border-t border-border pt-3 text-sm font-medium text-foreground"><span>Supplier Costs {Number(cost.confirmed || 0)}/{Number(cost.required || 0)}</span><span className="mx-2 text-muted-foreground">·</span><span>Buyer Charges {Number(buyer.confirmed || 0)}/{Number(buyer.required || 0)}</span><span className="mx-2 text-muted-foreground">·</span><BuyerInvoiceStatus caseRow={caseRow} /></div></section>;
 }
 
 function MarginAmount({ value, currency = 'USD', unavailableReason = '' }) {
@@ -1790,8 +1842,11 @@ function PairedChargeRow({ row, review, draft, currency, companyRate, canCostEdi
   const buyerOnlyBasicCalling = row.item?.buyerOnlyBasicCalling === true;
   const removable = row.sourceType === 'extra_cost' && row.item?.managedBasicCallingBundle !== true && !buyerOnlyBasicCalling;
   const buyerDecisionOptions = buyerDecisionOptionsForItem(row.item);
-  const displayedBuyerRate = buyerAmountWithAnchorageDecision(row.item, review.buyerChargeDecision, values.buyerRate);
-  const displayedBuyerTotal = buyerAmountWithAnchorageDecision(row.item, review.buyerChargeDecision, values.buyerTotal);
+  // A confirmed leg has a stored amount but may have no draft decision on reopen.
+  const displayAmount = amount => buyerApproved && row.item.hongKongAgentCharge
+    ? amount : buyerAmountWithAnchorageDecision(row.item, review.buyerChargeDecision, amount);
+  const displayedBuyerRate = displayAmount(values.buyerRate);
+  const displayedBuyerTotal = displayAmount(values.buyerTotal);
   const displayedMargin = values.supplierTotal != null && displayedBuyerTotal != null ? displayedBuyerTotal - values.supplierTotal : null;
   const unavailableReason = values.pricingType === 'per_unit' && values.quantity == null ? 'Quantity is unavailable.' : 'The Salesforce total is unavailable.';
   const removeCharge = () => {
@@ -1932,11 +1987,11 @@ function PairedReviewWorkspace({ tab, onTabChange, gmSaving, saveError, gmReason
     </section>
   );
   if (tab === 'review') return <section className="space-y-3">
-    <div className="grid grid-cols-2 gap-3"><div className="rounded-lg border bg-slate-50 p-3"><div className="font-semibold">Supplier leg · {supplierName}</div><div className="text-sm">{sideStatusLabel(costSide)} · {canSubmitCost ? 'Ready to review' : 'Needs attention'}</div><div className="text-sm font-semibold">{formatMoney(financials.supplierCostTotal, financials.currency || currency)}</div></div><div className="rounded-lg border bg-slate-50 p-3"><div className="font-semibold">Buyer leg · {caseRow.buyerAccountName || 'Not set'}</div><div className="text-sm">{sideStatusLabel(buyerSide)} · {buyerReady ? 'Ready to review' : 'Needs attention'}</div><div className="text-sm font-semibold">{formatMoney(financials.buyerChargeTotal, financials.currency || currency)}</div></div></div>
+    <div className="grid grid-cols-2 gap-3"><div className="rounded-lg border bg-slate-50 p-3"><div className="font-semibold">Supplier leg · {supplierName}</div><div className="text-sm">{sideStatusLabel(costSide)}{costSide.status !== 'verified' && (canSubmitCost ? ' · Ready to review' : ' · Needs attention')}</div><div className="text-sm font-semibold">{formatMoney(financials.supplierCostTotal, financials.currency || currency)}</div></div><div className="rounded-lg border bg-slate-50 p-3"><div className="font-semibold">Buyer leg · {caseRow.buyerAccountName || 'Not set'}</div><div className="text-sm">{sideStatusLabel(buyerSide)}{buyerSide.status !== 'verified' && (buyerReady ? ' · Ready to review' : ' · Needs attention')}</div><div className="text-sm font-semibold">{formatMoney(financials.buyerChargeTotal, financials.currency || currency)}</div></div></div>
     {supplierControl}
     {blockers.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><strong>Before approval</strong><ul className="list-disc pl-5">{blockers.slice(0, 2).map((message) => <li key={message}>{message}</li>)}</ul><Button type="button" variant="outline" size="sm" onClick={() => onTabChange('charges')}>Edit charges</Button></div>}
     {gmReviewPanel}
-    <div className="sticky bottom-0 z-10 flex items-center justify-between gap-3 border-t bg-background p-3"><Button type="button" variant="outline" onClick={() => onTabChange('charges')}>Back to charges</Button><span className="text-sm text-muted-foreground">{blockers.length ? `${blockers.length} item(s) need attention` : 'Ready for approval'}</span><Button type="button" onClick={() => onApprove(['cost', 'buyer_charge'])} disabled={!canApproveBoth || busy || Boolean(lightDuesBlocker) || !canSubmitCost || !buyerReady || !additionsCostReady || !additionsBuyerReady || !rows.length}>Approve Both</Button>{!canApproveBoth && canCostEdit && costSide.status !== 'verified' && <Button type="button" variant="outline" disabled={busy || Boolean(lightDuesBlocker) || !canSubmitCost || !additionsCostReady} onClick={() => onApprove(['cost'])}>Approve Supplier Costs</Button>}{!canApproveBoth && canBuyerEdit && buyerSide.status !== 'verified' && <Button type="button" variant="outline" disabled={busy || Boolean(lightDuesBlocker) || !buyerReady || !additionsBuyerReady} onClick={() => onApprove(['buyer_charge'])}>Approve Buyer Charges</Button>}</div>
+    <div className="sticky bottom-0 z-10 flex items-center justify-between gap-3 border-t bg-background p-3"><Button type="button" variant="outline" onClick={() => onTabChange('charges')}>Back to charges</Button><span className="text-sm text-muted-foreground">{blockers.length ? `${blockers.length} item(s) need attention` : costSide.status === 'verified' && buyerSide.status === 'verified' ? 'Both legs approved' : 'Ready for approval'}</span><Button type="button" onClick={() => onApprove(['cost', 'buyer_charge'])} disabled={!canApproveBoth || busy || Boolean(lightDuesBlocker) || !canSubmitCost || !buyerReady || !additionsCostReady || !additionsBuyerReady || !rows.length}>Approve Both</Button>{!canApproveBoth && canCostEdit && costSide.status !== 'verified' && <Button type="button" variant="outline" disabled={busy || Boolean(lightDuesBlocker) || !canSubmitCost || !additionsCostReady} onClick={() => onApprove(['cost'])}>Approve Supplier Costs</Button>}{!canApproveBoth && canBuyerEdit && buyerSide.status !== 'verified' && <Button type="button" variant="outline" disabled={busy || Boolean(lightDuesBlocker) || !buyerReady || !additionsBuyerReady} onClick={() => onApprove(['buyer_charge'])}>Approve Buyer Charges</Button>}</div>
   </section>;
   const comparison = <section className="space-y-2"><h2 className="font-semibold">Charges by leg</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-slate-100"><tr><th className="p-2">Charge</th><th className="p-2">Pricing basis</th><th className="p-2">Supplier cost</th><th className="p-2">Buyer charge</th></tr></thead><tbody>{displayedRows.map((row) => { const draft = row.sourceType === 'extra_cost' ? extraDrafts[row.sourceId] || initialExtraDraft(row.item) : null; const values = rowFinancials(row, draft, currency); return <tr key={row.key} className="border-b"><td className="p-2 font-medium">{itemLabel(row)}</td><td className="p-2">{values.pricingType === 'per_unit' ? 'Per unit' : 'Fixed'}</td><td className="p-2">{values.supplierTotal == null ? 'Needs details' : formatMoney(values.supplierTotal, currency)}</td><td className="p-2">{values.buyerTotal == null ? 'Needs details' : formatMoney(values.buyerTotal, currency)}</td></tr>; })}</tbody></table></div>{pageCount > 1 && <div className="flex items-center justify-end gap-3 text-xs"><Button type="button" size="sm" variant="outline" disabled={safePage === 0} onClick={() => setChargePage(safePage - 1)}>Previous charges</Button><span>{safePage + 1} of {pageCount}</span><Button type="button" size="sm" variant="outline" disabled={safePage + 1 === pageCount} onClick={() => setChargePage(safePage + 1)}>Next charges</Button></div>}{supplierControl}</section>;
   const detailedWorkspace = <section className="space-y-3">{blockers.length > 0 && <div className="rounded-lg border bg-muted/30 p-3 text-sm"><p className="font-medium">Before approval</p><ul className="mt-1 list-disc pl-5">{blockers.map((message) => <li key={message}>{message}</li>)}</ul></div>}<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3"><div className="text-sm font-medium">Total Margin</div><MarginAmount value={financials.margin} currency={financials.currency || currency} unavailableReason={financials.blockingReason} /></div><div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm [scrollbar-gutter:stable]"><div className="min-w-[960px]"><div className="grid grid-cols-2"><div className="border-r-2 border-slate-300"><LegHeader leg="Supplier Leg" name={supplierName} nameControl={supplierControl} traderLabel="Supplier Trader" side={costSide} paymentTerm={supplierPaymentTerm} editable={canCostEdit} assignmentSaving={assignmentSaving} amendSaving={amendSaving} onAmend={() => onAmend(['cost'], 'Amend Supplier Costs')} onAssign={(target) => onAssign(['cost'], target)} /></div><div><LegHeader leg="Buyer Leg" name={caseRow.buyerAccountName || 'Not set'} traderLabel="Buyer Trader" side={buyerSide} paymentTerm={buyerPaymentTerm} buyer editable={canBuyerEdit} assignmentSaving={assignmentSaving} amendSaving={amendSaving} onAmend={() => onAmend(['buyer_charge'], 'Amend Buyer Charges')} onAssign={(target) => onAssign(['buyer_charge'], target)} /></div></div><div className="grid grid-cols-2 border-t border-slate-300"><div className="border-r-2 border-slate-300 bg-slate-50/60 px-4 py-2"><Button type="button" variant="outline" size="sm" onClick={onAdd} disabled={!canCostEdit || costSide.status === 'verified' || busy} title={!canCostEdit ? 'Only the current Supplier Leg reviewer can add an extra cost.' : costSide.status === 'verified' ? 'Approved Supplier costs must be reopened before adding an extra cost.' : undefined}><PackagePlus className="mr-2 h-4 w-4" />Add Extra Cost</Button></div><div className="bg-blue-50/20" /></div>{tab === 'legacy' && anchorage && <AnchorageDuesPanel evidence={anchorage} drafts={anchorageDrafts} canEdit={canSaveAnchorage} saving={anchorageSaving} onChange={onAnchorageChange} onSave={onSaveAnchorage} />}{rows.length ? rows.map((row) => <PairedChargeRow key={row.key} row={row} review={reviews[row.key] || initialReview(row)} draft={row.sourceType === 'extra_cost' ? extraDrafts[row.sourceId] || initialExtraDraft(row.item) : null} currency={currency} companyRate={caseRow?.variableChargeSettings?.usdHkdRate} canCostEdit={canCostEdit && costSide.status !== 'verified'} canBuyerEdit={canBuyerEdit && buyerSide.status !== 'verified'} instanceUrl={salesforceInstanceUrl} onReviewChange={(patch) => onReviewChange(row.key, patch)} onDraftChange={(patch) => onDraftChange(row.sourceId, patch)} />) : <div className="border-t border-border px-4 py-10 text-center text-sm text-muted-foreground">No active charges for this supplier</div>}{addDrafts.map((draft) => <PairedNewChargeRow key={draft.localId} draft={draft} products={products} currency={currency} canCostEdit={canCostEdit && costSide.status !== 'verified'} canBuyerEdit={canBuyerEdit && buyerSide.status !== 'verified'} commonOwner={commonOwner} onChange={(patch) => onAddDraftChange(draft.localId, patch)} onRemove={() => onRemoveAdd(draft.localId)} />)}<p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">* Required fields</p><div className="grid grid-cols-2 border-t-2 border-slate-300"><footer className="space-y-3 border-r-2 border-slate-300 bg-slate-50/30 p-4"><div className="space-y-2"><RequiredLabel required={false} htmlFor={`supplier-review-note-${activeSupplierId}`}>Review Note</RequiredLabel><Textarea id={`supplier-review-note-${activeSupplierId}`} value={supplierNote} onChange={(event) => onSupplierNote(event.target.value.slice(0, 1000))} disabled={!canCostEdit || costSide.status === 'verified' || busy} /></div>{files.length > 0 && <OptionalEvidence files={files} selectedIds={rows[0] ? reviews[rows[0].key]?.evidenceDocumentIds || [] : []} disabled={!canCostEdit || costSide.status === 'verified' || busy} onToggle={onToggleEvidence} />}{tab === 'legacy' && !canApproveBoth && <div className="flex justify-end"><Button type="button" onClick={() => onApprove(['cost'])} disabled={!canCostEdit || costSide.status === 'verified' || busy || Boolean(lightDuesBlocker) || !canSubmitCost || !additionsCostReady || !rows.length}>{supplierSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Approve Supplier Costs</Button></div>}</footer><footer className="space-y-3 bg-blue-50/20 p-4"><div className="space-y-2"><RequiredLabel required={false} htmlFor={`buyer-review-note-${activeSupplierId}`}>Review Note</RequiredLabel><Textarea id={`buyer-review-note-${activeSupplierId}`} value={buyerNote} onChange={(event) => onBuyerNote(event.target.value.slice(0, 1000))} disabled={!canBuyerEdit || buyerSide.status === 'verified' || busy} /></div>{tab === 'legacy' && !canApproveBoth && <div className="flex justify-end"><Button type="button" onClick={() => onApprove(['buyer_charge'])} disabled={!canBuyerEdit || buyerSide.status === 'verified' || busy || Boolean(lightDuesBlocker) || !buyerReady || !rows.length}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Approve Buyer Charges</Button></div>}</footer></div>{tab === 'legacy' && canApproveBoth && <div className="flex justify-center border-t border-border bg-background p-4"><Button type="button" onClick={() => onApprove(['cost', 'buyer_charge'])} disabled={busy || Boolean(lightDuesBlocker) || !canSubmitCost || !buyerReady || !additionsCostReady || !additionsBuyerReady || !rows.length}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Approve Both</Button></div>}</div></div></section>;
@@ -1953,7 +2008,7 @@ function GuidedProgress({ currentStep, progress = {} }) {
   const steps = [
     { id: 'supplier_costs', label: 'Supplier costs', state: progress.supplierCosts },
     { id: 'buyer_charges', label: 'Buyer charges', state: progress.buyerCharges },
-    { id: 'ready_for_invoices', label: 'Ready for invoices', state: progress.readyForInvoices },
+    { id: 'ready_for_invoices', label: 'Invoice check', state: progress.readyForInvoices },
   ];
   return <ol className="grid gap-2 rounded-xl border border-border bg-card p-3 sm:grid-cols-3">{steps.map((step, index) => { const complete = step.state === 'complete'; const active = step.id === currentStep || step.state === 'current'; return <li key={step.id} className={cn('flex items-center gap-3 rounded-lg px-3 py-2 text-sm', active && 'bg-blue-50 text-blue-950')}><span className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold', complete ? 'border-emerald-600 bg-emerald-600 text-white' : active ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-500')}>{complete ? <CheckCircle2 className="h-4 w-4" /> : index + 1}</span><span className={cn(active || complete ? 'font-semibold' : 'text-muted-foreground')}>{step.label}</span></li>; })}</ol>;
 }
@@ -2021,6 +2076,9 @@ function ExtraCostFields({ id, value, disabled, supplierStage = false, buyerStag
 function PostInvoiceResolution({ value, disabled, saving, onChange, onSave }) { return <section className="space-y-3 rounded-lg border border-rose-300 bg-rose-50 p-4"><h2 className="text-sm font-semibold text-rose-950">Invoice already issued—action required</h2><div className="space-y-2"><RequiredLabel>Resolution</RequiredLabel><Select value={value.resolution} onValueChange={(resolution) => onChange({ resolution })} disabled={disabled || saving}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{POST_INVOICE_RESOLUTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><Label htmlFor="post-invoice-note">Resolution Note (Optional)</Label><Textarea id="post-invoice-note" value={value.note} onChange={(event) => onChange({ note: event.target.value })} disabled={disabled || saving} /></div><Button type="button" variant="outline" onClick={onSave} disabled={disabled || saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save Resolution</Button></section>; }
 
 export const variableChargeUiInternals = Object.freeze({
+  initialReview,
+  caseStatus,
+  BuyerInvoiceStatus,
   initialAddDraft,
   initialExtraDraft,
   supplierCostReviewState,

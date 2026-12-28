@@ -22,6 +22,48 @@ test.describe('variable charge review draft transitions', () => {
 
   test.skip(process.env.FCOS_E2E_VARIABLE_CHARGE_FIXTURE !== '1', 'Opt-in local fixture with all operations stubbed.');
 
+  test('Hong Kong agent defaults are editable until a single explicit paired approval and fresh check', async ({ page }) => {
+    await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=hk-agent');
+    await expect(page.getByText(/Buyer invoice not ready/)).toBeVisible();
+    await edit(page);
+    const decision = (name, value) => page.getByRole('group', { name, exact: true })
+      .getByRole('button', { name: value, exact: true });
+    for (const name of ['BASIC CALLING COST', 'AGENCY FEE', 'Port Clearance Fee', 'LIGHT DUES', 'ANCHORAGE DUES']) {
+      await expect(decision(name + ' supplier review', 'Correct')).toHaveAttribute('aria-pressed', 'true');
+    }
+    for (const name of ['AGENCY FEE', 'Port Clearance Extension', 'LIGHT DUES', 'ANCHORAGE DUES']) {
+      await expect(decision(name + ' buyer review', 'Do Not Charge')).toHaveAttribute('aria-pressed', 'true');
+    }
+    await expect(decision('BASIC CALLING COST buyer review', 'Charge Buyer')).toHaveAttribute('aria-pressed', 'true');
+    await decision('ANCHORAGE DUES buyer review', 'Charge Buyer').click();
+    await done(page);
+    await edit(page);
+    await expect(decision('ANCHORAGE DUES buyer review', 'Charge Buyer')).toHaveAttribute('aria-pressed', 'true');
+    await decision('ANCHORAGE DUES buyer review', 'Do Not Charge').click();
+    await toApproval(page);
+    expect(await page.evaluate(() => window.variableChargeFixture)).toMatchObject({ requests: [], statutorySaves: [], gmReviews: [] });
+    await page.getByRole('button', { name: 'Approve Both', exact: true }).click();
+    await expect(page.getByText('Buyer invoice ready', { exact: true })).toBeVisible();
+    const requests = await page.evaluate(() => window.variableChargeFixture.requests);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].cost.rowOutcomes.map(row => row.outcome)).toEqual(Array(5).fill('correct'));
+    expect(requests[0].buyerCharge.rowChargeDecisions.filter(row => row.decision === 'include'))
+      .toEqual([expect.objectContaining({ sourceId: 'a042x0000000001AAA' })]);
+    await expect(page.getByText('Both legs approved')).toBeVisible();
+    await back(page);
+    await edit(page);
+    await expect(page.getByRole('status', { name: 'ANCHORAGE DUES buyer review approved' })).toBeVisible();
+  });
+
+  test('reopening a confirmed agent charge shows the saved buyer amount even without a draft choice', async ({ page }) => {
+    await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=hk-agent-approved');
+    await edit(page);
+    const row = page.locator('article').filter({ has: page.getByRole('heading', { name: 'ANCHORAGE DUES', exact: true }) });
+    await expect(row.getByRole('status', { name: 'ANCHORAGE DUES buyer review approved' })).toBeVisible();
+    await expect(row.getByText('USD 12.34', { exact: true }).first()).toBeVisible();
+    expect(await page.evaluate(() => window.variableChargeFixture.requests)).toEqual([]);
+  });
+
   test('Approve Both records the missing HKD conversion when Port Clearance is marked Correct', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=port-clearance-conversion');
     await edit(page);

@@ -1083,6 +1083,10 @@ function serializeLiveRow(row, kind, settings = { usdHkdRate: null, revision: nu
   const productName = hongKongDelivery ? displayChargeProductName(sourceProductName) : sourceProductName;
   const productKey = canonicalChargeProduct(sourceProductName);
   const supplierAccount = options.accountsById?.get(supplierId);
+  const hongKongAgentCharge = hongKongDelivery && kind === 'extra_cost'
+    && supplierAccount?.Is_Agent__c === true && supplierAccount.Inactive_Suspended__c !== true
+    && row.Cancelled__c !== true && row.Product2Id__r?.IsActive !== false
+    && (productKey === BASIC_CALLING_COST || isBasicCallingSupport(productKey) || isAnchorageDuesRow(row));
   const agentCurrency = hongKongDelivery ? configuredAgentCurrency(supplierAccount) : null;
   const basicCallingBundleSupport = hongKongDelivery && kind === 'extra_cost'
     && isBasicCallingBundleSupportRow(row, options.basicCallingSupplierIds);
@@ -1176,6 +1180,8 @@ function serializeLiveRow(row, kind, settings = { usdHkdRate: null, revision: nu
     readOnly: kind === 'line_item', cancelled: row.Cancelled__c === true,
     managedBasicCallingBundle,
     basicCallingBundleSupport,
+    hongKongAgentCharge,
+    agencyFeeSetupMissing: hongKongAgentCharge && basicCallingBundleSupport && productKey === AGENCY_FEE && !accountAgencyFee,
     bundleSequence: kind === 'extra_cost' ? row.Hong_Kong_Bundle_Sequence__c ?? basicCallingSequence(productName) : null,
     bundleSourceId: kind === 'extra_cost' ? row.Hong_Kong_Bundle_Source__c || null : null,
     buyerOnlyBasicCalling,
@@ -1337,7 +1343,7 @@ function plainLanguageWorkflow(caseRow) {
       : awaiting ? reviewTimingAction
         : supplierStep ? (isMyTask ? `Confirm ${currentSupplier?.supplierName || 'supplier'} costs` : `Waiting for ${responsiblePerson}`)
           : buyerStep ? (isMyTask ? 'Approve buyer charges' : `Waiting for ${responsiblePerson}`)
-            : status === 'ready_for_invoice' ? 'Ready for invoice creation' : status === 'completed' ? 'Completed' : 'Waiting';
+            : status === 'ready_for_invoice' ? 'Open to check invoice readiness' : status === 'completed' ? 'Completed' : 'Waiting';
     return {
       simplifiedQueue, currentStep, isMyTask, responsiblePerson, nextAction,
       progress: {
@@ -1386,7 +1392,7 @@ function plainLanguageWorkflow(caseRow) {
   else if (myCost) nextAction = `Confirm ${myCost.supplierName} costs`;
   else if (myBuyerCharge) nextAction = `Confirm ${myBuyerCharge.supplierName} buyer charges`;
   else if (supplierStep || buyerStep) nextAction = `Waiting for ${responsiblePerson}`;
-  else if (status === 'ready_for_invoice') nextAction = 'Ready for invoice creation';
+  else if (status === 'ready_for_invoice') nextAction = 'Open to check invoice readiness';
   else if (status === 'completed') nextAction = 'Completed';
   return {
     simplifiedQueue,
@@ -1536,7 +1542,9 @@ function serializeCase(live, stored, profile, gm, dueDate, sideRows = [], profil
     },
     invoiceReadiness: {
       buyer: {
-        ready: live.stem.Variable_Charges_Confirmed__c === true && verifiedBuyerCount === supplierRequirements.length,
+        // Queue counts are a snapshot. Only the Salesforce invoice check can authorize a ready label.
+        checked: false,
+        ready: false,
         confirmed: verifiedBuyerCount,
         required: supplierRequirements.length,
       },
@@ -1941,16 +1949,58 @@ export async function variableChargeOptions(_body, context) {
   };
 }
 
+async function readBuyerInvoiceReadiness(stemId, request = sfRequest) {
+  const unavailable = { checked: false, ready: false, supplierId: null,
+    reason: 'Buyer invoice check unavailable. Refresh to check again.' };
+  if (!SALESFORCE_ID.test(stemId)) return unavailable;
+  try {
+    const result = await request(`/apexrest/fcos/variable-charges/${encodeURIComponent(stemId)}/buyer-readiness`, {
+      readOnly: true, signal: AbortSignal.timeout(8000),
+    });
+    if (result?.success !== true || result.stemId !== stemId || typeof result.buyerInvoiceReady !== 'boolean'
+      || (result.supplierId != null && !SALESFORCE_ID.test(result.supplierId))) return unavailable;
+    const reason = typeof result.message === 'string' ? text(result.message, 600) : '';
+    if (result.buyerInvoiceReady) {
+      if (reason || result.supplierId != null) return unavailable;
+      return { checked: true, ready: true, supplierId: null, reason: null };
+    }
+    if (!reason || reason.startsWith('Invoice readiness could not be checked')) return unavailable;
+    return { checked: true, ready: false, supplierId: result.supplierId ?? null, reason };
+  } catch {
+    // A failed read must neither undo a successful confirmation nor imply that a retry of the write is needed.
+    return unavailable;
+  }
+}
+
+function applyBuyerInvoiceReadiness(current, readiness) {
+  const buyer = current.invoiceReadiness.buyer;
+  // A concurrent change between the list of suppliers and the separate Salesforce read
+  // can make the two snapshots disagree. Never label the earlier snapshot ready.
+  const inconsistent = readiness.ready && (!current.confirmed || buyer.confirmed !== buyer.required);
+  Object.assign(buyer, inconsistent
+    ? { checked: false, ready: false, supplierId: null, reason: 'The review changed. Refresh the invoice check.' }
+    : readiness);
+  if (current.status !== 'ready_for_invoice') return;
+  if (current.currentStep === 'ready_for_invoices') {
+    current.nextAction = buyer.ready ? 'Ready for invoice creation'
+      : buyer.checked ? 'Review buyer charges' : 'Refresh the invoice check';
+    current.workflow.nextAction = current.nextAction;
+  }
+  if (!buyer.ready) current.workflow.progress.readyForInvoices = 'waiting';
+}
+
 export async function getVariableChargeDetail(body, context) {
   const live = await liveCaseForStem(body?.stemId, context);
-  const [{ cases }, files, options, settings] = await Promise.all([
+  const [{ cases }, files, options, settings, readiness] = await Promise.all([
     serializeCases(context.client, [live], context.profile),
     linkedSalesforceFiles(live),
     variableChargeOptions({}, context),
     isHongKongStem(live.stem)
       ? variableChargeSettings(context.client)
       : Promise.resolve({ usdHkdRate: null, revision: null, updatedAt: null }),
+    readBuyerInvoiceReadiness(live.stem.Id),
   ]);
+  applyBuyerInvoiceReadiness(cases[0], readiness);
   const bundleSupplierIds = basicCallingSupplierIds(live);
   const serializeOptions = {
     hongKongDelivery: isHongKongStem(live.stem),
@@ -3664,7 +3714,8 @@ export async function confirmVariableChargeSides(body, context) {
       if (/changed after it was opened|revision/i.test(error.message || '')) throw httpError(error.message, 409, 'SIDE_REVISION_CONFLICT');
       throw error;
     }
-    const result = { stemId, supplierId, sides: data?.sides || [], operationId, buyerInvoiceReady: salesforceResult?.buyerConfirmed === true };
+    // The caller reloads detail after approval to check the current Salesforce inputs.
+    const result = { stemId, supplierId, sides: data?.sides || [], operationId, buyerChargesConfirmed: salesforceResult?.buyerConfirmed === true };
     await completeOperation(context.client, operationId, 'succeeded', { stemId, supplierId, status: 'verified' });
     return result;
   } catch (error) {
@@ -4028,6 +4079,8 @@ export const variableChargeInternals = {
   assertAgentCostCurrencyReady,
   sha256,
   serializeLiveRow,
+  readBuyerInvoiceReadiness,
+  applyBuyerInvoiceReadiness,
   supplierDualCurrencySummary,
   buyerInvoiceCurrencySupport,
   optionalBuyerInvoiceCurrencyField,
