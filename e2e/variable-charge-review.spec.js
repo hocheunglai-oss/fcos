@@ -7,13 +7,10 @@ test.describe('variable charge review draft transitions', () => {
   const review = (page) => page.getByRole('button', { name: 'Continue to review' }).click();
   const back = (page) => page.getByRole('button', { name: 'Back to charges' }).click();
   const gmBoth = async (page, reason) => {
-    await review(page);
-    if (reason) await page.getByRole('textbox', { name: 'Reason for both legs (optional)' }).fill(reason);
-    await page.getByRole('button', { name: 'Review Both Legs as GM' }).click();
-    await expect(page.getByText('GM review active for both legs.')).toBeVisible();
-    expect(await page.evaluate(() => window.variableChargeFixture.requests)).toEqual([]);
-    await back(page);
     await edit(page);
+    await expect(page.getByText(/GM Review · Assigned to/)).toHaveCount(2);
+    if (reason) await page.getByRole('textbox', { name: 'Reason for both legs (optional)' }).fill(reason);
+    expect(await page.evaluate(() => window.variableChargeFixture)).toMatchObject({ requests: [], gmReviews: [] });
   };
   const toApproval = async (page) => {
     await done(page);
@@ -46,6 +43,8 @@ test.describe('variable charge review draft transitions', () => {
     await expect(page.getByText('Buyer invoice ready', { exact: true })).toBeVisible();
     const requests = await page.evaluate(() => window.variableChargeFixture.requests);
     expect(requests).toHaveLength(1);
+    expect(await page.evaluate(() => window.variableChargeFixture.gmReviews)).toEqual([]);
+    expect(requests[0]).not.toHaveProperty('gmReviewId');
     expect(requests[0].cost.rowOutcomes.map(row => row.outcome)).toEqual(Array(5).fill('correct'));
     expect(requests[0].buyerCharge.rowChargeDecisions.filter(row => row.decision === 'include'))
       .toEqual([expect.objectContaining({ sourceId: 'a042x0000000001AAA' })]);
@@ -162,7 +161,7 @@ test.describe('variable charge review draft transitions', () => {
     }));
   });
 
-  test('GM unlocks both legs inside the read-only charge editor without approving', async ({ page }) => {
+  test('GM can edit both legs directly without approving or changing the assigned traders', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html');
     await edit(page);
     const dialog = page.getByRole('dialog', { name: 'Edit charges and review notes' });
@@ -172,17 +171,98 @@ test.describe('variable charge review draft transitions', () => {
     const chargeBuyer = buyer.getByRole('button', { name: 'Charge Buyer', exact: true });
     const supplierNote = dialog.locator('#supplier-review-note-0012x0000000001AAA');
     const buyerNote = dialog.locator('#buyer-review-note-0012x0000000001AAA');
-    for (const control of [editCost, chargeBuyer, supplierNote, buyerNote]) await expect(control).toBeDisabled();
-
-    await dialog.getByRole('textbox', { name: 'Reason for both legs (optional)' }).fill('Review both legs');
-    await dialog.getByRole('button', { name: 'Review Both Legs as GM' }).click();
-    await expect(dialog.getByRole('status')).toHaveText('GM review active for both legs.');
     for (const control of [editCost, chargeBuyer, supplierNote, buyerNote]) await expect(control).toBeEnabled();
-    const { requests, statutorySaves, gmReviews } = await page.evaluate(() => window.variableChargeFixture);
-    expect(gmReviews).toEqual([expect.objectContaining({ gmOverrideReason: 'Review both legs' })]);
-    expect(requests).toEqual([]);
-    expect(statutorySaves).toEqual([]);
+    for (const name of ['cost trader', 'buyer trader']) await expect(dialog.getByText('GM Review · Assigned to ' + name)).toBeVisible();
+    await expect(dialog.getByText(/View Only|Review Both Legs as GM/)).toHaveCount(0);
+    await toApproval(page);
+    await expect(page.getByRole('button', { name: 'Approve Both' })).toBeDisabled();
+    expect(await page.evaluate(() => window.variableChargeFixture)).toMatchObject({ requests: [], statutorySaves: [], gmReviews: [] });
   });
+
+  for (const scenario of ['viewer', 'partial', 'unsynchronized']) {
+    test(scenario + ' cannot unlock both legs', async ({ page }) => {
+      await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=' + scenario);
+      await edit(page);
+      await expect(page.getByRole('button', { name: 'Edit Cost', exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Charge Buyer', exact: true })).toBeDisabled();
+      await expect(page.getByText(/View Only · Assigned to/)).toHaveCount(2);
+      await toApproval(page);
+      await expect(page.getByRole('button', { name: 'Approve Both' })).toBeDisabled();
+      expect(await page.evaluate(() => window.variableChargeFixture)).toMatchObject({ requests: [], gmReviews: [] });
+    });
+  }
+
+  for (const scenario of ['survey', 'split']) {
+    test(scenario + ' lets the GM review one charge and submit both decisions together', async ({ page }) => {
+      await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=' + scenario);
+      await gmBoth(page);
+      await page.getByRole('button', { name: 'Correct', exact: true }).click();
+      await page.getByRole('button', { name: 'Do Not Charge', exact: true }).click();
+      await toApproval(page);
+      expect(await page.evaluate(() => window.variableChargeFixture.gmReviews)).toEqual([]);
+      await page.getByRole('button', { name: 'Approve Both' }).click();
+      await expect.poll(() => page.evaluate(() => window.variableChargeFixture.requests.length)).toBe(1);
+      const { gmReviews, requests } = await page.evaluate(() => window.variableChargeFixture);
+      expect(gmReviews).toHaveLength(1);
+      expect(requests[0]).toMatchObject({ gmReviewBoth: true, gmReviewId: gmReviews[0].operationId, gmOverrideReason: null,
+        cost: { rowOutcomes: [{ outcome: 'correct' }] }, buyerCharge: { rowChargeDecisions: [{ decision: 'exclude' }] } });
+    });
+  }
+
+  test('switching suppliers clears the previous GM reason', async ({ page }) => {
+    await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=other-supplier');
+    await gmBoth(page, 'First supplier only');
+    await toApproval(page);
+    await page.getByRole('combobox').filter({ hasText: 'Test supplier' }).click();
+    await page.getByRole('option', { name: /Second supplier/ }).click();
+    await expect(page.getByRole('textbox', { name: 'Reason for both legs (optional)' })).toHaveValue('');
+    expect(await page.evaluate(() => window.variableChargeFixture)).toMatchObject({ requests: [], gmReviews: [] });
+  });
+
+  for (const scenario of ['gm-denied', 'gm-wrong-id', 'gm-missing-id']) {
+    test(scenario + ' prevents approval even with a reason', async ({ page }) => {
+      await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=' + scenario);
+      await review(page);
+      await page.getByRole('textbox', { name: 'Reason for both legs (optional)' }).fill('Checked both');
+      await page.getByRole('button', { name: 'Approve Both' }).click();
+      await expect(page.getByText(/GM permission no longer active|Unable to verify the GM audit record/).first()).toBeVisible();
+      const { requests, gmReviews } = await page.evaluate(() => window.variableChargeFixture);
+      expect(gmReviews).toHaveLength(1);
+      expect(requests).toEqual([]);
+    });
+  }
+
+  for (const scenario of ['hk-agent-gm', 'gm-delayed']) {
+    test(scenario + ' confirms the five calculated charges once with a matching audit receipt', async ({ page }) => {
+      await page.goto('/e2e/fixtures/variable-charge-review.html?scenario=' + scenario);
+      await gmBoth(page, 'Both legs reviewed');
+      await toApproval(page);
+      const approve = page.getByRole('button', { name: 'Approve Both' });
+      expect(await page.evaluate(() => window.variableChargeFixture)).toMatchObject({ requests: [], gmReviews: [] });
+      await approve.click();
+      if (scenario === 'gm-delayed') {
+        await expect(approve).toBeDisabled();
+        await approve.evaluate((button) => button.click());
+        expect(await page.evaluate(() => window.variableChargeFixture.requests)).toEqual([]);
+        await page.evaluate(() => window.releaseReview());
+      }
+      await expect(page.getByText('Buyer invoice ready', { exact: true })).toBeVisible();
+      const { requests, gmReviews, statutorySaves } = await page.evaluate(() => window.variableChargeFixture);
+      expect(gmReviews).toHaveLength(1);
+      expect(requests).toHaveLength(1);
+      expect(statutorySaves).toEqual([]);
+      expect(gmReviews[0].gmOverrideReason).toBe('Both legs reviewed');
+      expect(requests[0]).toMatchObject({
+        stemId: gmReviews[0].stemId, supplierId: gmReviews[0].supplierId,
+        gmReviewBoth: true, gmReviewId: gmReviews[0].operationId, gmOverrideReason: 'Both legs reviewed',
+        sides: ['cost', 'buyer_charge'], expectedRevisions: { cost: 1, buyer_charge: 1 },
+        expectedFingerprints: { cost: 'cost', buyer_charge: 'buyer' },
+      });
+      expect(requests[0].cost.rowOutcomes.map(row => row.outcome)).toEqual(Array(5).fill('correct'));
+      expect(requests[0].buyerCharge.rowChargeDecisions).toHaveLength(5);
+      await expect(page.getByText('Both legs approved')).toBeVisible();
+    });
+  }
 
   test('Approve Both defaults the description and keeps an unchanged buyer price', async ({ page }) => {
     await page.goto('/e2e/fixtures/variable-charge-review.html');
@@ -205,7 +285,10 @@ test.describe('variable charge review draft transitions', () => {
     expect(payload.cost.extraCostUpdates[0]).toMatchObject({ supplierCost: 1809.25, description: 'BASIC CALLING COST' });
     expect(payload.cost.supplierReviewNote).toBe('');
     expect(payload.buyerCharge.extraCostUpdates).toEqual([]);
-    expect(payload.gmReviewId).toBe('synthetic-paired-review');
+    const reviews = await page.evaluate(() => window.variableChargeFixture.gmReviews);
+    expect(reviews).toHaveLength(1);
+    expect(payload.gmReviewId).toBe(reviews[0].operationId);
+    expect(payload.gmReviewBoth).toBe(true);
     expect(payload.gmOverrideReason).toBeNull();
   });
 
@@ -231,6 +314,7 @@ test.describe('variable charge review draft transitions', () => {
     await expect.poll(() => page.evaluate(() => window.variableChargeFixture.requests.length)).toBe(1);
     const payload = await page.evaluate(() => window.variableChargeFixture.requests[0]);
     expect(payload.sides).toEqual(['cost']);
+    expect(await page.evaluate(() => window.variableChargeFixture.gmReviews)).toEqual([]);
     expect(payload.cost.rowOutcomes[0].outcome).toBe('changed');
     expect(payload.cost.extraCostUpdates[0]).toMatchObject({ supplierCost: 1888.25, inputCurrency: 'USD' });
     expect(payload.cost.extraCostUpdates[0].description).toBe('BASIC CALLING COST');
