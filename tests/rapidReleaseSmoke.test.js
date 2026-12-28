@@ -62,7 +62,7 @@ const readPayloads = {
 
 // Fixtures replace browser/provider transports. They simulate the app-owned
 // bootstrap response and actual response events; they never establish live proof.
-function browserFixture({ labelOverride, missingLabelButton, badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, existingDraftActionVisible = false, existingDraftRouteRegression = false, marketReadTimeouts = 0, marketResponseStatus = 200, marketNavigationError = null, marketPageClosed = false, closeFirstMarketsFor = null, nativeGateFailure = false, runtimeFailure = false, websocketFailure = false, failContextCleanup = false, moduleReadTimeouts = {}, weeklyRuntimeResponse, fcunoChallenges = 0, missingFreshPrompt = false } = {}) {
+function browserFixture({ labelOverride, missingLabelButton, badIdentity = false, badRead = false, badDenial = false, unexpected = false, missingModule = false, background = false, optionalRequest = null, badPayload = false, badDesktop = false, deniedModule = null, role = 'manager', companyFxRows = undefined, supplierBoundaryRegression = null, groupedBoundaryRegression = false, groupedDesktopMissing = false, tradingFxRouteRegression = false, tradingFxActionVisible = false, existingDraftActionVisible = false, existingDraftRouteRegression = false, marketReadTimeouts = 0, marketResponseStatus = 200, marketNavigationError = null, marketPageClosed = false, closeFirstMarketsFor = null, nativeGateFailure = false, blockCommandFailure = false, runtimeFailure = false, websocketFailure = false, failContextCleanup = false, moduleReadTimeouts = {}, weeklyRuntimeResponse, fcunoChallenges = 0, missingFreshPrompt = false } = {}) {
   const observations = { labelChecks: [], launches: [], reads: [], contextsClosed: 0, browsersClosed: 0, nativeAborts: 0 };
   let remainingFcunoChallenges = fcunoChallenges;
   observations.freshFcunoPrompts = [];
@@ -230,8 +230,11 @@ function browserFixture({ labelOverride, missingLabelButton, badIdentity = false
       routeWebSocket: async (_pattern, handler) => { websocketHandler = handler; assert.equal(typeof websocketHandler, 'function'); },
       newPage: async () => page,
       newCDPSession: async () => ({ on: (_name, handler) => { pausedHandler = handler; }, send: async command => {
-        if (command === 'Fetch.failRequest') observations.nativeAborts++;
-        if (nativeGateFailure && command === 'Fetch.continueRequest') throw Error('PRIVATE_CDP_FAILURE');
+        if (command === 'Fetch.failRequest') {
+          observations.nativeAborts++;
+          if (blockCommandFailure) throw Error('Invalid interception id PRIVATE_CDP_BLOCK');
+        }
+        if (nativeGateFailure && command === 'Fetch.continueRequest') throw Error('Target closed PRIVATE_CDP_CONTINUE');
       } }),
       storageState: async () => ({ cookies: [], origins: [{ origin, localStorage: [{ name: 'opaque-fixture', value: 'opaque-fixture-state' }] }] }),
       close: async () => { observations.contextsClosed++; if (failContextCleanup) throw Error('PRIVATE_CLEANUP_FAILURE'); },
@@ -341,11 +344,28 @@ test('browser failure details contain only bounded non-sensitive signals', async
     await assert.rejects(runStagedSmoke({ manifest: manifest(), staged, env,
       fetchImpl: publicFetch(), browserFactory: fixture.browserFactory }), error => {
       assert.deepEqual(error.smokeBrowserDiagnostic, { kind, role: 'restricted',
-        phase: kind === 'unknown' ? 'baseline' : 'restricted_access' });
+        phase: kind === 'unknown' ? 'baseline' : 'restricted_access',
+        ...(kind === 'cdp_failure' && { cdp: { command: 'continue_request', reason: 'target_closed',
+          gateDenial: false, runtimeError: false, websocket: false } }),
+      });
       assert.ok(!JSON.stringify(error).includes('PRIVATE_'));
       return true;
     });
   }
+});
+
+test('a failed native block remains a hard failure with only bounded diagnostics', async () => {
+  const fixture = browserFixture({ unexpected: true, blockCommandFailure: true });
+  await assert.rejects(runStagedSmoke({ manifest: manifest(), staged, env,
+    fetchImpl: publicFetch(), browserFactory: fixture.browserFactory }), error => {
+    assert.equal(error.code, 'SMOKE_BROWSER_NETWORK_OR_RUNTIME_FAILURE');
+    assert.ok(isSafeSmokeBrowserDiagnostic(error.smokeBrowserDiagnostic));
+    assert.deepEqual(error.smokeBrowserDiagnostic.cdp, { command: 'fail_request', reason: 'stale_request',
+      gateDenial: true, runtimeError: false, websocket: false });
+    assert.ok(!JSON.stringify(error).includes('PRIVATE_'));
+    return true;
+  });
+  assert.equal(fixture.observations.launches.length, 1);
 });
 
 test('Markets reports safe categories and bounds recovery to a single closed-context retry', async () => {
