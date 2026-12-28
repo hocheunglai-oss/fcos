@@ -214,6 +214,90 @@ private class VariableChargeRestTest {
     }
 
     @IsTest
+    static void anotherInvoiceUserCanReadTheApprovedReviewWithoutReconfirming() {
+        Map<String, Id> ids = prepareRequiredSupplier();
+        Id stemId = ids.get('stem'), supplierId = ids.get('supplier');
+        User reader = new User(LastName = 'Test Invoice Reader', Alias = 'invrdr',
+            Email = 'invoice.reader@example.invalid', EmailEncodingKey = 'UTF-8',
+            LanguageLocaleKey = 'en_US', LocaleSidKey = 'en_US',
+            ProfileId = [SELECT Id FROM Profile WHERE Name = 'Sales Support' LIMIT 1].Id,
+            TimeZoneSidKey = 'Asia/Hong_Kong', Username = 'invoice.reader.' + UserInfo.getOrganizationId()
+                + '.' + DateTime.now().getTime() + '@example.invalid');
+        // Model the authorized invoice reader, including the parent and cancellation
+        // reads used by InvoiceControllerTest. All setup is local to this test.
+        System.runAs(new User(Id = UserInfo.getUserId())) {
+            insert reader;
+            PermissionSet reads = new PermissionSet(Name = 'ChargeInvoiceReaderTest', Label = 'Charge Invoice Reader Test');
+            insert reads;
+            for (String objectName : new List<String>{'Account','STEM__c','STEM_Line_Item__c','STEM_Extra_Cost__c'}) {
+                insert new ObjectPermissions(ParentId = reads.Id, SobjectType = objectName, PermissionsRead = true);
+            }
+            List<FieldPermissions> fields = new List<FieldPermissions>();
+            for (String field : new List<String>{'STEM_Line_Item__c.Cancelled__c', 'STEM_Extra_Cost__c.Cancelled__c',
+                'STEM_Line_Item__c.BDN_Delivery_Date__c'}) {
+                fields.add(new FieldPermissions(ParentId = reads.Id, SobjectType = field.substringBefore('.'),
+                    Field = field, PermissionsRead = true, PermissionsEdit = false));
+            }
+            insert fields;
+            Id charges = [SELECT Id FROM PermissionSet WHERE Name = 'FCOS_Variable_Charges_User' LIMIT 1].Id;
+            insert new List<PermissionSetAssignment>{
+                new PermissionSetAssignment(AssigneeId = reader.Id, PermissionSetId = charges),
+                new PermissionSetAssignment(AssigneeId = reader.Id, PermissionSetId = reads.Id)
+            };
+        }
+        VariableChargeRest.RequestBody body = new VariableChargeRest.RequestBody();
+        body.verifierEmail = 'trader@example.invalid';
+        body.sides = new List<String>{'cost', 'buyer_charge'};
+        body.expectedCostFingerprint = VariableChargeInvoiceReadinessService.supplierFingerprint(stemId, supplierId);
+        body.expectedBuyerFingerprint = VariableChargeInvoiceReadinessService.buyerChargeFingerprint(stemId, supplierId);
+        body.expectedStemLastModifiedAt = iso([SELECT LastModifiedDate FROM STEM__c WHERE Id = :stemId].LastModifiedDate);
+        body.expectedStageLastModifiedAt = iso([SELECT LastModifiedDate FROM STEM_Variable_Charge_Supplier__c
+            WHERE Id = :ids.get('stage')].LastModifiedDate);
+        request('POST', stemId + '/supplier/' + supplierId + '/confirm', body);
+        VariableChargeRest.ResponseBody confirmed = VariableChargeRest.post();
+        System.assertEquals(true, confirmed.buyerConfirmed, 'Approval response: ' + confirmed.message);
+
+        Test.startTest();
+        System.runAs(reader) {
+            request('GET', stemId + '/buyer-readiness', null);
+            Integer writes = Limits.getDmlStatements();
+            VariableChargeInvoiceReadinessService.assertFinalBuyerInvoiceAllowed(stemId);
+            VariableChargeRest.ResponseBody result = VariableChargeRest.get();
+            System.assertEquals(true, result.success, 'Readiness response: ' + result.message);
+            System.assertEquals(true, result.buyerInvoiceReady, 'Buyer Invoice blocker: ' + result.message);
+            System.assertEquals(String.valueOf(stemId), result.stemId);
+            System.assertEquals(true, InvoiceController.getBuyerInvoiceTabReadiness(String.valueOf(stemId)).ready);
+            System.assertEquals(writes, Limits.getDmlStatements(), 'Opening the invoice check must not change the review.');
+        }
+        Test.stopTest();
+        STEM_Variable_Charge_Supplier__c saved = [SELECT Supplier_Status__c, Buyer_Charge_Status__c,
+            Buyer_Charge_Confirmed_By_Email__c, Buyer_Charge_Revision__c FROM STEM_Variable_Charge_Supplier__c
+            WHERE Id = :ids.get('stage')];
+        System.assertEquals('Verified', saved.Supplier_Status__c);
+        System.assertEquals('Verified', saved.Buyer_Charge_Status__c);
+        System.assertEquals('trader@example.invalid', saved.Buyer_Charge_Confirmed_By_Email__c);
+        System.assertEquals(confirmed.buyerChargeRevision, saved.Buyer_Charge_Revision__c);
+    }
+
+    @IsTest
+    static void buyerReadinessRejectsStaleProofAndInvalidTargets() {
+        Map<String, Id> ids = prepareRequiredSupplier();
+        approveBothSidesDirectly(ids);
+        Test.startTest();
+        request('GET', ids.get('stem') + '/buyer-readiness', null);
+        VariableChargeRest.ResponseBody stale = VariableChargeRest.get();
+        System.assertEquals(true, stale.success);
+        System.assertEquals(false, stale.buyerInvoiceReady);
+        System.assertEquals(String.valueOf(ids.get('supplier')), stale.supplierId);
+        System.assert(stale.message.contains('fingerprint'), stale.message);
+        request('GET', ids.get('supplier') + '/buyer-readiness', null);
+        System.assertEquals(false, VariableChargeRest.get().success);
+        request('GET', ids.get('stem') + '/buyer-readiness/extra', null);
+        System.assertEquals(false, VariableChargeRest.get().success);
+        Test.stopTest();
+    }
+
+    @IsTest
     static void correctingBdnDateInvalidatesBothSidesWhenItSuppliesDeliveryEvidence() {
         Map<String, Id> ids = prepareRequiredSupplier();
         STEM_Line_Item__c line = useRecordedBdnDates(ids);
@@ -236,6 +320,12 @@ private class VariableChargeRestTest {
         System.assertEquals(null, stage.Reviewed_Source_Fingerprint__c);
         System.assertEquals(null, stage.Buyer_Charge_Reviewed_Source_Fingerprint__c);
         System.assertEquals(false, [SELECT Variable_Charges_Confirmed__c FROM STEM__c WHERE Id = :ids.get('stem')].Variable_Charges_Confirmed__c);
+        request('GET', ids.get('stem') + '/buyer-readiness', null);
+        VariableChargeRest.ResponseBody blocked = VariableChargeRest.get();
+        System.assertEquals(true, blocked.success);
+        System.assertEquals(false, blocked.buyerInvoiceReady);
+        System.assertEquals(String.valueOf(ids.get('supplier')), blocked.supplierId);
+        System.assert(blocked.message.contains('buyer charges in FCOS'), blocked.message);
     }
 
     @IsTest

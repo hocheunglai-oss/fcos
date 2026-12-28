@@ -25,6 +25,7 @@ global without sharing class VariableChargeRest {
         public String supplierStatus;
         public String buyerChargeStatus;
         public Boolean buyerConfirmed;
+        public Boolean buyerInvoiceReady;
         public Integer revision;
         public Integer buyerChargeRevision;
         public String fingerprint;
@@ -78,6 +79,20 @@ global without sharing class VariableChargeRest {
 
     private static ResponseBody dispatchGet() {
         List<String> parts = pathParts();
+        if (parts.size() == 2 && parts[1] == 'buyer-readiness') {
+            // The Lightning action checks record access before evaluating every supplier.
+            // Never treat the persisted STEM confirmation flag as a readiness result.
+            VariableChargeInvoiceReadinessService.Readiness check;
+            try {
+                check = InvoiceController.getBuyerInvoiceTabReadiness(parts[0]);
+            } catch (Exception problem) {
+                throw requestError('The Buyer Invoice readiness check is unavailable for this STEM.');
+            }
+            ResponseBody response = baseResponse(check.stemId, check.supplierId);
+            response.buyerInvoiceReady = check.ready == true;
+            response.message = check.reason;
+            return response;
+        }
         if (parts.size() < 4 || parts[1].toLowerCase() != 'supplier') throw requestError('Unsupported Variable Charges readiness request.');
         Id stemId = Id.valueOf(parts[0]);
         Id supplierId = Id.valueOf(parts[2]);
