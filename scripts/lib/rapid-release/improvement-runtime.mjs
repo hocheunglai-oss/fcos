@@ -164,8 +164,10 @@ export async function handleReleaseObstacle({ error, phase, manifest, journal, p
     }
   }
   if (code.startsWith('SMOKE_') && isSafeSmokeBrowserDiagnostic(error?.smokeBrowserDiagnostic)) {
-    const { kind, role, phase } = error.smokeBrowserDiagnostic;
+    const { kind, role, phase, cdp } = error.smokeBrowserDiagnostic;
     Object.assign(inputs, { smokeBrowserKind: kind, smokeBrowserRole: role, smokeBrowserPhase: phase });
+    if (cdp) Object.assign(inputs, { smokeCdpCommand: cdp.command, smokeCdpReason: cdp.reason,
+      smokeCdpGateDenial: String(cdp.gateDenial), smokeCdpRuntimeError: String(cdp.runtimeError), smokeCdpWebsocket: String(cdp.websocket) });
   }
   const incident = module.obstacle({ kind: ownedCodes[code] || 'unknown', phase: safePhase(phase), code,
     inputs, completedSteps: completedSteps.filter(step => steps.has(step)),
