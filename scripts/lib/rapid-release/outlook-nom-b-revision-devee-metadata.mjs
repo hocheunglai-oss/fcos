@@ -1,7 +1,8 @@
+import { nomBRevisionRetry } from './outlook-nom-b-revision-retry.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, requireCondition as check } from './contract.mjs';
 import {
-  nomBRevisionDeveeAdmission as scope, verifyNomBRevisionDeveeFullRestore, verifyNomBRevisionDeveeInstall,
+  nomBRevisionDeveeAdmission as scope, verifyNomBRevisionDeveeFullRestore, verifyNomBRevisionDeveeInstall, verifyNomBRevisionRetryInstallReport,
 } from './outlook-nom-b-revision-devee-admission.mjs';
 
 const prefix = 'outlook_devee_rollback_metadata';
@@ -9,7 +10,7 @@ const phases = ['install', 'remove-validation', 'remove'];
 const jobId = /^0Af[A-Za-z0-9]{15}$/u;
 const same = (left, right) => digest(left) === digest(right);
 
-export const nomBRevisionDeveePlanHash = digest(scope);
+export const nomBRevisionDeveePlanHash = digest({ scope, retry: nomBRevisionRetry });
 
 function recordsFor(chain, phase) {
   return chain.filter(row => row.payload.data.operationId === nomBRevisionDeveePlanHash + ':' + phase);
@@ -36,7 +37,7 @@ export async function advanceNomBRevisionDeveeMetadata({
 }) {
   check(phases.includes(phase) && typeof assertOwner === 'function' && Buffer.isBuffer(restoreArchive)
     && digest(restoreArchive) === scope.restoreArchive
-    && Number.isSafeInteger(ownerReceiptId) && ownerReceiptId > scope.handoverReceipt, 'NOM_B_REVISION_DEVEE_OPERATION_REFUSED');
+    && Number.isSafeInteger(ownerReceiptId) && ownerReceiptId > nomBRevisionRetry.predecessorReceipt, 'NOM_B_REVISION_DEVEE_OPERATION_REFUSED');
   const planHash = nomBRevisionDeveePlanHash;
   async function authorize() {
     const owner = await assertOwner({ planHash, phase });
@@ -62,9 +63,11 @@ export async function advanceNomBRevisionDeveeMetadata({
     return rows;
   });
   const installedAt = upstream[0]?.[2]?.payload?.data?.completedAt;
-  const validationId = phase === 'install' ? scope.wrapperValidation
-    : phase === 'remove' ? upstream[1][2].payload.data.jobId : null;
-  if (intent) check(intent.validationId === validationId, 'NOM_B_REVISION_DEVEE_VALIDATION_LINK_CHANGED');
+  const validationId = phase === 'remove' ? upstream[1][2].payload.data.jobId : null;
+  const archiveBinding = phase === 'install' ? {archiveDigest:scope.wrapperInstallArchive} : {};
+  if (intent) check(intent.validationId === validationId
+    && Object.entries(archiveBinding).every(([key,value])=>intent[key] === value),
+  'NOM_B_REVISION_DEVEE_VALIDATION_LINK_CHANGED');
 
   if (phase === 'remove') {
     // Cleanup precedes metadata restore even when the mailbox has failed or expired.
@@ -73,6 +76,8 @@ export async function advanceNomBRevisionDeveeMetadata({
   }
   if (finished) {
     check(finished.jobId === submitted.jobId, 'NOM_B_REVISION_DEVEE_FINAL_RECEIPT_CHANGED');
+    if (phase === 'install') check(finished.testsPassed === 35
+      && finished.archiveDigest === scope.wrapperInstallArchive, 'NOM_B_REVISION_DEVEE_FINAL_RECEIPT_CHANGED');
     if (phase === 'remove-validation' && finished.outcome === 'terminal_validation_failure') {
       assertExpectedImages(await provider.readClassDigests(), true);
       return { state: 'cleanup_recovery_required', jobId: finished.jobId };
@@ -99,7 +104,11 @@ export async function advanceNomBRevisionDeveeMetadata({
       }, chain.at(-1).payload.recordHash);
       return { state: 'cleanup_recovery_required', jobId: submitted.jobId, receiptId: result.id };
     }
-    if (phase === 'remove-validation') {
+    let installProof;
+    if (phase === 'install') {
+      installProof=verifyNomBRevisionRetryInstallReport({report,id:submitted.jobId,startedAt:intent.startedAt,now:now()});
+      assertExpectedImages(await provider.readClassDigests(),true);
+    } else if (phase === 'remove-validation') {
       verifyNomBRevisionDeveeFullRestore({ report, archive: restoreArchive, installed: await provider.readClassDigests(), installedAt, now: now() });
     } else {
       assertDeployReport(report, { id: submitted.jobId, validationId, startedAt: intent.startedAt });
@@ -108,6 +117,7 @@ export async function advanceNomBRevisionDeveeMetadata({
     await authorize();
     const result = await append('.result', {
       jobId: submitted.jobId, outcome: 'verified', completedAt: report.completedDate,
+      ...(installProof && {...archiveBinding,testsPassed:installProof.testCount}),
     }, chain.at(-1).payload.recordHash);
     return { state: 'verified', jobId: submitted.jobId, receiptId: result.id };
   }
@@ -115,15 +125,18 @@ export async function advanceNomBRevisionDeveeMetadata({
 
   check(!phases.slice(position + 1).some(later => recordsFor(chain, later).length), 'NOM_B_REVISION_DEVEE_JOURNAL_ORDER_CHANGED');
   assertExpectedImages(await provider.readClassDigests(), phase !== 'install');
-  if (phase === 'install') verifyNomBRevisionDeveeInstall(await readAdmission());
+  const admission = phase === 'install' ? await readAdmission() : null;
+  if (phase === 'install') verifyNomBRevisionDeveeInstall(admission);
   if (phase === 'remove') {
     const report = await provider.readReport(validationId);
     verifyNomBRevisionDeveeFullRestore({ report, archive: restoreArchive, installed: await provider.readClassDigests(), installedAt, now: now() });
   }
   await authorize();
-  const start = await append('.intent', { validationId, startedAt: new Date(now()).toISOString() },
+  const start = await append('.intent', { validationId, ...archiveBinding, startedAt: new Date(now()).toISOString() },
     chain.at(-1)?.payload.recordHash ?? null);
-  const id = phase === 'remove-validation' ? await provider.validateRestore(restoreArchive) : await provider.quickDeploy(validationId);
+  const id = phase === 'install' ? await provider.deployRetryInstall(admission.installArchive)
+    : phase === 'remove-validation' ? await provider.validateRestore(restoreArchive)
+    : await provider.quickDeploy(validationId);
   check(jobId.test(id ?? '') && id !== validationId, 'NOM_B_REVISION_DEVEE_RECONCILE_ORIGINAL');
   await append('.submitted', { jobId: id }, start.payload.recordHash);
   return { state: 'pending', jobId: id };

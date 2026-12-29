@@ -1,3 +1,4 @@
+import { nomBRevisionRetry } from './outlook-nom-b-revision-retry.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, isDigest, requireCondition as check, targets } from './contract.mjs';
 import { DeploymentJournal, pendingOperations } from './journal.mjs';
@@ -33,6 +34,8 @@ function assertMetadataResult(chain, phase, expectedJob, ownerReceiptId) {
     && row.payload.data.kind === phase)
     && jobId.test(expectedJob ?? '') && result.jobId === expectedJob && submitted.jobId === expectedJob
     && result.outcome === 'verified' && expectedJob !== intent.validationId, fail);
+  if (phase === 'install') check(intent.archiveDigest === scope.wrapperInstallArchive
+    && result.archiveDigest === intent.archiveDigest && result.testsPassed === 35, fail);
   return { validationId: intent.validationId, jobId: result.jobId, sequence: events[2].payload.sequence };
 }
 
@@ -49,9 +52,11 @@ export async function verifyNomBRevisionStageEvidence({ github, controllerSha })
     && chain.every(row => row.creator?.id === (data.execution === 'operator' ? 265701760 : 41898282))
     && chain.filter(row => row.payload.event === 'release.complete').length === 1
     && pendingOperations(chain).length === 0 && data?.state === 'nom_b_revision_devee_rehearsal_verified'
-    && Number.isSafeInteger(data.ownerReceiptId) && data.ownerReceiptId > scope.handoverReceipt
+    && Number.isSafeInteger(data.ownerReceiptId) && data.ownerReceiptId > nomBRevisionRetry.predecessorReceipt
     && data.controllerSha === controllerSha && data.applicationSha === scope.applicationSha
     && data.salesforceSha === scope.salesforceSha && data.orgId === fcosSalesforceEnvironment('devee').orgId
+    && data.previousFailedRehearsal === nomBRevisionRetry.failedReceipt
+    && data.workerArtifact === nomBRevisionRetry.correctedArtifact
     && data.originalFixtureClosure === scope.closureReceipt && data.restoreArchive === scope.restoreArchive
     && Number.isSafeInteger(data.runId) && data.runId > 0
     && data.unrelatedRecordDenied === true && data.swappedSourceDenied === true
@@ -79,14 +84,14 @@ export async function verifyNomBRevisionStageEvidence({ github, controllerSha })
     && isDigest(closeout.payload.data.closeoutDigest) && validate.sequence < pilotIntent.payload.sequence
     && pilotIntent.payload.sequence < pilotResult.payload.sequence && pilotResult.payload.sequence < closeout.payload.sequence
     && closeout.payload.sequence < restore.sequence, fail);
-  check(install.validationId === scope.wrapperValidation && validate.validationId === null
+  check(install.validationId === null && validate.validationId === null
     && validate.jobId !== scope.preimagesValidation && restore.validationId === validate.jobId
     && install.sequence < validate.sequence && validate.sequence < restore.sequence, fail);
   if (data.execution === 'operator') {
     const { assertNomBRevisionHandover,verifyNomBRevisionHandoverExecution } = await import('./outlook-nom-b-revision-devee-owner.mjs');
     const [receipt,predecessor,current] = await Promise.all([
       github.read(repo + '/deployments/' + data.ownerReceiptId),
-      github.read(repo + '/deployments/' + scope.handoverReceipt),
+      github.read(repo + '/deployments/' + nomBRevisionRetry.predecessorReceipt),
       github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
     ]);
     check(receipt.id === data.ownerReceiptId && current.value === String(receipt.id),fail);

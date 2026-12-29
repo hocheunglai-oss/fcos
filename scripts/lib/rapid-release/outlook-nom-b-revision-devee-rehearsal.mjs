@@ -1,3 +1,4 @@
+import { nomBRevisionRetry } from './outlook-nom-b-revision-retry.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { isDigest, isSha, requireCondition as check } from './contract.mjs';
 import { pendingOperations } from './journal.mjs';
@@ -32,7 +33,7 @@ export async function advanceNomBRevisionDeveeRehearsal({
 }) {
   check(['rehearse','cleanup'].includes(mode) && typeof owner?.assertExclusive === 'function'
     && typeof owner.assertFilingOff === 'function' && Number.isSafeInteger(owner.runId) && owner.runId > 0
-    && isSha(owner.controllerSha) && Number.isSafeInteger(owner.receiptId) && owner.receiptId > scope.handoverReceipt, failure);
+    && isSha(owner.controllerSha) && Number.isSafeInteger(owner.receiptId) && owner.receiptId > nomBRevisionRetry.predecessorReceipt, failure);
   const assertOwner = async ({ phase }) => {
     const result = await owner.assertExclusive({ phase, planHash });
     check(result?.orgId === fcosSalesforceEnvironment('devee').orgId && result.receiptId === owner.receiptId
@@ -186,6 +187,7 @@ export async function advanceNomBRevisionDeveeRehearsal({
     state:'nom_b_revision_devee_rehearsal_verified',controllerSha:owner.controllerSha,execution:owner.execution ?? 'actions',ownerReceiptId:owner.receiptId,runId:owner.runId,
     applicationSha:scope.applicationSha,salesforceSha:scope.salesforceSha,orgId:fcosSalesforceEnvironment('devee').orgId,
     originalFixtureClosure:scope.closureReceipt,restoreArchive:scope.restoreArchive,
+    previousFailedRehearsal:nomBRevisionRetry.failedReceipt,workerArtifact:nomBRevisionRetry.correctedArtifact,
     unrelatedRecordDenied:true,swappedSourceDenied:true,cases:result.cases,
     ...Object.fromEntries(cleanupFlags.map(flag=>[flag,true])),
     productionFilingOff:true,bothPreviewsProtected:true,temporaryWrapperRemoved:true,temporaryPermissionSetRemoved:true,installJob:install.jobId,fullRestoreValidation:validation.jobId,restoreJob:restore.jobId,

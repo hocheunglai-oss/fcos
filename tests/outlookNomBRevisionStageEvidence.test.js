@@ -1,3 +1,4 @@
+import { nomBRevisionRetry } from '../scripts/lib/rapid-release/outlook-nom-b-revision-retry.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
@@ -19,7 +20,7 @@ const repo = '/repos/' + targets().repository;
 const controllerSha = 'a'.repeat(40);
 const dispatcherSha = 'b'.repeat(40);
 const runId = 1;
-const ownerReceiptId = scope.handoverReceipt + 1;
+const ownerReceiptId = nomBRevisionRetry.predecessorReceipt + 1;
 const installJob = '0AfHF00000700010AA';
 const fullRestoreValidation = '0AfHF00000700020AA';
 const restoreJob = '0AfHF00000700030AA';
@@ -32,7 +33,7 @@ function fixture(overrides = {}) {
     chain.push({id:chain.length+1,creator:{id:41898282},sha:scope.applicationSha,payload:{...payload,recordHash:digest(payload)}});
   };
   for (const [kind,nativeJob,validationId] of [
-    ['install',installJob,scope.wrapperValidation],['remove-validation',fullRestoreValidation,null],['remove',restoreJob,fullRestoreValidation],
+    ['install',installJob,null],['remove-validation',fullRestoreValidation,null],['remove',restoreJob,fullRestoreValidation],
   ]) {
     if (kind === 'remove') {
       const captureDigest=digest('signed capture');
@@ -44,12 +45,15 @@ function fixture(overrides = {}) {
       });
     }
     const bind={planHash,kind,operationId:planHash+':'+kind,ownerReceiptId};
-    append('outlook_devee_rollback_metadata.intent',{...bind,validationId});
+    const archive=kind==='install'?{archiveDigest:scope.wrapperInstallArchive}:{};
+    append('outlook_devee_rollback_metadata.intent',{...bind,...archive,validationId});
     append('outlook_devee_rollback_metadata.submitted',{...bind,jobId:nativeJob});
-    append('outlook_devee_rollback_metadata.result',{...bind,jobId:nativeJob,outcome:'verified'});
+    append('outlook_devee_rollback_metadata.result',{...bind,...archive,jobId:nativeJob,outcome:'verified',
+      ...(kind==='install'&&{testsPassed:35})});
   }
   append('release.complete',{state:'nom_b_revision_devee_rehearsal_verified',controllerSha,execution:'actions',ownerReceiptId,runId,
     applicationSha:scope.applicationSha,salesforceSha:scope.salesforceSha,orgId:fcosSalesforceEnvironment('devee').orgId,
+    previousFailedRehearsal:nomBRevisionRetry.failedReceipt,workerArtifact:nomBRevisionRetry.correctedArtifact,
     originalFixtureClosure:scope.closureReceipt,restoreArchive:scope.restoreArchive,
     unrelatedRecordDenied:true,swappedSourceDenied:true,exactFixtureIdsRemoved:true,noOpenSession:true,
     noResidualFiles:true,noResidualGrants:true,noResidualScopes:true,pilotHostRetired:true,productionFilingOff:true,
@@ -79,7 +83,7 @@ test('requires both signed source cases and preserves document identity across r
 test('stage requires verified cleanup and a successful frozen native rehearsal for this exact revision',async()=>{
   const current=fixture();
   assert.deepEqual(await verifyNomBRevisionStageEvidence({github:current.github,controllerSha}),{receiptId:13,runId});
-  for(const change of [{noResidualGrants:false},{pilotHostRetired:false},{applicationSha:'0'.repeat(40)},{originalFixtureClosure:1},{temporaryWrapperRemoved:false},{execution:'operator'},{temporaryPermissionSetRemoved:false},{ownerReceiptId:scope.handoverReceipt},{ownerReceiptId:ownerReceiptId+1}]) {
+  for(const change of [{previousFailedRehearsal:1},{workerArtifact:'0'.repeat(64)},{noResidualGrants:false},{pilotHostRetired:false},{applicationSha:'0'.repeat(40)},{originalFixtureClosure:1},{temporaryWrapperRemoved:false},{execution:'operator'},{temporaryPermissionSetRemoved:false},{ownerReceiptId:nomBRevisionRetry.predecessorReceipt},{ownerReceiptId:ownerReceiptId+1}]) {
     await assert.rejects(verifyNomBRevisionStageEvidence({github:fixture(change).github,controllerSha}),failure);
   }
   current.run.conclusion='failure';

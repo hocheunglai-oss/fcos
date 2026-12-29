@@ -46,9 +46,9 @@ export const nomBRevisionDeveeAdmission = Object.freeze({
 
 const scope = nomBRevisionDeveeAdmission;
 
-function assertValidation(report, { id, restored, deleted = [], permission, expectedTests = tests, count, now, after }) {
+function assertValidation(report, { id, restored, deleted = [], permission, expectedTests = tests, count, now, after, checkOnly = true }) {
   check(report?.id === id && /^0Af[A-Za-z0-9]{15}$/u.test(id ?? '') && report.done === true && report.success === true
-    && report.status === 'Succeeded' && report.checkOnly === true && report.rollbackOnError === true
+    && report.status === 'Succeeded' && report.checkOnly === checkOnly && report.rollbackOnError === true
     && Number(report.numberTestErrors) === 0 && Number(report.numberComponentErrors) === 0
     && Number(report.numberTestsCompleted) === count,
   'NOM_B_REVISION_DEVEE_VALIDATION_REFUSED');
@@ -99,6 +99,13 @@ export function verifyNomBRevisionDeveeInstall({ target, applicationSha, salesfo
     count: 35, now, after: Date.parse(installedProof.completedAt),
   });
   return { installValidation: installedProof, wrapperValidation: wrapperProof, restoreClassValidation: restoreProof, fullRestoreStillRequired: true };
+}
+
+export function verifyNomBRevisionRetryInstallReport({ report, id, startedAt, now = Date.now() }) {
+  return assertValidation(report, {
+    id, restored: installedClasses, permission: 'install', expectedTests: ['FCOSDeveeNomBRollbackTest', ...tests],
+    count: 35, now, after: Date.parse(startedAt) - 30_000, checkOnly: false,
+  });
 }
 
 export function verifyNomBRevisionDeveeFullRestore({ report, archive, installed, installedAt, now = Date.now() }) {
