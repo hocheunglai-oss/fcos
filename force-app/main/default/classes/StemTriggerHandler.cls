@@ -7,6 +7,7 @@ public class StemTriggerHandler {
             system.debug('uploadSeasearcherPDFs');
             system.debug(stem.Id);
             if(operation == TriggerOperation.AFTER_INSERT){
+                if (FcosOutlookPilotStemFactory.suppressMovementReportForFixtureInsert(stem)) continue;
                 stemIds.add(stem.Id);
             } else{
                 if(stem.Account__c != oldStemMap.get(stem.Id).Account__c || stem.Vessel__c != oldStemMap.get(stem.Id).Vessel__c){

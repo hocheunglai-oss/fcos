@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <customPermissions>
+        <enabled>true</enabled>
+        <name>FCOS_Outlook_Pilot_Fixture_Operator</name>
+    </customPermissions>
+    <description>Allows only the reviewed synthetic fixture operation. Adds no object access or nomination filing access.</description>
+    <label>FCOS Outlook Pilot Fixture Operator</label>
+</PermissionSet>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomPermission xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description>Allows the protected release operator to prepare two isolated NOM B pilot fixtures.</description>
+    <isLicensed>false</isLicensed>
+    <label>FCOS Outlook Pilot Fixture Operator</label>
+</CustomPermission>

@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata"><types><members>FcosOutlookPilotFixtureTest</members><members>FcosOutlookPilotStemFactory</members><members>StemTriggerHandler</members><name>ApexClass</name></types><types><members>FCOS_Outlook_Pilot_Fixture_Operator</members><name>CustomPermission</name></types><types><members>FCOS_Outlook_Pilot_Fixture_Operator</members><name>PermissionSet</name></types><version>67.0</version></Package>
