@@ -20,7 +20,7 @@ test.beforeAll(async () => {
   script = bundle.outputFiles[0].text;
 });
 
-for (const scenario of ['body','attachment','rollback','unknown','off']) {
+for (const scenario of ['body','attachment','revision','duplicate','rollback','unknown','off']) {
   test('NOM B review / ' + scenario, async ({page}) => {
     const kind = scenario === 'attachment' ? 'attachment' : 'body';
     const bytes = Buffer.from('%PDF-1.4 synthetic ' + kind);
@@ -39,15 +39,22 @@ for (const scenario of ['body','attachment','rollback','unknown','off']) {
       const {action,destination,files,file} = req.postDataJSON();
       const proposalHash = '3'.repeat(64);
       if (action === 'destinations') return route.fulfill({json:scenario === 'off' ? [] : [record]});
-      if (action === 'proposal') return route.fulfill({json:{destination,files,proposalHash}});
+      if (action === 'proposal') {
+        const currentVersion = ['revision','duplicate'].includes(scenario) ? 2 : 0;
+        return route.fulfill({json:{destination,proposalHash,snapshot:{versionNumber:currentVersion},
+          files:files.map(file=>({...file,projectedVersion:currentVersion+1,action:'new-version'})),workflow:'set-received-green'}});
+      }
       if (action === 'confirm') return route.fulfill({json:{operationId:'operation',token:'fixture',proposalHash}});
       if (action !== 'upload') return route.abort();
       uploads++;
       expect(file.base64).toBe(bytes.toString('base64'));
       if (scenario === 'rollback' || scenario === 'unknown') return route.fulfill({
         status:scenario === 'rollback' ? 409 : 502, json:{code:'FILING_NO_WRITE_NEW_CONFIRMATION_REQUIRED'} });
+      if (scenario === 'duplicate') return route.fulfill({json:{recordId:record.recordId,slot:'NOM B',
+        existingVersion:{contentVersionId:'068000000000001AAA',contentDocumentId:'069000000000001AAA',
+          versionNumber:1,sha256,size:bytes.length}}});
       return route.fulfill({json:{mock:false,recordId:record.recordId,slot:'NOM B',contentVersionId:'068000000000001AAA',
-        versionNumber:1,sha256,fileName:name}});
+        versionNumber:scenario==='revision' ? 3 : 1,sha256,fileName:name}});
     });
     await page.goto(origin + '/outlook/nom-b-review.html?attempt=' + attempt);
     await page.evaluate(({handoff,attempt}) => {
@@ -68,8 +75,12 @@ for (const scenario of ['body','attachment','rollback','unknown','off']) {
       expect(uploads).toBe(0);
       return;
     }
-    await page.getByRole('combobox').selectOption(record.key);
+    if (scenario === 'revision') {
+      await page.getByRole('textbox',{name:'Paste a Salesforce Buyer Nomination link'}).fill(
+        'https://pilot.lightning.force.com/lightning/r/Nomination__c/'+record.recordId+'/view');
+    } else await page.getByRole('combobox').selectOption(record.key);
     await button('Review destination').click();
+    if (scenario === 'revision') await expect(page.getByText('Current Salesforce version 2')).toBeVisible();
     await button('File reviewed PDF').click();
     if (scenario === 'rollback') {
       await expect(page.getByRole('alert')).toBeVisible();
@@ -78,7 +89,9 @@ for (const scenario of ['body','attachment','rollback','unknown','off']) {
     } else if (scenario === 'unknown') {
       await expect(button('Check original filing')).toBeEnabled();
       await expect(button('Review destination')).toHaveCount(0);
-    } else await expect(page.getByRole('status')).toContainText('Verified NOM B version 1');
+    } else if (scenario === 'duplicate') {
+      await expect(page.getByRole('status')).toContainText('already filed as NOM B version 1');
+    } else await expect(page.getByRole('status')).toContainText('Verified NOM B version ' + (scenario === 'revision' ? 3 : 1));
     await expect(button('File reviewed PDF')).toHaveCount(0);
     expect(uploads).toBe(1);
   });

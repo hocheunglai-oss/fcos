@@ -77,17 +77,25 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
     if (verified.environment.orgId !== orgId || verified.grant.salesforceUserId !== salesforceUserId
       || !equal(verified.grant.proofHash, proofHash)) throw filingError('AUTHORIZATION_CHANGED', 403);
   }
-  async function closeUnwrittenOperation(op, claim) {
+  async function cancelUnwrittenOperation(op, claim) {
     // Mark cancellation before resolving the claim so the ledger also releases the slot lock.
     await ledger.cancel(op.id, op.userId);
     const closed = await ledger.failed(op.id, claim);
     if (closed?.state !== 'cancelled') throw filingError('RECONCILIATION_REQUIRED');
+  }
+  async function closeUnwrittenOperation(op, claim) {
+    await cancelUnwrittenOperation(op, claim);
     throw filingError('FILING_NO_WRITE_NEW_CONFIRMATION_REQUIRED');
   }
-  async function bound(context, body) {
+  async function boundOperation(context, body) {
+    if (!context?.profile?.active || !context.profile.id) throw filingError('ACTIVE_USER_REQUIRED', 403);
     const op = await ledger.read(body.operationId);
     if (!op || op.userId !== context?.profile?.id || !equal(op.tokenHash, filingHash(String(body.token || '')))) throw filingError('CONFIRMATION_INVALID', 403);
     if (filingHash(body.destination) !== filingHash(op.destination)) throw filingError('DESTINATION_CHANGED');
+    return op;
+  }
+  async function bound(context, body) {
+    const op = await boundOperation(context, body);
     const verified = await access(context, op.destination);
     requireSameGrant(verified, op.orgId, op.salesforceUserId, op.grantProofHash);
     return { op, ...verified };
@@ -139,7 +147,8 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
       filingBytes(body.file, file);
       if (op.state === 'confirmed' && op.expiresAt <= now()) throw filingError('CONFIRMATION_EXPIRED');
       const requestKey = filingHash([op.userId, op.orgId, op.destination.recordId, op.destination.slot, file.name, file.sha256]);
-      const claim = await ledger.claim(op.id, op.userId, op.cursor, { requestKey });
+      const requestHash = filingHash([op.id, file, op.snapshot]);
+      const claim = await ledger.claim(op.id, op.userId, op.cursor, { requestKey, requestHash });
       if (!claim) throw filingError('OPERATION_BUSY_OR_RECONCILIATION_REQUIRED');
       try {
         const verified = await readGrant(context, op.destination);
@@ -157,10 +166,11 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
           if (snapshot.fingerprint !== op.snapshot.fingerprint) throw filingError('SLOT_CHANGED');
           const verified = await gateway.reconcile(file.historicalReceipt.key, environment);
           if (!verified) throw filingError('HISTORICAL_FILE_NOT_VERIFIED');
-          if (verified.snapshot.fingerprint !== op.snapshot.fingerprint) throw filingError('SLOT_CHANGED');
+          if ((verified.currentSnapshot ?? verified.snapshot).fingerprint !== op.snapshot.fingerprint) throw filingError('SLOT_CHANGED');
+          verified.snapshot = verified.currentSnapshot ?? verified.snapshot;
           result = verified;
         } else {
-          const request = { requestKey, requestHash: filingHash([op.id, file, op.snapshot]), destination: op.destination, salesforceUserId: op.salesforceUserId, expectedSnapshot: op.snapshot.fingerprint, file: { ...body.file, size: file.size } };
+          const request = { requestKey, requestHash, destination: op.destination, salesforceUserId: op.salesforceUserId, expectedSnapshot: op.snapshot.fingerprint, file: { ...body.file, size: file.size } };
           writePossible = true;
           try {
             result = await gateway.commit(request, environment);
@@ -168,6 +178,17 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
             writePossible = !(error?.code === 'FCOS_FILING_ROLLED_BACK' && error?.status === 409);
             throw error;
           }
+        }
+        if (result?.existingVersion) {
+          const existing = result.existingVersion;
+          if (result.snapshot?.fingerprint !== op.snapshot.fingerprint || existing.contentDocumentId !== op.snapshot.documentId
+            || !/^069[A-Za-z0-9]{15}$/.test(existing.contentDocumentId || '')
+            || !/^068[A-Za-z0-9]{15}$/.test(existing.contentVersionId || '') || existing.sha256 !== file.sha256 || existing.size !== file.size
+            || !Number.isSafeInteger(existing.versionNumber) || existing.versionNumber < 1
+            || existing.versionNumber > op.snapshot.versionNumber) throw filingError('INVALID_PROVIDER_RECEIPT');
+          await cancelUnwrittenOperation(op, claim);
+          return { existingVersion: existing, recordId: op.destination.recordId, slot: op.destination.slot,
+            fileUrl: environment.instanceUrl + '/lightning/r/ContentDocument/' + existing.contentDocumentId + '/view' };
         }
         result.receipt = { ...result.receipt, action: file.action, workflow: file.action === 'already-filed' ? 'unchanged' : 'set-received-green' };
         validateFilingReceipt(result, file, op, environment);
@@ -181,9 +202,20 @@ export function createNominationFilingService({ ledger, gateway, authorize, targ
       }
     },
     async reconcile(context, body) {
-      const { op, environment } = await bound(context, body);
+      const op = await boundOperation(context, body);
       if (op.state !== 'uncertain') return { state: op.state, receipts: op.receipts, cursor: op.cursor };
-      const result = await gateway.reconcile(op.pending.requestKey, environment);
+      const environment = fcosSalesforceEnvironment(op.destination.environment);
+      if (op.orgId !== environment.orgId) throw filingError('RECONCILIATION_IDENTITY_MISMATCH');
+      const requestHash = op.pending.requestHash;
+      let result;
+      if (typeof gateway.reconcileOriginal === 'function' && /^[a-f0-9]{64}$/.test(requestHash || '')) {
+        result = await gateway.reconcileOriginal({ requestKey: op.pending.requestKey, requestHash,
+          recordId: op.destination.recordId }, environment);
+        if (result && result.requestHash !== requestHash) throw filingError('RECONCILIATION_IDENTITY_MISMATCH');
+      } else {
+        await bound(context, body);
+        result = await gateway.reconcile(op.pending.requestKey, environment);
+      }
       if (!result) return { state: 'uncertain', receipts: op.receipts, cursor: op.cursor };
       const file = op.proposal.files[op.cursor];
       result.receipt = { ...result.receipt, action: file.action, workflow: file.action === 'already-filed' ? 'unchanged' : 'set-received-green' };

@@ -16,6 +16,10 @@ const authenticated = authenticatedFunction({
       throw filingError('NOMINATION_FILING_PILOT_ROLE_REQUIRED', 403);
     }
     if (req.method !== 'POST' || typeof body.action !== 'string' || !actions.has(body.action)) throw filingError('INVALID_FILING_ACTION', 400);
+    if (process.env.FCOS_ENABLE_NOMINATION_FILING !== 'true'
+      && (process.env.FCOS_ENABLE_NOMINATION_RECEIPT_RECOVERY !== 'true' || req.query?.reconcile !== '1' || body.action !== 'reconcile')) {
+      throw filingError('NOMINATION_FILING_NOT_ACTIVATED', 503);
+    }
     await requireOutlookPilotMailbox({ context, req, binding: outlookPilotBinding() });
     if (body.action !== 'destinations' && (body.destination?.environment !== process.env.FCOS_NOMINATION_FILING_ENVIRONMENT
       || body.destination?.slot !== 'NOM B')) {
@@ -32,10 +36,12 @@ const authenticated = authenticatedFunction({
 export default function handler(req, res) {
   const explicitlyEnabled = process.env.FCOS_ENABLE_NOMINATION_FILING === 'true';
   const readOnly = deploymentRequestSafety(req).readOnly;
+  const receiptRecovery = !readOnly && req?.method === 'POST' && req.query?.reconcile === '1'
+    && process.env.FCOS_ENABLE_NOMINATION_RECEIPT_RECOVERY === 'true';
   // Preserve the protected staging response before authentication or a body read.
   if (explicitlyEnabled && readOnly && req?.method === 'POST') return authenticated(req, res);
   // Fail closed before authentication, storage or provider calls.
-  const binding = explicitlyEnabled && !readOnly ? outlookPilotBinding() : null;
+  const binding = !readOnly && (explicitlyEnabled || receiptRecovery) ? outlookPilotBinding() : null;
   if (!binding || !nominationPilotConnection()) {
     res.statusCode = 503; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store');
     return res.end(JSON.stringify({ code: 'NOMINATION_FILING_NOT_ACTIVATED', error: 'Nomination filing awaits approved setup and DEVEE verification.' }));

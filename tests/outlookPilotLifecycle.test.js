@@ -117,6 +117,7 @@ function createHarness(file, { loseCommitResponse = false } = {}) {
   const sourceHash = 'b'.repeat(64);
   const env = {
     FCOS_ENABLE_NOMINATION_FILING: 'true',
+    FCOS_ENABLE_NOMINATION_RECEIPT_RECOVERY: 'true',
     FCOS_NOMINATION_FILING_ENVIRONMENT: environment.key,
     FCOS_NOMINATION_FILING_DEPLOYED_SOURCE_HASH: sourceHash,
     FCOS_NOMINATION_FILING_APPROVED_SOURCE_HASH: sourceHash,
@@ -133,6 +134,7 @@ function createHarness(file, { loseCommitResponse = false } = {}) {
   const calls = [];
   const files = [];
   const audit = new Map();
+  const originalResults = new Map();
   let snapshot = {
     recordId: destination.recordId, slot: destination.slot, salesforceUserId, fingerprint: 'synthetic-before',
     versionNumber: 0, documentId: null, receivedStatus: null,
@@ -154,7 +156,12 @@ function createHarness(file, { loseCommitResponse = false } = {}) {
     }
     if (url.pathname === bridge + '/receipt') {
       const previous = audit.get(url.searchParams.get('key'));
-      return exposeReceipt && previous ? { receipt: clone(previous), snapshot: clone(snapshot) } : null;
+      return exposeReceipt && previous ? { ...clone(originalResults.get(previous.key)), currentSnapshot: clone(snapshot) } : null;
+    }
+    if (url.pathname === bridge + '/reconcile') {
+      const original = originalResults.get(url.searchParams.get('key'));
+      assert.equal(url.searchParams.get('recordId'), destination.recordId);
+      return exposeReceipt && original?.requestHash === url.searchParams.get('requestHash') ? clone(original) : null;
     }
     assert.equal(url.pathname, bridge);
     assert.equal(options?.method, 'POST');
@@ -164,24 +171,27 @@ function createHarness(file, { loseCommitResponse = false } = {}) {
     assert.equal(payload.salesforceUserId, salesforceUserId);
     assert.equal(payload.expectedSnapshot, snapshot.fingerprint);
     assert.equal(audit.has(payload.requestKey), false, 'duplicate write reached transport');
-    assert.deepEqual(filingIdentity(payload.file), filingIdentity(file));
-    assert.equal(payload.file.base64, file.base64);
+    const uploaded = payload.file;
+    assert.equal(filingHash(Buffer.from(uploaded.base64, 'base64')), uploaded.sha256);
+    const versionNumber = snapshot.versionNumber + 1;
+    const versionId = versionNumber === 1 ? contentVersionId : contentVersionId.slice(0,-1) + String(versionNumber);
 
     snapshot = {
-      ...snapshot, fingerprint: 'synthetic-after', versionNumber: 1, documentId: contentDocumentId,
-      receivedStatus: '🟢', currentMime: file.mime, latestName: file.name,
+      ...snapshot, fingerprint: 'synthetic-after-' + versionNumber, versionNumber, documentId: contentDocumentId,
+      receivedStatus: '🟢', currentMime: uploaded.mime, latestName: uploaded.name,
     };
     const receipt = {
       // This flag is part of the native receipt schema. The entire fixture is synthetic.
-      mock: false, key: payload.requestKey, sha256: file.sha256, fileName: file.name, mime: file.mime, size: file.size,
-      recordId: destination.recordId, slot: destination.slot, salesforceUserId, contentDocumentId, contentVersionId,
+      mock: false, key: payload.requestKey, sha256: uploaded.sha256, fileName: uploaded.name, mime: uploaded.mime, size: uploaded.size,
+      recordId: destination.recordId, slot: destination.slot, salesforceUserId, contentDocumentId, contentVersionId: versionId,
       versionNumber: snapshot.versionNumber, slotVerified: true, receivedVerified: true,
       receivedStatus: snapshot.receivedStatus, snapshotFingerprint: snapshot.fingerprint,
       recordUrl: environment.instanceUrl + '/lightning/r/Nomination__c/' + destination.recordId + '/view',
       fileUrl: environment.instanceUrl + '/lightning/r/ContentDocument/' + contentDocumentId + '/view',
     };
-    files.push({ contentDocumentId, contentVersionId, fileName: file.name, base64: payload.file.base64 });
+    files.push({ contentDocumentId, contentVersionId: versionId, fileName: uploaded.name, base64: uploaded.base64 });
     audit.set(receipt.key, clone(receipt));
+    originalResults.set(receipt.key, { receipt: clone(receipt), snapshot: clone(snapshot), requestHash: payload.requestHash });
     if (loseCommitResponse) throw new Error('Synthetic lost response after commit');
     return { receipt, snapshot: clone(snapshot) };
   };
@@ -270,7 +280,7 @@ for (const kind of ['body', 'attachment']) {
 
 test('synthetic lost commit response requires readback before completing and blocks a repeat write', async () => {
   const file = await reviewedFile('attachment');
-  const { service, ledger, calls, files, audit, publishReceipt } = createHarness(file, { loseCommitResponse: true });
+  const { service, ledger, calls, files, audit, publishReceipt, revokeGrant, switchOff } = createHarness(file, { loseCommitResponse: true });
   const { upload } = await confirmFile(service, file);
   await assert.rejects(service.upload(context, upload), { code: 'RECONCILIATION_REQUIRED' });
   const pending = await ledger.read(upload.operationId);
@@ -283,6 +293,8 @@ test('synthetic lost commit response requires readback before completing and blo
   assert.deepEqual(await service.reconcile(context, upload), { state: 'uncertain', receipts: [], cursor: 0 });
 
   publishReceipt();
+  revokeGrant();
+  switchOff();
   const recovered = await service.reconcile(context, upload);
   assert.equal(recovered.state, 'recovered');
   assert.equal(recovered.receipt.key, pending.pending.requestKey);
@@ -291,4 +303,20 @@ test('synthetic lost commit response requires readback before completing and blo
   assert.equal(calls.filter(call => call.method === 'POST').length, 1);
   assert.equal(files.length, 1);
   assert.equal(audit.size, 1);
+});
+
+test('Outlook body followed by PDF attachment appends to the same nomination document', async () => {
+  const body = await reviewedFile('body');
+  const attachment = await reviewedFile('attachment');
+  const harness = createHarness(body);
+  const first = await confirmFile(harness.service, body);
+  const initial = await harness.service.upload(context, first.upload);
+  harness.approveFile(attachment);
+  const second = await confirmFile(harness.service, attachment);
+  const revision = await harness.service.upload(context, second.upload);
+  assert.deepEqual([initial.versionNumber, revision.versionNumber], [1, 2]);
+  assert.equal(initial.contentDocumentId, revision.contentDocumentId);
+  assert.notEqual(initial.contentVersionId, revision.contentVersionId);
+  assert.equal(harness.files[0].base64, body.base64);
+  assert.equal(harness.files[1].base64, attachment.base64);
 });

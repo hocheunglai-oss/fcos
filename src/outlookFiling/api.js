@@ -69,7 +69,7 @@ export function createFilingConnection({auth,fetcher=fetch,mailboxToken=()=>null
     const token=mailboxToken();
     if (token) headers['x-fcos-outlook-mailbox-token']=token;
     if (credentials.provider_token) headers['x-fcos-fcuno-provider-token']=credentials.provider_token;
-    const res=await fetcher(endpoint,{
+    const res=await fetcher(action==='reconcile' ? endpoint+'?reconcile=1' : endpoint,{
       method:'POST',headers,body:JSON.stringify({...payload,action}),credentials:'omit',cache:'no-store',redirect:'error',
       signal:AbortSignal.timeout(action==='upload'?45000:15000),
     });
