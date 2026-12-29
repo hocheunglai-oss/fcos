@@ -19,6 +19,9 @@ import { runProtectedNomBFixtureController } from './lib/rapid-release/outlook-n
 import { createIsolatedNomBVercelProvider } from './lib/rapid-release/outlook-nom-b-isolated-vercel-provider.mjs';
 import { inspectOutlookFixtureRunnerInputs } from './lib/rapid-release/outlook-nom-b-fixture-runner-admission.mjs';
 import { verifyFixtureWorkflowAdmission } from './lib/rapid-release/outlook-nom-b-fixture-workflow-admission.mjs';
+import { originalNomBStore, isOriginalNomBStorePendingChain, recoverOriginalNomBStore } from
+  './lib/rapid-release/outlook-nom-b-oidc-recovery.mjs';
+import { isolatedNomBHostPlan } from './lib/rapid-release/outlook-nom-b-isolated-host-provision.mjs';
 import { createFixtureWorkflowOwner, verifyRetainedNomBRollback } from './lib/rapid-release/outlook-nom-b-fixture-workflow-owner.mjs';
 
 const checkout = fileURLToPath(new URL('../', import.meta.url));
@@ -65,7 +68,14 @@ async function main() {
   if (!rehearsal) return { state: 'protected_fixture_review_ready', receipt: installed.binding.installedReceipt,
     controllerSha, requestHash: admission.requestHash, filingOff: true, bothPreviewsProtected: true };
 
-  const input = readPrivateInput(admission.requestHash, controllerSha);
+  const originalController = admission.recovery ? originalNomBStore.controller : controllerSha;
+  const input = readPrivateInput(admission.requestHash, originalController);
+  if (admission.recovery) {
+    check(admission.requestHash === originalNomBStore.requestHash
+      && isolatedNomBHostPlan(input.hostPlan).planHash === originalNomBStore.planHash
+      && input.reviewedPlan.installedReceipt === originalNomBStore.installedReceipt,
+    'NOM_B_OIDC_RECOVERY_INPUT_CHANGED');
+  }
   const directory = mkdtempSync(join(tmpdir(), 'fcos-nom-b-protected-fixture-'));
   const artifactDirectory = join(directory, 'artifact');
   try {
@@ -86,11 +96,13 @@ async function main() {
         return current;
       };
       await verifyFenced();
-      const bot = githubClient({ token: env.GITHUB_TOKEN, candidateSha: controllerSha, actions: true });
+      const bot = githubClient({ token: env.GITHUB_TOKEN, candidateSha: originalController, actions: true });
       const journal = new DeploymentJournal({ github: bot, releaseId: 'nom-b-protected-fixture-' + admission.requestHash,
         manifestHash: admission.requestHash, actorIds: [41898282], otherReleaseActorIds: [41898282, 265701760] });
       await journal.assertNoUnresolvedOtherRelease();
-      check((await journal.read()).length === 0, 'NOM_B_FIXTURE_WORKFLOW_ORIGINAL_RUN_REQUIRES_RECONCILIATION');
+      const retained = await journal.read();
+      check(admission.recovery ? isOriginalNomBStorePendingChain(retained) : retained.length === 0,
+        'NOM_B_FIXTURE_WORKFLOW_ORIGINAL_RUN_REQUIRES_RECONCILIATION');
       const commandEnvironment = { ...authenticateHostedSalesforce({ directory, cwd: checkout, env,
         requireMirrorCredential: false, onlyProductionForSigningRead: true }), SF_DISABLE_LOG_FILE: 'true' };
       const salesforceRuntime = { command: 'sf', cwd: checkout, env: commandEnvironment, actor: input.actor };
@@ -110,9 +122,26 @@ async function main() {
         owner, expectedOperator: input.operator });
       const assignments = createOutlookFixtureOperatorProvider({ command: 'sf', env: commandEnvironment, cwd: checkout,
         operator: input.operator, assertOwner: verifyFenced });
-      await journal.append(fixtureRunEvent, { runId: admission.runId, controllerSha,
-        reviewDigest: admission.reviewDigest, rollbackReceipt: rollback.rollbackReceipt, cleanupReceipt: rollback.cleanupReceipt },
-      { expectedPreviousHash: null });
+      if (admission.recovery) {
+        const { planHash, storeName } = isolatedNomBHostPlan(input.hostPlan);
+        const original = { operationId: originalNomBStore.operation, planHash, id: originalNomBStore.storeId, name: storeName };
+        const baseline = await hosting.readBaseline();
+        const nativeActor = readActor({ verifyInstalled: true });
+        check(baseline.liveDeployment === input.hostPlan.liveDeployment && baseline.filingOff === true
+          && baseline.originalPreviewsProtected === 2 && baseline.productionCredentialCount === 4
+          && baseline.previewCredentialCount === 0 && nativeActor.actorHasAccountAccess === false
+          && nativeActor.actorSessions === 0 && nativeActor.pilotGrants === 0
+          && (await assignments.readAssignments(input.operator.permissionSetId)).length === 0
+          && await hosting.readDeployment({ operationId: digest({ action: 'protected-host', planHash }), planHash }) === null,
+        'NOM_B_OIDC_RECOVERY_PREIMAGE_CHANGED');
+        await recoverOriginalNomBStore({ journal, runId: admission.runId, authorize: verifyFenced,
+          readConnection: () => hosting.readOriginalStoreConnection(original),
+          submitUpgrade: () => hosting.upgradeOriginalStoreConnection(original) });
+      } else {
+        await journal.append(fixtureRunEvent, { runId: admission.runId, controllerSha,
+          reviewDigest: admission.reviewDigest, rollbackReceipt: rollback.rollbackReceipt, cleanupReceipt: rollback.cleanupReceipt },
+        { expectedPreviousHash: null });
+      }
       const result = await runProtectedNomBFixtureController({ github, owner, hosting, hostJournal: journal,
         hostPlan: input.hostPlan, reviewedPlan: input.reviewedPlan, fixtureJournal: journal, operatorJournal: journal,
         fixtureProvider: fixtures, operatorProvider: assignments, operator: input.operator, salesforceRuntime, runnerInputs,

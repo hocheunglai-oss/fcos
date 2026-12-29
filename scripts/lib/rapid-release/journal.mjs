@@ -2,8 +2,9 @@ import { canonical, digest, isSha, requireCondition, targets } from './contract.
 import { isOriginalDeveeRollbackInstallChain, isOriginalDeveeQuickRemovalChain } from './outlook-devee-rollback-metadata.mjs';
 import { isHistoricalDeveeFixtureCleanupChain } from './outlook-devee-rollback-historical-fixture.mjs';
 import { NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
-  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID, NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
+  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID, NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID, NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
 import { isOriginalInvoiceTriggerPendingChain } from './invoice-trigger-devee-recovery.mjs';
+import { isOriginalNomBStorePendingChain } from './outlook-nom-b-oidc-recovery.mjs';
 import { isOriginalNomBBridgePendingChain } from './nom-b-bridge-devee-recovery.mjs';
 
 export const EVENT_TYPES = Object.freeze(['release.prepared', 'quality.passed', 'build.passed', 'stage.intent', 'stage.result',
@@ -21,6 +22,7 @@ export const EVENT_TYPES = Object.freeze(['release.prepared', 'quality.passed', 
   'outlook_devee_pilot_access_window.intent', 'outlook_devee_pilot_access_window.result',
   'outlook_devee_scope_create.intent', 'outlook_devee_scope_create.result', 'outlook_devee_scope_delete.intent', 'outlook_devee_scope_delete.result',
   'outlook_nom_b_preview.intent', 'outlook_nom_b_preview.result',
+  'outlook_nom_b_isolated_host_oidc.intent', 'outlook_nom_b_isolated_host_oidc.result',
   'outlook_nom_b_protected_fixture.run', 'outlook_nom_b_protected_fixture.window', 'outlook_nom_b_isolated_host.intent', 'outlook_nom_b_isolated_host.result',
   'outlook_nom_b_production_fixture.intent', 'outlook_nom_b_production_fixture.result',
   'outlook_nom_b_fixture_operator.grant.intent', 'outlook_nom_b_fixture_operator.grant.applied',
@@ -244,7 +246,8 @@ export class DeploymentJournal {
           || this.releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID && isHistoricalDeveeFixtureCleanupChain(chain)
           || this.releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID && isOriginalDeveeQuickRemovalChain(chain)
           || this.releaseId === INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID && isOriginalInvoiceTriggerPendingChain(chain)
-          || this.releaseId === NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID && isOriginalNomBBridgePendingChain(chain))) continue;
+          || this.releaseId === NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID && isOriginalNomBBridgePendingChain(chain)
+          || this.releaseId === NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID && isOriginalNomBStorePendingChain(chain))) continue;
       requireCondition(!pendingOperations(chain).length, 'EARLIER_RELEASE_OUTCOME_UNRESOLVED');
     }
   }

@@ -1,5 +1,6 @@
 import { digest, isDigest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { assertFrozenWorkflow, assertPermanentHandover, nativeWorkflowPath } from './providers.mjs';
+import { originalNomBStore, verifyOriginalNomBStoreRun } from './outlook-nom-b-oidc-recovery.mjs';
 
 export const protectedFixtureWorkflow = '.github/workflows/fcos-outlook-nom-b-protected-fixture.yml';
 const environmentName = 'fcos-production-release';
@@ -8,8 +9,17 @@ const repo = '/repos/' + targets().repository;
 const isOwner = user => user?.login === targets().account && user.id === ownerId;
 const numeric = input => /^[1-9][0-9]*$/u.test(input || '') && Number.isSafeInteger(Number(input));
 
-export function fixtureWorkflowDecision(requestHash, controllerSha) {
+export function fixtureWorkflowDecision(requestHash, controllerSha, recoveryRunId) {
   check(isDigest(requestHash) && isSha(controllerSha), 'NOM_B_FIXTURE_WORKFLOW_REQUEST_INVALID');
+  if (recoveryRunId) {
+    check(recoveryRunId === originalNomBStore.run && requestHash === originalNomBStore.requestHash
+      && controllerSha !== originalNomBStore.controller, 'NOM_B_OIDC_RECOVERY_REQUEST_CHANGED');
+    return {
+      title: 'FCOS NOM B protected fixture recovery ' + recoveryRunId + ' ' + requestHash + ' ' + controllerSha,
+      comment: 'Approve only OIDC recovery of NOM B run ' + recoveryRunId + ' for ' + requestHash
+        + ' under ' + controllerSha + '. Keep Production filing off and both Previews protected.',
+    };
+  }
   return {
     title: 'FCOS NOM B protected fixture ' + requestHash + ' ' + controllerSha,
     comment: 'Approve only NOM B protected fixture preparation ' + requestHash + ' under ' + controllerSha
@@ -20,7 +30,10 @@ export function fixtureWorkflowDecision(requestHash, controllerSha) {
 export async function verifyFixtureWorkflowAdmission({ github, env, reviewRequired }) {
   const controllerSha = env.FCOS_NOM_B_FIXTURE_CONTROLLER_SHA;
   const requestHash = env.FCOS_NOM_B_FIXTURE_REQUEST_HASH;
-  const decision = fixtureWorkflowDecision(requestHash, controllerSha);
+  const recoveryText = env.FCOS_NOM_B_FIXTURE_RECOVERY_RUN_ID || '';
+  check(!recoveryText || recoveryText === String(originalNomBStore.run), 'NOM_B_OIDC_RECOVERY_REQUEST_CHANGED');
+  const recovery = Boolean(recoveryText);
+  const decision = fixtureWorkflowDecision(requestHash, controllerSha, recovery ? originalNomBStore.run : undefined);
   const pointer = env.FCOS_RAPID_RELEASE_HANDOVER_ID;
   const path = repo + '/actions/runs/' + env.GITHUB_RUN_ID;
   check(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
@@ -40,7 +53,13 @@ export async function verifyFixtureWorkflowAdmission({ github, env, reviewRequir
     && record.id === Number(pointer), 'NOM_B_FIXTURE_WORKFLOW_NATIVE_IDENTITY_CHANGED');
   const handover = assertPermanentHandover(record, { controllerSha }, ownerId);
   const frozen = await assertFrozenWorkflow({ github, controllerSha, dispatcherSha: run.head_sha, path: protectedFixtureWorkflow });
-  if (!reviewRequired) return { requestHash, controllerSha, runId: run.id, handover, frozen };
+  if (recovery) {
+    check(handover.plan?.supersedes?.deploymentId === originalNomBStore.predecessor
+      && handover.plan.supersedes.controllerSha === originalNomBStore.controller,
+    'NOM_B_OIDC_RECOVERY_PREDECESSOR_CHANGED');
+    await verifyOriginalNomBStoreRun({ github });
+  }
+  if (!reviewRequired) return { requestHash, controllerSha, runId: run.id, handover, frozen, recovery };
 
   const [identity, environment, reviews, livePointer] = await Promise.all([
     github.identity(), github.read(repo + '/environments/' + environmentName), github.read(path + '/approvals'),
@@ -57,6 +76,6 @@ export async function verifyFixtureWorkflowAdmission({ github, env, reviewRequir
     && intended.length === 1 && intended[0].state === 'approved' && isOwner(intended[0].user)
     && intended[0].comment === decision.comment && intended[0].environments.length === 1
     && intended[0].environments[0].name === environmentName, 'NOM_B_FIXTURE_WORKFLOW_NATIVE_REVIEW_REQUIRED');
-  return { requestHash, controllerSha, runId: run.id, handover, frozen,
+  return { requestHash, controllerSha, runId: run.id, handover, frozen, recovery,
     reviewDigest: digest({ runId: run.id, environmentId: environment.id, review: intended[0] }) };
 }
