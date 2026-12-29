@@ -1,6 +1,7 @@
 import { invoiceAppPlacementDescriptors } from './salesforce-invoice-app-placement.mjs';
 import { PAYMENT_LAYOUT_PROJECTION, paymentLayoutPlacementDescriptors, reviewedInlineLayoutIds } from './salesforce-payment-layout-placement.mjs';
 import { nomBOAuthRegistration, reviewedNomBOAuthRegistration } from './salesforce-nom-b-oauth-registration.mjs';
+import { reviewedNomBPilotFixtureScope } from './salesforce-nom-b-fixture-scope.mjs';
 import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { digest as digestCheckpoint } from './rapid-release/contract.mjs';
@@ -393,6 +394,11 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
     || !reviewedNomBOAuthRegistration(manifest, baselineInventory, finalInventory))) {
     failCoverage('The dedicated NOM B OAuth registration must match its complete reviewed install package.');
   }
+  const nomBFixture = manifest.includes('CustomPermission:FCOS_Outlook_Pilot_Fixture_Operator');
+  if (nomBFixture && (review.nativeProjection !== 'schema-free-nom-b-pilot-fixture'
+    || !reviewedNomBPilotFixtureScope(manifest, baselineInventory, finalInventory, review.testPlan))) {
+    failCoverage('The NOM B pilot fixture requires its exact reviewed package and native inventory projection.');
+  }
   const invoiceAppPlacement = invoiceAppPlacementDescriptors(review, manifest);
   const paymentLayoutPlacement = paymentLayoutPlacementDescriptors(review, manifest);
   const components = review.components;
@@ -456,7 +462,13 @@ export function createReviewedSalesforcePlan({ review, manifestBytes, bootstrapB
   const nativeProjection = review.nativeProjection;
   // The exact Editors desktop component contract is checked below after its native inventory loads.
   const editorFixtureTrigger = review.nativeDeveeDesktop === undefined ? null : 'ApexTrigger:FcosTradeCurrencySideTrigger';
-  if (nativeProjection === 'schema-free-nom-b-oauth-registration') {
+  if (nativeProjection === 'schema-free-nom-b-pilot-fixture') {
+    if (!nomBFixture || bootstrap || !review.nativeInventories || review.orgBaselines || permissions.length
+      || !ENVIRONMENTS.every(key =>
+        same(review.nativeInventories[key]?.presentComponents, ['ApexClass:StemTriggerHandler']))) {
+      failCoverage('The NOM B pilot fixture requires the installed handler and four absent fixture components in every org, with no assignments.');
+    }
+  } else if (nativeProjection === 'schema-free-nom-b-oauth-registration') {
     if (!nomBOAuth || bootstrap || !review.nativeInventories || review.orgBaselines || permissions.length
       || !ENVIRONMENTS.every(key => same(review.nativeInventories[key]?.presentComponents, []))) {
       failCoverage('NOM B OAuth registration requires exact absent-to-installed inventory checkpoints for each org and grants no access.');

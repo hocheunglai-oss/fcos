@@ -122,3 +122,69 @@ test('an individually prepared validation still cleans up once, including on sub
   await assert.rejects(run, /submission interrupted/);
   assert.equal(cleanups, 1);
 });
+
+test('protected adoption records the original validation once and never submits a replacement validation', async () => {
+  const report = { ...terminal, status:'Succeeded', success:true, numberComponentErrors:0,
+    numberComponentsDeployed:1, numberComponentsTotal:1, numberTestErrors:0, numberTestsTotal:1,
+    numberTestsCompleted:1, details:{
+      componentSuccesses:[{componentType:'ApexClass',fullName:'SimpleTest',deleted:false,success:true}],
+      runTestResult:{successes:[{name:'SimpleTest'}],codeCoverageWarnings:[]},
+    } };
+  const { parameters, journal, calls, run } = harness(report);
+  const evidence = { id:jobId,submittedAt:report.createdDate,packageSha256,
+    originalArchiveSha256:hash('6'),nativeReportDigest:hash('7') };
+  parameters.environment.key = 'devee';
+  parameters.adoptValidation = async () => evidence;
+  parameters.now = () => new Date('2026-12-10T09:39:20.000Z');
+  parameters.beforeQuickDeploy = () => { throw Error('STOP_BEFORE_WRITE'); };
+  await assert.rejects(run, /STOP_BEFORE_WRITE/u);
+  const first = await journal.readSalesforceCheckpoints(fingerprint);
+  assert.equal(first.length,1);
+  assert.deepEqual(first[0].job,{id:jobId,validationId:null,submittedAt:report.createdDate,packageSha256});
+  assert.deepEqual(first[0].validationAdoption,{originalArchiveSha256:hash('6'),nativeReportDigest:hash('7')});
+  await assert.rejects(run, /STOP_BEFORE_WRITE/u);
+  assert.equal((await journal.read()).length,1);
+  parameters.adoptValidation = async () => ({...evidence,nativeReportDigest:hash('8')});
+  await assert.rejects(run, /VALIDATION_ADOPTION_CONFLICT/u);
+  assert.deepEqual(calls,{validation:0,deployment:0});
+});
+
+test('an expired adopted validation still recovers a completed DEVEE deployment', async () => {
+  const validation = { ...terminal, status: 'Succeeded', success: true, numberComponentErrors: 0,
+    numberComponentsDeployed: 1, numberComponentsTotal: 1, numberTestErrors: 0,
+    numberTestsTotal: 1, numberTestsCompleted: 1, details: {
+      componentSuccesses: [{ componentType: 'ApexClass', fullName: 'SimpleTest', deleted: false, success: true }],
+      runTestResult: { successes: [{ name: 'SimpleTest' }], codeCoverageWarnings: [] },
+    } };
+  const deployment = { ...validation, id: '0AfHF000006qmYAKAY', checkOnly: false,
+    createdDate: '2026-12-10T09:39:20.000Z', completedDate: '2026-12-10T09:39:21.000Z' };
+  const { parameters, journal, calls, run } = harness(validation);
+  parameters.environment.key = 'devee';
+  parameters.adoptValidation = async () => ({
+    id: jobId, submittedAt: validation.createdDate, packageSha256,
+    originalArchiveSha256: hash('6'), nativeReportDigest: digest(validation),
+  });
+  parameters.now = () => new Date('2026-12-10T09:39:20.000Z');
+  parameters.provider.deploy = () => {
+    calls.deployment++;
+    return { id: deployment.id };
+  };
+  parameters.provider.report = (_, id) => id === jobId ? validation : deployment;
+  parameters.readInventory = when => when === 'before' ? before : parameters.afterDigest;
+  assert.equal((await run()).deploymentJob, deployment.id);
+
+  parameters.now = () => new Date(Date.parse(validation.completedDate) + 11 * 86400000);
+  assert.equal((await run()).deploymentJob, deployment.id);
+  assert.equal((await journal.readSalesforceCheckpoints(fingerprint)).length, 2);
+  assert.deepEqual(calls, { validation: 0, deployment: 1 });
+});
+
+test('an adopted package mismatch stops before creating a checkpoint', async () => {
+  const { parameters, journal, calls, run } = harness(terminal);
+  parameters.environment.key = 'devee';
+  parameters.adoptValidation = async () => ({ id:jobId,submittedAt:terminal.createdDate,
+    packageSha256:hash('1'),originalArchiveSha256:hash('6'),nativeReportDigest:hash('7') });
+  await assert.rejects(run,/VALIDATION_ADOPTION_INVALID/u);
+  assert.deepEqual(await journal.read(),[]);
+  assert.deepEqual(calls,{validation:0,deployment:0});
+});
