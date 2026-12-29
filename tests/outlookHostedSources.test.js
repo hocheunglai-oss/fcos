@@ -53,3 +53,11 @@ test('body preview creates a PDF on demand', async () => {
  assert.equal(new TextDecoder().decode(prepared.bytes.slice(0,5)),'%PDF-');
  assert.equal(prepared.sourceId,selected.snapshot);
 });
+test('a fresh Outlook review produces the exact same body PDF bytes', async () => {
+ const first=setup().office;
+ const second=setup().office;
+ const a=await prepareSource(first,await readCurrent(first),{kind:'body'});
+ const b=await prepareSource(second,await readCurrent(second),{kind:'body'});
+ assert.deepEqual(a.bytes,b.bytes);
+ assert.equal(a.sha256,b.sha256);
+});

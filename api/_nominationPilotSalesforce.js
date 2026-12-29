@@ -82,7 +82,7 @@ export function createNominationPilotTransport({
     async request(path, { method = 'GET', body } = {}) {
       const commit = method === 'POST' && path === bridge;
       const read = method === 'GET' && (path.startsWith(bridge + '/snapshot?')
-        || path.startsWith(bridge + '/receipt?'));
+        || path.startsWith(bridge + '/receipt?') || path.startsWith(bridge + '/reconcile?'));
       if ((!read && !commit) || (read && body !== undefined)) throw unavailable();
       if (commit && (body?.salesforceUserId !== config.userId || body?.destination?.slot !== 'NOM B'
         || body.destination.environment !== environment.key)) throw unavailable();
@@ -90,6 +90,12 @@ export function createNominationPilotTransport({
         const query = new URLSearchParams(path.split('?')[1]);
         if (query.getAll('userId').length !== 1 || query.get('userId') !== config.userId
           || query.getAll('slot').length !== 1 || query.get('slot') !== 'NOM B') throw unavailable();
+      }
+      if (path.startsWith(bridge + '/reconcile?')) {
+        const query = new URLSearchParams(path.slice((bridge + '/reconcile?').length));
+        if ([...query].length !== 3 || !/^[a-f0-9]{64}$/.test(query.get('key') || '')
+          || !/^[a-f0-9]{64}$/.test(query.get('requestHash') || '')
+          || !/^[A-Za-z0-9]{18}$/.test(query.get('recordId') || '')) throw unavailable();
       }
       if (commit) requireExternalActionGate('salesforce_write', env);
       const token = await verifiedAccessToken();
