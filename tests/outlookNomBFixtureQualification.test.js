@@ -204,7 +204,9 @@ test('rehearses the exact pair and checks closed state with one hosted read per 
   const hosted = {
     async readPreflight(expected) {
       return { deployment: expected.stagedDeployment, manifestHash: expected.manifestHash,
-        filingOff: true, protectionVerified: true, supportsScopedReceiptReadback: true, hasDedicatedCredentials: true };
+        filingOff: true, protectionVerified: true, supportsScopedReceiptReadback: true, hasDedicatedCredentials: true,
+        org: expected.org, actor: expected.actor, oauthIdentityVerified: true, sessionRevoked: true,
+        actorSessionsAfter: 0, businessWrites: 0 };
     },
     async readReceiptStatus({ expected, pairDigest, recordId, key, requestHash }) {
       assert.equal(f.row(), undefined);

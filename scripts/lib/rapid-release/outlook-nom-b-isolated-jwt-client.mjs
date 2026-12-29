@@ -51,9 +51,21 @@ export function createIsolatedNomBJwtClient({ owner, hostname, deployment, quali
 
   return {
     async readPreflight(expected) {
-      const proof = await request(expected, { action: 'ready', planHash: expected.manifestHash });
-      check(proof.supportsScopedReceiptReadback && proof.hasDedicatedCredentials, 'NOM_B_HOST_CLIENT_NOT_READY');
-      return { ...proof, protectionVerified: true };
+      check(await owner.readHostedActorState(expected) === 0, 'NOM_B_HOST_CLIENT_PRIOR_SESSION_OR_SCOPE');
+      const scope = { planHash: expected.manifestHash };
+      let proof;
+      try {
+        proof = await request(expected, { ...scope, action: 'ready' });
+      } catch {
+        proof = await request(expected, { ...scope, action: 'ready-receipt' });
+      }
+      check(proof.sourceKind === 'readiness' && proof.supportsScopedReceiptReadback === true
+        && proof.hasDedicatedCredentials === true && proof.oauthIdentityVerified === true
+        && proof.sessionRevoked === true && proof.businessWrites === 0,
+      'NOM_B_HOST_CLIENT_NOT_READY');
+      const after = await owner.readHostedActorState(expected);
+      check(after === 0, 'NOM_B_HOST_CLIENT_SESSION_OR_SCOPE_REMAINS');
+      return { ...proof, actorSessionsAfter: after, protectionVerified: true };
     },
     readReceiptStatus: input => read('probe', input),
     reconcileReceiptStatus: input => read('receipt', input),

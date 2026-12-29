@@ -12,7 +12,7 @@ const nativeId = /^[A-Za-z0-9]{18}$/u;
 const deployment = /^dpl_[A-Za-z0-9]+$/u;
 const hostname = /^[a-z0-9-]+\.vercel\.app$/u;
 const actorId = /^005[A-Za-z0-9]{15}$/u;
-const allowedActions = ['ready', 'probe', 'receipt'];
+const allowedActions = ['ready', 'ready-receipt', 'probe', 'receipt'];
 const exact = (object, names) => object && typeof object === 'object' && !Array.isArray(object)
   && Object.keys(object).length === names.length && names.every(name => Object.hasOwn(object, name));
 const response = (status, body) => Response.json(body, { status, headers: { 'cache-control': 'private, no-store' } });
@@ -40,7 +40,7 @@ async function limitedJson(request) {
 }
 
 function parseScope(input, nominationPrefix) {
-  const ready = input?.action === 'ready';
+  const ready = ['ready', 'ready-receipt'].includes(input?.action);
   const fields = ready ? ['action', 'planHash']
     : ['action', 'planHash', 'pairDigest', 'sourceKind', 'recordId', 'key', 'requestHash'];
   check(exact(input, fields) && allowedActions.includes(input.action) && isDigest(input.planHash), 'NOM_B_HOST_SCOPE_INVALID');
@@ -109,15 +109,13 @@ export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = c
     }
     const binding = { deployment: deploymentId, manifestHash: scope.planHash, org: org.orgId, actor,
       releaseReceipt: isolatedNomBJwtScope.installedReceipt, qualificationDigest, filingOff: true };
-    if (scope.action === 'ready') {
-      return response(200, { ...binding, supportsScopedReceiptReadback: true, hasDedicatedCredentials: true });
-    }
-
-    const tuple = { recordId: scope.recordId, key: scope.key, requestHash: scope.requestHash };
-    const lease = { ...binding, sourceKind: scope.sourceKind, pairDigest: scope.pairDigest, tupleDigest: digest(tuple) };
-    // One opportunity per source kind for this deployment, regardless of token
-    // refresh or a modified plan. The stored lease binds the same exact tuple.
-    if (scope.action === 'receipt') {
+    const readiness = ['ready', 'ready-receipt'].includes(scope.action);
+    const tuple = readiness ? null : { recordId: scope.recordId, key: scope.key, requestHash: scope.requestHash };
+    const lease = readiness ? { ...binding, sourceKind: 'readiness' }
+      : { ...binding, sourceKind: scope.sourceKind, pairDigest: scope.pairDigest, tupleDigest: digest(tuple) };
+    // Each deployment has one readiness claim and one claim per reviewed case.
+    // Recovery only reads the original receipt, even after a lost response.
+    if (['ready-receipt', 'receipt'].includes(scope.action)) {
       try {
         const saved = await claimStore.read(lease);
         return saved ? response(200, saved) : response(404, { code: 'NOM_B_HOST_RECEIPT_ABSENT' });
@@ -136,13 +134,16 @@ export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = c
       try {
         const user = await client.verifyIdentity();
         check(user.org === binding.org && user.actor === binding.actor, 'NOM_B_HOST_JWT_TARGET_CHANGED');
-        const result = await client.readReceiptStatus(tuple);
-        check(exact(result, ['committed']) && result.committed === false, 'NOM_B_HOST_RECEIPT_NOT_EMPTY');
+        if (!readiness) {
+          const result = await client.readReceiptStatus(tuple);
+          check(exact(result, ['committed']) && result.committed === false, 'NOM_B_HOST_RECEIPT_NOT_EMPTY');
+        }
       } finally {
         await client.close();
       }
-      const proof = { ...lease, oauthIdentityVerified: true, onlyReceiptStatusRead: true,
-        receiptCommitted: false, sessionRevoked: true, businessWrites: 0 };
+      const probe = readiness ? { supportsScopedReceiptReadback: true, hasDedicatedCredentials: true }
+        : { onlyReceiptStatusRead: true, receiptCommitted: false };
+      const proof = { ...lease, oauthIdentityVerified: true, ...probe, sessionRevoked: true, businessWrites: 0 };
       await claimStore.complete(lease, claim, proof);
       return response(200, proof);
     } catch {

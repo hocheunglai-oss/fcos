@@ -19,7 +19,9 @@ export async function rehearseOutlookNomBProtectedFixtures({ owner, fixtureJourn
   const ready = await hosted.readPreflight(expected);
   check(ready?.deployment === expected.stagedDeployment && ready.manifestHash === planHash
     && ready.protectionVerified === true && ready.filingOff === true
-    && ready.supportsScopedReceiptReadback === true && ready.hasDedicatedCredentials === true,
+    && ready.supportsScopedReceiptReadback === true && ready.hasDedicatedCredentials === true
+    && ready.org === expected.org && ready.actor === expected.actor && ready.oauthIdentityVerified === true
+    && ready.sessionRevoked === true && ready.actorSessionsAfter === 0 && ready.businessWrites === 0,
   'NOM_B_FIXTURE_HOSTED_PROBE_UNAVAILABLE');
   const bound = await withOutlookFixtureOperator({
     owner: {

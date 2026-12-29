@@ -6,7 +6,7 @@ export function createNomBProbeClaimStore({ get, put, storeId, oidcToken, deploy
     && /^dpl_[A-Za-z0-9]+$/u.test(deployment), 'NOM_B_HOST_PRIVATE_STORE_REQUIRED');
   const options = { access: 'private', storeId, oidcToken };
   const path = lease => {
-    check(lease?.deployment === deployment && ['email_body', 'pdf_attachment'].includes(lease.sourceKind),
+    check(lease?.deployment === deployment && ['readiness', 'email_body', 'pdf_attachment'].includes(lease.sourceKind),
       'NOM_B_HOST_CLAIM_SCOPE_CHANGED');
     return 'nom-b-jwt/' + deployment + '/' + lease.sourceKind + '.json';
   };
@@ -14,8 +14,11 @@ export function createNomBProbeClaimStore({ get, put, storeId, oidcToken, deploy
     check(typeof value === 'string' && value.length <= 256 && /^"[^"\s]+"$/u.test(value), 'NOM_B_HOST_CLAIM_ETAG_REQUIRED');
     return value;
   };
-  const expectedProof = lease => ({ ...lease, oauthIdentityVerified: true, onlyReceiptStatusRead: true,
-    receiptCommitted: false, sessionRevoked: true, businessWrites: 0 });
+  const expectedProof = lease => ({
+    ...lease, oauthIdentityVerified: true, sessionRevoked: true, businessWrites: 0,
+    ...(lease.sourceKind === 'readiness' ? { supportsScopedReceiptReadback: true, hasDedicatedCredentials: true }
+      : { onlyReceiptStatusRead: true, receiptCommitted: false }),
+  });
   async function read(lease) {
     const pathname = path(lease);
     const item = await get(pathname, { ...options, useCache: false });

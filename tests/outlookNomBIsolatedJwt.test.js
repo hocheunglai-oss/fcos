@@ -91,16 +91,20 @@ test('the isolated production runtime rejects enabled filing, ordinary Preview c
   assert.deepEqual(h.calls, []);
 });
 
-test('readiness and unauthorized scope changes never initiate Salesforce authentication', async () => {
+test('unsigned or altered requests never initiate Salesforce authentication and readiness opens just one JWT session', async () => {
   const h = await harness();
   const ready = await h.request({ action: 'ready', planHash: expected.manifestHash });
   assert.equal(ready.status, 200);
-  assert.equal((await ready.json()).supportsScopedReceiptReadback, true);
+  const proof = await ready.json();
+  assert.equal(proof.supportsScopedReceiptReadback, true);
+  assert.equal(proof.sessionRevoked, true);
+  assert.equal((await h.request({ action: 'ready', planHash: expected.manifestHash })).status, 409);
+  assert.deepEqual(await (await h.request({ action: 'ready-receipt', planHash: expected.manifestHash })).json(), proof);
   assert.equal((await h.request(scope(pdfRecord), scope(bodyRecord))).status, 403);
   assert.equal((await h.request(scope(), scope(), { releaseReceipt: 1 })).status, 403);
   assert.equal((await h.request({ ...scope(), providerUrl: 'https://invalid.example' })).status, 403);
   assert.equal((await h.host(new Request('https://' + hostname + '/api/outlook/nomination-filing'))).status, 403);
-  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.calls, ['jwt', 'revoke']);
 });
 
 test('raced and replayed requests can run only one JWT receipt read for a case, while recovery only rereads its receipt', async () => {
@@ -148,5 +152,5 @@ test('the protected client verifies unaliased identity and native actor state ar
     assert.equal((await client.readReceiptStatus(call)).actorSessionsAfter, 0);
     assert.equal((await client.reconcileReceiptStatus(call)).sessionRevoked, true);
   }
-  assert.deepEqual(h.calls, ['jwt', bodyRecord, 'revoke', 'jwt', pdfRecord, 'revoke']);
+  assert.deepEqual(h.calls, ['jwt', 'revoke', 'jwt', bodyRecord, 'revoke', 'jwt', pdfRecord, 'revoke']);
 });
