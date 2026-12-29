@@ -46,6 +46,7 @@ jobs:
             2d57216783149cb0368d624e2ef4db954bdd994d/59882ea38f608fe89ee5cd234f34ce631dee1e4b) pr=500 ;;
             e0535c3e65b4b6782183257640affa06160edced/47f50b5dcf25c3678558314e8ae63c22012d593e) pr=509 ;;
             bdfa3d053388bba5ddc9f11db32d8350966990ba/bdfa3d053388bba5ddc9f11db32d8350966990ba) pr=live ;;
+            bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f/163e32fb499a451e1360d289ac406d6e76b37d41) pr=599 ;;
             *) exit 1 ;;
           esac
           [[ "$ENABLED" == true && "$HANDOVER" =~ ^[1-9][0-9]*$ ]]
