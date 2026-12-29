@@ -1,6 +1,6 @@
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
-import { requestSalesforceJwtToken } from '../../../api/_salesforce.js';
-import { requireCondition as check } from './contract.mjs';
+import { requestSalesforceJwtToken } from '../../../api/_salesforceJwt.js';
+import { requireCondition as check } from './outlook-devee-wire.mjs';
 
 export function createOutlookPilotJwtReadback({ env, expected, fetchImpl = fetch, requestToken = requestSalesforceJwtToken }) {
   const org = fcosSalesforceEnvironment('production');

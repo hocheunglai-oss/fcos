@@ -1,0 +1,152 @@
+import { importSPKI, jwtVerify } from 'jose';
+import { digest, isDigest, requireCondition as check } from './outlook-devee-wire.mjs';
+import { isolatedNomBJwtScope } from './outlook-nom-b-isolated-jwt-scope.mjs';
+import { createOutlookPilotJwtReadback } from './outlook-nom-b-pilot-jwt-transport.mjs';
+import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
+
+export const nomBProbePath = '/api/outlook/nom-b-isolated-jwt';
+export const nomBProbeIssuer = 'fcos-protected-outlook-fixture-owner';
+export const nomBProbeAudience = 'fcos-outlook-nom-b-jwt-readback';
+const sources = ['email_body', 'pdf_attachment'];
+const nativeId = /^[A-Za-z0-9]{18}$/u;
+const deployment = /^dpl_[A-Za-z0-9]+$/u;
+const hostname = /^[a-z0-9-]+\.vercel\.app$/u;
+const actorId = /^005[A-Za-z0-9]{15}$/u;
+const allowedActions = ['ready', 'probe', 'receipt'];
+const exact = (object, names) => object && typeof object === 'object' && !Array.isArray(object)
+  && Object.keys(object).length === names.length && names.every(name => Object.hasOwn(object, name));
+const response = (status, body) => Response.json(body, { status, headers: { 'cache-control': 'private, no-store' } });
+
+async function limitedJson(request) {
+  const reader = request.body?.getReader();
+  check(reader, 'NOM_B_HOST_BODY_REQUIRED');
+  let length = 0;
+  const chunks = [];
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > 2048) {
+        await reader.cancel();
+        check(false, 'NOM_B_HOST_BODY_TOO_LARGE');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+}
+
+function parseScope(input, nominationPrefix) {
+  const ready = input?.action === 'ready';
+  const fields = ready ? ['action', 'planHash']
+    : ['action', 'planHash', 'pairDigest', 'sourceKind', 'recordId', 'key', 'requestHash'];
+  check(exact(input, fields) && allowedActions.includes(input.action) && isDigest(input.planHash), 'NOM_B_HOST_SCOPE_INVALID');
+  if (!ready) {
+    check(isDigest(input.pairDigest) && sources.includes(input.sourceKind)
+      && nativeId.test(input.recordId) && input.recordId.startsWith(nominationPrefix)
+      && isDigest(input.key) && isDigest(input.requestHash), 'NOM_B_HOST_TUPLE_INVALID');
+  }
+  return input;
+}
+
+export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = createOutlookPilotJwtReadback,
+  now = Date.now }) {
+  const org = fcosSalesforceEnvironment('production');
+  const host = env.VERCEL_URL;
+  const deploymentId = env.VERCEL_DEPLOYMENT_ID;
+  const qualificationDigest = env.FCOS_NOM_B_PROBE_QUALIFICATION_DIGEST;
+  const publicKey = env.FCOS_NOM_B_PROBE_PUBLIC_KEY;
+  const nominationPrefix = env.FCOS_NOM_B_PROBE_NOMINATION_PREFIX;
+  const actor = env.FCOS_NOM_B_SALESFORCE_USER_ID;
+  check(env.VERCEL === '1' && env.VERCEL_ENV === 'production'
+    && env.FCOS_ENABLE_NOMINATION_FILING === 'false' && hostname.test(host) && deployment.test(deploymentId)
+    && env.FCOS_NOM_B_PROBE_LIVE_DEPLOYMENT === isolatedNomBJwtScope.liveDeployment
+    && deploymentId !== env.FCOS_NOM_B_PROBE_LIVE_DEPLOYMENT
+    && !['fcos-hgo4knxz9-hocheunglai-6535s-projects.vercel.app',
+      'fcos-af0lyscxt-hocheunglai-6535s-projects.vercel.app'].includes(host)
+    && qualificationDigest === isolatedNomBJwtScope.qualificationDigest && /^[A-Za-z0-9]{3}$/u.test(nominationPrefix)
+    && typeof publicKey === 'string' && publicKey.length <= 1024 && publicKey.startsWith('-----BEGIN PUBLIC KEY-----')
+    && actorId.test(actor) && typeof env.FCOS_NOM_B_SALESFORCE_USERNAME === 'string'
+    && env.FCOS_NOM_B_SALESFORCE_USERNAME !== org.username
+    && typeof claimStore?.claim === 'function' && typeof claimStore.complete === 'function'
+    && typeof claimStore.read === 'function', 'NOM_B_HOST_RUNTIME_SCOPE_REFUSED');
+  const endpoint = 'https://' + host + nomBProbePath;
+  let publicKeyPromise;
+  const transport = () => createTransport({ env, expected: {
+    org: org.orgId, actor, username: env.FCOS_NOM_B_SALESFORCE_USERNAME, stagedHostname: host,
+  } });
+  // Check the dedicated connection configuration without authenticating.
+  transport();
+
+  async function authorize(request, scope) {
+    const bearer = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/u.exec(request.headers.get('authorization') ?? '')?.[1];
+    check(bearer && bearer.length <= 4096, 'NOM_B_HOST_ASSERTION_REQUIRED');
+    publicKeyPromise ??= importSPKI(publicKey, 'EdDSA');
+    const seconds = Math.floor(now() / 1000);
+    const { payload } = await jwtVerify(bearer, await publicKeyPromise, {
+      issuer: nomBProbeIssuer, audience: nomBProbeAudience, algorithms: ['EdDSA'],
+      requiredClaims: ['iat', 'exp', 'sub'], maxTokenAge: '90s', currentDate: new Date(seconds * 1000),
+    });
+    check(payload.sub === deploymentId && payload.qualificationDigest === qualificationDigest
+      && payload.releaseReceipt === isolatedNomBJwtScope.installedReceipt && payload.scopeDigest === digest(scope)
+      && Number.isSafeInteger(payload.iat) && Number.isSafeInteger(payload.exp)
+      && payload.iat <= seconds && payload.exp > seconds && payload.exp - payload.iat <= 90,
+    'NOM_B_HOST_ASSERTION_SCOPE_CHANGED');
+  }
+
+  return async request => {
+    let scope;
+    try {
+      check(request.url === endpoint && request.method === 'POST'
+        && request.headers.get('content-type') === 'application/json', 'NOM_B_HOST_REQUEST_REFUSED');
+      scope = parseScope(await limitedJson(request), nominationPrefix);
+      await authorize(request, scope);
+    } catch {
+      return response(403, { code: 'NOM_B_HOST_REQUEST_REFUSED' });
+    }
+    const binding = { deployment: deploymentId, manifestHash: scope.planHash, org: org.orgId, actor,
+      releaseReceipt: isolatedNomBJwtScope.installedReceipt, qualificationDigest, filingOff: true };
+    if (scope.action === 'ready') {
+      return response(200, { ...binding, supportsScopedReceiptReadback: true, hasDedicatedCredentials: true });
+    }
+
+    const tuple = { recordId: scope.recordId, key: scope.key, requestHash: scope.requestHash };
+    const lease = { ...binding, sourceKind: scope.sourceKind, pairDigest: scope.pairDigest, tupleDigest: digest(tuple) };
+    // One opportunity per source kind for this deployment, regardless of token
+    // refresh or a modified plan. The stored lease binds the same exact tuple.
+    if (scope.action === 'receipt') {
+      try {
+        const saved = await claimStore.read(lease);
+        return saved ? response(200, saved) : response(404, { code: 'NOM_B_HOST_RECEIPT_ABSENT' });
+      } catch {
+        return response(409, { code: 'NOM_B_HOST_RECEIPT_UNAVAILABLE' });
+      }
+    }
+    let claim;
+    try {
+      claim = await claimStore.claim(lease);
+    } catch {
+      return response(409, { code: 'NOM_B_HOST_CLAIM_OUTCOME_UNRESOLVED' });
+    }
+    const client = transport();
+    try {
+      try {
+        const user = await client.verifyIdentity();
+        check(user.org === binding.org && user.actor === binding.actor, 'NOM_B_HOST_JWT_TARGET_CHANGED');
+        const result = await client.readReceiptStatus(tuple);
+        check(exact(result, ['committed']) && result.committed === false, 'NOM_B_HOST_RECEIPT_NOT_EMPTY');
+      } finally {
+        await client.close();
+      }
+      const proof = { ...lease, oauthIdentityVerified: true, onlyReceiptStatusRead: true,
+        receiptCommitted: false, sessionRevoked: true, businessWrites: 0 };
+      await claimStore.complete(lease, claim, proof);
+      return response(200, proof);
+    } catch {
+      return response(409, { code: 'NOM_B_HOST_PROBE_OUTCOME_UNRESOLVED' });
+    }
+  };
+}

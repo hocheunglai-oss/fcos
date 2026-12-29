@@ -49,7 +49,14 @@ export async function rehearseOutlookNomBProtectedFixtures({ owner, fixtureJourn
     const { id: recordId, sourceKind } = item;
     const key = digest({ planHash, recordId, sourceKind, action: 'readback-key' });
     const requestHash = digest({ planHash, recordId, sourceKind, action: 'readback-request' });
-    const proof = await hosted.readReceiptStatus({ expected, pairDigest, recordId, key, requestHash });
+    const input = { expected, pairDigest, recordId, key, requestHash };
+    let proof;
+    try {
+      proof = await hosted.readReceiptStatus(input);
+    } catch (error) {
+      if (typeof hosted.reconcileReceiptStatus !== 'function') throw error;
+      proof = await hosted.reconcileReceiptStatus(input);
+    }
     verifyHostedJwt(proof, expected);
     check(proof.pairDigest === pairDigest && proof.tupleDigest === digest({ recordId, key, requestHash }),
       'NOM_B_FIXTURE_HOSTED_TUPLE_MISMATCH');
