@@ -38223,51 +38223,51 @@
   },
   "inventoryManifests": {
     "9453518c5a5a162bfce2421c5515c415e149bcac09b1bae1af0dd0b117db16b5": {
-      "path": "manifest/hk-agent-buyer-readiness-inventory.xml",
-      "sha256": "12a05e26f18133b908b070131d0ac94574cdbb355536431bf6ac81b95c34fa9d",
+      "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
+      "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
-        "path": "manifest/hk-agent-buyer-readiness.xml",
-        "sha256": "f25c0c205e25cc3ebd7fc97656c8bd3f8eb6004237edb73bd2307e161d269417"
+        "path": "manifest/outlook-nom-b-scoped-filing.xml",
+        "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
     "ef79a4fa340c35512a0b5e369e24dd56e7b8df6c6ce25eb508f969a315602bb7": {
-      "path": "manifest/hk-agent-buyer-readiness-inventory.xml",
-      "sha256": "12a05e26f18133b908b070131d0ac94574cdbb355536431bf6ac81b95c34fa9d",
+      "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
+      "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
-        "path": "manifest/hk-agent-buyer-readiness.xml",
-        "sha256": "f25c0c205e25cc3ebd7fc97656c8bd3f8eb6004237edb73bd2307e161d269417"
+        "path": "manifest/outlook-nom-b-scoped-filing.xml",
+        "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
     "55a573ccf83cd33383bf8bae26879f6a98a74559891e047e6333c66aab6a5dea": {
-      "path": "manifest/hk-agent-buyer-readiness-inventory.xml",
-      "sha256": "12a05e26f18133b908b070131d0ac94574cdbb355536431bf6ac81b95c34fa9d",
+      "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
+      "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
-        "path": "manifest/hk-agent-buyer-readiness.xml",
-        "sha256": "f25c0c205e25cc3ebd7fc97656c8bd3f8eb6004237edb73bd2307e161d269417"
+        "path": "manifest/outlook-nom-b-scoped-filing.xml",
+        "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
     "78ac0fe2408b43c3e5d7537f469eee0640b29ea1eccbc49cc8e71752bf5c36db": {
-      "path": "manifest/hk-agent-buyer-readiness-inventory.xml",
-      "sha256": "12a05e26f18133b908b070131d0ac94574cdbb355536431bf6ac81b95c34fa9d",
+      "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
+      "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
-        "path": "manifest/hk-agent-buyer-readiness.xml",
-        "sha256": "f25c0c205e25cc3ebd7fc97656c8bd3f8eb6004237edb73bd2307e161d269417"
+        "path": "manifest/outlook-nom-b-scoped-filing.xml",
+        "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
     "27e2c36f06a3a6df50f7b9198983fc784789a7b15463ecc2ee30c79480e9f01d": {
-      "path": "manifest/hk-agent-buyer-readiness-inventory.xml",
-      "sha256": "12a05e26f18133b908b070131d0ac94574cdbb355536431bf6ac81b95c34fa9d",
+      "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
+      "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
-        "path": "manifest/hk-agent-buyer-readiness.xml",
-        "sha256": "f25c0c205e25cc3ebd7fc97656c8bd3f8eb6004237edb73bd2307e161d269417"
+        "path": "manifest/outlook-nom-b-scoped-filing.xml",
+        "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
     "8616440b85a1605e38cb4a0cf02a5a9189f7ba28ac0f3cbd8914e61df8803c3d": {
-      "path": "manifest/hk-agent-buyer-readiness-inventory.xml",
-      "sha256": "12a05e26f18133b908b070131d0ac94574cdbb355536431bf6ac81b95c34fa9d",
+      "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
+      "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
-        "path": "manifest/hk-agent-buyer-readiness.xml",
-        "sha256": "f25c0c205e25cc3ebd7fc97656c8bd3f8eb6004237edb73bd2307e161d269417"
+        "path": "manifest/outlook-nom-b-scoped-filing.xml",
+        "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     }
   }
