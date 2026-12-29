@@ -25,6 +25,7 @@ export const dashboardGpAxisPaths = Object.freeze([
 export const outlookStartupScope = 'outlook-startup-nom-b';
 export const nomBPairedPilotScope = 'nom-b-paired-pilot-stage';
 export const nomBPilotCspScope = 'nom-b-paired-pilot-csp-stage';
+export const nomBRevisionStageScope = 'nom-b-revision-pilot-stage';
 export const alignedNomBPilotScope = 'nom-b-paired-pilot-aligned-stage';
 export const gmDirectCharges = Object.freeze({
   scope: 'gm-direct-charges',
@@ -123,6 +124,31 @@ export const reviewedRoutineReporterBlobs = Object.freeze({
     ['tests/outlookPilotMailbox.test.js', '3529a4f3dc375a34890ec1284be358a25efebf13', '9dfbc33581102c5b465e0401871198787ceb26bd'],
   ],
   [alignedNomBPilotScope]: alignedNomBPilotBlobs,
+  [nomBRevisionStageScope]: [
+    ['api/_nominationFiling.js', '17618cc2dab482e198374d6b8382ec56cbaf547f', 'ee96d4e1506ff74f404b9e62663458f21f31ab51'],
+    ['api/_nominationFilingGateway.js', 'dce1e9743d6ba148bbf77f721a2dbb21d068f679', 'b8b13a3127e6ff074e463428c152abe84499e642'],
+    ['api/_nominationFilingLedger.js', '77ddf7453495865fca486313427ed8b64e4b9440', '77b995c5afc1a23ac1557702566462f1e7f97c24'],
+    ['api/_nominationPilotPair.js', null, 'e47e9b8b6ed34b8109ebe8521cc5cfc4f9063225'],
+    ['api/_nominationPilotSalesforce.js', null, '51b03e6649caa3e4c8839c2b9c2d3450b473569c'],
+    ['api/outlook/nomination-filing.js', '06db09870ea8c2b321fe87750582eb9755700a1f', '0991708fcf110eb8f813a03302045ef1f01177f2'],
+    ['e2e/outlook-pilot-review.spec.js', null, '74193d2cd45776eb4469cd7b956caa060b5dfee9'],
+    ['scripts/lib/nom-b-pilot-grants.mjs', null, '4e0fe6490b5e33b9a52afb2e505885c956ef41d7'],
+    ['scripts/render-outlook-nom-b-manifest.mjs', 'f3b4c8c16e0df23aa519eef3e699d46361b1d873', '6056997acf97b8ef340147a4dc5278bb383be250'],
+    ['src/outlook/hostedSources.js', 'f6ff30314ddfe119b8d348c2ab0b05cff7f5d8c3', '7effe297d78acc9c66f81410cadeeb1a24b7140f'],
+    ['src/outlookFiling/api.js', '058aa6d22005ae748ff1900e0aa87752215bed35', '7e3656fa73b17bf5c648b1d2b2f030b64c4308d5'],
+    ['src/outlookFiling/review.jsx', '2cb75f488b17e24f092a12b53c53d6d99b577e6d', 'a22fbae04597f9d3946f5c580df0f04b51d06b23'],
+    ['tests/authenticatedBodyLimits.test.js', '0958cc06faad8969b81e9e7fb723f98d68a69f07', '148f03fd9e391bffb304d1515dfbb6b3054f10b7'],
+    ['tests/outlookHostedBuildBudget.test.js', '7c79bfe704adf0ca42231696440562eba48b203a', 'db96335cc83e6019b2441c561ebf2b0dd752cd5a'],
+    ['tests/outlookHostedFilingConnection.test.js', 'fbb9db16f90560009cab5c534b111b5372e60d16', '09c56fd17bcc602eb0876d32f760335a8094a6d7'],
+    ['tests/outlookHostedSources.test.js', '4ab56e2a1a343f48515a06027bd4367d6bb713d4', 'c52965eddc03b3126cccea423c28d17a1fde7b3c'],
+    ['tests/outlookNominationPilotSalesforce.test.js', null, '7752a58143072d02d3bf6e165f731faa30d1ae17'],
+    ['tests/outlookPilotGrantPlan.test.js', null, '3412025b4d08f6806a2b97021c0542318ee7e6a7'],
+    ['tests/outlookPilotLifecycle.test.js', null, '5a4c92fa741f8b71197b34525f0e0e4d865b5c08'],
+    ['tests/outlookPilotMailbox.test.js', '3529a4f3dc375a34890ec1284be358a25efebf13', '261d347ed4b73c5c777cb37e4ec8500b4fdbecda'],
+    ['tests/outlookPilotPair.test.js', null, 'ba7b89a3b669fba78d67a2be6edf8e8a32df4258'],
+    ['tests/outlookPilotPdf.test.js', null, 'a81d582f22a4ed41d5690cf45a0ca1bde01bd79b'],
+    ['vercel.json', '267b70181bf6c1533d9c6a80c2a94c0eb1f218c6', '42b346479540cd74fbaad858be3f8b6c60b5d855'],
+  ],
   [nomBPilotCspScope]: [
     ...alignedNomBPilotBlobs,
     ['scripts/render-outlook-nom-b-manifest.mjs', 'f3b4c8c16e0df23aa519eef3e699d46361b1d873', '6056997acf97b8ef340147a4dc5278bb383be250'],
@@ -418,7 +444,24 @@ export const nomBPilotCspStage = Object.freeze({
   }),
   parent: alignedNomBPilotStage.candidate.sha,
 });
-export const alignedNomBPilotStages = Object.freeze([alignedNomBPilotStage, nomBPilotCspStage]);
+export const nomBRevisionStage = Object.freeze({
+  ...alignedNomBPilotStage,
+  scope: nomBRevisionStageScope,
+  prNumber: 599,
+  headRef: 'codex/nom-b-outlook-revisions-app',
+  reviewBase: Object.freeze({ sha: nomBPilotCspStage.candidate.sha, ref: nomBPilotCspStage.headRef }),
+  lineage: Object.freeze([
+    alignedNomBPilotStage.candidate.sha,
+    nomBPilotCspStage.candidate.sha,
+    '9b1ae620911def376a64863f702d0634e194316a',
+  ]),
+  candidate: Object.freeze({
+    ...alignedNomBPilotStage.candidate,
+    sha: 'bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f',
+    sourceDigest: 'a211de9a2655842de32948599cf4e2bbbb6f4adfa96154d37ab545833f9cfa16',
+  }),
+});
+export const alignedNomBPilotStages = Object.freeze([alignedNomBPilotStage, nomBPilotCspStage, nomBRevisionStage]);
 // The original Dashboard staging journal contains only its preflight failure.
 export const dashboardSelectedYearCandidate = '8ea9afa2c2f7303931a18af2e8a27cdf643dccc9';
 export const dashboardSelectedYearLineageRecoveryId = routineReporterReleaseId(dashboardSelectedYearCandidate) + '-pending-trader-lineage';

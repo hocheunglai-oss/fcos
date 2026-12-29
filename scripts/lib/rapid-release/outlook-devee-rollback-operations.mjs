@@ -53,7 +53,8 @@ function assertExactIdsAbsent(native, ids) {
   }
 }
 
-export function createRollbackFixtureOperations({ native, journal, planHash, assertOwner, now = Date.now, historicalCleanup = false, freshFixture = false, beforePreparationWrite }) {
+export function createRollbackFixtureOperations({ native, journal, planHash, assertOwner, now = Date.now, historicalCleanup = false, freshFixture = false, beforePreparationWrite, applicationSha }) {
+  check(applicationSha === undefined || freshFixture && !historicalCleanup, 'DEVEE_ROLLBACK_FIXTURE_SCOPE_CONFLICT');
   const operationId = name => planHash + ':native:' + name;
   const rows = () => journal.read();
   const read = (chain, name, phase) => chain.find(row => row.payload.event === event + '.' + phase
@@ -77,12 +78,15 @@ export function createRollbackFixtureOperations({ native, journal, planHash, ass
   async function planForEnrollment() {
     const chain = await rows();
     const saved = read(chain, 'fixture', 'plan');
-    if (saved) return saved;
+    if (saved) {
+      check(saved.applicationSha === applicationSha, 'DEVEE_ROLLBACK_FIXTURE_SCOPE_CONFLICT');
+      return saved;
+    }
     const issuedAt = now();
     const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hong_Kong', year: 'numeric',
       month: '2-digit', day: '2-digit' }).format(new Date(issuedAt));
     const plan = planDeveeRollbackFixture({ nonce: randomBytes(16).toString('hex'), issuedAt, expiresAt: issuedAt + 300000,
-      date, recordTypes: readRollbackFixtureRecordTypes(native) });
+      date, applicationSha, recordTypes: readRollbackFixtureRecordTypes(native) });
     check(Object.keys(inventoryRollbackFixture(native, plan).ids).length === 0, 'DEVEE_ROLLBACK_DIRTY_FIXTURE_PREIMAGE');
     await owned();
     await append(chain, 'fixture', 'plan', plan);

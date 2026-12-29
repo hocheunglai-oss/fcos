@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
-import { deveeRollbackFixtureFields, planDeveeRollbackFixture, reconcileDeveeRollbackFixture, prepareDeveeRollbackCleanup } from '../scripts/lib/rapid-release/outlook-devee-rollback-fixture.mjs';
+import { deveeRollbackFixtureFields, planDeveeRollbackFixture, reconcileDeveeRollbackFixture, prepareDeveeRollbackCleanup, revisionFixtureHashes } from '../scripts/lib/rapid-release/outlook-devee-rollback-fixture.mjs';
 
 const keys = ['account', 'port', 'stemBody', 'stemPdf', 'stemOther', 'nomBody', 'nomPdf', 'nomOther', 'grantBody', 'grantPdf'];
 const makeId = n => String(n).padStart(18, '0');
@@ -44,5 +44,22 @@ describe('DEVEE rollback fixture reconciliation', () => {
   });
   it('pins a five-minute grant window', () => {
     assert.throws(() => planDeveeRollbackFixture({ ...plan, expiresAt: plan.expiresAt + 1 }), /DEVEE_FIXTURE_PLAN_INVALID/u);
+  });
+  it('binds only the reviewed PR 599 synthetic hash pair and preserves the original fixture plan', () => {
+    const applicationSha = 'bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f';
+    const revised = planDeveeRollbackFixture({ ...plan, applicationSha });
+    assert.equal(plan.version, 1);
+    assert.equal(revised.version, 2);
+    assert.notEqual(revised.hash, plan.hash);
+    assert.notEqual(revised.hashes[0], plan.hashes[0]);
+    assert.equal(revised.hashes[1], plan.hashes[1]);
+    const ids = { nomBody:makeId(10), nomPdf:makeId(11) };
+    const [body, pdf] = ['grantBody','grantPdf'].map(key =>
+      deveeRollbackFixtureFields({ plan:revised,key,ids,now:revised.issuedAt }).fields.File_SHA256__c);
+    assert.deepEqual([body,pdf],revisionFixtureHashes);
+    assert.throws(() => planDeveeRollbackFixture({ ...plan, applicationSha:'b'.repeat(40) }), /PLAN_INVALID/);
+    assert.throws(() => deveeRollbackFixtureFields({
+      plan:{ ...revised, hashes:plan.hashes },key:'grantBody',ids,now:revised.issuedAt,
+    }), /PLAN_CHANGED/);
   });
 });
