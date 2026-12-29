@@ -117,6 +117,7 @@ function createHarness(file, { loseCommitResponse = false } = {}) {
   const sourceHash = 'b'.repeat(64);
   const env = {
     FCOS_ENABLE_NOMINATION_FILING: 'true',
+    FCOS_ENABLE_NOMINATION_RECEIPT_RECOVERY: 'true',
     FCOS_NOMINATION_FILING_ENVIRONMENT: environment.key,
     FCOS_NOMINATION_FILING_DEPLOYED_SOURCE_HASH: sourceHash,
     FCOS_NOMINATION_FILING_APPROVED_SOURCE_HASH: sourceHash,
@@ -279,7 +280,7 @@ for (const kind of ['body', 'attachment']) {
 
 test('synthetic lost commit response requires readback before completing and blocks a repeat write', async () => {
   const file = await reviewedFile('attachment');
-  const { service, ledger, calls, files, audit, publishReceipt, revokeGrant } = createHarness(file, { loseCommitResponse: true });
+  const { service, ledger, calls, files, audit, publishReceipt, revokeGrant, switchOff } = createHarness(file, { loseCommitResponse: true });
   const { upload } = await confirmFile(service, file);
   await assert.rejects(service.upload(context, upload), { code: 'RECONCILIATION_REQUIRED' });
   const pending = await ledger.read(upload.operationId);
@@ -293,6 +294,7 @@ test('synthetic lost commit response requires readback before completing and blo
 
   publishReceipt();
   revokeGrant();
+  switchOff();
   const recovered = await service.reconcile(context, upload);
   assert.equal(recovered.state, 'recovered');
   assert.equal(recovered.receipt.key, pending.pending.requestKey);
