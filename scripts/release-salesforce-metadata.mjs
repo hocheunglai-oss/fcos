@@ -9,6 +9,7 @@ import { assertReviewedInputsUnchanged, cliSalesforceProvider } from './deploy-s
 import { assertReviewedJobReport, assertReviewedMirror, reviewedCheckpointInventory, verifyReviewedOrgInventory } from './lib/salesforce-reviewed-release.mjs';
 import { assertSharedMirrorHead, executeSharedMirror, preflightSharedMirrorPublication } from './sync-salesforce-shared-repository.mjs';
 import { applyExactReviewedMetadata, sameReviewedComponents } from './lib/rapid-release/exact-reviewed-metadata-operations.mjs';
+import { attestNomBFixtureNativeValidation, nomBFixtureDeveeValidation, verifyNomBFixtureAdoptionScope } from './lib/rapid-release/nom-b-fixture-devee-adoption.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { isOriginalNomBOAuthRelease, verifyOriginalNomBOAuthRun } from './lib/rapid-release/outlook-nom-b-oauth-journal-recovery.mjs';
 import { isMayshenOriginal, assertMayshenOriginalRun } from './lib/rapid-release/mayshen-original-journal.mjs';
@@ -445,6 +446,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
     if (scope.sandboxPreflightOnly) console.error('SALESFORCE_METADATA_SANDBOX_PREFLIGHT_JWT_VERIFIED');
     const provider = cliSalesforceProvider({ cwd: candidate, policy, commandEnvironment: auth });
     const { unchanged, inventory, mirrorRoot, proofResolver, checkMirror } = reviewedReleaseReadbacks({ provider, plan, candidate, scope });
+    const fixtureAdoption = verifyNomBFixtureAdoptionScope(scope, plan);
     const own = async () => {
       unchanged();
       await assertLive(scope);
@@ -456,6 +458,17 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
       ? prepareBuyerPackages(provider, plan, scope) : provider.routineValidationPackage(plan, scope.convertedPackageSha256);
     const executeStage = async (stage, mirror) => {
       const environment = fcosSalesforceEnvironment(stage);
+      const adoptValidation = fixtureAdoption && stage === 'devee' ? async () => {
+        const pinned = nomBFixtureDeveeValidation;
+        const query = "SELECT Id,CreatedById,CreatedDate,Status FROM DeployRequest WHERE Id='" + pinned.id + "' LIMIT 2";
+        const output = execFileSync('sf', ['data','query','--target-org',environment.alias,'--use-tooling-api',
+          '--query',query,'--json'], { cwd,env:auth,encoding:'utf8',maxBuffer:1<<20,timeout:20000,stdio:['ignore','pipe','pipe'] });
+        const records = JSON.parse(output);
+        check(records.status === 0 && records.result?.done === true && records.result.totalSize === 1
+          && records.result.records?.length === 1, 'NOM_B_FIXTURE_ORIGINAL_DEVEE_VALIDATION_REFUSED');
+        const native = normalizeRoutineSalesforceReport(await provider.report(environment,pinned.id));
+        return attestNomBFixtureNativeValidation({ environment,report:native,job:records.result.records[0],now:new Date() });
+      } : undefined;
       const ownQuiet = async () => {
         const proof = await own();
         const output = execFileSync('sf', ['data', 'query', '--target-org', environment.alias, '--use-tooling-api',
@@ -471,7 +484,7 @@ async function executeRelease({ env, scope, cwd, source, ownership }) {
       const verified = await applyExactReviewedMetadata({ journal: {
         checkpoint: input => journal.checkpoint(stage === 'production' ? { ...input, productionRunId: runId } : input),
         readSalesforceCheckpoints: async fingerprint => (await journal.readSalesforceCheckpoints(fingerprint)).filter(row => row.stage === stage),
-      }, beforeQuickDeploy: stage === 'devee' ? undefined : () => {
+      }, adoptValidation, beforeQuickDeploy: stage === 'devee' ? undefined : () => {
         check(mirror?.pullRequest === scope.priorMirror.pullRequest && isSha(mirror.commit),
           'SALESFORCE_METADATA_RELEASE_MIRROR_TARGET_CHANGED');
         assertSharedMirrorHead({ pullRequest: mirror.pullRequest, commit: mirror.commit });

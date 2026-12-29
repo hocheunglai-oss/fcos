@@ -175,6 +175,14 @@ export class DeploymentJournal {
           'SALESFORCE_CHECKPOINT_JOB_INVALID');
         data.job.packageSha256 = record.packageSha256;
       }
+      if (Object.hasOwn(record, 'validationAdoption')) {
+        const { originalArchiveSha256, nativeReportDigest } = record.validationAdoption;
+        requireCondition(operation === 'validation' && stage === 'devee' && status === 'Succeeded'
+          && validationJobId === null && validJob(jobId) && data.job.packageSha256
+          && [originalArchiveSha256,nativeReportDigest].every(value => /^[a-f0-9]{64}$/u.test(value || '')),
+        'SALESFORCE_VALIDATION_ADOPTION_INVALID');
+        data.validationAdoption = { originalArchiveSha256, nativeReportDigest };
+      }
     }
     if (operation.startsWith('permission:') && status === 'Succeeded') {
       const { name, orgId, prestate, addedByRelease } = record;
