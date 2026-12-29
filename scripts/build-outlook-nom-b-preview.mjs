@@ -9,18 +9,30 @@ import { isOutlookNomBPreviewBaseline } from './lib/rapid-release/outlook-nom-b-
 import { RAPID_VERCEL_CLI_VERSION } from './lib/rapid-release/providers.mjs';
 import { FCOS_CONNECTION_POLICY } from '../config/fcosConnections.js';
 
+const revisionReviewBuild = Object.freeze({
+  candidateSha: 'bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f',
+  baselineSha: '163e32fb499a451e1360d289ac406d6e76b37d41',
+  sourceDigest: 'a211de9a2655842de32948599cf4e2bbbb6f4adfa96154d37ab545833f9cfa16',
+  lockDigest: '8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5',
+});
+
 const focusedTests = [
   'nomBPreviewIdentity', 'outlookHostedMailboxToken', 'outlookPilotMailbox', 'outlookHostedFilingConnection',
   'outlookHostedSources', 'outlookHostedHandoff', 'outlookHostedBuildBudget', 'fcunoIdentityFederation', 'fcunoSessionProof',
 ].map(name => `tests/${name}.test.js`);
 
 export function previewBuildInputs({ candidateDirectory, candidateSha, baselineSha, variables }) {
-  check(isOutlookNomBPreviewBaseline(candidateSha, baselineSha), 'PREVIEW_BUILD_BASELINE_REFUSED');
+  const isRevisionReview = candidateSha === revisionReviewBuild.candidateSha && baselineSha === revisionReviewBuild.baselineSha;
+  check(isRevisionReview || isOutlookNomBPreviewBaseline(candidateSha, baselineSha), 'PREVIEW_BUILD_BASELINE_REFUSED');
   const parent = git(candidateDirectory, ['show', '-s', '--format=%P', candidateSha]);
   const tree = sourceSnapshot(candidateDirectory);
   check(tree.sha === candidateSha && (candidateSha !== 'e0535c3e65b4b6782183257640affa06160edced'
     || parent === baselineSha), 'PREVIEW_BUILD_CANDIDATE_REFUSED');
   const candidate = { sha: tree.sha, sourceDigest: tree.sourceDigest, lockDigest: tree.lockDigest };
+  if (isRevisionReview) {
+    check(candidate.sourceDigest === revisionReviewBuild.sourceDigest && candidate.lockDigest === revisionReviewBuild.lockDigest,
+      'PREVIEW_BUILD_CANDIDATE_REFUSED');
+  }
   const publicEnvironment = publicBuildEnvironment(variables);
   check(publicEnvironment.VITE_FCOS_ENABLE_FCUNO_OIDC === 'true'
     && publicEnvironment.FCOS_ENABLE_FCUNO_FEDERATION === 'true'
@@ -57,7 +69,10 @@ function main(environment) {
   check(cli === RAPID_VERCEL_CLI_VERSION, 'PREVIEW_BUILD_CLI_VERSION_REFUSED');
   const start = Date.now();
   run('vercel', ['build', '--environment', 'preview', '--standalone', '--yes']);
-  run('node', ['--test', ...focusedTests]);
+  const tests = manifest.candidate.sha === revisionReviewBuild.candidateSha
+    ? [...focusedTests, 'tests/outlookPilotLifecycle.test.js']
+    : focusedTests;
+  run('node', ['--test', ...tests]);
   run('npm', ['run', 'typecheck']);
   run('npm', ['run', 'verify:performance']);
   const audit = JSON.parse(readFileSync(join(output, 'builds.json'), 'utf8'));

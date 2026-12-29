@@ -3,18 +3,26 @@ import { canonical, digest, requireCondition as check } from './contract.mjs';
 
 const org = fcosSalesforceEnvironment('devee');
 const actor = '005HF000006agBlYAI';
-const hashes = ['09699b78814238ed457859edd937e000ae4e5aa1d945466cfab612bb9bb74adf', '93739d082cacc9e4e82354188ea4dc0f276555e5da9d364297a8825b46f3fc2f'];
+const originalHashes = ['09699b78814238ed457859edd937e000ae4e5aa1d945466cfab612bb9bb74adf', '93739d082cacc9e4e82354188ea4dc0f276555e5da9d364297a8825b46f3fc2f'];
+const revisionApplicationSha = 'bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f';
+export const revisionFixtureHashes = Object.freeze([
+  '7063a685449a99e920f30994d8ced203b42a918d2808c6402bfc9e39559a5fca',
+  originalHashes[1],
+]);
 const id = x => typeof x === 'string' && /^[A-Za-z0-9]{18}$/.test(x);
 const keys = ['account', 'port', 'stemBody', 'stemPdf', 'stemOther', 'nomBody', 'nomPdf', 'nomOther', 'grantBody', 'grantPdf'];
 
 // Persist this original plan before any write. A unique caller-generated nonce is
 // part of each marker so an interrupted operation can only adopt its own rows.
-export function planDeveeRollbackFixture({ nonce, date, issuedAt, expiresAt, recordTypes }) {
+export function planDeveeRollbackFixture({ nonce, date, issuedAt, expiresAt, recordTypes, applicationSha }) {
   check(/^[a-f0-9]{32}$/.test(nonce || '') && /^\d{4}-\d{2}-\d{2}$/.test(date || '')
     && new Date(date).toISOString().slice(0, 10) === date && Number.isSafeInteger(expiresAt)
     && Number.isSafeInteger(issuedAt) && expiresAt === issuedAt + 300000
     && recordTypes && ['account', 'stem', 'nomination'].every(k => id(recordTypes[k])), 'DEVEE_FIXTURE_PLAN_INVALID');
-  const fields = { version: 1, orgId: org.orgId, actorId: actor, nonce, date, issuedAt, expiresAt,
+  check(applicationSha === undefined || applicationSha === revisionApplicationSha, 'DEVEE_FIXTURE_PLAN_INVALID');
+  const revision = applicationSha === revisionApplicationSha;
+  const hashes = revision ? revisionFixtureHashes : originalHashes;
+  const fields = { version: revision ? 2 : 1, ...(revision ? {applicationSha} : {}), orgId: org.orgId, actorId: actor, nonce, date, issuedAt, expiresAt,
     recordTypes: { account: recordTypes.account, stem: recordTypes.stem, nomination: recordTypes.nomination }, hashes };
   return { ...fields, hash: digest(fields) };
 }
@@ -36,7 +44,7 @@ function specs(plan, ids) {
     ])),
     ...Object.fromEntries(['Body', 'Pdf'].map((label, i) => ['grant' + label, ['FCOS_NomB_Pilot_Scope__c', {
       Organization_Id__c: plan.orgId, Actor_Id__c: actor, OwnerId: actor, Nomination_Id__c: ids['nom' + label],
-      File_SHA256__c: hashes[i], Expires_At__c: new Date(plan.expiresAt).toISOString(),
+      File_SHA256__c: plan.hashes[i], Expires_At__c: new Date(plan.expiresAt).toISOString(),
     }]])),
   };
 }

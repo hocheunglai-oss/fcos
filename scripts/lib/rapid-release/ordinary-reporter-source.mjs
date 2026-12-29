@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   reviewedRoutineReporterBlobs, routineReporterScope, matchesRoutineRelease, workNotificationActionPaths,
   outlookStartupRelease, outlookStartupScope, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview,
-  alignedNomBPilotStages, nomBPairedPilotStage, routineReporterReleaseId,
+  alignedNomBPilotStages, nomBRevisionStage, nomBPairedPilotStage, routineReporterReleaseId,
 } from './routine-reporter-scope.mjs';
 import { digest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
@@ -95,10 +95,10 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   const validPr = pr => ownedOpenPr(pr) && pr.head?.sha === candidate
     && (!outlookStartup || pr.number === outlookStartupRelease.prNumber)
     && (!alignedPilot || (pr.number === aligned.prNumber && pr.head?.ref === aligned.headRef
-      && pr.base?.ref === aligned.previousRef))
+      && pr.base?.ref === (aligned.reviewBase?.ref ?? aligned.previousRef)))
     && (scope !== nomBDisabledFilingHongKong.scope || pr.number === nomBPr)
     && (pairedPilot ? pr.number === pilot.prNumber && pr.head?.ref === pilot.headRef
-      && pr.base?.sha === intermediate && pr.base?.ref === pilot.intermediateRef : pr.base?.sha === previous);
+      && pr.base?.sha === intermediate && pr.base?.ref === pilot.intermediateRef : pr.base?.sha === (aligned?.reviewBase?.sha ?? previous));
   check(validPr(matches[0]), fail);
   const verifyPilotRefs = async () => {
     const refs = [[pilot.previousRef, previous], [pilot.intermediateRef, intermediate], [pilot.headRef, candidate]];
@@ -115,7 +115,7 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
     check(typeof matches[0].base?.ref === 'string' && /^[A-Za-z0-9._/-]+$/u.test(matches[0].base.ref), fail);
     const baseRef = await github.read(`${route}/git/ref/heads/${matches[0].base.ref}`);
     check(baseRef?.ref === `refs/heads/${matches[0].base.ref}` && baseRef.object?.type === 'commit'
-      && baseRef.object.sha === previous, fail);
+      && baseRef.object.sha === (aligned?.reviewBase?.sha ?? previous), fail);
   }
   const [commit, baseCommit, compare] = await Promise.all([
     github.read(`${route}/git/commits/${candidate}`),
@@ -135,8 +135,9 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
     && history.at(-1).sha === candidate && commit.parents[0].sha === history.at(-1).parents[0].sha
     && Array.isArray(compare.files), fail);
   if (alignedPilot) {
-    check(history.length === (aligned.parent ? 2 : 1)
-      && (!aligned.parent || history[0].sha === aligned.parent), fail);
+    const predecessors = aligned.lineage ?? (aligned.parent ? [aligned.parent] : []);
+    check(history.length === predecessors.length + 1
+      && predecessors.every((sha, index) => history[index].sha === sha), fail);
   }
   if (pairedPilot) check(history.length === pilot.commits.length
     && history.every((row, index) => row.sha === pilot.commits[index]), fail);
@@ -219,12 +220,17 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
   } else if (v1) {
     const finalRef = await github.read(`${route}/git/ref/heads/${latest.base.ref}`);
     check(finalRef?.ref === `refs/heads/${latest.base.ref}` && finalRef.object?.type === 'commit'
-      && finalRef.object.sha === previous, fail);
+      && finalRef.object.sha === (aligned?.reviewBase?.sha ?? previous), fail);
   }
   if (alignedPilot) {
     const ref = await github.read(`${route}/git/ref/heads/${aligned.headRef}`);
     check(ref?.ref === `refs/heads/${aligned.headRef}` && ref.object?.type === 'commit' && ref.object.sha === candidate, fail);
-    await verifyAlignedNomBPilotDeveeEvidence({ github, route });
+    if (aligned === nomBRevisionStage) {
+      const { verifyNomBRevisionStageEvidence } = await import('./outlook-nom-b-revision-stage-evidence.mjs');
+      await verifyNomBRevisionStageEvidence({ github, controllerSha: manifest.controllerSha });
+    } else {
+      await verifyAlignedNomBPilotDeveeEvidence({ github, route });
+    }
   }
   return { repository, repositoryId: repo.id, prNumber: latest.number, candidate, previous, paths };
 }
