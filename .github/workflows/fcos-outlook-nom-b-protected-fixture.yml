@@ -1,5 +1,5 @@
 name: FCOS Outlook NOM B protected fixture
-run-name: FCOS NOM B protected fixture ${{ inputs.request_hash }} ${{ inputs.controller_sha }}
+run-name: ${{ inputs.previous_recovery_run_id != '' && format('FCOS NOM B protected fixture recovery {0} {1} {2} reconcile {3}', inputs.recovery_run_id, inputs.request_hash, inputs.controller_sha, inputs.previous_recovery_run_id) || inputs.recovery_run_id != '' && format('FCOS NOM B protected fixture recovery {0} {1} {2}', inputs.recovery_run_id, inputs.request_hash, inputs.controller_sha) || format('FCOS NOM B protected fixture {0} {1}', inputs.request_hash, inputs.controller_sha) }}
 
 on:
   workflow_dispatch:
@@ -11,6 +11,15 @@ on:
       controller_sha:
         description: Exact active qualified controller commit
         required: true
+        type: string
+
+      recovery_run_id:
+        description: Exact terminal original run for the scoped OIDC recovery
+        required: false
+        type: string
+      previous_recovery_run_id:
+        description: Exact terminal OIDC recovery for read-only continuation
+        required: false
         type: string
 
 permissions:
@@ -77,6 +86,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           FCOS_NOM_B_FIXTURE_CONTROLLER_SHA: ${{ inputs.controller_sha }}
           FCOS_NOM_B_FIXTURE_REQUEST_HASH: ${{ inputs.request_hash }}
+          FCOS_NOM_B_FIXTURE_RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+          FCOS_NOM_B_FIXTURE_PREVIOUS_RECOVERY_RUN_ID: ${{ inputs.previous_recovery_run_id }}
           FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
           FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
 
@@ -114,6 +125,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           FCOS_NOM_B_FIXTURE_CONTROLLER_SHA: ${{ inputs.controller_sha }}
           FCOS_NOM_B_FIXTURE_REQUEST_HASH: ${{ inputs.request_hash }}
+          FCOS_NOM_B_FIXTURE_RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+          FCOS_NOM_B_FIXTURE_PREVIOUS_RECOVERY_RUN_ID: ${{ inputs.previous_recovery_run_id }}
           FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
           FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
           FCOS_NOM_B_FIXTURE_PRIVATE_INPUT: ${{ secrets.FCOS_NOM_B_FIXTURE_PRIVATE_INPUT }}

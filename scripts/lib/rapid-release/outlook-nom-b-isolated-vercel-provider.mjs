@@ -2,13 +2,17 @@ import { execFileSync } from 'node:child_process';
 import { digest, requireCondition as check, targets } from './contract.mjs';
 import { outlookFixtureRelease } from './outlook-nom-b-fixture-qualification.mjs';
 import { isolatedNomBHostPlan } from './outlook-nom-b-isolated-host-provision.mjs';
-import { isolatedNomBDeploymentArgs, isolatedNomBStoreArgs } from './outlook-nom-b-isolated-vercel-command.mjs';
+import { isolatedNomBDeploymentArgs } from './outlook-nom-b-isolated-vercel-command.mjs';
+import { originalNomBStore as originalStore } from './outlook-nom-b-oidc-recovery.mjs';
 import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
 import { vercelProvider } from './providers.mjs';
 
 const credentialKeys = ['USERNAME', 'USER_ID', 'CLIENT_ID', 'PRIVATE_KEY'].map(name => 'FCOS_NOM_B_SALESFORCE_' + name);
 const protection = 'all_except_custom_domains';
 const isProductionOnly = row => row.target?.length === 1 && row.target[0] === 'production';
+const oidcNames = ['BLOB_STORE_ID', 'BLOB_WEBHOOK_PUBLIC_KEY'];
+const sameNames = (actual, expected) => Array.isArray(actual) && actual.length === expected.length
+  && actual.every(name => typeof name === 'string') && digest(actual.slice().sort()) === digest(expected.slice().sort());
 
 export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, signerPublicKey, nominationPrefix,
   execute = execFileSync, fetchImpl = fetch, inspectFiling = verifyNomBProductionFilingOff }) {
@@ -35,27 +39,58 @@ export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, 
   };
   const fence = () => owner.assertExclusive({ planHash, phase: 'isolated-host-provision' });
   const operation = action => digest({ action, planHash });
-  const readClaimStore = async ({ operationId, name }) => {
+  const readStoreConnection = async ({ operationId, name, id }) => {
     check(operationId === operation('claim-store') && name === storeName, 'NOM_B_HOST_VERCEL_STORE_SCOPE_CHANGED');
     const { stores: rows } = JSON.parse(cli(['blob', 'list-stores', '--all', '--json']));
     check(Array.isArray(rows), 'NOM_B_HOST_VERCEL_STORE_LIST_INCOMPLETE');
     const matches = rows.filter(row => row.name === name);
     if (!matches.length) return null;
-    check(matches.length === 1 && /^store_[A-Za-z0-9]+$/u.test(matches[0].id), 'NOM_B_HOST_VERCEL_STORE_AMBIGUOUS');
+    check(matches.length === 1 && /^store_[A-Za-z0-9]+$/u.test(matches[0].id)
+      && (id === undefined || matches[0].id === id), 'NOM_B_HOST_VERCEL_STORE_AMBIGUOUS');
     const { store } = get('/storage/stores/' + matches[0].id);
     const link = store?.projectsMetadata?.[0];
     check(store?.id === matches[0].id && store.name === name && store.type === 'blob'
       && store.status === 'available' && store.ownerId === pin.teamId && store.totalConnectedProjects === 1
-      && store.projectsMetadata.length === 1 && link.projectId === pin.projectId && Array.isArray(link.environmentVariables),
+      && store.access === 'private' && store.projectsMetadata.length === 1 && link.projectId === pin.projectId
+      && sameNames(link.environments, ['production']) && Array.isArray(link.environmentVariables),
     'NOM_B_HOST_VERCEL_STORE_LINK_CHANGED');
     const rowsInProject = listVars();
-    const binding = rowsInProject.filter(row => row.key === 'BLOB_STORE_ID');
-    check(binding.length === 1 && isProductionOnly(binding[0]) && link.environmentVariables.includes(binding[0].id)
-      && rowsInProject.every(row => row.key !== 'BLOB_READ_WRITE_TOKEN' || !link.environmentVariables.includes(row.id)),
-    'NOM_B_HOST_VERCEL_STORE_OIDC_BINDING_CHANGED');
+    // Vercel projectsMetadata contains environment-variable names, not their
+    // catalog IDs. Inspect names and their complete native target scopes.
+    const names = link.environmentVariables;
+    const oidc = sameNames(names, ['BLOB_STORE_ID']) || sameNames(names, oidcNames);
+    const staticToken = sameNames(names, ['BLOB_READ_WRITE_TOKEN']);
+    check((oidc || staticToken) && names.every(name => {
+      const rows = rowsInProject.filter(row => row.key === name);
+      return rows.length === 1 && isProductionOnly(rows[0]);
+    }) && rowsInProject.every(row => ![...oidcNames, 'BLOB_READ_WRITE_TOKEN'].includes(row.key)
+      || names.includes(row.key)), 'NOM_B_HOST_VERCEL_STORE_OIDC_BINDING_CHANGED');
     return { id: store.id, name, team: store.ownerId, project: link.projectId, private: store.access === 'private',
-      oidc: true, environments: link.environments };
+      oidc, staticToken, mode: oidc ? 'oidc' : 'legacy-token', environments: link.environments };
   };
+  const readClaimStore = async input => {
+    const found = await readStoreConnection(input);
+    check(found === null || found.oidc && !found.staticToken, 'NOM_B_HOST_VERCEL_STORE_OIDC_BINDING_CHANGED');
+    return found;
+  };
+  const assertOriginalStoreScope = ({ operationId, planHash: expected, id, name }) => {
+    check(expected === planHash && planHash === originalStore.planHash && operationId === originalStore.operation
+      && operationId === operation('claim-store') && id === originalStore.storeId && name === storeName,
+    'NOM_B_HOST_VERCEL_ORIGINAL_STORE_SCOPE_CHANGED');
+  };
+  const updateStoreArgs = () => ['storage', 'update', originalStore.storeId, '--project', pin.projectId,
+    '--environment', 'production', '--auth', 'oidc'];
+  const assertUpgradeProjection = projection => {
+    check(projection?.action === 'update' && projection.dryRun === true && projection.applied === false
+      && projection.store?.id === originalStore.storeId && projection.store.name === storeName && projection.store.type === 'blob'
+      && projection.projects?.length === 1 && projection.projects[0].id === pin.projectId
+      && sameNames(projection.environments, ['production']) && projection.envVarPrefix === 'BLOB'
+      && projection.auth?.requested === 'oidc' && projection.auth.effective === 'oidc' && projection.auth.readWriteToken === false
+      && sameNames(projection.envVars?.add, oidcNames) && sameNames(projection.envVars.remove, ['BLOB_READ_WRITE_TOKEN'])
+      && sameNames(projection.envVars.keep, []) && projection.envVars.source === 'computed'
+      && sameNames(projection.envVars.notes, []), 'NOM_B_HOST_VERCEL_STORE_UPGRADE_PROJECTION_CHANGED');
+  };
+  let upgradeSubmitted = false;
   return {
     async readBaseline() {
       const project = await platform.project();
@@ -75,13 +110,33 @@ export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, 
         }).length };
     },
     readClaimStore,
+    async readOriginalStoreConnection(input) {
+      assertOriginalStoreScope(input);
+      return readStoreConnection(input);
+    },
+    async upgradeOriginalStoreConnection(input) {
+      assertOriginalStoreScope(input);
+      check(!upgradeSubmitted, 'NOM_B_HOST_VERCEL_STORE_UPGRADE_ALREADY_SUBMITTED');
+      await fence();
+      const found = await readStoreConnection(input);
+      check(found?.staticToken === true && found.oidc === false, 'NOM_B_HOST_VERCEL_STORE_UPGRADE_PREIMAGE_CHANGED');
+      assertUpgradeProjection(JSON.parse(cli([...updateStoreArgs(), '--dry-run', '--json'])));
+      await fence();
+      check(!upgradeSubmitted, 'NOM_B_HOST_VERCEL_STORE_UPGRADE_ALREADY_SUBMITTED');
+      // The caller owns the durable intent and must reconcile this original
+      // store after an uncertain response. There is no token-mode fallback.
+      upgradeSubmitted = true;
+      cli([...updateStoreArgs(), '--yes', '--json']);
+    },
     async createClaimStore({ operationId, name, project, team, access, environment }) {
       check(operationId === operation('claim-store') && project === pin.projectId && team === pin.teamId
         && access === 'private' && environment === 'production', 'NOM_B_HOST_VERCEL_STORE_SUBMIT_CHANGED');
       await fence();
       check(listVars().every(row => row.key !== 'BLOB_STORE_ID') && await readClaimStore({ operationId, name }) === null,
       'NOM_B_HOST_VERCEL_STORE_PREIMAGE_CHANGED');
-      run(isolatedNomBStoreArgs({ plan, name }));
+      // The supported storage create command has no explicit OIDC connection
+      // option. Never repeat the legacy token-default Blob create operation.
+      throw Error('NOM_B_HOST_VERCEL_EXPLICIT_OIDC_STORE_CREATION_UNAVAILABLE');
     },
     async readDeployment({ operationId, planHash: expected }) {
       check(expected === planHash && operationId === operation('protected-host'), 'NOM_B_HOST_VERCEL_DEPLOY_SCOPE_CHANGED');
