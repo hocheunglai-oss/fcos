@@ -29,6 +29,7 @@ export function exactBundleReport(report, environment, record, testPlan, expecte
 export async function applyExactReviewedMetadata({
   journal, provider, environment, plan, fingerprint, assertOwner, readInventory,
   beforeDigest, afterDigest, packageSha256, expected, now, reportTerminalValidation = false, beforeQuickDeploy,
+  adoptValidation,
 }) {
   const { testPlan } = plan.binding;
   const checkpoints = () => journal.readSalesforceCheckpoints(fingerprint);
@@ -41,6 +42,30 @@ export async function applyExactReviewedMetadata({
   if (!deployed) check(await readInventory('before') === beforeDigest, 'PROFORMA_PDF_NATIVE_PREIMAGE_REQUIRED');
 
   const save = (operation, record) => journal.checkpoint({ fingerprint, stage: environment.key, operation, record });
+  if (adoptValidation) {
+    const adopted = await adoptValidation();
+    const existing = saved.find(row => row.operation === 'validation');
+    const { id, submittedAt, originalArchiveSha256, nativeReportDigest } = adopted;
+    const validationAdoption = { originalArchiveSha256, nativeReportDigest };
+    check(environment.key === 'devee' && jobId(id) && adopted.packageSha256 === packageSha256
+      && [originalArchiveSha256,nativeReportDigest].every(value => /^[a-f0-9]{64}$/u.test(value || '')),
+    'SALESFORCE_VALIDATION_ADOPTION_INVALID');
+    if (existing) {
+      check(existing.outcome === 'resolved' && existing.job.id === id && existing.job.validationId === null
+        && existing.job.submittedAt === submittedAt && existing.job.packageSha256 === packageSha256
+        && digest(existing.validationAdoption ?? null) === digest(validationAdoption),
+      'SALESFORCE_VALIDATION_ADOPTION_CONFLICT');
+    } else {
+      check(!deployed, 'SALESFORCE_VALIDATION_ADOPTION_CONFLICT');
+      const ownerDigest = await assertOwner();
+      await save('validation', { status: 'Succeeded', jobId: id, validationJobId: null, submittedAt,
+        ownerDigest, packageSha256, validationAdoption });
+    }
+    const adoptedRecord = (await checkpoints()).find(row => row.operation === 'validation');
+    check(adoptedRecord?.job.id === id && adoptedRecord.outcome === 'resolved'
+      && digest(adoptedRecord.validationAdoption ?? null) === digest(validationAdoption),
+    'SALESFORCE_VALIDATION_ADOPTION_READBACK_REQUIRED');
+  }
   async function submit(operation, validationId, prepare) {
     const existing = (await checkpoints()).find(row => row.stage === environment.key && row.operation === operation);
     if (existing) {

@@ -10,6 +10,7 @@ import { MemoryJournal, pendingOperations } from '../scripts/lib/rapid-release/j
 import { createOutlookPilotJwtReadback } from '../scripts/lib/rapid-release/outlook-nom-b-pilot-jwt-transport.mjs';
 import { createOutlookPilotNativeFixtureProvider } from '../scripts/lib/rapid-release/outlook-nom-b-pilot-salesforce-native.mjs';
 import { nomBPilotFixtureFiles, reviewedNomBPilotFixtureScope } from '../scripts/lib/salesforce-nom-b-fixture-scope.mjs';
+import { nomBFixtureDeveeValidation, verifyNomBFixtureAdoptionScope } from '../scripts/lib/rapid-release/nom-b-fixture-devee-adoption.mjs';
 
 const id = (prefix, suffix) => prefix + String(suffix).padStart(15, '0');
 const org = fcosSalesforceEnvironment('production').orgId;
@@ -292,4 +293,12 @@ test('protected metadata admission accepts only the qualified fixture package an
     const drift = { files: { ...candidate.files, [path]: { sha256: '0'.repeat(64) } } };
     assert.equal(reviewedNomBPilotFixtureScope(components, baseline, drift, tests), false);
   }
+  const pin=nomBFixtureDeveeValidation;
+  const scope={ releaseId:pin.releaseId,liveAppSha:pin.liveAppSha,priorMirror:{pullRequest:9,commit:pin.mirror,ownedSourceSha256:pin.baseline},
+    ownedSourceSha256:pin.postimage,convertedPackageSha256:pin.packageSha256,reviewedFingerprint:'7'.repeat(64) };
+  const plan={ manifest:components,baselineInventory:baseline,finalInventory:candidate,binding:{testPlan:tests},fingerprint:scope.reviewedFingerprint };
+  assert.equal(verifyNomBFixtureAdoptionScope(scope,plan),true);
+  assert.throws(()=>verifyNomBFixtureAdoptionScope({...scope,releaseId:'routine-other'},plan),/FIXTURE_ADOPTION_SCOPE_CHANGED/u);
+  assert.throws(()=>verifyNomBFixtureAdoptionScope({...scope,convertedPackageSha256:'6'.repeat(64)},plan),/FIXTURE_ADOPTION_SCOPE_CHANGED/u);
+  assert.throws(()=>verifyNomBFixtureAdoptionScope({...scope,priorMirror:{...scope.priorMirror,commit:'b'.repeat(40)}},plan),/FIXTURE_ADOPTION_SCOPE_CHANGED/u);
 });
