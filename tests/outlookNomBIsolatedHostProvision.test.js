@@ -50,7 +50,7 @@ function harness({ captureDeployment = true } = {}) {
         sourceDigest: plan.sourceDigest, qualificationDigest: plan.qualificationDigest, signerDigest: plan.signerDigest };
     },
   };
-  return { run: () => provisionIsolatedNomBHost({ owner, journal, provider, plan }),
+  return { run: () => provisionIsolatedNomBHost({ owner, journal, provider, plan, wait: async () => {} }),
     journal, baseline, calls, store: () => store, deployment: () => deployment };
 }
 

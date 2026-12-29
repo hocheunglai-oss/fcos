@@ -32,13 +32,13 @@ export async function runProtectedNomBFixtureController({ github, owner, hosting
     && createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex') === hostPlan.signerDigest,
   'NOM_B_HOST_FIXTURE_SIGNER_CHANGED');
   const readNativeActor = createOutlookNomBNativeActorReadback(salesforceRuntime);
-  const before = readNativeActor();
+  const before = readNativeActor({ verifyInstalled: true });
   check(before.org === reviewedPlan.org && before.actor === reviewedPlan.baseline.actor
     && before.actorHasAccountAccess === false && before.pilotGrants === 0 && before.actorSessions === 0,
   'NOM_B_HOST_FIXTURE_NATIVE_ACTOR_NOT_CLOSED');
   const installed = await provisionIsolatedNomBHost({ owner, journal: hostJournal, provider: hosting, plan: hostPlan });
-  check(Date.parse(reviewedPlan.prepareExpiresAt) > Date.now(), 'NOM_B_HOST_FIXTURE_WINDOW_ELAPSED');
-  const plan = { ...reviewedPlan, baseline: { ...reviewedPlan.baseline, stagedDeployment: installed.deployment.id } };
+  const plan = await owner.openFixtureWindow({ reviewedPlan, installed });
+  check(plan.baseline.stagedDeployment === installed.deployment.id, 'NOM_B_HOST_FIXTURE_DEPLOYMENT_CHANGED');
   const hostedOwner = createOutlookNomBHostedOwner({ owner, hostPlan, installed, hosting, plan,
     fixtureJournal, fixtureProvider, readNativeActor });
   const hosted = createIsolatedNomBJwtClient({ owner: hostedOwner, hostname: installed.deployment.hostname,

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { digest, isDigest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { isolatedNomBJwtScope as scope } from './outlook-nom-b-isolated-jwt-scope.mjs';
 
@@ -22,7 +23,7 @@ export function isolatedNomBHostPlan(plan) {
 
 // An unresolved intent makes the provider read-only for that operation. A
 // second execution may adopt the uniquely identified original effect.
-async function converge({ journal, fence, action, operationId, planHash, discover, submit, verify }) {
+async function converge({ journal, fence, action, operationId, planHash, discover, submit, verify, pending, wait }) {
   const chain = await journal.read();
   const events = name => chain.filter(({ payload }) => payload.event === prefix + '.' + name
     && payload.data.operationId === operationId);
@@ -43,7 +44,14 @@ async function converge({ journal, fence, action, operationId, planHash, discove
       // A timeout or nonzero exit can follow a successful provider effect.
     }
   }
-  const resource = await discover();
+  let resource = await discover();
+  if (wait) {
+    for (const ms of [2000, 4000, 8000, 16000, 25000]) {
+      if (resource !== null && !pending(resource)) break;
+      await wait(ms);
+      resource = await discover();
+    }
+  }
   check(resource !== null, 'NOM_B_HOST_PROVISION_ORIGINAL_EFFECT_UNRESOLVED');
   const proof = verify(resource);
   const proofHash = digest(proof);
@@ -56,7 +64,7 @@ async function converge({ journal, fence, action, operationId, planHash, discove
   return proof;
 }
 
-export async function provisionIsolatedNomBHost({ owner, journal, provider, plan }) {
+export async function provisionIsolatedNomBHost({ owner, journal, provider, plan, wait = delay }) {
   const { planHash, storeName } = isolatedNomBHostPlan(plan);
   const fence = async () => {
     await owner.assertExclusive({ planHash, phase: 'isolated-host-provision' });
@@ -69,7 +77,8 @@ export async function provisionIsolatedNomBHost({ owner, journal, provider, plan
   };
   const step = (action, operations) => {
     const operationId = digest({ action, planHash });
-    return converge({ journal, fence, action, planHash, operationId, ...operations(operationId) });
+    return converge({ journal, fence, action, planHash, operationId, wait, pending: resource => resource.pending === true,
+      ...operations(operationId) });
   };
   await fence();
   const store = await step('claim-store', operationId => ({

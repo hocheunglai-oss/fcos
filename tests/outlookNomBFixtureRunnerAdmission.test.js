@@ -47,7 +47,7 @@ function fixture(t) {
   const controller = '1'.repeat(40);
   const reviewedPlan = { installedReceipt: scope.installedReceipt, deveePackageSha256: installed.packageSha256,
     org: target.orgId, nativeDeveeFixtureEvidence: digest('devee'), fixtureIntent: digest('fixture'), nominationPrefix: 'a0N',
-    prepareExpiresAt: new Date(time + 540_000).toISOString(), transactionMode: 'all_or_none',
+    fixtureWindowSeconds: 600, transactionMode: 'all_or_none',
     parentMode: 'protected_fixture_factory', baseline: { controller, liveDeployment: scope.liveDeployment,
       actor: '005000000000002AAA', org: target.orgId, mailbox: 'fcos-outlook-pilot@cosulich.com.hk' },
     reviewed: Object.entries(pdfs).map(([sourceKind, bytes]) => ({ sourceKind, recordType: 'Buyer', slot: 'NOM B',
@@ -108,7 +108,7 @@ test('rejects a changed private pair, operator, enrollment, expiry or review bef
     input => { input.operator.id = input.reviewedPlan.baseline.actor; },
     input => { input.reviewedPlan.nominationPrefix = 'xyz'; },
     input => { input.reviewDigest = digest('other'); },
-    input => { input.reviewedPlan.prepareExpiresAt = new Date(time).toISOString(); },
+    input => { input.reviewedPlan.fixtureWindowSeconds = 601; },
   ]) {
     const f = fixture(t);
     change(f.input);
@@ -117,10 +117,11 @@ test('rejects a changed private pair, operator, enrollment, expiry or review bef
   }
 });
 
-test('refuses review expiry during the archive read', async t => {
-  let clock = time;
-  await assert.rejects(fixture(t).check(() => { const value = clock; clock += 540_000; return value; }),
-    /NOM_B_FIXTURE_PRIVATE_REVIEW_CHANGED/u);
+test('refuses an execution expiry embedded in the stable review', async t => {
+  const f = fixture(t);
+  f.input.reviewedPlan.prepareExpiresAt = new Date(time + 600_000).toISOString();
+  f.input.github.read = () => assert.fail('provider called');
+  await assert.rejects(f.check(), /NOM_B_FIXTURE_PRIVATE_REVIEW_CHANGED/u);
 });
 
 test('rejects substituted workflow, rerun, tree, job, artifact, archive, local bytes and evidence', async t => {

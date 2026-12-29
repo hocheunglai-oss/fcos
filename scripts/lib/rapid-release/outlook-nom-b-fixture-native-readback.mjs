@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
-import { requireCondition as check } from './contract.mjs';
+import { digest, requireCondition as check } from './contract.mjs';
+import { nomBPilotFixtureFiles } from '../salesforce-nom-b-fixture-scope.mjs';
 
 const person = /^005[A-Za-z0-9]{15}$/u;
 const permission = /^0PS[A-Za-z0-9]{15}$/u;
@@ -25,20 +26,33 @@ export function createOutlookNomBNativeActorReadback({ command, env, cwd, actor,
       throw Error('NOM_B_NATIVE_ACTOR_READ_FAILED');
     }
   };
-  const query = soql => {
-    const data = read(['data', 'query', '--query', soql]);
+  const query = (soql, options = []) => {
+    const data = read(['data', 'query', ...options, '--query', soql]);
     check(data.done === true && Array.isArray(data.records) && data.records.length === data.totalSize,
       'NOM_B_NATIVE_ACTOR_READ_INCOMPLETE');
     return data.records;
   };
   const actorId = "'" + actor.id + "'";
-  return function readActor() {
+  return function readActor({ verifyInstalled = false } = {}) {
     const operator = read(['org', 'display']);
     check(operator.id === target.orgId && operator.instanceUrl === target.instanceUrl && operator.username === target.username,
       'NOM_B_NATIVE_ACTOR_WRONG_ORG');
     const organizations = query('SELECT Id, IsSandbox FROM Organization LIMIT 1');
     check(organizations.length === 1 && organizations[0].Id === target.orgId && organizations[0].IsSandbox === false,
       'NOM_B_NATIVE_ACTOR_WRONG_ORG');
+    if (verifyInstalled) {
+      const classes = ['FcosOutlookPilotStemFactory', 'FcosOutlookPilotFixtureTest', 'StemTriggerHandler'];
+      const names = "'" + classes.join("','") + "'";
+      const installed = query('SELECT Name, Body FROM ApexClass WHERE NamespacePrefix = null AND Name IN (' + names + ')',
+        ['--use-tooling-api']);
+      check(installed.length === classes.length && new Set(installed.map(row => row.Name)).size === classes.length
+        && installed.every(row => {
+          if (!classes.includes(row.Name) || typeof row.Body !== 'string') return false;
+          const body = row.Body.replace(/\r\n/g, '\n');
+          const expected = nomBPilotFixtureFiles['classes/' + row.Name + '.cls'];
+          return digest(body) === expected || !body.endsWith('\n') && digest(body + '\n') === expected;
+        }), 'NOM_B_FIXTURE_NATIVE_INSTALLED_APEX_CHANGED');
+    }
     const users = query('SELECT Id, Username, IsActive, ProfileId, Profile.Name FROM User WHERE Id = ' + actorId + ' LIMIT 2');
     const user = users[0];
     check(users.length === 1 && user.Id === actor.id && user.Username === actor.username && user.IsActive === true

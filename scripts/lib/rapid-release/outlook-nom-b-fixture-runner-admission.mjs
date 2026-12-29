@@ -24,10 +24,9 @@ export function outlookFixtureReviewDigest({ hostPlan, operator, runId, artifact
   return digest({ kind: 'fcos-outlook-nom-b-fixture-review/v1', planHash, operator, runId, artifactId });
 }
 
-function checkPrivateReview({ hostPlan, reviewedPlan: plan, operator, pdfs, runId, artifactId, reviewDigest }, now) {
+function checkPrivateReview({ hostPlan, reviewedPlan: plan, operator, pdfs, runId, artifactId, reviewDigest }) {
   const target = fcosSalesforceEnvironment('production');
   const baseline = plan?.baseline;
-  const expiry = Date.parse(plan?.prepareExpiresAt);
   check(positive(runId) && positive(artifactId) && isDigest(reviewDigest)
     && outlookFixtureReviewDigest({ hostPlan, operator, runId, artifactId }) === reviewDigest
     && plan && digest(plan) === hostPlan.fixturePlanDigest && plan.installedReceipt === installed.installedReceipt
@@ -39,7 +38,7 @@ function checkPrivateReview({ hostPlan, reviewedPlan: plan, operator, pdfs, runI
     && baseline.mailbox === 'fcos-outlook-pilot@cosulich.com.hk' && /^005[A-Za-z0-9]{15}$/u.test(baseline.actor)
     && operator?.username === target.username && /^005[A-Za-z0-9]{15}$/u.test(operator.id)
     && operator.id !== baseline.actor && /^0PS[A-Za-z0-9]{15}$/u.test(operator.permissionSetId)
-    && expiry > now && expiry <= now + 600_000 && new Date(expiry).toISOString() === plan.prepareExpiresAt,
+    && plan.fixtureWindowSeconds === 600 && !Object.hasOwn(plan, 'prepareExpiresAt'),
   'NOM_B_FIXTURE_PRIVATE_REVIEW_CHANGED');
   check(Array.isArray(plan.reviewed) && plan.reviewed.length === 2
     && new Set(plan.reviewed.map(row => row?.reviewedPdfSha256)).size === 2
@@ -93,8 +92,8 @@ function verifyArchive({ directory, hostPlan, archive, artifact }) {
 // Read-only preparation for a NEW operation. Always use the original journal
 // for recovery, including after the preparation deadline has elapsed.
 // github.read and github.archive must be target-locked native GET adapters.
-export async function inspectOutlookFixtureRunnerInputs({ github, directory, ...input }, now = Date.now) {
-  checkPrivateReview(input, now());
+export async function inspectOutlookFixtureRunnerInputs({ github, directory, ...input }) {
+  checkPrivateReview(input);
   const { hostPlan, runId, artifactId, reviewDigest } = input;
   const route = repo + '/actions/runs/' + runId;
   const run = await github.read(route);
@@ -129,7 +128,7 @@ export async function inspectOutlookFixtureRunnerInputs({ github, directory, ...
   'NOM_B_FIXTURE_QUALIFICATION_ARTIFACT_CHANGED');
   const archive = await github.archive(repo + '/actions/artifacts/' + artifactId + '/zip');
   verifyArchive({ directory, hostPlan, archive, artifact });
-  checkPrivateReview(input, now());
+  checkPrivateReview(input);
   return { status: 'inputs_verified_only', writeAuthorized: false, installedReceipt: installed.installedReceipt,
     reviewDigest, controllerSha: hostPlan.controller, producerSha: run.head_sha, treeSha: controller.tree.sha,
     runId, jobId: job.id, artifactId, archiveDigest: artifact.digest };

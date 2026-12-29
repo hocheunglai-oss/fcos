@@ -96,6 +96,9 @@ export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, 
       const found = await platform.rawDeployment(id);
       check(found.meta?.fcosNomBProbeOperation === operationId && found.meta?.fcosNomBProbePlan === planHash
         && /^[a-z0-9-]+\.vercel\.app$/u.test(found.url), 'NOM_B_HOST_VERCEL_DEPLOY_READBACK_CHANGED');
+      if (['QUEUED', 'INITIALIZING', 'BUILDING'].includes(found.readyState)) {
+        return { id, state: found.readyState, pending: true };
+      }
       const response = await fetchImpl('https://' + found.url + '/', {
         redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(12_000),
       });

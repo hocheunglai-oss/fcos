@@ -2,6 +2,13 @@ name: FCOS Outlook NOM B fixture qualification
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/fcos-outlook-nom-b-*-fixture.yml'
+      - '.github/workflows/fcos-outlook-nom-b-fixture-qualification.yml'
+      - 'scripts/lib/rapid-release/outlook-nom-b-*.mjs'
+      - 'scripts/rapid-release-outlook-nom-b-protected-fixture.mjs'
+      - 'tests/outlookNomB*.test.js'
 
 permissions:
   actions: read
@@ -10,19 +17,23 @@ permissions:
 
 jobs:
   qualify:
-    if: github.repository == 'hocheunglai-oss/fcos' && github.actor == 'hocheunglai-oss' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository_id == '1278654816' && github.actor == 'hocheunglai-oss' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24.18.0
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify installed Salesforce evidence and read the filing safeguards
+        if: github.event_name == 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/qualify-outlook-nom-b-production-fixture.mjs > nomination-fixture-qualification.json
@@ -32,6 +43,7 @@ jobs:
       - name: Build the exact unlinked diagnostic artifact
         run: node scripts/build-outlook-nom-b-isolated-jwt.mjs "$RUNNER_TEMP/fcos-nom-b-isolated-jwt"
       - uses: actions/upload-artifact@ea165f8d65ff91dce5a5ee5834b2a4886f43607fa02
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: nomination-fixture-qualification-${{ github.run_id }}
           path: |
