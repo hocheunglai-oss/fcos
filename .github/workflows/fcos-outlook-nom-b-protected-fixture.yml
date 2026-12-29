@@ -1,0 +1,126 @@
+name: FCOS Outlook NOM B protected fixture
+run-name: FCOS NOM B protected fixture ${{ inputs.request_hash }} ${{ inputs.controller_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_hash:
+        description: SHA-256 of the exact private fixture request
+        required: true
+        type: string
+      controller_sha:
+        description: Exact active qualified controller commit
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+  deployments: read
+
+concurrency:
+  group: fcos-production-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  preflight:
+    if: >-
+      github.repository == 'hocheunglai-oss/fcos' && github.repository_id == '1278654816' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      controller_sha: ${{ steps.admit.outputs.controller_sha }}
+    steps:
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        id: admit
+        env:
+          CONTROLLER_SHA: ${{ inputs.controller_sha }}
+          REQUEST_HASH: ${{ inputs.request_hash }}
+          HANDOVER: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+        with:
+          script: |
+            const need = value => { if (!value) throw new Error('NOM_B_FIXTURE_CONTROLLER_ADMISSION'); };
+            const sha = value => /^[0-9a-f]{40}$/.test(value ?? '');
+            const controller = process.env.CONTROLLER_SHA;
+            const pointer = Number(process.env.HANDOVER);
+            need(process.env.ENABLED === 'true' && sha(controller) && /^[0-9a-f]{64}$/.test(process.env.REQUEST_HASH ?? '')
+              && Number.isSafeInteger(pointer) && pointer > 0 && String(pointer) === process.env.HANDOVER);
+            const { data: recorded } = await github.rest.repos.getDeployment({ ...context.repo, deployment_id: pointer });
+            const receipt = recorded.payload;
+            need(recorded.id === pointer && recorded.creator.login === context.repo.owner
+              && receipt.kind === 'fcos_rapid_release_handover' && receipt.attestationContract === 'fcos-owner-recorded-handover/v1'
+              && receipt.repository === process.env.GITHUB_REPOSITORY && receipt.controllerSha === controller
+              && receipt.plan?.controllerSha === controller && receipt.nativeReview?.state === 'approved');
+            const path = '.github/workflows/fcos-outlook-nom-b-protected-fixture.yml';
+            const [frozen, current] = await Promise.all([controller, context.sha].map(ref =>
+              github.rest.repos.getContent({ ...context.repo, path, ref }).then(result => result.data)));
+            need(frozen.type === 'file' && current.type === 'file' && frozen.sha === current.sha && sha(frozen.sha));
+            core.setOutput('controller_sha', controller);
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.admit.outputs.controller_sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - name: Install locked controller dependencies
+        working-directory: controller
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify exact controller and public request binding
+        run: node controller/scripts/rapid-release-outlook-nom-b-protected-fixture.mjs preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_NOM_B_FIXTURE_CONTROLLER_SHA: ${{ inputs.controller_sha }}
+          FCOS_NOM_B_FIXTURE_REQUEST_HASH: ${{ inputs.request_hash }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+
+  rehearse:
+    needs: preflight
+    environment: fcos-production-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.preflight.outputs.controller_sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+      - name: Install trusted controller and pinned provider CLIs
+        working-directory: controller
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix scripts/outlook-devee-worker --ignore-scripts --no-audit --no-fund
+          npm install --global vercel@68.2.0 @salesforce/cli@2.145.6 --ignore-scripts --no-audit --no-fund
+      - name: Prepare pinned read-only database CA
+        env:
+          FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
+        run: node --input-type=module -e 'import fs from "node:fs";fs.writeFileSync(process.env.RUNNER_TEMP+"/nom-b-fixture-ca.pem",process.env.FCOS_CA,{mode:0o600,flag:"wx"})'
+      - name: Rehearse only the exact reviewed private fixture and verify rollback
+        run: node controller/scripts/rapid-release-outlook-nom-b-protected-fixture.mjs rehearse
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_NOM_B_FIXTURE_CONTROLLER_SHA: ${{ inputs.controller_sha }}
+          FCOS_NOM_B_FIXTURE_REQUEST_HASH: ${{ inputs.request_hash }}
+          FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+          FCOS_NOM_B_FIXTURE_PRIVATE_INPUT: ${{ secrets.FCOS_NOM_B_FIXTURE_PRIVATE_INPUT }}
+          FCOS_NOM_B_FIXTURE_OWNER_TOKEN: ${{ secrets.FCOS_RAPID_HANDOVER_GITHUB_TOKEN || secrets.FCOS_RELEASE_GH_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.FCOS_RELEASE_VERCEL_TOKEN }}
+          FCOS_E2E_VERCEL_BYPASS: ${{ secrets.FCOS_E2E_VERCEL_BYPASS }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/nom-b-fixture-ca.pem
+          FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY }}
