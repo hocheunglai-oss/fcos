@@ -42,7 +42,7 @@ jobs:
       - run: npm ci --prefix scripts/outlook-devee-worker --ignore-scripts --no-audit --no-fund
       - name: Build the exact unlinked diagnostic artifact
         run: node scripts/build-outlook-nom-b-isolated-jwt.mjs "$RUNNER_TEMP/fcos-nom-b-isolated-jwt"
-      - uses: actions/upload-artifact@ea165f8d65ff91dce5a5ee5834b2a4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: github.event_name == 'workflow_dispatch'
         with:
           name: nomination-fixture-qualification-${{ github.run_id }}
