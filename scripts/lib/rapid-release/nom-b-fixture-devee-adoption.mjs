@@ -41,7 +41,7 @@ export function attestNomBFixtureNativeValidation({ environment, report, job, no
     && report.checkOnly === true && report.rollbackOnError === true && report.createdDate === pinned.created
     && report.completedDate === pinned.completed && Number(report.numberTestsCompleted) === 14
     && digest(report) === pinned.nativeDigest
-    && completed <= now.getTime() && now.getTime() < completed + 10 * 86400000,
+    && completed <= now.getTime(),
   'NOM_B_FIXTURE_ORIGINAL_DEVEE_VALIDATION_REFUSED');
   return { id: pinned.id, submittedAt: pinned.created, originalArchiveSha256: pinned.originalArchiveSha256,
     nativeReportDigest: pinned.nativeDigest, packageSha256: pinned.packageSha256 };

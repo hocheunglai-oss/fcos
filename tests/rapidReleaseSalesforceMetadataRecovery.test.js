@@ -149,6 +149,36 @@ test('protected adoption records the original validation once and never submits 
   assert.deepEqual(calls,{validation:0,deployment:0});
 });
 
+test('an expired adopted validation still recovers a completed DEVEE deployment', async () => {
+  const validation = { ...terminal, status: 'Succeeded', success: true, numberComponentErrors: 0,
+    numberComponentsDeployed: 1, numberComponentsTotal: 1, numberTestErrors: 0,
+    numberTestsTotal: 1, numberTestsCompleted: 1, details: {
+      componentSuccesses: [{ componentType: 'ApexClass', fullName: 'SimpleTest', deleted: false, success: true }],
+      runTestResult: { successes: [{ name: 'SimpleTest' }], codeCoverageWarnings: [] },
+    } };
+  const deployment = { ...validation, id: '0AfHF000006qmYAKAY', checkOnly: false,
+    createdDate: '2026-12-10T09:39:20.000Z', completedDate: '2026-12-10T09:39:21.000Z' };
+  const { parameters, journal, calls, run } = harness(validation);
+  parameters.environment.key = 'devee';
+  parameters.adoptValidation = async () => ({
+    id: jobId, submittedAt: validation.createdDate, packageSha256,
+    originalArchiveSha256: hash('6'), nativeReportDigest: digest(validation),
+  });
+  parameters.now = () => new Date('2026-12-10T09:39:20.000Z');
+  parameters.provider.deploy = () => {
+    calls.deployment++;
+    return { id: deployment.id };
+  };
+  parameters.provider.report = (_, id) => id === jobId ? validation : deployment;
+  parameters.readInventory = when => when === 'before' ? before : parameters.afterDigest;
+  assert.equal((await run()).deploymentJob, deployment.id);
+
+  parameters.now = () => new Date(Date.parse(validation.completedDate) + 11 * 86400000);
+  assert.equal((await run()).deploymentJob, deployment.id);
+  assert.equal((await journal.readSalesforceCheckpoints(fingerprint)).length, 2);
+  assert.deepEqual(calls, { validation: 0, deployment: 1 });
+});
+
 test('an adopted package mismatch stops before creating a checkpoint', async () => {
   const { parameters, journal, calls, run } = harness(terminal);
   parameters.environment.key = 'devee';
