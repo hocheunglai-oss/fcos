@@ -3,7 +3,7 @@ import test from 'node:test';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { collectRapidJournalState } from '../scripts/lib/rapid-release/handover-adapter.mjs';
 import { NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
-import { isOriginalNomBStorePendingChain, originalNomBStore, recoverOriginalNomBStore } from
+import { isOriginalNomBStoreContinuation, isOriginalNomBStorePendingChain, originalNomBStore, recoverOriginalNomBStore } from
   '../scripts/lib/rapid-release/outlook-nom-b-oidc-recovery.mjs';
 
 const original = [
@@ -59,16 +59,25 @@ function harness({ applied = true } = {}) {
   const chain = structuredClone(original);
   const events = [];
   let upgrades = 0;
+  let providerApplied = false;
+  const initialRunId = originalNomBStore.run + 1;
   const journal = { async read() { return chain; }, async append(event, data, options) {
     events.push({ event, data, options });
-    chain.push({ payload: { event, data } });
+    const previous = chain.at(-1);
+    assert.equal(options.expectedPreviousHash, previous.payload.recordHash);
+    const body = { ...previous.payload, previousHash: previous.payload.recordHash, sequence: chain.length, event, data };
+    delete body.recordHash;
+    const receipt = { ...previous, id: previous.id + 1, payload: { ...body, recordHash: digest(body) } };
+    chain.push(receipt);
+    return receipt;
   } };
-  const runRecovery = () => recoverOriginalNomBStore({ journal, runId: originalNomBStore.run + 1,
+  const runRecovery = previousRunId => recoverOriginalNomBStore({ journal, previousRunId,
+    runId: previousRunId === undefined ? initialRunId : initialRunId + 2,
     authorize: async () => {}, wait: async () => {}, readConnection: async () => ({
       id: originalNomBStore.storeId, private: true, project: targets().projectId, team: targets().teamId,
-      environments: ['production'], oidc: applied && upgrades > 0, staticToken: !applied || !upgrades,
-    }), submitUpgrade: async () => { upgrades += 1; throw Error('lost acknowledgement'); } });
-  return { runRecovery, chain, events, upgrades: () => upgrades };
+      environments: ['production'], oidc: providerApplied, staticToken: !providerApplied,
+    }), submitUpgrade: async () => { upgrades += 1; providerApplied = applied; throw Error('lost acknowledgement'); } });
+  return { runRecovery, chain, events, initialRunId, upgrades: () => upgrades, finishOriginal: () => { providerApplied = true; } };
 }
 
 test('only the exact original store intent is eligible for this handover', async () => {
@@ -100,4 +109,21 @@ test('an unresolved OIDC change retains its intent and refuses resubmission', as
   assert.deepEqual(h.events.map(row => row.event), ['outlook_nom_b_isolated_host_oidc.intent']);
   await assert.rejects(h.runRecovery(), /NOM_B_OIDC_ORIGINAL_INTENT_CHANGED/u);
   assert.equal(h.upgrades(), 1);
+});
+
+test('a separately approved continuation reconciles a delayed OIDC upgrade by native readback alone', async () => {
+  const h = harness({ applied: false });
+  await assert.rejects(h.runRecovery(), /NOM_B_OIDC_UPGRADE_OUTCOME_UNRESOLVED/u);
+  assert.equal(isOriginalNomBStoreContinuation(h.chain, h.initialRunId), true);
+  await assert.rejects(h.runRecovery(h.initialRunId + 1), /NOM_B_OIDC_ORIGINAL_INTENT_CHANGED/u);
+  await assert.rejects(h.runRecovery(h.initialRunId), /NOM_B_OIDC_UPGRADE_OUTCOME_UNRESOLVED/u);
+  assert.equal(h.upgrades(), 1);
+  h.finishOriginal();
+  assert.deepEqual(await h.runRecovery(h.initialRunId), { originalStore: originalNomBStore.storeId, oidc: true });
+  assert.equal(h.events.at(-1).data.runId, h.initialRunId);
+  await h.runRecovery(h.initialRunId);
+  assert.equal(h.events.length, 2);
+  assert.equal(h.upgrades(), 1);
+  h.chain[2].payload.data.storeId = 'another-store';
+  await assert.rejects(h.runRecovery(h.initialRunId), /NOM_B_OIDC_ORIGINAL_INTENT_CHANGED/u);
 });

@@ -31,6 +31,30 @@ export function isOriginalNomBStorePendingChain(chain) {
     && chain[1].payload.data.operationId === p.operation && chain[1].payload.data.action === 'claim-store';
 }
 
+const oidcIntent = 'outlook_nom_b_isolated_host_oidc.intent';
+const oidcResult = 'outlook_nom_b_isolated_host_oidc.result';
+
+function originalUpgradeScope(runId) {
+  const p = originalNomBStore;
+  const scope = { storeId: p.storeId, planHash: p.planHash, originalRun: p.run, runId };
+  return { ...scope, operationId: digest({ ...scope, purpose: 'oidc-upgrade' }) };
+}
+
+export function isOriginalNomBStoreContinuation(chain, previousRunId) {
+  const p = originalNomBStore;
+  return Number.isSafeInteger(previousRunId) && previousRunId > p.run
+    && [3, 4].includes(chain?.length) && isOriginalNomBStorePendingChain(chain.slice(0, 2))
+    && chain.slice(2).every((row, index) => {
+      const { recordHash, ...body } = row.payload ?? {};
+      return Number.isSafeInteger(row.id) && row.id > chain[index + 1].id
+        && row.sha === p.controller && row.creator?.id === 41898282
+        && body.sequence === index + 2 && body.event === [oidcIntent, oidcResult][index]
+        && body.previousHash === chain[index + 1].payload.recordHash && body.releaseId === p.releaseId
+        && body.manifestHash === p.requestHash && digest(body) === recordHash && body.data && typeof body.data === 'object'
+        && digest(body.data) === digest(originalUpgradeScope(previousRunId));
+    });
+}
+
 export async function verifyOriginalNomBStoreRun({ github }) {
   const p = originalNomBStore;
   const base = '/repos/' + targets().repository + '/actions/runs/' + p.run;
@@ -57,27 +81,30 @@ export async function verifyOriginalNomBStoreRun({ github }) {
 
 // A second read may resolve the original update, but never performs an update
 // after its acknowledgement is lost. No new store is accepted.
-export async function recoverOriginalNomBStore({ journal, readConnection, submitUpgrade, authorize, runId, wait = delay }) {
+export async function recoverOriginalNomBStore({ journal, readConnection, submitUpgrade, authorize, runId, previousRunId, wait = delay }) {
   const p = originalNomBStore, chain = await journal.read();
-  check(isOriginalNomBStorePendingChain(chain) && Number.isSafeInteger(runId) && runId > p.run,
+  check(Number.isSafeInteger(runId) && (previousRunId === undefined
+    ? runId > p.run && isOriginalNomBStorePendingChain(chain)
+    : runId > previousRunId && isOriginalNomBStoreContinuation(chain, previousRunId)),
     'NOM_B_OIDC_ORIGINAL_INTENT_CHANGED');
-  const scope = { storeId: p.storeId, planHash: p.planHash, originalRun: p.run, runId };
-  const operationId = digest({ ...scope, purpose: 'oidc-upgrade' });
+  const scope = originalUpgradeScope(previousRunId ?? runId);
+  let previousHash = chain.at(-1).payload.recordHash;
   function checked(state) {
     check(state?.id === p.storeId && state.private === true && state.project === targets().projectId
       && state.team === targets().teamId && state.environments?.length === 1 && state.environments[0] === 'production',
     'NOM_B_OIDC_ORIGINAL_CONNECTION_CHANGED');
     return state;
   }
-  await authorize();
-  const before = checked(await readConnection());
-  check(before.oidc === false && before.staticToken === true, 'NOM_B_OIDC_EXPECTED_LEGACY_LINK_MISSING');
-  await journal.append('outlook_nom_b_isolated_host_oidc.intent', { ...scope, operationId }, {
-    expectedPreviousHash: chain.at(-1).payload.recordHash,
-  });
-  await authorize();
-  try { await submitUpgrade(); }
-  catch { /* Resolve the original command through native readback only. */ }
+  if (previousRunId === undefined) {
+    await authorize();
+    const before = checked(await readConnection());
+    check(before.oidc === false && before.staticToken === true, 'NOM_B_OIDC_EXPECTED_LEGACY_LINK_MISSING');
+    const intent = await journal.append(oidcIntent, scope, { expectedPreviousHash: previousHash });
+    previousHash = intent.payload.recordHash;
+    await authorize();
+    try { await submitUpgrade(); }
+    catch { /* Resolve the original command through native readback only. */ }
+  }
   const tryRead = async () => {
     await authorize();
     try { return checked(await readConnection()); }
@@ -90,7 +117,9 @@ export async function recoverOriginalNomBStore({ journal, readConnection, submit
     after = await tryRead();
   }
   check(after?.oidc === true && after.staticToken === false, 'NOM_B_OIDC_UPGRADE_OUTCOME_UNRESOLVED');
-  await journal.append('outlook_nom_b_isolated_host_oidc.result', { ...scope, operationId });
+  if (chain.at(-1).payload.event !== oidcResult) {
+    await journal.append(oidcResult, scope, { expectedPreviousHash: previousHash });
+  }
   // The original store intent remains for the qualified provisioner to adopt.
   return { originalStore: p.storeId, oidc: true };
 }

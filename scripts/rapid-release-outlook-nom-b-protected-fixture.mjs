@@ -19,7 +19,7 @@ import { runProtectedNomBFixtureController } from './lib/rapid-release/outlook-n
 import { createIsolatedNomBVercelProvider } from './lib/rapid-release/outlook-nom-b-isolated-vercel-provider.mjs';
 import { inspectOutlookFixtureRunnerInputs } from './lib/rapid-release/outlook-nom-b-fixture-runner-admission.mjs';
 import { verifyFixtureWorkflowAdmission } from './lib/rapid-release/outlook-nom-b-fixture-workflow-admission.mjs';
-import { originalNomBStore, isOriginalNomBStorePendingChain, recoverOriginalNomBStore } from
+import { originalNomBStore, isOriginalNomBStoreContinuation, isOriginalNomBStorePendingChain, recoverOriginalNomBStore } from
   './lib/rapid-release/outlook-nom-b-oidc-recovery.mjs';
 import { isolatedNomBHostPlan } from './lib/rapid-release/outlook-nom-b-isolated-host-provision.mjs';
 import { createFixtureWorkflowOwner, verifyRetainedNomBRollback } from './lib/rapid-release/outlook-nom-b-fixture-workflow-owner.mjs';
@@ -101,7 +101,9 @@ async function main() {
         manifestHash: admission.requestHash, actorIds: [41898282], otherReleaseActorIds: [41898282, 265701760] });
       await journal.assertNoUnresolvedOtherRelease();
       const retained = await journal.read();
-      check(admission.recovery ? isOriginalNomBStorePendingChain(retained) : retained.length === 0,
+      const validRecoveryChain = admission.previousRunId === undefined ? isOriginalNomBStorePendingChain(retained)
+        : isOriginalNomBStoreContinuation(retained, admission.previousRunId);
+      check(admission.recovery ? validRecoveryChain : retained.length === 0,
         'NOM_B_FIXTURE_WORKFLOW_ORIGINAL_RUN_REQUIRES_RECONCILIATION');
       const commandEnvironment = { ...authenticateHostedSalesforce({ directory, cwd: checkout, env,
         requireMirrorCredential: false, onlyProductionForSigningRead: true }), SF_DISABLE_LOG_FILE: 'true' };
@@ -134,7 +136,7 @@ async function main() {
           && (await assignments.readAssignments(input.operator.permissionSetId)).length === 0
           && await hosting.readDeployment({ operationId: digest({ action: 'protected-host', planHash }), planHash }) === null,
         'NOM_B_OIDC_RECOVERY_PREIMAGE_CHANGED');
-        await recoverOriginalNomBStore({ journal, runId: admission.runId, authorize: verifyFenced,
+        await recoverOriginalNomBStore({ journal, runId: admission.runId, previousRunId: admission.previousRunId, authorize: verifyFenced,
           readConnection: () => hosting.readOriginalStoreConnection(original),
           submitUpgrade: () => hosting.upgradeOriginalStoreConnection(original) });
       } else {

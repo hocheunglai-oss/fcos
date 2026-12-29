@@ -9,8 +9,17 @@ const repo = '/repos/' + targets().repository;
 const isOwner = user => user?.login === targets().account && user.id === ownerId;
 const numeric = input => /^[1-9][0-9]*$/u.test(input || '') && Number.isSafeInteger(Number(input));
 
-export function fixtureWorkflowDecision(requestHash, controllerSha, recoveryRunId) {
+export function fixtureWorkflowDecision(requestHash, controllerSha, recoveryRunId, previousRunId) {
   check(isDigest(requestHash) && isSha(controllerSha), 'NOM_B_FIXTURE_WORKFLOW_REQUEST_INVALID');
+  if (previousRunId !== undefined) {
+    check(recoveryRunId === originalNomBStore.run && Number.isSafeInteger(previousRunId) && previousRunId > recoveryRunId,
+      'NOM_B_OIDC_RECOVERY_REQUEST_CHANGED');
+    const initial = fixtureWorkflowDecision(requestHash, controllerSha, recoveryRunId);
+    return {
+      title: initial.title + ' reconcile ' + previousRunId,
+      comment: initial.comment + ' Reconcile the existing OIDC operation from run ' + previousRunId + ' by readback only.',
+    };
+  }
   if (recoveryRunId) {
     check(recoveryRunId === originalNomBStore.run && requestHash === originalNomBStore.requestHash
       && controllerSha !== originalNomBStore.controller, 'NOM_B_OIDC_RECOVERY_REQUEST_CHANGED');
@@ -27,13 +36,39 @@ export function fixtureWorkflowDecision(requestHash, controllerSha, recoveryRunI
   };
 }
 
+async function verifyInterruptedRecovery(github, { previousRunId, review, controllerSha, requestHash }) {
+  const route = repo + '/actions/runs/' + previousRunId;
+  const approval = fixtureWorkflowDecision(requestHash, controllerSha, originalNomBStore.run);
+  const [run, nativeReview, jobs, pending] = await Promise.all([
+    github.read(route), github.read(route + '/approvals'), github.read(route + '/attempts/1/jobs?per_page=100'),
+    github.read(route + '/pending_deployments'),
+  ]);
+  check(run.id === previousRunId && run.run_attempt === 1 && run.status === 'completed'
+    && ['failure', 'cancelled', 'timed_out'].includes(run.conclusion) && run.event === 'workflow_dispatch'
+    && run.head_branch === 'main' && run.repository?.id === 1278654816 && run.head_repository?.id === 1278654816
+    && isOwner(run.actor) && isOwner(run.triggering_actor) && run.display_title === approval.title
+    && nativeWorkflowPath(run) === protectedFixtureWorkflow && pending.length === 0
+    && jobs.total_count === 2 && jobs.jobs.length === 2
+    && jobs.jobs.every(job => job.run_id === previousRunId && job.run_attempt === 1 && job.status === 'completed')
+    && jobs.jobs.some(job => job.name === 'preflight' && job.conclusion === 'success')
+    && jobs.jobs.some(job => job.name === 'rehearse' && ['failure', 'cancelled', 'timed_out'].includes(job.conclusion))
+    && nativeReview.length === 1 && nativeReview[0].state === 'approved' && isOwner(nativeReview[0].user)
+    && nativeReview[0].comment === approval.comment && nativeReview[0].environments?.length === 1
+    && nativeReview[0].environments[0]?.id === 23178773471 && previousRunId < review,
+  'NOM_B_OIDC_INTERRUPTED_RECOVERY_CHANGED');
+  await assertFrozenWorkflow({ github, controllerSha, dispatcherSha: run.head_sha, path: protectedFixtureWorkflow });
+}
+
 export async function verifyFixtureWorkflowAdmission({ github, env, reviewRequired }) {
   const controllerSha = env.FCOS_NOM_B_FIXTURE_CONTROLLER_SHA;
   const requestHash = env.FCOS_NOM_B_FIXTURE_REQUEST_HASH;
   const recoveryText = env.FCOS_NOM_B_FIXTURE_RECOVERY_RUN_ID || '';
+  const previousText = env.FCOS_NOM_B_FIXTURE_PREVIOUS_RECOVERY_RUN_ID || '';
   check(!recoveryText || recoveryText === String(originalNomBStore.run), 'NOM_B_OIDC_RECOVERY_REQUEST_CHANGED');
   const recovery = Boolean(recoveryText);
-  const decision = fixtureWorkflowDecision(requestHash, controllerSha, recovery ? originalNomBStore.run : undefined);
+  check(!previousText || (recovery && numeric(previousText)), 'NOM_B_OIDC_RECOVERY_REQUEST_CHANGED');
+  const previousRunId = previousText ? Number(previousText) : undefined;
+  const decision = fixtureWorkflowDecision(requestHash, controllerSha, recovery ? originalNomBStore.run : undefined, previousRunId);
   const pointer = env.FCOS_RAPID_RELEASE_HANDOVER_ID;
   const path = repo + '/actions/runs/' + env.GITHUB_RUN_ID;
   check(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
@@ -58,8 +93,11 @@ export async function verifyFixtureWorkflowAdmission({ github, env, reviewRequir
       && handover.plan.supersedes.controllerSha === originalNomBStore.controller,
     'NOM_B_OIDC_RECOVERY_PREDECESSOR_CHANGED');
     await verifyOriginalNomBStoreRun({ github });
+    if (previousRunId !== undefined) {
+      await verifyInterruptedRecovery(github, { previousRunId, review: run.id, controllerSha, requestHash });
+    }
   }
-  if (!reviewRequired) return { requestHash, controllerSha, runId: run.id, handover, frozen, recovery };
+  if (!reviewRequired) return { requestHash, controllerSha, runId: run.id, handover, frozen, recovery, previousRunId };
 
   const [identity, environment, reviews, livePointer] = await Promise.all([
     github.identity(), github.read(repo + '/environments/' + environmentName), github.read(path + '/approvals'),
@@ -76,6 +114,6 @@ export async function verifyFixtureWorkflowAdmission({ github, env, reviewRequir
     && intended.length === 1 && intended[0].state === 'approved' && isOwner(intended[0].user)
     && intended[0].comment === decision.comment && intended[0].environments.length === 1
     && intended[0].environments[0].name === environmentName, 'NOM_B_FIXTURE_WORKFLOW_NATIVE_REVIEW_REQUIRED');
-  return { requestHash, controllerSha, runId: run.id, handover, frozen, recovery,
+  return { requestHash, controllerSha, runId: run.id, handover, frozen, recovery, previousRunId,
     reviewDigest: digest({ runId: run.id, environmentId: environment.id, review: intended[0] }) };
 }
