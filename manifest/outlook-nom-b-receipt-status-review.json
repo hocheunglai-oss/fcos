@@ -38,13 +38,13 @@
   "dependencyReview": {
     "complete": true,
     "reviewer": "FCOS Variable Charges read-only invoice check review",
-    "evidence": "The exact bridge actor, request key, request hash, nomination and NOM B slot are checked against the immutable ledger. The new GET returns a boolean and does not read files or mutate records. DEVEE check-only 0AfHF000007T9770AC passed all 20 specified tests on the exact two Apex classes. No schema, permission assignment, or existing filing authorization changes.",
+    "evidence": "The exact bridge actor, request key, request hash, nomination and NOM B slot are checked against the immutable ledger. The new GET returns a boolean and does not read files or mutate records. DEVEE check-only 0AfHF000007T9770AC passed all 20 specified tests on the exact two Apex classes. No schema, permission assignment, or existing filing authorization changes. Fresh joint native retrieval in each org confirmed explicit Sales Support denials for the two reviewed classes. The split retrieval omits precisely those denied entries. The class bytes and test package are unchanged.",
     "salesSupportJointClassAccessWitness": {
       "requiredBeforeStaging": true,
       "profilePath": "profiles/Sales Support.profile-meta.xml",
       "classNames": [
-        "VariableChargeRest",
-        "VariableChargeRestTest"
+        "FCOSNominationFilingRest",
+        "FCOSNominationFilingRestTest"
       ],
       "enabled": false,
       "profiles": {
@@ -55,8 +55,8 @@
             "size": 173197
           },
           "projected": {
-            "sha256": "7b69c2971eb0800228fc7fa8cb9da7274f85d81c9cb189bb6f59cd81061c3f96",
-            "size": 172945
+            "sha256": "a2fed5240fac98ee4a9944c3cf29a7653375f573e1c2d596ce582ef1da273316",
+            "size": 172933
           }
         },
         "qat": {
@@ -66,8 +66,8 @@
             "size": 172834
           },
           "projected": {
-            "sha256": "11910801332e574dce28a97c02b3fd72eb865b69bacdbc8eca0005ca55556b12",
-            "size": 172582
+            "sha256": "bc408ab80f473a8f711bc2b6c1e91c11ddf6d2f52bacad4643bd640711dc12c5",
+            "size": 172570
           }
         },
         "production": {
@@ -77,8 +77,8 @@
             "size": 173493
           },
           "projected": {
-            "sha256": "3c35a977ee4f9b018e06f77b38580062c0c53275da49d61686e3a3c02cab0800",
-            "size": 173241
+            "sha256": "d832ac40a9d7e810a095732c98a90a82ee0293b90d5763b89f778db1383062e2",
+            "size": 173229
           }
         }
       }
@@ -6038,8 +6038,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "7b69c2971eb0800228fc7fa8cb9da7274f85d81c9cb189bb6f59cd81061c3f96",
-            "size": 172945
+            "sha256": "a2fed5240fac98ee4a9944c3cf29a7653375f573e1c2d596ce582ef1da273316",
+            "size": 172933
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -6438,7 +6438,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "9453518c5a5a162bfce2421c5515c415e149bcac09b1bae1af0dd0b117db16b5"
+        "inventoryHash": "d1b4d4208f69897ffc319d3d5f1ff3a882cd9cc150f28306a9e4e9527456390d"
       },
       "final": {
         "files": {
@@ -12391,8 +12391,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "7b69c2971eb0800228fc7fa8cb9da7274f85d81c9cb189bb6f59cd81061c3f96",
-            "size": 172945
+            "sha256": "a2fed5240fac98ee4a9944c3cf29a7653375f573e1c2d596ce582ef1da273316",
+            "size": 172933
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -12791,7 +12791,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "ef79a4fa340c35512a0b5e369e24dd56e7b8df6c6ce25eb508f969a315602bb7"
+        "inventoryHash": "4b17c6c836024922476310f48dac60889a95a153968ba88de54bbb1c3cdf0c7a"
       }
     },
     "qat": {
@@ -18743,8 +18743,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "11910801332e574dce28a97c02b3fd72eb865b69bacdbc8eca0005ca55556b12",
-            "size": 172582
+            "sha256": "bc408ab80f473a8f711bc2b6c1e91c11ddf6d2f52bacad4643bd640711dc12c5",
+            "size": 172570
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -19143,7 +19143,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "55a573ccf83cd33383bf8bae26879f6a98a74559891e047e6333c66aab6a5dea"
+        "inventoryHash": "c4735a0342d79805f37ce63dab6a847c0b9b047a487227a540dd6bd87bb41e04"
       },
       "final": {
         "files": {
@@ -25092,8 +25092,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "11910801332e574dce28a97c02b3fd72eb865b69bacdbc8eca0005ca55556b12",
-            "size": 172582
+            "sha256": "bc408ab80f473a8f711bc2b6c1e91c11ddf6d2f52bacad4643bd640711dc12c5",
+            "size": 172570
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -25492,7 +25492,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "78ac0fe2408b43c3e5d7537f469eee0640b29ea1eccbc49cc8e71752bf5c36db"
+        "inventoryHash": "36915ec1296132084437f90f11481cc3a748c9438eb316d2062de04ec982abe5"
       }
     },
     "production": {
@@ -31456,8 +31456,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "3c35a977ee4f9b018e06f77b38580062c0c53275da49d61686e3a3c02cab0800",
-            "size": 173241
+            "sha256": "d832ac40a9d7e810a095732c98a90a82ee0293b90d5763b89f778db1383062e2",
+            "size": 173229
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -31856,7 +31856,7 @@
             "size": 178
           }
         },
-        "inventoryHash": "27e2c36f06a3a6df50f7b9198983fc784789a7b15463ecc2ee30c79480e9f01d"
+        "inventoryHash": "abd828dfbe3badc4307568f08af039102be22391d03e664a3d6c63be7f99fdbe"
       },
       "final": {
         "files": {
@@ -37817,8 +37817,8 @@
             "size": 9088
           },
           "profiles/Sales Support.profile-meta.xml": {
-            "sha256": "3c35a977ee4f9b018e06f77b38580062c0c53275da49d61686e3a3c02cab0800",
-            "size": 173241
+            "sha256": "d832ac40a9d7e810a095732c98a90a82ee0293b90d5763b89f778db1383062e2",
+            "size": 173229
           },
           "quickActions/Invoice__c.Finalize_Native_Proforma.quickAction-meta.xml": {
             "sha256": "29f670276215065291ccf4b42955e4278cbf2ae75d200898654b5ef7e6b267c3",
@@ -38217,12 +38217,12 @@
             "size": 178
           }
         },
-        "inventoryHash": "8616440b85a1605e38cb4a0cf02a5a9189f7ba28ac0f3cbd8914e61df8803c3d"
+        "inventoryHash": "693e16ea06063557ddabdc1eaa5b1f70508060f6cc3e52d36e2afb29cb956035"
       }
     }
   },
   "inventoryManifests": {
-    "9453518c5a5a162bfce2421c5515c415e149bcac09b1bae1af0dd0b117db16b5": {
+    "d1b4d4208f69897ffc319d3d5f1ff3a882cd9cc150f28306a9e4e9527456390d": {
       "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
       "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
@@ -38230,7 +38230,7 @@
         "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
-    "ef79a4fa340c35512a0b5e369e24dd56e7b8df6c6ce25eb508f969a315602bb7": {
+    "4b17c6c836024922476310f48dac60889a95a153968ba88de54bbb1c3cdf0c7a": {
       "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
       "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
@@ -38238,7 +38238,7 @@
         "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
-    "55a573ccf83cd33383bf8bae26879f6a98a74559891e047e6333c66aab6a5dea": {
+    "c4735a0342d79805f37ce63dab6a847c0b9b047a487227a540dd6bd87bb41e04": {
       "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
       "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
@@ -38246,7 +38246,7 @@
         "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
-    "78ac0fe2408b43c3e5d7537f469eee0640b29ea1eccbc49cc8e71752bf5c36db": {
+    "36915ec1296132084437f90f11481cc3a748c9438eb316d2062de04ec982abe5": {
       "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
       "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
@@ -38254,7 +38254,7 @@
         "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
-    "27e2c36f06a3a6df50f7b9198983fc784789a7b15463ecc2ee30c79480e9f01d": {
+    "abd828dfbe3badc4307568f08af039102be22391d03e664a3d6c63be7f99fdbe": {
       "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
       "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
@@ -38262,7 +38262,7 @@
         "sha256": "3ba5ac4258508709bea6b4312a206992e2d57660490a6380e9167b343c51c3c3"
       }
     },
-    "8616440b85a1605e38cb4a0cf02a5a9189f7ba28ac0f3cbd8914e61df8803c3d": {
+    "693e16ea06063557ddabdc1eaa5b1f70508060f6cc3e52d36e2afb29cb956035": {
       "path": "manifest/outlook-nom-b-scoped-filing-inventory.xml",
       "sha256": "35c433e59c47f939c9a6d400659920b1c49cfd9c2c2129891f3739410658f252",
       "apex": {
