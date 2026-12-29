@@ -171,6 +171,7 @@ test('rehearses the exact pair and checks closed state with one hosted read per 
     name: reviewed[index].name, recordType: 'Buyer', deprecated: false, received: false, contentLinks: 0,
     filingReceipts: 0, stemStatusRows: 1, activeActorGrant: false }));
   let operation = null;
+  let nativeReads = 0;
   const events = [];
   const fixtureJournal = { async read() { return events.slice(); },
     async append(event, data) { events.push({ payload: { event, data, recordHash: digest(data) } }); } };
@@ -187,6 +188,7 @@ test('rehearses the exact pair and checks closed state with one hosted read per 
   };
   const fixtureProvider = {
     async readOriginal(operationId) {
+      nativeReads += 1;
       return operation === operationId ? { outcome: 'applied', operationId, fixtureIntent: plan.fixtureIntent,
         transactionMode: 'all_or_none', rows, parents } : null;
     },
@@ -221,6 +223,8 @@ test('rehearses the exact pair and checks closed state with one hosted read per 
   assert.deepEqual(f.operations, ['grant', 'bind', 'revoke']);
   assert.deepEqual(seen, rows.map(row => row.id));
   assert.deepEqual(result.hostedProof.map(proof => proof.sourceKind), reviewed.map(item => item.sourceKind));
-  assert.equal(result.rollbackVerified, true);
+  assert.equal(result.rollbackReadbackVerified, true);
+  assert.equal(result.rollbackExercised, false);
+  assert.equal(nativeReads, 3);
   assert.deepEqual(pendingOperations([...events, ...f.events]), []);
 });

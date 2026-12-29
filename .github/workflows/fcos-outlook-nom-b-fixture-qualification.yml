@@ -27,7 +27,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/qualify-outlook-nom-b-production-fixture.mjs > nomination-fixture-qualification.json
       - name: Run the isolated worker and fixture qualification tests
-        run: node --test tests/outlookNomBIsolated*.test.js tests/outlookNomBFixtureQualification.test.js tests/outlookNomBPilotAdmission.test.js
+        run: node --test tests/outlookNomBIsolated*.test.js tests/outlookNomBFixture*.test.js tests/outlookNomBPilotAdmission.test.js
       - run: npm ci --prefix scripts/outlook-devee-worker --ignore-scripts --no-audit --no-fund
       - name: Build the exact unlinked diagnostic artifact
         run: node scripts/build-outlook-nom-b-isolated-jwt.mjs "$RUNNER_TEMP/fcos-nom-b-isolated-jwt"

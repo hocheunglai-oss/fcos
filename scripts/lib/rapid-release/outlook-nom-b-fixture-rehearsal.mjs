@@ -34,11 +34,12 @@ export async function rehearseOutlookNomBProtectedFixtures({ owner, fixtureJourn
   });
   check(bound.status === 'closed', 'NOM_B_FIXTURE_OPERATOR_RELEASE_UNVERIFIED');
   const denyCreate = () => { throw Error('NOM_B_FIXTURE_REHEARSAL_REQUIRES_ORIGINAL_PAIR'); };
-  const binding = bound.result ?? await bindOutlookProductionFixtures({
+  const readBinding = () => bindOutlookProductionFixtures({
     owner, journal: fixtureJournal, plan,
     provider: { readOriginal: fixtureProvider.readOriginal.bind(fixtureProvider),
       verifyCreatePreimage: denyCreate, createOnce: denyCreate },
   });
+  const binding = bound.result ?? await readBinding();
   const pair = binding.pair;
   check(Array.isArray(pair) && pair.length === 2 && pair[0].id !== pair[1].id,
     'NOM_B_FIXTURE_BOUND_PAIR_UNAVAILABLE');
@@ -65,5 +66,7 @@ export async function rehearseOutlookNomBProtectedFixtures({ owner, fixtureJourn
     hostedProof.push({ sourceKind, digest: digest(proof) });
     await checkOutlookProductionRollback({ owner, plan, pair, hostedProof: proof });
   }
-  return { planHash, pairDigest, hostedProof, filingOff: true, rollbackVerified: true };
+  const readback = await readBinding();
+  check(readback.pairDigest === pairDigest, 'NOM_B_FIXTURE_PAIR_CHANGED_AFTER_HOSTED_READS');
+  return { planHash, pairDigest, hostedProof, filingOff: true, rollbackReadbackVerified: true, rollbackExercised: false };
 }
