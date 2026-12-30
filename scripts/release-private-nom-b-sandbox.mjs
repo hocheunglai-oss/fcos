@@ -11,7 +11,7 @@ import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journa
 import { nomBRevisionDeveeAdmission as revision } from './lib/rapid-release/outlook-nom-b-revision-devee-admission.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
 import { privateNomBSandbox as pin, privateNomBArchiveFiles, readPrivateNomBArchive, readPrivateNomBManifest,
-  readPrivateNomBPrerequisites, verifyPrivateNomBQualification } from './lib/rapid-release/private-nom-b-sandbox-plan.mjs';
+  assertPrivateNomBFreshValidation, readPrivateNomBPrerequisites, verifyPrivateNomBQualification } from './lib/rapid-release/private-nom-b-sandbox-plan.mjs';
 import { githubClient } from './lib/rapid-release/providers.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { publishSalesforceMetadataMirror } from './lib/rapid-release/salesforce-metadata-release-mirror.mjs';
@@ -125,7 +125,10 @@ function nativeAdapter(auth, archive, descriptors) {
       '--single-package','--api-version','64.0','--dry-run','--async','--test-level','RunSpecifiedTests',
       ...pin.tests.flatMap(name=>['--tests',name])]) };
   }
-  const deploy = (org,id) => call(org,['project','deploy','quick','--job-id',id,'--async']);
+  const deploy = (org,id) => {
+    assertPrivateNomBFreshValidation(id);
+    return call(org,['project','deploy','quick','--job-id',id,'--async']);
+  };
   async function report(org,id) {
     for (let attempt=0;attempt<105;attempt+=1) {
       const result = call(org,['project','deploy','report','--job-id',id]);
@@ -174,8 +177,8 @@ async function execute({ manifest, ownership, manifestHash }) {
     }
     const validation = await native.report(devee,revision.installValidation);
     exactBundleReport(validation,devee,{id:revision.installValidation,submittedAt:validation.createdDate},plan.binding.testPlan,expected);
-    check(validation.checkOnly === true && validation.success === true && validation.numberTestsCompleted === 31
-      && Date.now()-Date.parse(validation.completedDate) < 10*86400000,'PRIVATE_NOM_B_DEVEE_VALIDATION_STALE');
+    check(validation.checkOnly === true && validation.success === true && validation.numberTestsCompleted === 31,
+      'PRIVATE_NOM_B_DEVEE_HISTORICAL_EVIDENCE_CHANGED');
     await own();
     if (manifest.mode === 'check') {
       const data = { state:'private_nom_b_sandbox_preflight_verified',runId,handoverId,controllerSha,productionFilingOff:true,
@@ -192,10 +195,9 @@ async function execute({ manifest, ownership, manifestHash }) {
         readSalesforceCheckpoints:async hash=>(await journal.readSalesforceCheckpoints(hash)).filter(row=>row.stage===org.key)},
       readInventory:phase=>native.readInventory(org,phase),
       assertOwner:()=>own(org), reportTerminalValidation:true,
-      ...(org.key === 'devee' ? {adoptValidation:()=>({
-        id:revision.installValidation,submittedAt:validation.createdDate,originalArchiveSha256:pin.archive,
-        packageSha256:pin.archive,nativeReportDigest:digest(validation),
-      })} : {beforeQuickDeploy:()=>assertSharedMirrorHead({pullRequest:pin.mirrorPullRequest,commit:mirror.commit})}),
+      ...(org.key === 'qat' && {beforeQuickDeploy:()=>assertSharedMirrorHead({
+        pullRequest:pin.mirrorPullRequest,commit:mirror.commit,
+      })}),
     });
     const deveeResult = await stage(devee);
     const assertProjection = () => {

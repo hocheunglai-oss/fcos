@@ -108,3 +108,9 @@ export async function verifyPrivateNomBQualification(github, manifest, handoverI
     && run.conclusion === 'success' && run.display_title === 'FCOS Salesforce metadata sandbox ' + checkHash,
   'PRIVATE_NOM_B_QUALIFICATION_RUN_CHANGED');
 }
+
+export function assertPrivateNomBFreshValidation(id) {
+  check(/^0Af[A-Za-z0-9]{15}$/u.test(id ?? '')
+    && ![revision.installValidation,revision.wrapperValidation,revision.preimagesValidation].includes(id),
+  'PRIVATE_NOM_B_HISTORICAL_VALIDATION_NOT_DEPLOYABLE');
+}
