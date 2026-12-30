@@ -61,6 +61,8 @@ export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = c
   const publicKey = env.FCOS_NOM_B_PROBE_PUBLIC_KEY;
   const nominationPrefix = env.FCOS_NOM_B_PROBE_NOMINATION_PREFIX;
   const actor = env.FCOS_NOM_B_SALESFORCE_USER_ID;
+  const identityOnly = env.FCOS_NOM_B_PROBE_IDENTITY_ONLY;
+  const identityExpiresAt = Date.parse(env.FCOS_NOM_B_PROBE_EXPIRES_AT ?? '');
   check(env.VERCEL === '1' && env.VERCEL_ENV === 'production'
     && env.FCOS_ENABLE_NOMINATION_FILING === 'false' && hostname.test(host) && deployment.test(deploymentId)
     && env.FCOS_NOM_B_PROBE_LIVE_DEPLOYMENT === isolatedNomBJwtScope.liveDeployment
@@ -71,6 +73,8 @@ export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = c
     && typeof publicKey === 'string' && publicKey.length <= 1024 && publicKey.startsWith('-----BEGIN PUBLIC KEY-----')
     && actorId.test(actor) && typeof env.FCOS_NOM_B_SALESFORCE_USERNAME === 'string'
     && env.FCOS_NOM_B_SALESFORCE_USERNAME !== org.username
+    && (identityOnly === undefined || (identityOnly === 'true' && Number.isFinite(identityExpiresAt)
+      && identityExpiresAt - now() <= 900_000))
     && typeof claimStore?.claim === 'function' && typeof claimStore.complete === 'function'
     && typeof claimStore.read === 'function', 'NOM_B_HOST_RUNTIME_SCOPE_REFUSED');
   const endpoint = 'https://' + host + nomBProbePath;
@@ -95,6 +99,8 @@ export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = c
       && Number.isSafeInteger(payload.iat) && Number.isSafeInteger(payload.exp)
       && payload.iat <= seconds && payload.exp > seconds && payload.exp - payload.iat <= 90,
     'NOM_B_HOST_ASSERTION_SCOPE_CHANGED');
+    check(identityOnly !== 'true' || scope.action === 'ready-receipt' || payload.exp * 1000 <= identityExpiresAt,
+      'NOM_B_HOST_IDENTITY_LEASE_EXPIRED');
   }
 
   return async request => {
@@ -103,12 +109,17 @@ export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = c
       check(request.url === endpoint && request.method === 'POST'
         && request.headers.get('content-type') === 'application/json', 'NOM_B_HOST_REQUEST_REFUSED');
       scope = parseScope(await limitedJson(request), nominationPrefix);
+      check(identityOnly !== 'true' || ['ready', 'ready-receipt'].includes(scope.action),
+        'NOM_B_HOST_IDENTITY_ONLY');
+      check(identityOnly !== 'true' || scope.action === 'ready-receipt' || now() < identityExpiresAt,
+        'NOM_B_HOST_IDENTITY_LEASE_EXPIRED');
       await authorize(request, scope);
     } catch {
       return response(403, { code: 'NOM_B_HOST_REQUEST_REFUSED' });
     }
     const binding = { deployment: deploymentId, manifestHash: scope.planHash, org: org.orgId, actor,
-      releaseReceipt: isolatedNomBJwtScope.installedReceipt, qualificationDigest, filingOff: true };
+      releaseReceipt: isolatedNomBJwtScope.installedReceipt, qualificationDigest, filingOff: true, identityOnly:identityOnly === 'true',
+      ...(identityOnly === 'true' && {identityExpiresAt:new Date(identityExpiresAt).toISOString()}) };
     const readiness = ['ready', 'ready-receipt'].includes(scope.action);
     const tuple = readiness ? null : { recordId: scope.recordId, key: scope.key, requestHash: scope.requestHash };
     const lease = readiness ? { ...binding, sourceKind: 'readiness' }
