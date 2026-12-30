@@ -7,7 +7,7 @@ import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
-  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview, nomBPairedPilotStage, alignedNomBPilotStage, alignedNomBPilotStages, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
+  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview, nomBPairedPilotStage, alignedNomBPilotStage, alignedNomBPilotStages, nomBRevisionStage, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
   gmDirectCharges, hkAgentCharges, outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
@@ -1100,6 +1100,7 @@ export const NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID = 'rapid-163e32fb499a-no
 export const NOM_B_REVISION_DEVEE_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-qualification';
 export const NOM_B_REVISION_DEVEE_RETRY_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-retry-qualification';
 export const NOM_B_REVISION_DEVEE_PDF_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-pdf-qualification';
+export const NOM_B_REVISION_STAGE_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-stage-recovery-qualification';
 export const NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-uri-qualification';
 export const HK_AGENT_CHARGES_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-hk-agent-charges-qualification';
 export const NOM_B_ROUTE_PAIR_ID = 'rapid-f8c2d64b9f8b-nom-b-route-pair';
@@ -1143,6 +1144,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_REVISION_DEVEE_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_DEVEE_RETRY_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_DEVEE_PDF_QUALIFICATION_ID
+  || releaseId === NOM_B_REVISION_STAGE_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID
   || releaseId === HK_AGENT_CHARGES_QUALIFICATION_ID
   || releaseId === NOM_B_ROUTE_PAIR_ID
@@ -1400,6 +1402,13 @@ export const ALIGNED_NOM_B_PILOT_LIVE = Object.freeze({
   ...HK_AGENT_CHARGES_LIVE, sha: alignedNomBPilotStage.previousSha,
   deploymentId: alignedNomBPilotStage.previousDeploymentId,
 });
+// The reviewed Production catalog added four dormant NOM B credentials and two Blob entries.
+export const NOM_B_REVISION_STAGE_LIVE = Object.freeze({
+  ...ALIGNED_NOM_B_PILOT_LIVE,
+  configurationDigest: '2b4f8c9c1a2ad739a54798c7ae8fba0d3f31a7d53a5c401019df66c9cd461b34',
+});
+reporterHandoverAnchors.set(NOM_B_REVISION_STAGE_QUALIFICATION_ID,
+  [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'NOM_B_REVISION_STAGE']);
 reporterHandoverAnchors.set(ALIGNED_NOM_B_PILOT_QUALIFICATION_ID,
   [gmDirectCharges.candidate, ALIGNED_NOM_B_PILOT_LIVE, 'ALIGNED_NOM_B_PILOT']);
 reporterHandoverAnchors.set(NOM_B_PILOT_CSP_QUALIFICATION_ID,
@@ -1796,9 +1805,10 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
   const aligned = alignedNomBPilotStages.find(release => routineScope === release.scope || candidate?.sha === release.candidate.sha
     || releaseId === routineReporterReleaseId(release.candidate.sha));
   if (aligned) {
+    const baseline = aligned === nomBRevisionStage ? NOM_B_REVISION_STAGE_LIVE : ALIGNED_NOM_B_PILOT_LIVE;
     enforce(routineScope === aligned.scope && releaseId === routineReporterReleaseId(aligned.candidate.sha)
       && Object.entries(aligned.candidate).every(([key, value]) => candidate?.[key] === value)
-      && Object.entries(ALIGNED_NOM_B_PILOT_LIVE).every(([key, value]) => previous?.[key] === value)
+      && Object.entries(baseline).every(([key, value]) => previous?.[key] === value)
       && isDeepStrictEqual(selection?.modules, pilotModules), 'NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID');
   }
   const pilot = nomBPairedPilotStage;

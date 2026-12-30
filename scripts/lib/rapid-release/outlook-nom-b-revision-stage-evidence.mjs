@@ -11,6 +11,12 @@ export const nomBRevisionDeveeReleaseId = 'outlook-devee-nom-b-revision-' + plan
 const repo = '/repos/' + targets().repository;
 const fail = 'NOM_B_REVISION_SIGNED_DEVEE_EVIDENCE_REQUIRED';
 const jobId = /^0Af[A-Za-z0-9]{15}$/u;
+const completedOperatorRehearsal = Object.freeze({
+  id: 8949962868,
+  hash: 'cde606d7dc7edccf0e0c548680301ae25c0f076dcafd7ffc6781437067e618b5',
+  controllerSha: '5fdddd790a2fae90d1241a4ad2537d8de87b0425',
+  ownerReceiptId: 8949571080,
+});
 
 export function assertSignedNomBRevisionCases(cases) {
   check(Array.isArray(cases) && cases.length === 2
@@ -39,7 +45,7 @@ function assertMetadataResult(chain, phase, expectedJob, ownerReceiptId) {
   return { validationId: intent.validationId, jobId: result.jobId, sequence: events[2].payload.sequence };
 }
 
-export async function verifyNomBRevisionStageEvidence({ github, controllerSha }) {
+export async function verifyNomBRevisionStageEvidence({ github, controllerSha, execution }) {
   const journal = new DeploymentJournal({
     github: {...github,candidateSha: scope.applicationSha}, releaseId: nomBRevisionDeveeReleaseId,
     manifestHash: planHash, actorIds:[265701760,41898282],
@@ -47,13 +53,20 @@ export async function verifyNomBRevisionStageEvidence({ github, controllerSha })
   const chain = await journal.read();
   const completed = chain.at(-1);
   const data = completed?.payload?.data;
+  const adopting = data?.controllerSha !== controllerSha;
+  if (adopting) {
+    const pin = completedOperatorRehearsal;
+    check(completed?.id === pin.id && completed.payload.recordHash === pin.hash
+      && data?.execution === 'operator' && data.controllerSha === pin.controllerSha
+      && data.ownerReceiptId === pin.ownerReceiptId, fail);
+  }
   check(completed?.payload?.event === 'release.complete' && completed.sha === scope.applicationSha
     && ['operator','actions'].includes(data?.execution)
     && chain.every(row => row.creator?.id === (data.execution === 'operator' ? 265701760 : 41898282))
     && chain.filter(row => row.payload.event === 'release.complete').length === 1
     && pendingOperations(chain).length === 0 && data?.state === 'nom_b_revision_devee_rehearsal_verified'
     && Number.isSafeInteger(data.ownerReceiptId) && data.ownerReceiptId > nomBRevisionRetry.predecessorReceipt
-    && data.controllerSha === controllerSha && data.applicationSha === scope.applicationSha
+    && data.applicationSha === scope.applicationSha
     && data.salesforceSha === scope.salesforceSha && data.orgId === fcosSalesforceEnvironment('devee').orgId
     && data.previousFailedRehearsal === nomBRevisionRetry.failedReceipt
     && data.workerArtifact === nomBRevisionRetry.correctedArtifact
@@ -89,14 +102,35 @@ export async function verifyNomBRevisionStageEvidence({ github, controllerSha })
     && install.sequence < validate.sequence && validate.sequence < restore.sequence, fail);
   if (data.execution === 'operator') {
     const { assertNomBRevisionHandover,verifyNomBRevisionHandoverExecution } = await import('./outlook-nom-b-revision-devee-owner.mjs');
-    const [receipt,predecessor,current] = await Promise.all([
+    const [receipt, predecessor] = await Promise.all([
       github.read(repo + '/deployments/' + data.ownerReceiptId),
       github.read(repo + '/deployments/' + nomBRevisionRetry.predecessorReceipt),
-      github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
     ]);
-    check(receipt.id === data.ownerReceiptId && current.value === String(receipt.id),fail);
-    const handover = assertNomBRevisionHandover({receipt,predecessor,controllerSha});
-    check(handover.nativeReview.runId === data.runId,fail);
+    check(receipt?.id === data.ownerReceiptId, fail);
+    const handover = assertNomBRevisionHandover({ receipt, predecessor, controllerSha: data.controllerSha });
+    check(handover.nativeReview.runId === data.runId, fail);
+    if (execution) {
+      // verifyExecution obtained the pointer from the protected job's vars context.
+      // The same native handover is checked against the database under the stage lock.
+      const current = execution.handover;
+      check(execution.phase === 'stage' && current?.controllerSha === controllerSha
+        && Number.isSafeInteger(execution.handoverDeploymentId), fail);
+      if (adopting) {
+        const link = current.plan.supersedes;
+        check(execution.handoverDeploymentId > receipt.id
+          && link?.deploymentId === receipt.id && link?.controllerSha === handover.controllerSha
+          && link?.planHash === handover.planHash && link?.handoverId === handover.handoverId
+          && link?.databaseReceiptId === handover.databaseReceiptId
+          && link?.nativeCoordinatorReadbackDigest === handover.nativeCoordinatorReadbackDigest, fail);
+      } else {
+        check(execution.handoverDeploymentId === receipt.id && current.planHash === handover.planHash, fail);
+      }
+    } else {
+      // The pinned operator CLI can perform the direct native variable read.
+      check(!adopting, fail);
+      const current = await github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID');
+      check(current.value === String(receipt.id), fail);
+    }
     await verifyNomBRevisionHandoverExecution({github,handover});
     return {receiptId:completed.id,runId:data.runId};
   }
