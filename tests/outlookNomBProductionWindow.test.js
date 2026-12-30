@@ -19,22 +19,51 @@ const runtime = {
   protectionVerified:true,productionAlias:false,target:'production',
   zeroGrantsProven:true,rollbackCompatible:true,environmentDigest:'a'.repeat(64),smokeReceipt:102,
 };
-const plan = describeNomBProductionWindow({evidence,runtime});
+const cases = [
+  {source:'email_body',nominationId:'a0N000000000001AAA',pdfHash:'b'.repeat(64)},
+  {source:'pdf_attachment',nominationId:'a0N000000000002AAA',pdfHash:'c'.repeat(64)},
+];
+const acceptance = {
+  receipt:104, controllerReceipt:evidence.controllerReceipt, application:runtime.application, buildId:runtime.buildId,
+  deployment:runtime.deployment, environmentDigest:runtime.environmentDigest, mailbox:'fcos-outlook-pilot@cosulich.com.hk',
+  unrelatedRecordDenied:true, swappedSourceDenied:true, productionFilingOff:true, previewsProtected:2,
+  openedAt:when(at-10_000),resultsObservedAt:when(at-5_000),closedAt:when(at-2_000),
+  cases:cases.map(item=>({
+    source:item.source,signedMailboxVerified:true,synthetic:true,nominationDigest:digest(item.nominationId),pdfDigest:item.pdfHash,
+    documentDigest:digest('document:'+item.nominationId),revisionDocumentDigest:digest('document:'+item.nominationId),
+    initialVersion:1,newVersion:2,duplicateVersion:2,historicalReceiptVerified:true,rolledBack:true,
+  })),
+  switchOff:{deployment:runtime.deployment,mailboxRetryDenied:true,activeGrants:0,activeSessions:0,
+    residualFixtureRecords:0,residualFiles:0,observedAt:when(at-1_000)},
+};
+const plan = describeNomBProductionWindow({evidence,runtime,acceptance});
 const approval = {
   manifestHash:digest(plan),application:plan.application,buildId:plan.buildId,deploymentId:plan.stage.deployment,
   previousDeploymentId:plan.previousDeployment,environment:'fcos-production-release',nativeReviewVerified:true,
   reviewer:'hocheunglai-oss',runId:103,attempt:1,approvedAt:when(at),
 };
-const cases = [
-  {source:'email_body',nominationId:'a0N000000000001AAA',pdfHash:'b'.repeat(64)},
-  {source:'pdf_attachment',nominationId:'a0N000000000002AAA',pdfHash:'c'.repeat(64)},
-];
-
 test('production needs hosted identity evidence and a distinct protected pilot stage on the same immutable build',()=>{
   assert.throws(()=>describeNomBProductionWindow({evidence:{...evidence,hostedJwtReceipt:null},runtime}),/EVIDENCE_CHANGED/u);
   assert.throws(()=>describeNomBProductionWindow({evidence,runtime:{...runtime,deployment:'dpl_2cxvDnViGJ6fTKjWh6p7aJiRmXKU'}}),
     /RUNTIME_NOT_STAGED/u);
   assert.throws(()=>describeNomBProductionWindow({evidence,runtime:{...runtime,zeroGrantsProven:false}}),/RUNTIME_NOT_STAGED/u);
+});
+
+test('requires both signed cases and an independent switch-off witness for the exact protected stage',()=>{
+  assert.deepEqual(plan.stage.rehearsal,{ receipt:acceptance.receipt,proofDigest:digest(acceptance) });
+  assert.throws(()=>describeNomBProductionWindow({evidence,runtime}),/ISOLATED_ACCEPTANCE_REQUIRED/u);
+  for (const altered of [
+    {...acceptance, receipt:evidence.outlookReceipt},
+    {...acceptance, deployment:'dpl_IdentityOnly'},
+    {...acceptance, controllerReceipt:99},
+    {...acceptance, mailbox:'other@example.com'},
+    {...acceptance, closedAt:when(at-6_000)},
+    {...acceptance, switchOff:{...acceptance.switchOff, mailboxRetryDenied:false}},
+    {...acceptance, switchOff:{...acceptance.switchOff, activeSessions:1}},
+    {...acceptance, switchOff:{...acceptance.switchOff, residualFiles:1}},
+  ]) assert.throws(()=>describeNomBProductionWindow({evidence,runtime,acceptance:altered}),/ISOLATED_ACCEPTANCE_REQUIRED/u);
+  assert.throws(()=>describeNomBProductionWindow({evidence,runtime,acceptance:{...acceptance,
+    cases:[{...acceptance.cases[0],pdfDigest:'f'.repeat(64)},acceptance.cases[1]]}}),/REVIEWED_PAIR_CHANGED/u);
 });
 
 test('the clock is tied to the original exact native review',()=>{
@@ -83,4 +112,65 @@ test('the exact native production decision preserves approval time across workfl
     /APPROVAL_TIMESTAMP_REQUIRED/u);
   assert.throws(()=>readNomBProductionWindowNativeApproval({plan,native:{...native,reviews:[{...review,
     comment:comment+' | approved-at '+when(now)}]}},now),/APPROVAL_TIMESTAMP_INVALID/u);
+});
+
+test('protected read-only intake binds acceptance to the completed native producer and exact receipt', async () => {
+  const { readNomBPilotWorkflowAcceptance } = await import('../scripts/lib/rapid-release/outlook-nom-b-pilot-workflow-acceptance.mjs');
+  const { fixtureWorkflowDecision, protectedFixtureWorkflow } = await import('../scripts/lib/rapid-release/outlook-nom-b-fixture-workflow-admission.mjs');
+  const controllerSha = 'e'.repeat(40), requestHash = 'f'.repeat(64);
+  const dispatcherSha = 'd'.repeat(40), bot = { id:41898282,login:'github-actions[bot]' };
+  const owner = { id:265701760,login:'hocheunglai-oss' };
+  const decision = fixtureWorkflowDecision(requestHash,controllerSha);
+  const {receipt,...proof} = acceptance;
+  const runId = 789;
+  const body = {
+    schemaVersion:1,kind:'fcos_rapid_release_event',releaseId:'nom-b-protected-fixture-'+requestHash,
+    manifestHash:requestHash,event:'release.complete',sequence:0,previousHash:null,
+    data:{state:'nom_b_live_pilot_rehearsal_verified',controllerSha,productionBridgeReceipt:8964015990,
+      hostedJwtReceipt:evidence.hostedJwtReceipt,originalStageReceipt:evidence.originalStageReceipt,
+      controllerReceipt:evidence.controllerReceipt,runId,runtime,acceptance:proof},
+  };
+  const record = {id:receipt,creator:bot,sha:evidence.application,environment:'fcos-release-journal-v1',
+    payload:{...body,recordHash:digest(body)}};
+  const review = {controllerSha,rehearsalReceipt:record.id,rehearsalRecordHash:record.payload.recordHash};
+  const completed = {
+    id:runId,run_attempt:1,status:'completed',conclusion:'success',event:'workflow_dispatch',
+    repository:{id:1278654816},head_repository:{id:1278654816},head_branch:'main',head_sha:dispatcherSha,
+    path:protectedFixtureWorkflow,actor:owner,triggering_actor:owner,display_title:decision.title,
+  };
+  const jobs = {total_count:2,jobs:['preflight','rehearse'].map(name=>({name,run_id:runId,run_attempt:1,status:'completed',conclusion:'success'}))};
+  const approved = [{state:'approved',user:owner,comment:decision.comment,environments:[{id:23178773471,name:'fcos-production-release'}]}];
+  const paths = {
+    ['/deployments/'+receipt]:record,
+    ['/actions/runs/'+runId]:completed,
+    ['/actions/runs/'+runId+'/attempts/1/jobs?per_page=100']:jobs,
+    ['/actions/runs/'+runId+'/approvals']:approved,
+    ['/contents/'+protectedFixtureWorkflow+'?ref='+controllerSha]:{type:'file',sha:'a'.repeat(40)},
+    ['/contents/'+protectedFixtureWorkflow+'?ref='+dispatcherSha]:{type:'file',sha:'a'.repeat(40)},
+  };
+  const github = {
+    candidateSha:evidence.application,
+    read:async path=>structuredClone(paths[path.slice('/repos/hocheunglai-oss/fcos'.length)]),
+    pages:async ()=>[structuredClone(record)],
+  };
+  assert.deepEqual(await readNomBPilotWorkflowAcceptance({github,review,evidence}),plan);
+  await assert.rejects(readNomBPilotWorkflowAcceptance({github,review:{...review,rehearsalRecordHash:'0'.repeat(64)},evidence}),
+    /NOM_B_PILOT_NATIVE_ACCEPTANCE_REQUIRED/u);
+  completed.path = '.github/workflows/fcos-outlook-nom-b-revision-readiness.yml';
+  await assert.rejects(readNomBPilotWorkflowAcceptance({github,review,evidence}),/NOM_B_PILOT_NATIVE_ACCEPTANCE_REQUIRED/u);
+  completed.path = protectedFixtureWorkflow;
+  approved[0].comment += ' unrelated approval';
+  await assert.rejects(readNomBPilotWorkflowAcceptance({github,review,evidence}),/NOM_B_PILOT_NATIVE_ACCEPTANCE_REQUIRED/u);
+});
+
+test('pilot acceptance runs only in credential-free preflight and cannot start the identity deployment', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const text = await readFile(new URL('../.github/workflows/fcos-outlook-nom-b-revision-readiness.yml',import.meta.url),'utf8');
+  const [preflight,identity] = text.split('\n  identity:\n');
+  const acceptanceStep = preflight.split('      - name: Verify exact signed pilot and switch-off evidence\n')[1];
+  assert.match(acceptanceStep,/if: inputs.mode == 'pilot-acceptance'/u);
+  assert.match(acceptanceStep,/stage-outlook-nom-b-revision-readiness\.mjs pilot-acceptance/u);
+  assert.doesNotMatch(acceptanceStep,/secrets\./u);
+  assert.match(preflight,/permissions:\n  contents: read\n  actions: read\n  deployments: read/u);
+  assert.match(identity,/if: inputs.mode == 'identity'/u);
 });

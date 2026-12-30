@@ -12,9 +12,11 @@ import { createNomBRevisionIdentityLifecycle, createNomBRevisionIdentityNativeAd
 import { withNomBReadinessWorkflowOwner, nomBReadinessWorkflow, assertNomBReadinessLease } from
   './lib/rapid-release/outlook-nom-b-revision-readiness-workflow-owner.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
-import { privateNomBProductionMetadata as revision } from
+import { readNomBPilotWorkflowAcceptance } from './lib/rapid-release/outlook-nom-b-pilot-workflow-acceptance.mjs';
+import { readPrivateNomBRevisionProofs } from './lib/rapid-release/private-nom-b-sandbox-plan.mjs';
+import { privateNomBProductionMetadata as revision, verifyPrivateNomBHostedJwtReceipt } from
   './lib/rapid-release/private-nom-b-production-metadata.mjs';
-import { assertFrozenWorkflow, assertPermanentHandover, githubClient } from './lib/rapid-release/providers.mjs';
+import { assertFrozenWorkflow, assertPermanentHandover, githubClient, nativeWorkflowPath } from './lib/rapid-release/providers.mjs';
 
 const env = process.env;
 const target = targets();
@@ -25,7 +27,7 @@ const exactKeys = (value, keys) => value && digest(Object.keys(value).sort()) ==
 const store = originalNomBStore.storeId;
 
 async function main() {
-  assertScope(['preflight','deploy'].includes(mode) && process.argv.length === 3);
+  assertScope(['preflight','deploy','pilot-acceptance'].includes(mode) && process.argv.length === 3);
   assertScope(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
     && env.GITHUB_REPOSITORY === target.repository && env.GITHUB_REPOSITORY_ID === '1278654816'
     && env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_REF_PROTECTED === 'true' && env.GITHUB_RUN_ATTEMPT === '1'
@@ -35,6 +37,13 @@ async function main() {
   const review = JSON.parse(env.FCOS_NOM_B_READINESS_REQUEST || '{}');
   const requestDigest = env.FCOS_NOM_B_READINESS_REQUEST_DIGEST;
   const controllerSha = git(process.cwd(),['rev-parse','HEAD']);
+
+  if (mode === 'pilot-acceptance') {
+    assertScope(exactKeys(review, ['controllerSha','rehearsalReceipt','rehearsalRecordHash'])
+      && review.controllerSha === controllerSha && Number.isSafeInteger(review.rehearsalReceipt)
+      && review.rehearsalReceipt > 0 && isDigest(review.rehearsalRecordHash) && digest(review) === requestDigest);
+    return readPilotAcceptance({ review, controllerSha, requestDigest });
+  }
   assertScope(exactKeys(review,['application','sandboxReceipt','stageReceipt','controllerSha','artifactDigest',
     'sourceDigest','signerPublicKey','identityExpiresAt'])
     && review.application === revision.application && review.sandboxReceipt === revision.sandboxReceipt
@@ -152,6 +161,47 @@ async function main() {
         hostedJwtVerified:false,filingOff:true,previewsProtected:2};
     },
   });
+}
+
+async function readPilotAcceptance({ review, controllerSha, requestDigest }) {
+  const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
+  assertScope(env.FCOS_RAPID_RELEASE_ENABLED === 'true' && Number.isSafeInteger(handoverId) && handoverId > 0
+    && !env.VERCEL_TOKEN && !env.FCOS_RAPID_DATABASE_URL
+    && !Object.keys(env).some(key => key.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_')));
+  const github = githubClient({token:env.GITHUB_TOKEN,actions:true,candidateSha:revision.application});
+  const get = id => github.read(repo + '/deployments/' + id);
+  const [identity, active, main, run, production, jwt, outlook] = await Promise.all([
+    github.identity(), get(handoverId), github.read(repo + '/branches/main'),
+    github.read(repo + '/actions/runs/' + env.GITHUB_RUN_ID), get(8964015990), get(8963691716), get(8949962868),
+  ]);
+  assertScope(identity.user.id === 41898282 && identity.repo.id === 1278654816 && active.id === handoverId
+    && main.protected === true && main.commit.sha === env.GITHUB_SHA
+    && run.id === Number(env.GITHUB_RUN_ID) && run.run_attempt === 1 && run.event === 'workflow_dispatch'
+    && run.status === 'in_progress' && run.repository?.id === 1278654816 && run.head_sha === env.GITHUB_SHA
+    && run.head_branch === 'main' && nativeWorkflowPath(run) === nomBReadinessWorkflow && run.actor?.id === 265701760 && run.triggering_actor?.id === 265701760
+    && run.display_title === 'FCOS NOM B signed pilot acceptance ' + requestDigest);
+  assertPermanentHandover(active, {controllerSha}, 265701760);
+  await assertFrozenWorkflow({github,controllerSha,dispatcherSha:env.GITHUB_SHA,path:nomBReadinessWorkflow});
+  await readPrivateNomBRevisionProofs(github);
+  const {recordHash,...entry} = production.payload;
+  assertScope(production.id === 8964015990 && production.creator?.id === 41898282 && production.sha === revision.application
+    && production.environment === 'fcos-release-journal-v1' && recordHash === digest(entry)
+    && entry.event === 'release.complete' && entry.releaseId === 'outlook-nom-b-private-production-v1'
+    && entry.data.state === 'private_nom_b_production_verified' && entry.data.runId === 52791133751
+    && entry.data.installed.packageSha256 === revision.archive && entry.data.hostedJwtReceipt === jwt.id
+    && entry.data.filingOff === true && entry.data.bothPreviewsProtected === true);
+  verifyPrivateNomBHostedJwtReceipt(jwt,8963691716);
+  const reviewedPairDigest = digest(['email_body','pdf_attachment'].map(source =>
+    outlook.payload.data.cases.find(row => row.source === source)?.pdfDigest));
+  const evidence = {
+    application:revision.application, archive:revision.archive, mirror:revision.mirror, sandboxReceipt:revision.sandboxReceipt,
+    outlookReceipt:outlook.id, originalStageReceipt:8950792671, originalSmokeReceipt:8950886206,
+    filingOff:true, previewsProtected:2, hostedJwtReceipt:jwt.id, controllerReceipt:handoverId, reviewedPairDigest,
+  };
+  await verifyNomBProductionFilingOff('163e32fb499a451e1360d289ac406d6e76b37d41');
+  const plan = await readNomBPilotWorkflowAcceptance({github,review,evidence});
+  return {state:'signed_pilot_acceptance_verified', planHash:digest(plan), receipt:plan.stage.rehearsal.receipt,
+    filingOff:true, previewsProtected:2};
 }
 
 try {console.log(JSON.stringify(await main()));}

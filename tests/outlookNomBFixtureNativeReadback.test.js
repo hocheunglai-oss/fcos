@@ -11,7 +11,7 @@ const permission = '0PS000000000001AAA';
 const profilePermission = '0PS000000000002AAA';
 
 function native({ broad = false, accounts = false, extraAssignment = false, tunnel = false, openSession = false,
-  scope = false, incomplete = false } = {}) {
+  scope = false, incomplete = false, bridgeAccess = false, rollbackInstalled = false } = {}) {
   const calls = [];
   const run = (_command, args) => {
     assert.deepEqual(args.slice(-3), ['--target-org', target.alias, '--json']);
@@ -21,8 +21,10 @@ function native({ broad = false, accounts = false, extraAssignment = false, tunn
         id: target.orgId, instanceUrl: target.instanceUrl, username: tunnel ? actor.username : target.username,
       } });
     }
-    assert.deepEqual(args.slice(0, 3), ['data', 'query', '--query']);
-    const soql = args[3];
+    assert.deepEqual(args.slice(0, 2), ['data', 'query']);
+    const queryPosition = args.indexOf('--query');
+    assert.ok(queryPosition === 2 || queryPosition === 3 && args[2] === '--use-tooling-api');
+    const soql = args[queryPosition+1];
     const direct = { PermissionSetId: permission, PermissionSet: { Name: 'FCOS_Nomination_Filing',
       IsOwnedByProfile: false }, PermissionSetGroupId: null };
     const rows = [
@@ -35,6 +37,9 @@ function native({ broad = false, accounts = false, extraAssignment = false, tunn
       [/FROM ObjectPermissions/u, accounts ? [{ Id: 'row' }] : []],
       [/FROM FCOS_NomB_Pilot_Scope__/u, scope ? [{ Id: 'row' }] : []],
       [/FROM AuthSession/u, openSession ? [{ Id: 'row' }] : []],
+      [/FROM ApexClass/u, [{Id:'01p000000000001AAA',Name:'FCOSNominationFilingRest'},
+        ...(rollbackInstalled ? [{Id:'01p000000000002AAA',Name:'FCOSNomBLiveRollback'}] : [])]],
+      [/FROM SetupEntityAccess/u, bridgeAccess ? [{Id:'access'}] : []],
     ].find(([selector]) => selector.test(soql))?.[1];
     assert.ok(rows);
     return JSON.stringify({ status: 0, result: { records: rows, totalSize: rows.length, done: !incomplete } });
@@ -61,4 +66,14 @@ test('native readback rejects an unexpected grant, incomplete query or wrong ope
   assert.throws(native({ extraAssignment: true }).read, /NOM_B_NATIVE_ACTOR_PERMISSION_INVENTORY_CHANGED/u);
   assert.throws(native({ incomplete: true }).read, /NOM_B_NATIVE_ACTOR_READ_INCOMPLETE/u);
   assert.throws(native({ tunnel: true }).read, /NOM_B_NATIVE_ACTOR_WRONG_ORG/u);
+});
+
+test('rollback preflight distinguishes the installed rollback wrapper from direct committing bridge access', () => {
+  const open = native({ bridgeAccess:true }).read({ inspectRollback:true });
+  assert.equal(open.directBridgeClassAccess,true);
+  assert.equal(open.liveRollbackClassInstalled,false);
+  assert.equal(open.pilotGrants,0);
+  const isolated = native({ rollbackInstalled:true }).read({ inspectRollback:true });
+  assert.equal(isolated.directBridgeClassAccess,false);
+  assert.equal(isolated.liveRollbackClassInstalled,true);
 });

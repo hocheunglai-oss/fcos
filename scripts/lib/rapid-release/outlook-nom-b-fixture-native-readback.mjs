@@ -33,7 +33,7 @@ export function createOutlookNomBNativeActorReadback({ command, env, cwd, actor,
     return data.records;
   };
   const actorId = "'" + actor.id + "'";
-  return function readActor({ verifyInstalled = false } = {}) {
+  return function readActor({ verifyInstalled = false, inspectRollback = false } = {}) {
     const operator = read(['org', 'display']);
     check(operator.id === target.orgId && operator.instanceUrl === target.instanceUrl && operator.username === target.username,
       'NOM_B_NATIVE_ACTOR_WRONG_ORG');
@@ -76,7 +76,17 @@ export function createOutlookNomBNativeActorReadback({ command, env, cwd, actor,
       + ' OR PermissionsViewAllRecords = true OR PermissionsModifyAllRecords = true) LIMIT 1');
     const scopes = query('SELECT Id FROM FCOS_NomB_Pilot_Scope__c WHERE Actor_Id__c = ' + actorId + ' LIMIT 1');
     const sessions = query('SELECT Id FROM AuthSession WHERE UsersId = ' + actorId + ' LIMIT 1');
-    return { org: target.orgId, actor: actor.id, actorHasAccountAccess: broad.length > 0 || accounts.length > 0,
+    const state = { org: target.orgId, actor: actor.id, actorHasAccountAccess: broad.length > 0 || accounts.length > 0,
       pilotGrants: scopes.length, actorSessions: sessions.length };
+    if (!inspectRollback) return state;
+    const classes = query("SELECT Id, Name FROM ApexClass WHERE NamespacePrefix = null AND Name IN ('FCOSNominationFilingRest',"
+      + "'FCOSNomBLiveRollback', 'FCOSDeveeNomBRollback')", ['--use-tooling-api']);
+    const bridge = classes.find(row => row.Name === 'FCOSNominationFilingRest');
+    check(/^01p[A-Za-z0-9]{15}$/u.test(bridge?.Id ?? ''), 'NOM_B_NATIVE_ACTOR_BRIDGE_UNVERIFIED');
+    const bridgeAccess = query("SELECT Id FROM SetupEntityAccess WHERE ParentId IN " + allowedParents
+      + " AND SetupEntityId = '" + bridge.Id + "' LIMIT 1");
+    return { ...state, directBridgeClassAccess:bridgeAccess.length === 1,
+      liveRollbackClassInstalled:classes.some(row => row.Name === 'FCOSNomBLiveRollback'),
+      sandboxWrapperPresent:classes.some(row => row.Name === 'FCOSDeveeNomBRollback') };
   };
 }
