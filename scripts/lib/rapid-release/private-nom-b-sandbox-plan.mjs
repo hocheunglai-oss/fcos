@@ -69,20 +69,24 @@ export function readPrivateNomBArchive(value) {
 
 export async function readPrivateNomBPrerequisites(github, owner, head) {
   const base = '/repos/hocheunglai-oss/fcos';
-  const records = [
-    [8949962868, 265701760, 'release.complete', 'cde606d7dc7edccf0e0c548680301ae25c0f076dcafd7ffc6781437067e618b5'],
-    [8950792671, 41898282, 'stage.result', 'df54887e4070bc47a8472b0dba63dcab4352b77dbc0bdbed0e7a882db14e32c4'],
-    [8950886206, 41898282, 'smoke.passed', 'febf7fd210bb7714e3a3d94d45a3d747ca9ac79aff1fb8df36535e581c08dcca'],
-  ];
-  const [active, ...rows] = await Promise.all([
-    github.read(base + '/deployments/' + owner), ...records.map(([id]) => github.read(base + '/deployments/' + id)),
-  ]);
+  const active = await github.read(base + '/deployments/' + owner);
   const parent = active?.payload?.plan?.supersedes;
   check(active?.id === owner && active.creator?.id === 265701760
     && active.sha === head && active.payload.controllerSha === head
     && parent?.deploymentId === pin.approvalReceipt && parent.controllerSha === 'f8327edd11be0ef3dffb3c11aeac9a59c50283e3'
     && parent.databaseReceiptId === 444 && active.payload.plan.candidateSha === pin.live,
   'PRIVATE_NOM_B_ACTIVE_OWNER_CHANGED');
+  return readPrivateNomBRevisionProofs(github);
+}
+
+export async function readPrivateNomBRevisionProofs(github) {
+  const base = '/repos/hocheunglai-oss/fcos';
+  const records = [
+    [8949962868, 265701760, 'release.complete', 'cde606d7dc7edccf0e0c548680301ae25c0f076dcafd7ffc6781437067e618b5'],
+    [8950792671, 41898282, 'stage.result', 'df54887e4070bc47a8472b0dba63dcab4352b77dbc0bdbed0e7a882db14e32c4'],
+    [8950886206, 41898282, 'smoke.passed', 'febf7fd210bb7714e3a3d94d45a3d747ca9ac79aff1fb8df36535e581c08dcca'],
+  ];
+  const rows = await Promise.all(records.map(([id]) => github.read(base + '/deployments/' + id)));
   const results = rows.map((row, index) => {
     const [id, actor, event, hash] = records[index];
     const { recordHash, ...entry } = row?.payload ?? {};

@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { assertSharedMirrorHead, executeSharedMirror, preflightSharedMirrorPublication,
   expectedManifest, sourceInventory } from './sync-salesforce-shared-repository.mjs';
@@ -11,12 +10,12 @@ import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journa
 import { nomBRevisionDeveeAdmission as revision } from './lib/rapid-release/outlook-nom-b-revision-devee-admission.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
 import { privateNomBSandbox as pin, privateNomBArchiveFiles, privateNomBMirrorOwnership, readPrivateNomBArchive, readPrivateNomBManifest,
-  assertPrivateNomBFreshValidation, readPrivateNomBPrerequisites, verifyPrivateNomBQualification } from './lib/rapid-release/private-nom-b-sandbox-plan.mjs';
+  readPrivateNomBPrerequisites, verifyPrivateNomBQualification } from './lib/rapid-release/private-nom-b-sandbox-plan.mjs';
 import { githubClient } from './lib/rapid-release/providers.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
 import { publishSalesforceMetadataMirror } from './lib/rapid-release/salesforce-metadata-release-mirror.mjs';
 import { withSalesforceMetadataReleaseOwner } from './lib/rapid-release/salesforce-metadata-release-owner.mjs';
-import { normalizeRoutineSalesforceReport } from './lib/rapid-release/salesforce-native-report-proof.mjs';
+import { privateNomBNativeAdapter } from './lib/rapid-release/private-nom-b-native.mjs';
 
 const cwd = process.cwd();
 const env = process.env;
@@ -91,72 +90,6 @@ function preparePrivateInputs({ directory, body, mirrorEnv }) {
   return { archive, baseline, projected, descriptors };
 }
 
-function nativeAdapter(auth, archive, descriptors) {
-  const call = (org,args) => {
-    const full = [...args,'--target-org',org.alias,'--json'];
-    let text;
-    try { text = command('sf',full,{ env:auth,encoding:'utf8' }); }
-    catch (error) {
-      if (args[2] !== 'report' || typeof error.stdout !== 'string') throw error;
-      text = error.stdout;
-    }
-    const result = JSON.parse(text);
-    check(result.result && (result.status === 0 || args[2] === 'report'), 'PRIVATE_NOM_B_SF_RESULT_INVALID');
-    return result.result;
-  };
-  const query = (org, soql, tooling = false) => {
-    const result = call(org,['data','query',...(tooling ? ['--use-tooling-api'] : []),'--query',soql]);
-    check(result.done === true && result.records.length === result.totalSize,'PRIVATE_NOM_B_SF_INCOMPLETE');
-    return result.records;
-  };
-  function verifyIdentity(org) {
-    check(org.isSandbox === true && ['devee','qat'].includes(org.key), 'PRIVATE_NOM_B_SANDBOX_ONLY');
-    const info = call(org,['org','display']);
-    check(info.id === org.orgId && info.username === org.username && info.instanceUrl === org.instanceUrl,
-      'PRIVATE_NOM_B_SF_IDENTITY_CHANGED');
-    const rows = query(org,'SELECT Id,IsSandbox FROM Organization');
-    check(rows.length === 1 && rows[0].Id === org.orgId && rows[0].IsSandbox === true,'PRIVATE_NOM_B_SF_ORG_CHANGED');
-  }
-  function readInventory(org, phase) {
-    const names = pin.components.map(name => "'" + name + "'").join(',');
-    const rows = query(org,'SELECT Name, Body, ApiVersion, Status FROM ApexClass WHERE NamespacePrefix = null AND Name IN ('+names+')',true);
-    const images = {};
-    check(rows.every(row => pin.components.includes(row.Name)) && new Set(rows.map(row => row.Name)).size === rows.length,
-      'PRIVATE_NOM_B_SF_CLASS_SCOPE_CHANGED');
-    for (const name of pin.components) {
-      const row = rows.find(item => item.Name === name);
-      images[name] = row ? digest(row.Body.replace(/\r\n/g,'\n').replace(/\n$/,'')) : null;
-      if (row && phase === 'after') {
-        check(row.Status === descriptors[name].status && Number(row.ApiVersion) === descriptors[name].apiVersion,
-          'PRIVATE_NOM_B_SF_CLASS_DESCRIPTOR_CHANGED');
-      }
-    }
-    return inventoryHash(images);
-  }
-  function assertQuiet(org) {
-    check(query(org,"SELECT Id FROM DeployRequest WHERE Status NOT IN ('Succeeded','Failed','Canceled','SucceededPartial') LIMIT 2",true).length===0,
-      'PRIVATE_NOM_B_OTHER_SF_DEPLOYMENT_ACTIVE');
-  }
-  function prepareValidation(org) {
-    return { packageSha256:pin.archive, submit:() => call(org,['project','deploy','start','--metadata-dir',archive,
-      '--single-package','--api-version','64.0','--dry-run','--async','--test-level','RunSpecifiedTests',
-      ...pin.tests.flatMap(name=>['--tests',name])]) };
-  }
-  const deploy = (org,id) => {
-    assertPrivateNomBFreshValidation(id);
-    return call(org,['project','deploy','quick','--job-id',id,'--async']);
-  };
-  async function report(org,id) {
-    for (let attempt=0;attempt<105;attempt+=1) {
-      const result = call(org,['project','deploy','report','--job-id',id]);
-      check(result.id === id,'PRIVATE_NOM_B_SF_REPORT_CHANGED');
-      if (result.done) return normalizeRoutineSalesforceReport(result);
-      await delay(6000);
-    }
-    throw Error('PRIVATE_NOM_B_SF_PENDING_RECONCILE_ORIGINAL');
-  }
-  return { verifyIdentity, readInventory, assertQuiet, prepareValidation, deploy, report };
-}
 
 async function execute({ manifest, ownership, manifestHash }) {
   const { github, assertOwner, runId, handoverId, controllerSha } = ownership;
@@ -170,7 +103,7 @@ async function execute({ manifest, ownership, manifestHash }) {
       GH_TOKEN:env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN, GH_PROMPT_DISABLED:'1', GIT_TERMINAL_PROMPT:'0' };
     const {archive,baseline,projected,descriptors} = preparePrivateInputs({directory,body,mirrorEnv});
     const auth = authenticateHostedSalesforce({ directory,cwd,env:{...env,HOME:directory},sandboxOnly:true });
-    const native = nativeAdapter(auth,archive,descriptors);
+    const native = privateNomBNativeAdapter({cwd,auth,archive,descriptors,targetScope:'sandbox'});
     const devee = fcosSalesforceEnvironment('devee'), qat = fcosSalesforceEnvironment('qat');
     const journal = new DeploymentJournal({ github,releaseId:'outlook-nom-b-private-sandbox' + (manifest.mode === 'check' ? '-check' : '') + '-v1',manifestHash,
       actorIds:[bot],otherReleaseActorIds:[265701760,bot] });
