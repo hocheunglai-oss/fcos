@@ -3,20 +3,20 @@ import { DeploymentJournal, pendingOperations } from './journal.mjs';
 import { nomBRevisionDeveeAdmission as scope } from './outlook-nom-b-revision-devee-admission.mjs';
 
 export const nomBRevisionRetry = Object.freeze({
-  predecessorReceipt: 8947413885,
-  predecessorController: '8b48b9af40f6606df3939e6f0701a9e322df6595',
-  correctedArtifact: '9ffadae4d82d5e6db0d868f0c19117be5f522e2f8d7527a354a6e45c5e9ab12d',
-  failedReceipt: 8947661268,
-  failedHash: '2cceaee68dbe41be0d898bd9e096e847ee424420eef01538cb36f10c9a928aac',
-  cleanupReceipt: 8947812847,
-  cleanupHash: 'c155b00e95acb62e2624deb13c9a4fd6bcee7521a1287e31d98cb6d40efe4004',
-  restoredReceipt: 8947877443,
-  restoredHash: '07f745de47433a983efcef2992418e56187ba2982d75e4c226bce5db1d4faf65',
-  restoredJob: '0AfHF000007TQuM0AW',
+  predecessorReceipt: 8948711080,
+  predecessorController: '51a418f23fadf49a940ff42c4e52b0ecba170ca7',
+  correctedArtifact: '8cc4fb180b1f5dca18eec0e762261c1064302308630272113d3902c881d20c74',
+  failedReceipt: 8948986853,
+  failedHash: 'c6bc57ba33837b50798575bcf64fe57bb8673322f01c52caaff54af71297cdf4',
+  cleanupReceipt: 8949138845,
+  cleanupHash: '02e58ae5f50deaeae886981d5eb1a3eec33a6cae925b5d40e4abd5584acbb7a2',
+  restoredReceipt: 8949196854,
+  restoredHash: 'a46a7eee9ad23d1e172b3f5f145f916a78ce927e2e1ce8d70884f0abc7977002',
+  restoredJob: '0AfHF000007TRyT0AW',
 });
 
 // The original journal was committed before the current package was qualified.
-const originalPlanHash = 'ecaa0ed2a1db3450c7659daa951ec651be9b7fde199b4e7887cbb31272a647ec';
+const originalPlanHash = 'cc4c9a7ee9d0274d94fcb14fb531df5fbdbc2f69e0548e63077ce7d869bb1b4e';
 const originalReleaseId = 'outlook-devee-nom-b-revision-' + originalPlanHash.slice(0, 24);
 const refused = 'NOM_B_REVISION_ORIGINAL_REHEARSAL_NOT_CLOSED';
 
