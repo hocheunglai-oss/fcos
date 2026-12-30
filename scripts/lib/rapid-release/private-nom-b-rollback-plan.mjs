@@ -28,18 +28,34 @@ export const rollbackSandbox = Object.freeze({
   originalProof:'a6a31af4904e3a44f0113e3f1df6194f46ce3bf1a4f561de35dca26159e892e8',
 });
 
+export const rollbackRecovery = Object.freeze({
+  runId:52811743466, controller:'c85722b40435857eea38c4188ed36f2ce3e8d6f7',
+  owner:8966105690, database:454,
+  manifestHash:'4c611570f289622c2f25e1540393625ef1436c185be8eae691c5022991ff1870',
+  chainIds:Object.freeze([8966280081,8966287855,8966296137,8966297690,8966306180]),
+  tip:'aae5314b7022e6d45b5ed10693b13ebe9a79b71675c2e0431cff5da3a9d59666',
+  deployment:'0AfHF000007TgEL0A0', submittedAt:'2026-12-30T18:23:30.839Z',
+  deploymentProof:'cd804733de0c1cd64e223948f163b75984e09948b81beece35110f5455c8252c',
+});
+
+export const rollbackIsRecovery = mode => mode.startsWith('recovery-');
+export const rollbackIsCheck = mode => mode === 'check' || mode === 'recovery-check';
+export const rollbackSandboxReleaseId = mode => 'outlook-nom-b-private-rollback-sandbox'
+  + (rollbackIsRecovery(mode) ? '-recovery' : '') + (rollbackIsCheck(mode) ? '-check' : '') + '-v1';
+
 export const rollbackMirrorPath = path => path === psFile ? path + '-meta.xml' : path;
 export const rollbackMirrorFiles = Object.keys(rollbackMembers).filter(path => path !== 'package.xml').map(rollbackMirrorPath);
 
 export function rollbackSandboxManifest(controllerSha, mode, qualificationReceipt = null) {
-  check(isSha(controllerSha) && ['check','apply'].includes(mode)
-    && (mode === 'check' ? qualificationReceipt === null : Number.isSafeInteger(qualificationReceipt) && qualificationReceipt > 0),
+  check(isSha(controllerSha) && ['check','apply','recovery-check','recovery-apply'].includes(mode)
+    && (rollbackIsCheck(mode) ? qualificationReceipt === null : Number.isSafeInteger(qualificationReceipt) && qualificationReceipt > 0),
   'PRIVATE_NOM_B_ROLLBACK_PLAN_INVALID');
   return {
     kind:rollbackSandboxKind,controllerSha,mode,qualificationReceipt,application:rollbackSandbox.application,
     archive:rollbackSandbox.archive,mirror:rollbackSandbox.mirrorParent,live:rollbackSandbox.live,
     productionBridgeReceipt:8964015990,outlookReceipt:8949962868,stageReceipt:8950792671,smokeReceipt:8950886206,
     deveeValidation:rollbackSandbox.originalJob,
+    ...(rollbackIsRecovery(mode) && {originalApplyRun:rollbackRecovery.runId, originalJournalTip:rollbackRecovery.tip}),
   };
 }
 
@@ -72,15 +88,19 @@ export function assertRollbackArchiveMembers(names, read) {
   check(names.every(name => digest(read(name)) === rollbackMembers[name]), 'PRIVATE_NOM_B_ROLLBACK_MEMBER_BYTES_CHANGED');
 }
 
-export async function readRollbackPrerequisites(github, handoverId, controllerSha) {
+export async function readRollbackPrerequisites(github, handoverId, controllerSha, mode) {
+  const recovery = rollbackIsRecovery(mode);
+  const expectedParent = recovery ? rollbackRecovery : {
+    owner:8963468000,database:452,controller:'0aaded99c1d982f61a36ca33b8e42c5d1b41f66b',
+  };
   const [active, bridge, nativeRun] = await Promise.all([
     github.read(repository+'/deployments/'+handoverId), github.read(repository+'/deployments/8964015990'),
     github.read(repository+'/actions/runs/52791133751'),
   ]);
   const parent = active?.payload?.plan?.supersedes;
   check(active?.id === handoverId && active.creator?.id === 265701760 && active.payload.controllerSha === controllerSha
-    && active.payload.plan.candidateSha === rollbackSandbox.live && parent?.deploymentId === 8963468000
-    && parent.databaseReceiptId === 452 && parent.controllerSha === '0aaded99c1d982f61a36ca33b8e42c5d1b41f66b',
+    && active.payload.plan.candidateSha === rollbackSandbox.live && parent?.deploymentId === expectedParent.owner
+    && parent.databaseReceiptId === expectedParent.database && parent.controllerSha === expectedParent.controller,
   'PRIVATE_NOM_B_ROLLBACK_ACTIVE_OWNER_CHANGED');
   const {recordHash,...entry} = bridge?.payload ?? {};
   check(bridge?.id === 8964015990 && bridge.sha === rollbackSandbox.application && bridge.creator?.id === 41898282
@@ -95,18 +115,20 @@ export async function readRollbackPrerequisites(github, handoverId, controllerSh
 }
 
 export async function verifyRollbackQualification(github, manifest, handoverId, now = Date.now()) {
-  if (manifest.mode === 'check') return;
+  if (rollbackIsCheck(manifest.mode)) return;
   const row = await github.read(repository+'/deployments/'+manifest.qualificationReceipt);
   const {recordHash,...entry} = row?.payload ?? {};
   const data = entry.data;
-  const checkHash = digest(rollbackSandboxManifest(manifest.controllerSha,'check'));
+  const checkMode = rollbackIsRecovery(manifest.mode) ? 'recovery-check' : 'check';
+  const checkHash = digest(rollbackSandboxManifest(manifest.controllerSha,checkMode));
   const age = now-Date.parse(row?.created_at);
   check(row?.id === manifest.qualificationReceipt && row.sha === rollbackSandbox.application && row.creator?.id === 41898282
-    && row.environment === 'fcos-release-journal-v1' && entry.releaseId === 'outlook-nom-b-private-rollback-sandbox-check-v1'
+    && row.environment === 'fcos-release-journal-v1' && entry.releaseId === rollbackSandboxReleaseId(checkMode)
     && entry.event === 'release.complete' && entry.manifestHash === checkHash && recordHash === digest(entry)
     && data?.state === 'private_nom_b_rollback_sandbox_preflight_verified' && data.controllerSha === manifest.controllerSha
     && data.handoverId === handoverId && data.archiveSha256 === rollbackSandbox.archive
     && data.validation === rollbackSandbox.originalJob && data.nativeReport === rollbackSandbox.originalReport
+    && (!rollbackIsRecovery(manifest.mode) || data.reusedDeveeDeployment === rollbackRecovery.deployment)
     && data.providerWrites === 0 && data.productionFilingOff === true && data.bothPreviewsProtected === true
     && Number.isSafeInteger(data.runId) && age >= 0 && age < 60*60_000, 'PRIVATE_NOM_B_ROLLBACK_QUALIFICATION_CHANGED');
   const run = await github.read(repository+'/actions/runs/'+data.runId);
