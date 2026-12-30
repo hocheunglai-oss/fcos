@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { assertSharedMirrorHead, executeSharedMirror, preflightSharedMirrorPublication,
   expectedManifest, sourceInventory } from './sync-salesforce-shared-repository.mjs';
-import { digest, git, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
+import { digest, git, requireCondition as check } from './lib/rapid-release/contract.mjs';
 import { applyExactReviewedMetadata, exactBundleReport } from './lib/rapid-release/exact-reviewed-metadata-operations.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { nomBRevisionDeveeAdmission as revision } from './lib/rapid-release/outlook-nom-b-revision-devee-admission.mjs';
@@ -16,11 +16,12 @@ import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hos
 import { publishSalesforceMetadataMirror } from './lib/rapid-release/salesforce-metadata-release-mirror.mjs';
 import { withSalesforceMetadataReleaseOwner } from './lib/rapid-release/salesforce-metadata-release-owner.mjs';
 import { privateNomBNativeAdapter } from './lib/rapid-release/private-nom-b-native.mjs';
+import { rollbackSandboxKind } from './lib/rapid-release/private-nom-b-rollback-plan.mjs';
+import { runPrivateNomBRollbackSandbox } from './lib/rapid-release/private-nom-b-rollback-sandbox.mjs';
 
 const cwd = process.cwd();
 const env = process.env;
 const bot = 41898282;
-const repo = '/repos/' + targets().repository;
 const mirrorRepo = '/repos/ivanyk20/fcbhk';
 const expected = pin.components.map(name => 'ApexClass:' + name);
 const plan = { binding: { testPlan: { level:'RunSpecifiedTests', tests:pin.tests, minimumTests:31 } } };
@@ -194,6 +195,10 @@ async function execute({ manifest, ownership, manifestHash }) {
 
 async function main() {
   const controllerSha = git(cwd,['rev-parse','HEAD']);
+  if (JSON.parse(env.FCOS_METADATA_MANIFEST || '{}')?.kind === rollbackSandboxKind) {
+    check(!process.argv[2] || process.argv[2] === '--preflight','PRIVATE_NOM_B_ARGUMENT_INVALID');
+    return runPrivateNomBRollbackSandbox({ env,cwd,controllerSha,preflight:process.argv[2] === '--preflight' });
+  }
   const manifest = readPrivateNomBManifest(env,controllerSha);
   const manifestHash = digest(manifest);
   if (process.argv[2] === '--preflight') {

@@ -7,6 +7,9 @@ on:
       - '.github/workflows/fcos-outlook-nom-b-*-fixture.yml'
       - '.github/workflows/fcos-outlook-nom-b-fixture-qualification.yml'
       - 'scripts/lib/rapid-release/outlook-nom-b-*.mjs'
+      - 'scripts/lib/rapid-release/private-nom-b-rollback-*.mjs'
+      - 'scripts/release-private-nom-b-sandbox.mjs'
+      - 'tests/privateNomBRollbackSandbox.test.js'
       - 'scripts/rapid-release-outlook-nom-b-protected-fixture.mjs'
       - 'tests/outlookNomB*.test.js'
 
@@ -38,7 +41,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/qualify-outlook-nom-b-production-fixture.mjs > nomination-fixture-qualification.json
       - name: Run the isolated worker and fixture qualification tests
-        run: node --test tests/outlookNomBIsolated*.test.js tests/outlookNomBFixture*.test.js tests/outlookNomBPilotAdmission.test.js tests/outlookNomBLiveRehearsal.test.js
+        run: node --test tests/outlookNomBIsolated*.test.js tests/outlookNomBFixture*.test.js tests/outlookNomBPilotAdmission.test.js tests/outlookNomBLiveRehearsal.test.js tests/privateNomBRollbackSandbox.test.js
       - run: npm ci --prefix scripts/outlook-devee-worker --ignore-scripts --no-audit --no-fund
       - name: Build the exact unlinked diagnostic artifact
         run: node scripts/build-outlook-nom-b-isolated-jwt.mjs "$RUNNER_TEMP/fcos-nom-b-isolated-jwt"
