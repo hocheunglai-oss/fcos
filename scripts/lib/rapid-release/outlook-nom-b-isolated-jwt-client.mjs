@@ -49,6 +49,15 @@ export function createIsolatedNomBJwtClient({ owner, hostname, deployment, quali
     return { ...proof, actorSessionsAfter: after, rollbackTargetPreserved: true };
   };
 
+  const verifyReadiness = async (proof, expected) => {
+    check(proof.sourceKind === 'readiness' && proof.supportsScopedReceiptReadback === true
+      && proof.hasDedicatedCredentials === true && proof.oauthIdentityVerified === true
+      && proof.sessionRevoked === true && proof.businessWrites === 0,
+    'NOM_B_HOST_CLIENT_NOT_READY');
+    check(await owner.readHostedActorState(expected) === 0, 'NOM_B_HOST_CLIENT_SESSION_OR_SCOPE_REMAINS');
+    return { ...proof, actorSessionsAfter:0, protectionVerified:true };
+  };
+
   return {
     async readPreflight(expected) {
       check(await owner.readHostedActorState(expected) === 0, 'NOM_B_HOST_CLIENT_PRIOR_SESSION_OR_SCOPE');
@@ -59,13 +68,12 @@ export function createIsolatedNomBJwtClient({ owner, hostname, deployment, quali
       } catch {
         proof = await request(expected, { ...scope, action: 'ready-receipt' });
       }
-      check(proof.sourceKind === 'readiness' && proof.supportsScopedReceiptReadback === true
-        && proof.hasDedicatedCredentials === true && proof.oauthIdentityVerified === true
-        && proof.sessionRevoked === true && proof.businessWrites === 0,
-      'NOM_B_HOST_CLIENT_NOT_READY');
-      const after = await owner.readHostedActorState(expected);
-      check(after === 0, 'NOM_B_HOST_CLIENT_SESSION_OR_SCOPE_REMAINS');
-      return { ...proof, actorSessionsAfter: after, protectionVerified: true };
+      return verifyReadiness(proof, expected);
+    },
+    async readOriginalPreflight(expected) {
+      check(await owner.readHostedActorState(expected) === 0, 'NOM_B_HOST_CLIENT_PRIOR_SESSION_OR_SCOPE');
+      const proof = await request(expected, { planHash:expected.manifestHash, action:'ready-receipt' });
+      return verifyReadiness(proof, expected);
     },
     readReceiptStatus: input => read('probe', input),
     reconcileReceiptStatus: input => read('receipt', input),

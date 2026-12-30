@@ -45,13 +45,14 @@ function privateStorage() {
   };
 }
 
-async function harness({ breakRead = false } = {}) {
+async function harness({ breakRead = false, identityOnly, clock = now } = {}) {
   const { privateKey, publicKey } = await generateKeyPair('EdDSA');
   const env = { VERCEL: '1', VERCEL_ENV: 'production', VERCEL_URL: hostname, VERCEL_DEPLOYMENT_ID: deployment,
     FCOS_ENABLE_NOMINATION_FILING: 'false', FCOS_NOM_B_SALESFORCE_USER_ID: actor,
     FCOS_NOM_B_SALESFORCE_USERNAME: 'signed-pilot@example.test', FCOS_NOM_B_PROBE_NOMINATION_PREFIX: 'a0N',
     FCOS_NOM_B_PROBE_LIVE_DEPLOYMENT: 'dpl_9dKWa65yfGyvyqPZfAtGVUXQXhDm', FCOS_NOM_B_PROBE_PUBLIC_KEY: await exportSPKI(publicKey),
-    FCOS_NOM_B_PROBE_QUALIFICATION_DIGEST: qualificationDigest };
+    FCOS_NOM_B_PROBE_QUALIFICATION_DIGEST: qualificationDigest, FCOS_NOM_B_PROBE_IDENTITY_ONLY: identityOnly,
+    FCOS_NOM_B_PROBE_EXPIRES_AT:identityOnly === 'true' ? new Date(clock()+300_000).toISOString() : undefined };
   const calls = [];
   const claimStore = createNomBProbeClaimStore({ ...privateStorage(), storeId: 'store_PrivateTest',
     oidcToken: 'opaque.test.assertion', deployment });
@@ -64,9 +65,9 @@ async function harness({ breakRead = false } = {}) {
     },
     async close() { calls.push('revoke'); },
   });
-  const host = createIsolatedNomBJwtHost({ env, claimStore, createTransport, now });
+  const host = createIsolatedNomBJwtHost({ env, claimStore, createTransport, now:clock });
   async function request(payload, signed = payload, alterations = {}) {
-    const time = now() / 1000;
+    const time = clock() / 1000;
     const assertion = await new SignJWT({ qualificationDigest, releaseReceipt, scopeDigest: digest(signed), ...alterations })
       .setProtectedHeader({ alg: 'EdDSA' }).setIssuer(nomBProbeIssuer).setAudience(nomBProbeAudience)
       .setSubject(deployment).setIssuedAt(time).setExpirationTime(time + 60).sign(privateKey);
@@ -105,6 +106,17 @@ test('unsigned or altered requests never initiate Salesforce authentication and 
   assert.equal((await h.request({ ...scope(), providerUrl: 'https://invalid.example' })).status, 403);
   assert.equal((await h.host(new Request('https://' + hostname + '/api/outlook/nomination-filing'))).status, 403);
   assert.deepEqual(h.calls, ['jwt', 'revoke']);
+});
+
+test('an identity-only host rejects valid signed fixture operations before Salesforce authentication', async () => {
+  const h = await harness({ identityOnly:'true' });
+  assert.equal((await h.request(scope())).status,403);
+  assert.equal((await h.request({...scope(), action:'receipt'})).status,403);
+  assert.deepEqual(h.calls,[]);
+  assert.equal((await h.request({action:'ready',planHash:expected.manifestHash})).status,200);
+  assert.equal((await h.request({action:'ready-receipt',planHash:expected.manifestHash})).status,200);
+  assert.equal((await h.request({action:'ready',planHash:expected.manifestHash})).status,409);
+  assert.deepEqual(h.calls,['jwt','revoke']);
 });
 
 test('raced and replayed requests can run only one JWT receipt read for a case, while recovery only rereads its receipt', async () => {
@@ -153,4 +165,42 @@ test('the protected client verifies unaliased identity and native actor state ar
     assert.equal((await client.reconcileReceiptStatus(call)).sessionRevoked, true);
   }
   assert.deepEqual(h.calls, ['jwt', 'revoke', 'jwt', bodyRecord, 'revoke', 'jwt', pdfRecord, 'revoke']);
+});
+
+test('original readiness readback never initiates a fresh JWT exchange', async () => {
+  const h = await harness({identityOnly:'true'});
+  const seen = [];
+  const owner = {
+    async readProtectedDeployment() { return {id:deployment,hostname,qualificationDigest,productionAlias:false,
+      protectionVerified:true,originalPreviewsProtected:2,filingOff:true}; },
+    async assertBoundFixtureTuple() { assert.fail('fixture request'); },
+    async readHostedActorState() { return 0; },
+  };
+  const client = createIsolatedNomBJwtClient({owner,hostname,deployment,qualificationDigest,signer:h.privateKey,
+    automationAccess:'test-only',now,fetchImpl:(url,init)=>{
+      seen.push(JSON.parse(init.body).action);
+      return h.host(new Request(url,init));
+    }});
+  await assert.rejects(client.readOriginalPreflight(expected),/OUTCOME_REQUIRES_READBACK/u);
+  assert.deepEqual(seen,['ready-receipt']);
+  assert.deepEqual(h.calls,[]);
+  await client.readPreflight(expected);
+  const result = await client.readOriginalPreflight(expected);
+  assert.equal(result.sessionRevoked,true);
+  assert.deepEqual(seen,['ready-receipt','ready','ready-receipt']);
+  assert.deepEqual(h.calls,['jwt','revoke']);
+});
+
+
+test('identity-only expiry blocks new authentication and retains original receipt readback', async () => {
+  let current=now();
+  const h=await harness({identityOnly:'true',clock:()=>current});
+  assert.throws(()=>createIsolatedNomBJwtHost({...h,env:{...h.env,FCOS_NOM_B_PROBE_EXPIRES_AT:undefined},now:()=>current}),
+    /RUNTIME_SCOPE_REFUSED/u);
+  const ready={action:'ready',planHash:expected.manifestHash};
+  assert.equal((await h.request(ready)).status,200);
+  current+=301_000;
+  assert.equal((await h.request(ready)).status,403);
+  assert.equal((await h.request({...ready,action:'ready-receipt'})).status,200);
+  assert.deepEqual(h.calls,['jwt','revoke']);
 });
