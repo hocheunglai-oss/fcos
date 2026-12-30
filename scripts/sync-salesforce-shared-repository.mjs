@@ -49,6 +49,7 @@ const ghEnvironment = {
 delete ghEnvironment.GH_TOKEN;
 delete ghEnvironment.GITHUB_TOKEN;
 delete ghEnvironment.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN;
+delete ghEnvironment.FCOS_PRIVATE_NOM_B_ARCHIVE;
 const hostedRunner = process.env.GITHUB_ACTIONS === 'true';
 const hostedMirrorToken = hostedRunner && process.env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN;
 if (hostedMirrorToken) ghEnvironment.GH_TOKEN = hostedMirrorToken;
