@@ -267,7 +267,7 @@ async function rapidReleaseCommand(argv, env, runtime) {
   const verifyDedicatedAdmission = dedicatedReporter ? async ({ phase, manifestHash, staged: target }) => {
     if (isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest)) {
       const { verifyOrdinaryReporterSource } = await import('./lib/rapid-release/ordinary-reporter-source.mjs');
-      await verifyOrdinaryReporterSource({ github, manifest });
+      await verifyOrdinaryReporterSource({ github, manifest, execution });
     }
     if (retainsStaffPaymentReporter(manifest)) {
       requireCondition(execution.run.head_sha === manifest.controllerSha && env.GITHUB_SHA === manifest.controllerSha,

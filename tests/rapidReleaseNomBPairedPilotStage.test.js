@@ -4,10 +4,10 @@ import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
 import { verifyAlignedNomBPilotDeveeEvidence, verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordinary-reporter-source.mjs';
 import {
-  alignedNomBPilotStages, gmDirectCharges, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
+  alignedNomBPilotStages, nomBRevisionStage, gmDirectCharges, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import {
-  ALIGNED_NOM_B_PILOT_LIVE, ALIGNED_NOM_B_PILOT_QUALIFICATION_ID, NOM_B_PILOT_CSP_QUALIFICATION_ID,
+  ALIGNED_NOM_B_PILOT_LIVE, NOM_B_REVISION_STAGE_LIVE, NOM_B_REVISION_STAGE_QUALIFICATION_ID, ALIGNED_NOM_B_PILOT_QUALIFICATION_ID, NOM_B_PILOT_CSP_QUALIFICATION_ID,
   EXCEPTION_REVIEW_LIVE, NOM_B_REVISION_DEVEE_PDF_QUALIFICATION_ID, NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE,
   assertOutlookTermsPilotDeployment, isAlignedNomBPilotStage, requireTradeFxRuntimeAdmission, tradeFxRuntimeProfileArgs,
@@ -29,7 +29,7 @@ for (const aligned of alignedNomBPilotStages) test(`${aligned.scope} binds live 
     controllerSha: 'a'.repeat(40),
     releaseId: routineReporterReleaseId(aligned.candidate.sha),
     candidate: aligned.candidate,
-    previous: { ...EXCEPTION_REVIEW_LIVE, sha: aligned.previousSha, deploymentId: aligned.previousDeploymentId },
+    previous: aligned === nomBRevisionStage ? NOM_B_REVISION_STAGE_LIVE : ALIGNED_NOM_B_PILOT_LIVE,
     paths: reviewedRoutineReporterBlobs[aligned.scope].map(([path]) => path),
     moduleInventory,
     publicEnvironment: { VITE_SUPABASE_URL: 'https://' + targets().supabaseProject + '.supabase.co',
@@ -46,6 +46,8 @@ for (const aligned of alignedNomBPilotStages) test(`${aligned.scope} binds live 
   assert.ok(usesContractRegister(manifest));
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/u);
   assert.throws(() => createManifest({ ...manifestInput, previous: EXCEPTION_REVIEW_LIVE }), /NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID/u);
+  const otherConfig = aligned === nomBRevisionStage ? ALIGNED_NOM_B_PILOT_LIVE : NOM_B_REVISION_STAGE_LIVE;
+  assert.throws(() => createManifest({ ...manifestInput, previous: otherConfig }), /NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID/u);
 });
 
 test('the CSP handover has a distinct qualification identity on the unchanged live application', () => {
@@ -78,6 +80,13 @@ test('corrected DEVEE native-route qualification keeps the retired qualification
   assert.notEqual(validateManifest(corrected), validateManifest(retired));
   assert.equal(corrected.build.buildId, retired.build.buildId);
   assert.deepEqual(corrected.candidate, retired.candidate);
+  const stage = createManifest({
+    ...input, previous: NOM_B_REVISION_STAGE_LIVE, releaseId: NOM_B_REVISION_STAGE_QUALIFICATION_ID,
+  });
+  assert.notEqual(validateManifest(stage), validateManifest(corrected));
+  assert.throws(() => createManifest({
+    ...input, releaseId: NOM_B_REVISION_STAGE_QUALIFICATION_ID,
+  }), /NOM_B_REVISION_STAGE_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
   assert.equal(corrected.selection.salesforce, false);
   assert.equal(corrected.selection.database, false);
   assert.throws(() => createManifest({
