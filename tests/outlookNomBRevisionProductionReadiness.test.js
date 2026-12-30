@@ -63,6 +63,18 @@ test('failed and mismatched probes still verify session closure', async () => {
   }
 });
 
+test('a native preflight error leaves the identity journal empty', async () => {
+  const input = rehearsal();
+  input.owner.assertExclusive = async () => {};
+  input.owner.readReadinessState = async () => { throw Error('HOST_PROTECTION_READ_FAILED'); };
+  input.journal = {
+    async read() { return []; },
+    async append() { assert.fail('The provider intent must not precede local state checks.'); },
+  };
+  await assert.rejects(runNomBRevisionHostedReadiness(input), /HOST_PROTECTION_READ_FAILED/u);
+  assert.deepEqual(input.calls, []);
+});
+
 test('one uncertain readiness claim recovers only by reading its original hosted receipt', async () => {
   const input = rehearsal();
   const rows = [];
