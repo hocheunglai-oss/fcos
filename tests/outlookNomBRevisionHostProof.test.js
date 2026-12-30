@@ -1,3 +1,4 @@
+import { nomBRevisionRetry } from '../scripts/lib/rapid-release/outlook-nom-b-revision-retry.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
@@ -23,7 +24,7 @@ test('native Outlook host proof is tied to exact protected alias, worker files a
   const alias = {projectId,alias:host,deploymentId:lease.deploymentId};
   const deployment = {
     id:lease.deploymentId,projectId,ownerId:targets().teamId,readyState:'READY',createdAt:now-60_000,
-    meta:{githubCommitSha:applicationSha,fcosOutlookStartupArtifactSha256:'0d8b2ba6f0b8cfb612fcdbbbdfeb13f757bfbbc21274125a0dafbec83147ff9f',
+    meta:{githubCommitSha:applicationSha,fcosOutlookStartupArtifactSha256:nomBRevisionRetry.correctedArtifact,
       fcosOutlookStartupOperationId:lease.operation,fcosHostedPairId:lease.operationId,fcosHostedController:controllerSha,
       fcosHostedOperator:digest(operatorPublicKey),fcosOutlookStartupExpiresAt:lease.expiresAt},
   };
@@ -42,6 +43,10 @@ test('native Outlook host proof is tied to exact protected alias, worker files a
   const opts = {github,getVercel,lease,controllerSha,operatorPublicKey,now};
   assert.equal((await readNomBRevisionActiveHost(opts)).nativeScopeVerified,true);
   await assert.rejects(readNomBRevisionActiveHost({...opts,operatorPublicKey:'another key'}), /HOST_UNVERIFIED/);
+  const approvedArtifact = deployment.meta.fcosOutlookStartupArtifactSha256;
+  deployment.meta.fcosOutlookStartupArtifactSha256 = '0d8b2ba6f0b8cfb612fcdbbbdfeb13f757bfbbc21274125a0dafbec83147ff9f';
+  await assert.rejects(readNomBRevisionActiveHost(opts), /HOST_UNVERIFIED/);
+  deployment.meta.fcosOutlookStartupArtifactSha256 = approvedArtifact;
   alias.deploymentId = 'dpl_2kaYf6Yet8KFuUwmZV73PY8Ec5oA';
   await assert.rejects(readNomBRevisionActiveHost(opts), /HOST_UNVERIFIED/);
 });
