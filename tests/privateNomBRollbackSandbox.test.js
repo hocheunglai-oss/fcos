@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { createRollbackSandboxNative, normalizeRollbackPermission } from '../scripts/lib/rapid-release/private-nom-b-rollback-native.mjs';
+import { readRollbackMirrorDraft } from '../scripts/lib/rapid-release/private-nom-b-rollback-sandbox.mjs';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { assertRollbackArchiveMembers, readRollbackArchive, readRollbackSandboxManifest, rollbackMembers, rollbackSandbox,
-  rollbackSandboxManifest, verifyRollbackQualification } from '../scripts/lib/rapid-release/private-nom-b-rollback-plan.mjs';
+  rollbackRecovery, rollbackSandboxManifest, rollbackSandboxReleaseId, verifyRollbackQualification } from '../scripts/lib/rapid-release/private-nom-b-rollback-plan.mjs';
 
 const sha='a'.repeat(40);
 function workflow(plan,override={}){
@@ -94,4 +95,29 @@ test('missing or elevated QAT test profile prevents protected preparation',()=>{
       return JSON.stringify({status:0,result:{done:true,totalSize:rows.length,records:rows}});
     }});
   assert.doesNotThrow(()=>reader.assertTestProfile(qat));
+});
+
+test('reads the native REST draft before Salesforce work and refuses an inaccessible or wrong draft',()=>{
+  const parent=rollbackSandbox.mirrorParent;
+  const ref=rollbackSandbox.mirrorBranch;
+  const draft={number:9,state:'open',draft:true,base:{repo:{id:1318388488}},head:{repo:{id:1318388488},sha:parent,ref}};
+  const target=readRollbackMirrorDraft(endpoint=>{
+    assert.equal(endpoint,'repos/ivanyk20/fcbhk/pulls/9');
+    return draft;
+  });
+  assert.deepEqual(target,{pullRequest:9,branch:ref,head:parent,state:'OPEN',isDraft:true});
+  assert.throws(()=>readRollbackMirrorDraft(()=>{throw new Error('Private transport details');}),/MIRROR_DRAFT_READ_FAILED/u);
+  assert.throws(()=>readRollbackMirrorDraft(()=>({...draft,draft:false})),/MIRROR_DRAFT_CHANGED/u);
+});
+
+test('mirror recovery binds the failed run and terminal DEVEE chain in a separate sandbox manifest',()=>{
+  const check=rollbackSandboxManifest(sha,'recovery-check');
+  const apply=rollbackSandboxManifest(sha,'recovery-apply',456);
+  assert.equal(check.originalApplyRun,52811743466);
+  assert.equal(apply.originalJournalTip,rollbackRecovery.tip);
+  assert.notEqual(digest(check),digest(rollbackSandboxManifest(sha,'check')));
+  assert.notEqual(rollbackSandboxReleaseId(check.mode),rollbackSandboxReleaseId('check'));
+  assert.deepEqual(readRollbackSandboxManifest(workflow(apply),sha),apply);
+  assert.throws(()=>readRollbackSandboxManifest(workflow({...apply,originalJournalTip:'0'.repeat(64)}),sha),/PLAN_CHANGED/u);
+  assert.throws(()=>rollbackSandboxManifest(sha,'recovery-apply'),/PLAN_INVALID/u);
 });
