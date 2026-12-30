@@ -1,5 +1,6 @@
 import { digest, isDigest, requireCondition as check, targets } from './contract.mjs';
 import { privateNomBSandbox as revision } from './private-nom-b-sandbox-plan.mjs';
+import { assertSignedNomBRevisionCases } from './outlook-nom-b-revision-stage-evidence.mjs';
 import { salesforceMetadataDecision, verifySalesforceMetadataNativeDecision } from './salesforce-metadata-release-owner.mjs';
 
 const stagedOff = 'dpl_2cxvDnViGJ6fTKjWh6p7aJiRmXKU';
@@ -22,9 +23,31 @@ function reviewedPairDigest(cases) {
   return digest(ordered);
 }
 
+// The owner must source this witness from the native journal for this deployment.
+function verifyIsolatedAcceptance({ evidence, runtime, acceptance }) {
+  const { openedAt, resultsObservedAt, closedAt, switchOff, cases } = acceptance ?? {};
+  const marks = [openedAt, resultsObservedAt, closedAt, switchOff?.observedAt].map(value => Date.parse(value));
+  check(isReceipt(acceptance?.receipt) && acceptance.receipt !== evidence.outlookReceipt
+    && acceptance.controllerReceipt === evidence.controllerReceipt
+    && acceptance.deployment === runtime.deployment && acceptance.application === runtime.application
+    && acceptance.buildId === runtime.buildId && acceptance.environmentDigest === runtime.environmentDigest
+    && acceptance.mailbox === 'fcos-outlook-pilot@cosulich.com.hk'
+    && acceptance.unrelatedRecordDenied === true && acceptance.swappedSourceDenied === true
+    && acceptance.productionFilingOff === true && acceptance.previewsProtected === 2
+    && marks.every(Number.isFinite) && marks[0] < marks[1] && marks[1] <= marks[2] && marks[2] <= marks[3]
+    && marks[2] - marks[0] <= maximumGrantMs && switchOff?.deployment === runtime.deployment
+    && switchOff.mailboxRetryDenied === true && switchOff.activeGrants === 0 && switchOff.activeSessions === 0
+    && switchOff.residualFixtureRecords === 0 && switchOff.residualFiles === 0,
+  'NOM_B_PRODUCTION_WINDOW_ISOLATED_ACCEPTANCE_REQUIRED');
+  assertSignedNomBRevisionCases(cases);
+  check(reviewedPairDigest(cases.map(row => ({ source:row.source, pdfHash:row.pdfDigest }))) === evidence.reviewedPairDigest,
+    'NOM_B_PRODUCTION_WINDOW_REVIEWED_PAIR_CHANGED');
+  return { receipt:acceptance.receipt, proofDigest:digest(acceptance) };
+}
+
 // Pure admission rules. A protected owner must read these facts from their
 // original providers and verify the native decision before arming the window.
-export function describeNomBProductionWindow({ evidence, runtime }) {
+export function describeNomBProductionWindow({ evidence, runtime, acceptance }) {
   check(evidence?.application === revision.application && evidence.sandboxReceipt === 8954653606
     && evidence.outlookReceipt === 8949962868 && evidence.originalStageReceipt === 8950792671
     && evidence.originalSmokeReceipt === 8950886206 && evidence.archive === revision.archive
@@ -40,12 +63,13 @@ export function describeNomBProductionWindow({ evidence, runtime }) {
     && runtime.zeroGrantsProven === true && runtime.rollbackCompatible === true
     && isDigest(runtime.environmentDigest) && isReceipt(runtime.smokeReceipt),
   'NOM_B_PRODUCTION_WINDOW_RUNTIME_NOT_STAGED');
+  const rehearsal = verifyIsolatedAcceptance({ evidence, runtime, acceptance });
   return {
     kind:'fcos-outlook-nom-b-production-window/v1', application:revision.application, buildId:reviewedBuild,
     controllerReceipt:evidence.controllerReceipt, sandboxReceipt:evidence.sandboxReceipt, outlookReceipt:evidence.outlookReceipt,
     hostedJwtReceipt:evidence.hostedJwtReceipt, archive:revision.archive, mirror:evidence.mirror,
     reviewedPairDigest:evidence.reviewedPairDigest,
-    stage:{deployment:runtime.deployment, smokeReceipt:runtime.smokeReceipt, environmentDigest:runtime.environmentDigest},
+    stage:{deployment:runtime.deployment, smokeReceipt:runtime.smokeReceipt, environmentDigest:runtime.environmentDigest,rehearsal},
     previousDeployment:live, mailbox:'fcos-outlook-pilot@cosulich.com.hk',
     maximumCaseCount:2, maxGrantSeconds:600, maxElapsedMinutes:120, noOpenAfterMinutes:70,
   };
@@ -82,6 +106,7 @@ export function nomBApprovedWindow(plan, approval, now = Date.now()) {
     && plan.buildId === reviewedBuild && plan.previousDeployment === live
     && deploymentId.test(plan.stage?.deployment ?? '') && ![live, stagedOff].includes(plan.stage.deployment)
     && plan.mailbox === 'fcos-outlook-pilot@cosulich.com.hk' && isDigest(plan.reviewedPairDigest)
+    && isReceipt(plan.stage?.rehearsal?.receipt) && isDigest(plan.stage?.rehearsal?.proofDigest)
     && approval?.manifestHash === digest(plan) && approval.application === plan.application
     && approval.buildId === plan.buildId && approval.deploymentId === plan.stage?.deployment
     && approval.previousDeploymentId === plan.previousDeployment
