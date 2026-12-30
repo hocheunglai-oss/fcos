@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { assertFrozenWorkflow } from '../scripts/lib/rapid-release/providers.mjs';
 import { assertNomBReadinessNativeRun, assertNomBReadinessLease, nomBReadinessRunTitle, nomBReadinessWorkflow } from
   '../scripts/lib/rapid-release/outlook-nom-b-revision-readiness-workflow-owner.mjs';
 
@@ -47,4 +48,32 @@ test('an expired stage request can read its original deployment and cannot autho
   assert.throws(()=>assertNomBReadinessLease({...lease,original:[]},now),/ORIGINAL_UPLOAD_REQUIRED/u);
   assert.throws(()=>assertNomBReadinessLease({...lease,planHash:'e'.repeat(64),original:[intent]},now),/ORIGINAL_UPLOAD_REQUIRED/u);
   assert.doesNotThrow(()=>assertNomBReadinessLease({...lease,expiresAt:new Date(now+300000).toISOString(),original:[]},now));
+});
+
+test('the readiness workflow admits matching native blobs and refuses dispatcher drift', async () => {
+  const controllerSha = 'a'.repeat(40);
+  const dispatcherSha = 'b'.repeat(40);
+  const blobSha = 'c'.repeat(40);
+  const path = nomBReadinessWorkflow;
+  const sources = [];
+  const github = {
+    read: async source => {
+      sources.push(source);
+      return { type: 'file', sha: blobSha };
+    },
+  };
+
+  const proof = await assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path });
+  assert.equal(proof.blobSha, blobSha);
+  assert.deepEqual(sources, [controllerSha, dispatcherSha].map(
+    ref => '/repos/hocheunglai-oss/fcos/contents/' + path + '?ref=' + ref,
+  ));
+
+  const drifted = {
+    read: async source => ({
+      type: 'file', sha: source.endsWith(dispatcherSha) ? 'd'.repeat(40) : blobSha,
+    }),
+  };
+  await assert.rejects(assertFrozenWorkflow({ github: drifted, controllerSha, dispatcherSha, path }),
+    /DISPATCHER_WORKFLOW_CHANGED/u);
 });
