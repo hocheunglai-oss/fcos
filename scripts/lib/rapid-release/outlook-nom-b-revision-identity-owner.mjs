@@ -252,9 +252,12 @@ export function createNomBRevisionIdentityNativeAdapter({ get, upload, remove, r
     check(alias?.projectId === target.projectId && alias.alias === new URL(target.origin).hostname
       && !alias.redirect && alias.deploymentId === isolatedNomBJwtScope.liveDeployment && alias.deploymentId !== row.id,
     'NOM_B_REVISION_IDENTITY_NATIVE_ALIAS_CHANGED');
+    const assigned = row.readyState === 'READY' ? await get('/v2/deployments/' + id + '/aliases') : null;
+    check(assigned === null || Array.isArray(assigned.aliases), 'NOM_B_REVISION_IDENTITY_NATIVE_ALIASES_UNKNOWN');
     const metadata = row.meta ?? {};
     return {
-      id:row.id,project:row.projectId,team:row.ownerId,target:row.target,productionAlias:row.aliasAssigned,
+      id:row.id,project:row.projectId,team:row.ownerId,target:row.target,
+      productionAlias:assigned === null ? false : assigned.aliases.length !== 0,
       state:row.readyState,hostname:row.url,operationId:metadata.fcosNomBProbeOperation,
       planHash:metadata.fcosNomBProbePlan,identityExpiresAt:metadata.fcosNomBProbeExpiresAt,identityOnly:metadata.fcosNomBProbeIdentityOnly === 'true',
       filingOff:metadata.fcosNomBProbeFiling === 'off',claimStore:metadata.fcosNomBProbeStore,

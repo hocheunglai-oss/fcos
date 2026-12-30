@@ -234,7 +234,7 @@ test('native reader discovers the original operation and refuses alias retiremen
   const {createNomBRevisionIdentityNativeAdapter} = await import('../scripts/lib/rapid-release/outlook-nom-b-revision-identity-owner.mjs');
   const input = await identityDeploymentInput(t);
   const row = {id:'dpl_OriginalIdentity',projectId:input.plan.project,ownerId:input.plan.team,target:'production',
-    aliasAssigned:false,readyState:'READY',url:'isolated-identity.vercel.app',meta:{
+    aliasAssigned:true,readyState:'READY',url:'isolated-identity.vercel.app',meta:{
       fcosNomBProbeOperation:input.operationId,fcosNomBProbePlan:digest(input.plan),fcosNomBProbeIdentityOnly:'true',
       fcosNomBProbeExpiresAt:input.identityExpiresAt,
       fcosNomBProbeFiling:'off',fcosNomBProbeStore:input.store,fcosNomBProbeArtifact:input.plan.artifactDigest,
@@ -242,17 +242,18 @@ test('native reader discovers the original operation and refuses alias retiremen
       fcosNomBRevisionApplication:input.review.application,fcosNomBRevisionSandbox:String(input.review.sandboxReceipt),
       fcosNomBRevisionStage:String(input.review.stageReceipt),
     }};
-  let listing={deployments:[{uid:row.id}],pagination:{next:null}}, removed=0;
+  let listing={deployments:[{uid:row.id}],pagination:{next:null}}, aliases=[], removed=0;
   const adapter=createNomBRevisionIdentityNativeAdapter({...input,
     get:async path=>path.startsWith('/v6/')?listing:path.startsWith('/v4/')
-      ?{projectId:input.plan.project,alias:'fcos.fcuno.com',deploymentId:'dpl_9dKWa65yfGyvyqPZfAtGVUXQXhDm'}:row,upload:async()=>assert.fail('unexpected upload'),
+      ?{projectId:input.plan.project,alias:'fcos.fcuno.com',deploymentId:'dpl_9dKWa65yfGyvyqPZfAtGVUXQXhDm'}:path.startsWith('/v2/')?{aliases}:row,upload:async()=>assert.fail('unexpected upload'),
     remove:async value=>{assert.deepEqual(value,{id:row.id});removed+=1;},readProtection:async()=>true});
   const query={operationId:input.operationId,planHash:digest(input.plan),review:input.review};
   assert.equal((await adapter.readDeployment(query)).id,row.id);
-  row.aliasAssigned=true;
+  assert.equal((await adapter.readDeployment(query)).productionAlias,false);
+  aliases=[{alias:'unexpected.example.test'}];
   const retirement={id:row.id,operationId:input.operationId,planHash:digest(input.plan)};
   await assert.rejects(adapter.retireDeployment(retirement),/RETIREMENT_CHANGED/u);
-  row.aliasAssigned=false;
+  aliases=[];
   await adapter.retireDeployment(retirement);
   assert.equal(removed,1);
   listing={deployments:[{uid:row.id}],pagination:{next:42}};
