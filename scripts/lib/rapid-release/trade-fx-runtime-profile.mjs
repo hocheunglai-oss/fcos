@@ -1100,6 +1100,7 @@ export const NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID = 'rapid-163e32fb499a-no
 export const NOM_B_REVISION_DEVEE_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-qualification';
 export const NOM_B_REVISION_DEVEE_RETRY_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-retry-qualification';
 export const NOM_B_REVISION_DEVEE_PDF_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-pdf-qualification';
+export const NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-uri-qualification';
 export const HK_AGENT_CHARGES_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-hk-agent-charges-qualification';
 export const NOM_B_ROUTE_PAIR_ID = 'rapid-f8c2d64b9f8b-nom-b-route-pair';
 export const NOM_B_RESTRICTED_PAIR_ID = 'rapid-f8c2d64b9f8b-nom-b-restricted-pair';
@@ -1142,6 +1143,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_REVISION_DEVEE_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_DEVEE_RETRY_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_DEVEE_PDF_QUALIFICATION_ID
+  || releaseId === NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID
   || releaseId === HK_AGENT_CHARGES_QUALIFICATION_ID
   || releaseId === NOM_B_ROUTE_PAIR_ID
   || releaseId === NOM_B_RESTRICTED_PAIR_ID
@@ -1418,6 +1420,8 @@ reporterHandoverAnchors.set(NOM_B_REVISION_DEVEE_RETRY_QUALIFICATION_ID,
   [gmDirectCharges.candidate, ALIGNED_NOM_B_PILOT_LIVE, 'NOM_B_REVISION_DEVEE_RETRY']);
 reporterHandoverAnchors.set(NOM_B_REVISION_DEVEE_PDF_QUALIFICATION_ID,
   [gmDirectCharges.candidate, ALIGNED_NOM_B_PILOT_LIVE, 'NOM_B_REVISION_DEVEE_PDF']);
+reporterHandoverAnchors.set(NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID,
+  [gmDirectCharges.candidate, ALIGNED_NOM_B_PILOT_LIVE, 'NOM_B_REVISION_DEVEE_URI']);
 reporterHandoverAnchors.set(DISABLED_REVIEW_QUALIFICATION_ID,
   [REVIEW_RELEASE.candidate, EXCEPTION_REVIEW_LIVE, 'DISABLED_OUTLOOK_AFTER_REVIEW']);
 reporterHandoverAnchors.set(HK_AGENT_CHARGES_QUALIFICATION_ID,
