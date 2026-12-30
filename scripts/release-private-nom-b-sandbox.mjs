@@ -1,16 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { assertSharedMirrorHead, executeSharedMirror, preflightSharedMirrorPublication,
-  sourceInventory } from './sync-salesforce-shared-repository.mjs';
+  expectedManifest, sourceInventory } from './sync-salesforce-shared-repository.mjs';
 import { digest, git, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { applyExactReviewedMetadata, exactBundleReport } from './lib/rapid-release/exact-reviewed-metadata-operations.mjs';
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { nomBRevisionDeveeAdmission as revision } from './lib/rapid-release/outlook-nom-b-revision-devee-admission.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
-import { privateNomBSandbox as pin, privateNomBArchiveFiles, readPrivateNomBArchive, readPrivateNomBManifest,
+import { privateNomBSandbox as pin, privateNomBArchiveFiles, privateNomBMirrorOwnership, readPrivateNomBArchive, readPrivateNomBManifest,
   assertPrivateNomBFreshValidation, readPrivateNomBPrerequisites, verifyPrivateNomBQualification } from './lib/rapid-release/private-nom-b-sandbox-plan.mjs';
 import { githubClient } from './lib/rapid-release/providers.mjs';
 import { authenticateHostedSalesforce } from './lib/rapid-release/salesforce-hosted-auth.mjs';
@@ -54,15 +54,30 @@ function preparePrivateInputs({ directory, body, mirrorEnv }) {
     '--single-branch','--branch',pin.mirrorBranch,'https://github.com/ivanyk20/fcbhk.git',clone],{env:mirrorEnv});
   // Bind the full previously verified mirror tree, including unchanged metadata.
   command('git',['checkout','--detach',pin.mirrorParent],{cwd:clone,env:mirrorEnv});
-  const baseline = join(clone, 'src');
-  const projected = join(directory, 'revised-source');
-  check(sourceInventory(baseline).sourceTreeHash === pin.mirrorBaseline, 'PRIVATE_NOM_B_MIRROR_BASELINE_CHANGED');
-  cpSync(baseline,projected,{recursive:true,errorOnExist:true,force:false});
+  const fullBaseline = join(clone, 'src');
+  const fullProjection = join(directory, 'complete-mirror-projection');
+  const baseline = join(directory, 'owned-mirror-baseline');
+  const projected = join(directory, 'owned-mirror-projection');
+  const fullInventory = sourceInventory(fullBaseline);
+  check(fullInventory.sourceTreeHash === pin.mirrorFullBaseline, 'PRIVATE_NOM_B_MIRROR_FULL_BASELINE_CHANGED');
+  const manifest = JSON.parse(readFileSync(join(clone, '.fcos-salesforce-mirror.json'), 'utf8'));
+  const files = privateNomBMirrorOwnership(manifest, fullInventory.files);
+  const materialize = (source, target, paths) => {
+    for (const path of paths) {
+      const destination = join(target, path);
+      mkdirSync(dirname(destination), { recursive:true });
+      copyFileSync(join(source,path), destination);
+    }
+  };
+  materialize(fullBaseline, baseline, files.baseline);
+  check(JSON.stringify(expectedManifest(sourceInventory(baseline))) === JSON.stringify(manifest),
+    'PRIVATE_NOM_B_MIRROR_BASELINE_CHANGED');
+  cpSync(fullBaseline,fullProjection,{recursive:true,errorOnExist:true,force:false});
   const descriptors = {};
   for (const path of members) {
     if (path === 'package.xml') continue;
     const bytes = command('unzip',['-p',archive,path]);
-    writeFileSync(join(projected,path),bytes);
+    writeFileSync(join(fullProjection,path),bytes);
     if (!path.endsWith('.cls-meta.xml')) continue;
     const xml = bytes.toString('utf8');
     const apiVersion = xml.match(/<apiVersion>(\d+\.\d+)<\/apiVersion>/u)?.[1];
@@ -70,6 +85,8 @@ function preparePrivateInputs({ directory, body, mirrorEnv }) {
     check(apiVersion && status === 'Active', 'PRIVATE_NOM_B_CLASS_DESCRIPTOR_INVALID');
     descriptors[path.slice('classes/'.length,-'.cls-meta.xml'.length)] = {apiVersion:Number(apiVersion),status};
   }
+  check(sourceInventory(fullProjection).sourceTreeHash === pin.mirrorFullRevised, 'PRIVATE_NOM_B_MIRROR_FULL_PROJECTION_CHANGED');
+  materialize(fullProjection, projected, files.revised);
   check(sourceInventory(projected).sourceTreeHash === pin.mirrorRevised, 'PRIVATE_NOM_B_MIRROR_PROJECTION_CHANGED');
   return { archive, baseline, projected, descriptors };
 }
@@ -171,6 +188,11 @@ async function execute({ manifest, ownership, manifestHash }) {
     // No replacement dispatch may claim any partially completed operation.
     check((await journal.read()).length === 0,'PRIVATE_NOM_B_ORIGINAL_RUN_REQUIRES_READBACK');
     preflightSharedMirrorPublication(mirrorBaseline);
+    const priorMirrorProof = current => {
+      check(current.sourceTreeHash === pin.mirrorBaseline,'PRIVATE_NOM_B_MIRROR_BASELINE_CHANGED');
+      return {releaseMode:'reviewed-prior-inventory-readback',sourceTreeHash:current.sourceTreeHash,deploymentJobId:null};
+    };
+    executeSharedMirror({mode:'check',metadataRoot:baseline,proofResolver:priorMirrorProof,expectedHead:mirrorBaseline});
     for(const org of [devee,qat]){
       native.verifyIdentity(org);
       check(native.readInventory(org,'before') === baselineDigest,'PRIVATE_NOM_B_SF_PREIMAGE_CHANGED');
@@ -212,10 +234,7 @@ async function execute({ manifest, ownership, manifestHash }) {
       journal,fingerprint:manifestHash,locator:{pullRequest:pin.mirrorPullRequest,branch:pin.mirrorBranch,parent:pin.mirrorParent},
       changedPaths,metadataRoot:projected,baselineMetadataRoot:baseline,
       assertOwner:()=>own(),assertPublicationCurrent:assertProjection,proofResolver:finalProof,
-      baselineProofResolver:current=>{
-        check(current.sourceTreeHash === pin.mirrorBaseline,'PRIVATE_NOM_B_MIRROR_BASELINE_CHANGED');
-        return {releaseMode:'reviewed-prior-inventory-readback',sourceTreeHash:current.sourceTreeHash,deploymentJobId:null};
-      },
+      baselineProofResolver:priorMirrorProof,
       transport:{readTarget:()=>{
         const json = command('gh',['api',mirrorRepo+'/pulls/9'],{env:mirrorEnv,encoding:'utf8'});
         const pr = JSON.parse(json);

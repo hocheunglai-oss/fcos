@@ -10,8 +10,10 @@ export const privateNomBSandbox = Object.freeze({
   mirrorBranch: 'codex/salesforce-metadata-sync-20260929-071213812',
   mirrorPullRequest: 9,
   mirrorBaseline: '4cd72e0ebfee12d6a62c37c33b191cbf88b05c0d25e3ae2b4eaf36711f290cde',
-  mirrorRevised: 'bb17a7fe441063731b67773affe828dcb30812329c2c9312b8d17319ed3a5635',
-  approvalReceipt: 8950706701,
+  mirrorFullBaseline: '085384e5828850af888bf973f5f07ebba9be050895ede08dc658ca9b931d4dc1',
+  mirrorRevised: '5d0334318415376c2427018b0765170fe12cf0e2f2847b3bb3ed11aec9041fe8',
+  mirrorFullRevised: 'bb17a7fe441063731b67773affe828dcb30812329c2c9312b8d17319ed3a5635',
+  approvalReceipt: 8953231608,
   profiles: Object.freeze(['check', 'apply']),
   components: Object.freeze(['FCOSNomBFileVersion', 'FCOSNominationFilingRest',
     'FCOSNominationFilingRestTest', 'FileUploadBinderController']),
@@ -22,6 +24,17 @@ const pin = privateNomBSandbox;
 export const privateNomBArchiveFiles = Object.freeze(['package.xml', ...pin.components.flatMap(
   name => ['cls','cls-meta.xml'].map(ext => 'classes/' + name + '.' + ext),
 )]);
+
+export function privateNomBMirrorOwnership(manifest, fullFiles) {
+  const files = manifest?.files;
+  check(manifest?.sourceTreeHash === pin.mirrorBaseline && Array.isArray(files) && files.length === 1280
+    && new Set(files).size === files.length && files.every(path => typeof path === 'string'
+      && !path.startsWith('/') && path.split('/').every(part => part && part !== '.' && part !== '..')),
+  'PRIVATE_NOM_B_MIRROR_OWNERSHIP_CHANGED');
+  const existing = new Set(fullFiles);
+  check(files.every(path => existing.has(path)), 'PRIVATE_NOM_B_MIRROR_OWNED_FILE_MISSING');
+  return { baseline: files, revised: [...new Set([...files, ...privateNomBArchiveFiles.slice(1)])] };
+}
 
 export function privateNomBManifest(controllerSha, mode, qualificationReceipt = null) {
   check(/^[a-f0-9]{40}$/.test(controllerSha) && pin.profiles.includes(mode), 'PRIVATE_NOM_B_RELEASE_INVALID');
@@ -67,8 +80,8 @@ export async function readPrivateNomBPrerequisites(github, owner, head) {
   const parent = active?.payload?.plan?.supersedes;
   check(active?.id === owner && active.creator?.id === 265701760
     && active.sha === head && active.payload.controllerSha === head
-    && parent?.deploymentId === pin.approvalReceipt && parent.controllerSha === 'be2b282f0f556e6bcc05f09ce510575930b829ba'
-    && parent.databaseReceiptId === 442 && active.payload.plan.candidateSha === pin.live,
+    && parent?.deploymentId === pin.approvalReceipt && parent.controllerSha === 'f8327edd11be0ef3dffb3c11aeac9a59c50283e3'
+    && parent.databaseReceiptId === 444 && active.payload.plan.candidateSha === pin.live,
   'PRIVATE_NOM_B_ACTIVE_OWNER_CHANGED');
   const results = rows.map((row, index) => {
     const [id, actor, event, hash] = records[index];

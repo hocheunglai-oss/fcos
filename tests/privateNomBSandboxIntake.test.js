@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import {
-  assertPrivateNomBFreshValidation, privateNomBManifest, privateNomBSandbox, readPrivateNomBArchive, readPrivateNomBManifest,
+  assertPrivateNomBFreshValidation, privateNomBManifest, privateNomBMirrorOwnership, privateNomBSandbox, readPrivateNomBArchive, readPrivateNomBManifest,
 } from '../scripts/lib/rapid-release/private-nom-b-sandbox-plan.mjs';
 
 const controller = 'a'.repeat(40);
@@ -47,4 +47,20 @@ test('DEVEE rehearsal validation remains historical after restore and cannot be 
     assert.throws(() => assertPrivateNomBFreshValidation(id), /PRIVATE_NOM_B_HISTORICAL_VALIDATION_NOT_DEPLOYABLE/);
   }
   assert.doesNotThrow(() => assertPrivateNomBFreshValidation('0AfHF000007ZZZZ0AA'));
+});
+
+
+test('private mirror ownership preserves vendor metadata outside the reviewed package', () => {
+  const baseline = Array.from({length:1280}, (_,index) => `objects/Owned_${index}.object`);
+  const classes = ['classes/FCOSNominationFilingRest.cls','classes/FileUploadBinderController.cls'];
+  const unrelated = 'classes/Unrelated.cls';
+  const manifest = {sourceTreeHash:privateNomBSandbox.mirrorBaseline, files:baseline};
+  const scope = privateNomBMirrorOwnership(manifest,[...baseline,...classes,unrelated]);
+  assert.deepEqual(scope.baseline,baseline);
+  assert.equal(scope.revised.length,1288);
+  assert.ok(classes.every(path=>scope.revised.includes(path)));
+  assert.ok(!scope.revised.includes(unrelated));
+  assert.throws(()=>privateNomBMirrorOwnership(manifest,baseline.slice(1)),/PRIVATE_NOM_B_MIRROR_OWNED_FILE_MISSING/);
+  assert.throws(()=>privateNomBMirrorOwnership({...manifest,files:['../escape',...baseline.slice(1)]},baseline),
+    /PRIVATE_NOM_B_MIRROR_OWNERSHIP_CHANGED/);
 });
