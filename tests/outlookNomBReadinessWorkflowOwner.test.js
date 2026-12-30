@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { targets } from '../scripts/lib/rapid-release/contract.mjs';
+import { handoverDigest } from '../scripts/lib/rapid-release/handover.mjs';
 import { assertFrozenWorkflow } from '../scripts/lib/rapid-release/providers.mjs';
-import { assertNomBReadinessNativeRun, assertNomBReadinessLease, nomBReadinessRunTitle, nomBReadinessWorkflow } from
+import { assertNomBReadinessNativeRun, assertNomBReadinessLease, nomBReadinessRunTitle, nomBReadinessWorkflow, readNomBReadinessOwner } from
   '../scripts/lib/rapid-release/outlook-nom-b-revision-readiness-workflow-owner.mjs';
 
 function evidence() {
@@ -76,4 +78,64 @@ test('the readiness workflow admits matching native blobs and refuses dispatcher
   };
   await assert.rejects(assertFrozenWorkflow({ github: drifted, controllerSha, dispatcherSha, path }),
     /DISPATCHER_WORKFLOW_CHANGED/u);
+});
+
+test('job-scoped ownership uses native run evidence and the latest locked handover receipt', async () => {
+  const runEvidence = evidence();
+  const target = targets();
+  const repo = '/repos/' + target.repository;
+  const runPath = repo + '/actions/runs/' + runEvidence.runId;
+  const controllerSha = 'c'.repeat(40);
+  const hash = 'd'.repeat(64);
+  const plan = { controllerSha, handoverId: 'verified-controller' };
+  const planHash = handoverDigest(plan);
+  const active = {
+    id: 200,
+    creator: { login: target.account },
+    payload: {
+      kind: 'fcos_rapid_release_handover', attestationContract: 'fcos-owner-recorded-handover/v1',
+      qualificationPublisher: { account: target.account, method: 'protected_controller_api' },
+      controllerSha, plan, planHash, handoverId: plan.handoverId, databaseReceiptId: 12,
+      repository: target.repository, projectId: target.projectId, teamId: target.teamId,
+      unresolvedProductionOperations: 0, oldWritersRetired: true, hostedQualificationPassed: true,
+      eventSubscribersReviewed: true, inventoryDigest: hash, nativeCoordinatorReadbackDigest: hash,
+      qualificationDigest: hash,
+      nativeReview: {
+        planHash, reviewer: target.account, reviewerId: 265701760, state: 'approved',
+        environment: 'fcos-production-release', environmentId: 10, runId: 11, jobId: 13,
+        reviewDigest: hash, protectionDigest: hash, dispatcherSha: runEvidence.dispatcherSha,
+        workflowBlobSha: controllerSha, workflowPath: '.github/workflows/fcos-rapid-handover.yml',
+        observedAt: '2026-12-01T00:00:00Z',
+      },
+    },
+  };
+  const routes = new Map([
+    [runPath, runEvidence.run],
+    [runPath + '/attempts/1/jobs?per_page=100', runEvidence.jobs],
+    [runPath + '/approvals', runEvidence.reviews],
+    [repo + '/branches/main', runEvidence.branch],
+    [repo + '/environments/fcos-hosted-preview', runEvidence.gate],
+    [repo + '/deployments/' + active.id, active],
+    ...[controllerSha, runEvidence.dispatcherSha].map(ref => [
+      repo + '/contents/' + nomBReadinessWorkflow + '?ref=' + ref,
+      { type: 'file', sha: controllerSha },
+    ]),
+  ]);
+  const input = {
+    github: { async read(route) {
+      assert.ok(routes.has(route), 'Unexpected run-token route: ' + route);
+      return routes.get(route);
+    } },
+    verifyDatabase: async native => {
+      assert.equal(native.planHash, planHash);
+      return { databaseReceiptId: 12 };
+    },
+    runId: runEvidence.runId, handoverId: active.id, dispatcherSha: runEvidence.dispatcherSha,
+    controllerSha, requestDigest: runEvidence.requestDigest, candidateSha: 'e'.repeat(40),
+  };
+
+  assert.match(await readNomBReadinessOwner(input), /^[a-f0-9]{64}$/u);
+  await assert.rejects(readNomBReadinessOwner({
+    ...input, verifyDatabase: async () => ({ databaseReceiptId: 13 }),
+  }), /NOM_B_READINESS_ACTIVE_OWNER_CHANGED/u);
 });

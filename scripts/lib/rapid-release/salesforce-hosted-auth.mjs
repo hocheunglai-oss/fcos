@@ -13,10 +13,10 @@ export function assertHostedSalesforceRunner(env) {
 }
 
 export function authenticateHostedSalesforce({ directory, cwd, env = process.env, spawn = spawnSync, requireMirrorCredential = true,
-  onlyProductionForSigningRead = false, onlyDeveeForPreparation = false, sandboxOnly = false }) {
+  onlyProductionForSigningRead = false, productionMetadataOnly = false, onlyDeveeForPreparation = false, sandboxOnly = false }) {
   assertHostedSalesforceRunner(env);
-  requireCondition([onlyProductionForSigningRead, onlyDeveeForPreparation, sandboxOnly].filter(Boolean).length <= 1, 'SALESFORCE_HOSTED_SCOPE_CONFLICT');
-  const limitedEnvironment = onlyProductionForSigningRead ? 'production' : onlyDeveeForPreparation ? 'devee' : null;
+  requireCondition([onlyProductionForSigningRead, productionMetadataOnly, onlyDeveeForPreparation, sandboxOnly].filter(Boolean).length <= 1, 'SALESFORCE_HOSTED_SCOPE_CONFLICT');
+  const limitedEnvironment = (onlyProductionForSigningRead || productionMetadataOnly) ? 'production' : onlyDeveeForPreparation ? 'devee' : null;
   const selected = sandboxOnly ? environments.filter(environment => environment.isSandbox === true) : limitedEnvironment ? environments.filter(environment => environment.key === limitedEnvironment) : environments;
   const credentials = selected.map(environment => {
     const prefix = 'FCOS_RAPID_SALESFORCE_' + environment.key.toUpperCase();
