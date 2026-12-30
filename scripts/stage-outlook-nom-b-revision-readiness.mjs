@@ -11,7 +11,7 @@ import { createNomBRevisionIdentityLifecycle, createNomBRevisionIdentityNativeAd
 import { withNomBReadinessWorkflowOwner, nomBReadinessWorkflow } from
   './lib/rapid-release/outlook-nom-b-revision-readiness-workflow-owner.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
-import { privateNomBProductionMetadata as revision, verifyPrivateNomBProductionSandbox } from
+import { privateNomBProductionMetadata as revision } from
   './lib/rapid-release/private-nom-b-production-metadata.mjs';
 import { assertFrozenWorkflow, assertPermanentHandover, githubClient } from './lib/rapid-release/providers.mjs';
 
@@ -50,7 +50,7 @@ async function main() {
   const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
   assertScope(env.FCOS_RAPID_RELEASE_ENABLED === 'true' && Number.isSafeInteger(handoverId) && handoverId > 0);
   const github = githubClient({token:env.GITHUB_TOKEN,actions:true,candidateSha:review.application});
-  const readCurrent = async ({ verifyMirror }) => {
+  const readCurrent = async () => {
     const [native, sandbox, run, stage, smoke, branch] = await Promise.all([
       github.read(repo+'/deployments/'+handoverId),github.read(repo+'/deployments/'+revision.sandboxReceipt),
       github.read(repo+'/actions/runs/'+revision.sandboxRun),github.read(repo+'/deployments/'+review.stageReceipt),
@@ -71,17 +71,17 @@ async function main() {
     // Build and deploy no Salesforce source. The immutable terminal receipt
     // already names and verifies the private mirror. There is no cross-repo
     // mirror secret in the protected Preview job.
-    if(verifyMirror) assertScope(sandbox.payload.data.mirror.commit === revision.mirror
+    assertScope(sandbox.payload.data.mirror.commit === revision.mirror
       && sandbox.payload.data.mirror.pullRequest === 9);
     await verifyNomBProductionFilingOff('163e32fb499a451e1360d289ac406d6e76b37d41');
   };
   if(mode === 'preflight'){
     assertScope(!env.VERCEL_TOKEN && !env.FCOS_RAPID_DATABASE_URL);
-    await readCurrent({verifyMirror:true});
+    await readCurrent();
     return {state:'readiness_input_admitted',requestDigest,controllerSha,filingOff:true,previewsProtected:2};
   }
 
-  await readCurrent({verifyMirror:true});
+  await readCurrent();
   const directory = join(env.RUNNER_TEMP,'nom-b-identity-worker');
   const plan = {kind:'fcos-outlook-nom-b-isolated-host/v1',controller:controllerSha,project:target.projectId,team:target.teamId,
     liveDeployment:isolatedNomBJwtScope.liveDeployment,installedReceipt:isolatedNomBJwtScope.installedReceipt,
