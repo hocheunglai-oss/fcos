@@ -12,16 +12,26 @@ import { privateNomBNativeAdapter } from './private-nom-b-native.mjs';
 export const normalizeRollbackPermission = bytes => bytes.toString('utf8')
   .replace(/^\uFEFF?<\?xml version=(?:"1\.0"|'1\.0')(?: encoding=(?:"UTF-8"|'utf-8'))?\?>/u,'')
   .trim().replace(/>[ \r\n\t]+</gu,'><');
-const orgGuard = org => {
-  const target = fcosSalesforceEnvironment(org.key);
-  check(['devee','qat'].includes(org.key) && target?.isSandbox === true && org.isSandbox === true
-    && target.orgId === org.orgId && target.alias === org.alias && target.username === org.username,
-  'PRIVATE_NOM_B_ROLLBACK_SANDBOX_ONLY');
-};
 const clsNames = names => names.map(name=>"'"+name+"'").join(',');
 
-export function createRollbackSandboxNative({ cwd, auth, archive, directory, sourceFiles, run = execFileSync }) {
-  const existing = privateNomBNativeAdapter({ cwd,auth,targetScope:'sandbox' });
+export function createRollbackSandboxNative(input) {
+  return createRollbackMetadataNative(input, 'sandbox');
+}
+
+export function createRollbackProductionNative(input) {
+  return createRollbackMetadataNative(input, 'production');
+}
+
+function createRollbackMetadataNative({ cwd, auth, archive, directory, sourceFiles, run = execFileSync }, targetScope) {
+  const sandbox = targetScope === 'sandbox';
+  const orgGuard = org => {
+    const target = fcosSalesforceEnvironment(org.key);
+    check((sandbox ? ['devee','qat'].includes(org.key) : org.key === 'production')
+      && target?.isSandbox === sandbox && org.isSandbox === sandbox
+      && target.orgId === org.orgId && target.alias === org.alias && target.username === org.username,
+    'PRIVATE_NOM_B_ROLLBACK_SANDBOX_ONLY');
+  };
+  const existing = privateNomBNativeAdapter({ cwd,auth,targetScope });
   const permissionName = 'permissionsets/' + pin.permissionSet + '.permissionset';
   const permissionBytes = sourceFiles[permissionName];
   const nativePermission = normalizeRollbackPermission(permissionBytes);
@@ -125,10 +135,11 @@ export function createRollbackSandboxNative({ cwd, auth, archive, directory, sou
   return {
     before,after, readInventory, readReport, assertTestProfile,
     verifyIdentity(org){orgGuard(org);existing.verifyIdentity(org);},
+    assertPilotClosed(org, actor){orgGuard(org);existing.assertPilotClosed(org,actor);},
     assertQuiet(org){orgGuard(org);existing.assertQuiet(org);},
     prepareValidation(org){
       orgGuard(org);
-      check(org.key==='qat','PRIVATE_NOM_B_ROLLBACK_REUSE_ORIGINAL_DEVEE_VALIDATION');
+      check(org.key!=='devee','PRIVATE_NOM_B_ROLLBACK_REUSE_ORIGINAL_DEVEE_VALIDATION');
       return {packageSha256:pin.archive,submit:()=>call(org,['project','deploy','start','--metadata-dir',archive,
         '--single-package','--api-version','64.0','--dry-run','--async','--test-level','RunSpecifiedTests','--tests',pin.tests[0]])};
     },

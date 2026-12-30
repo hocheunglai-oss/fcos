@@ -1107,6 +1107,7 @@ export const NOM_B_PRIVATE_PRODUCTION_QUALIFICATION_ID = 'rapid-163e32fb499a-nom
 export const NOM_B_EXPIRED_IDENTITY_RECOVERY_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-expired-identity-recovery';
 export const NOM_B_PRIVATE_ROLLBACK_SANDBOX_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-private-rollback-sandbox';
 export const NOM_B_ROLLBACK_MIRROR_RECOVERY_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-rollback-mirror-recovery';
+export const NOM_B_ROLLBACK_PRODUCTION_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-rollback-production';
 export const NOM_B_REVISION_STAGE_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-stage-recovery-qualification';
 export const NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-uri-qualification';
 export const HK_AGENT_CHARGES_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-hk-agent-charges-qualification';
@@ -1158,6 +1159,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_EXPIRED_IDENTITY_RECOVERY_QUALIFICATION_ID
   || releaseId === NOM_B_PRIVATE_ROLLBACK_SANDBOX_QUALIFICATION_ID
   || releaseId === NOM_B_ROLLBACK_MIRROR_RECOVERY_QUALIFICATION_ID
+  || releaseId === NOM_B_ROLLBACK_PRODUCTION_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_STAGE_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID
   || releaseId === HK_AGENT_CHARGES_QUALIFICATION_ID
@@ -1435,6 +1437,8 @@ reporterHandoverAnchors.set(NOM_B_PRIVATE_ROLLBACK_SANDBOX_QUALIFICATION_ID,
   [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'NOM_B_PRIVATE_ROLLBACK_SANDBOX']);
 reporterHandoverAnchors.set(NOM_B_ROLLBACK_MIRROR_RECOVERY_QUALIFICATION_ID,
   [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'NOM_B_ROLLBACK_MIRROR_RECOVERY']);
+reporterHandoverAnchors.set(NOM_B_ROLLBACK_PRODUCTION_QUALIFICATION_ID,
+  [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'NOM_B_ROLLBACK_PRODUCTION']);
 reporterHandoverAnchors.set(NOM_B_REVISION_STAGE_QUALIFICATION_ID,
   [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'NOM_B_REVISION_STAGE']);
 reporterHandoverAnchors.set(ALIGNED_NOM_B_PILOT_QUALIFICATION_ID,
