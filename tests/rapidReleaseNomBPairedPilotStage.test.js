@@ -7,7 +7,7 @@ import {
   alignedNomBPilotStages, nomBRevisionStage, gmDirectCharges, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import {
-  ALIGNED_NOM_B_PILOT_LIVE, NOM_B_REVISION_STAGE_LIVE, NOM_B_REVISION_STAGE_QUALIFICATION_ID, NOM_B_PRIVATE_OWNED_MIRROR_QUALIFICATION_ID, NOM_B_PRODUCTION_READINESS_QUALIFICATION_ID, ALIGNED_NOM_B_PILOT_QUALIFICATION_ID, NOM_B_PILOT_CSP_QUALIFICATION_ID,
+  ALIGNED_NOM_B_PILOT_LIVE, NOM_B_REVISION_STAGE_LIVE, NOM_B_REVISION_STAGE_QUALIFICATION_ID, NOM_B_PRIVATE_OWNED_MIRROR_QUALIFICATION_ID, NOM_B_PRIVATE_PRODUCTION_QUALIFICATION_ID, NOM_B_PRODUCTION_READINESS_QUALIFICATION_ID, ALIGNED_NOM_B_PILOT_QUALIFICATION_ID, NOM_B_PILOT_CSP_QUALIFICATION_ID,
   EXCEPTION_REVIEW_LIVE, NOM_B_REVISION_DEVEE_PDF_QUALIFICATION_ID, NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID,
   STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE,
   assertOutlookTermsPilotDeployment, isAlignedNomBPilotStage, requireTradeFxRuntimeAdmission, tradeFxRuntimeProfileArgs,
@@ -82,6 +82,13 @@ test('corrected DEVEE native-route qualification keeps the retired qualification
   const readinessQualification = createManifest({ ...input, previous: NOM_B_REVISION_STAGE_LIVE,
     releaseId: NOM_B_PRODUCTION_READINESS_QUALIFICATION_ID });
   assert.equal(readinessQualification.releaseId, NOM_B_PRODUCTION_READINESS_QUALIFICATION_ID);
+  const privateProduction = createManifest({ ...input, previous: NOM_B_REVISION_STAGE_LIVE,
+    releaseId: NOM_B_PRIVATE_PRODUCTION_QUALIFICATION_ID });
+  assert.notEqual(validateManifest(privateProduction), validateManifest(readinessQualification));
+  assert.equal(privateProduction.build.buildId, readinessQualification.build.buildId);
+  assert.throws(() => createManifest({ ...input, releaseId: NOM_B_PRIVATE_PRODUCTION_QUALIFICATION_ID }),
+    /NOM_B_PRIVATE_PRODUCTION_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
+
   assert.throws(() => createManifest({ ...input, releaseId: NOM_B_PRODUCTION_READINESS_QUALIFICATION_ID }),
     /NOM_B_PRODUCTION_READINESS_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
   assert.throws(() => createManifest({ ...input, releaseId: NOM_B_PRIVATE_OWNED_MIRROR_QUALIFICATION_ID }),
