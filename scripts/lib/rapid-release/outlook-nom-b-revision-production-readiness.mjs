@@ -74,6 +74,8 @@ export async function runNomBRevisionHostedReadiness({ scope, owner, hosted, jou
     row.payload.data.manifestHash === manifestHash && row.payload.data.action === action),
   'NOM_B_REVISION_IDENTITY_JOURNAL_CHANGED');
   if (results.length) {
+    check(results[0].payload.data.terminalOutcome !== 'expired_without_exchange',
+      'NOM_B_REVISION_IDENTITY_ORIGINAL_CLOSED_WITHOUT_EXCHANGE');
     const result = results[0].payload.data.proof;
     check(results[0].payload.data.proofHash === digest(result) && result.manifestHash === manifestHash
       && result.application === scope.application && result.hostDeployment === scope.hostDeployment
@@ -84,6 +86,10 @@ export async function runNomBRevisionHostedReadiness({ scope, owner, hosted, jou
   }
   const original = intents.length === 1;
   if (!original) {
+    // Establish the native host and closed access state before writing the
+    // provider intent. A local reader failure cannot create a pending claim.
+    await assertClosedReadiness(scope, owner, manifestHash);
+    await fence();
     await journal.append('outlook_nom_b_isolated_host.intent', { operationId, manifestHash, action },
       { expectedPreviousHash:chain.at(-1)?.payload.recordHash ?? null });
   }

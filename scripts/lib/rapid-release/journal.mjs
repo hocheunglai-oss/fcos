@@ -2,9 +2,10 @@ import { canonical, digest, isSha, requireCondition, targets } from './contract.
 import { isOriginalDeveeRollbackInstallChain, isOriginalDeveeQuickRemovalChain } from './outlook-devee-rollback-metadata.mjs';
 import { isHistoricalDeveeFixtureCleanupChain } from './outlook-devee-rollback-historical-fixture.mjs';
 import { NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
-  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID, NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID, NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
+  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID, NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID, NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID, NOM_B_EXPIRED_IDENTITY_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
 import { isOriginalInvoiceTriggerPendingChain } from './invoice-trigger-devee-recovery.mjs';
 import { isOriginalNomBStorePendingChain } from './outlook-nom-b-oidc-recovery.mjs';
+import { isOriginalNomBIdentityPendingChain } from './outlook-nom-b-identity-intent-recovery.mjs';
 import { isOriginalNomBBridgePendingChain } from './nom-b-bridge-devee-recovery.mjs';
 
 export const EVENT_TYPES = Object.freeze(['release.prepared', 'quality.passed', 'build.passed', 'stage.intent', 'stage.result',
@@ -247,7 +248,8 @@ export class DeploymentJournal {
           || this.releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID && isOriginalDeveeQuickRemovalChain(chain)
           || this.releaseId === INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID && isOriginalInvoiceTriggerPendingChain(chain)
           || this.releaseId === NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID && isOriginalNomBBridgePendingChain(chain)
-          || this.releaseId === NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID && isOriginalNomBStorePendingChain(chain))) continue;
+          || this.releaseId === NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID && isOriginalNomBStorePendingChain(chain)
+          || this.releaseId === NOM_B_EXPIRED_IDENTITY_RECOVERY_QUALIFICATION_ID && isOriginalNomBIdentityPendingChain(chain))) continue;
       requireCondition(!pendingOperations(chain).length, 'EARLIER_RELEASE_OUTCOME_UNRESOLVED');
     }
   }
