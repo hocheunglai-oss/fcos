@@ -45,9 +45,8 @@ function verifyIsolatedAcceptance({ evidence, runtime, acceptance }) {
   return { receipt:acceptance.receipt, proofDigest:digest(acceptance) };
 }
 
-// Pure admission rules. A protected owner must read these facts from their
-// original providers and verify the native decision before arming the window.
-export function describeNomBProductionWindow({ evidence, runtime, acceptance }) {
+// Shared by preparation and final admission. Neither path grants access.
+export function assertNomBPilotRuntime({ evidence, runtime }) {
   check(evidence?.application === revision.application && evidence.sandboxReceipt === 8954653606
     && evidence.outlookReceipt === 8949962868 && evidence.originalStageReceipt === 8950792671
     && evidence.originalSmokeReceipt === 8950886206 && evidence.archive === revision.archive
@@ -63,6 +62,10 @@ export function describeNomBProductionWindow({ evidence, runtime, acceptance }) 
     && runtime.zeroGrantsProven === true && runtime.rollbackCompatible === true
     && isDigest(runtime.environmentDigest) && isReceipt(runtime.smokeReceipt),
   'NOM_B_PRODUCTION_WINDOW_RUNTIME_NOT_STAGED');
+}
+
+export function describeNomBProductionWindow({ evidence, runtime, acceptance }) {
+  assertNomBPilotRuntime({ evidence, runtime });
   const rehearsal = verifyIsolatedAcceptance({ evidence, runtime, acceptance });
   return {
     kind:'fcos-outlook-nom-b-production-window/v1', application:revision.application, buildId:reviewedBuild,
