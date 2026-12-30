@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
-import { createRollbackSandboxNative, normalizeRollbackPermission } from '../scripts/lib/rapid-release/private-nom-b-rollback-native.mjs';
+import { createRollbackProductionNative, createRollbackSandboxNative, normalizeRollbackPermission } from '../scripts/lib/rapid-release/private-nom-b-rollback-native.mjs';
 import { readRollbackMirrorDraft } from '../scripts/lib/rapid-release/private-nom-b-rollback-sandbox.mjs';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { assertRollbackArchiveMembers, readRollbackArchive, readRollbackSandboxManifest, rollbackMembers, rollbackSandbox,
   rollbackRecovery, rollbackSandboxManifest, rollbackSandboxReleaseId, verifyRollbackQualification } from '../scripts/lib/rapid-release/private-nom-b-rollback-plan.mjs';
+
+import { readRollbackProductionManifest, rollbackProductionManifest }
+  from '../scripts/lib/rapid-release/private-nom-b-rollback-production.mjs';
 
 const sha='a'.repeat(40);
 function workflow(plan,override={}){
@@ -120,4 +123,28 @@ test('mirror recovery binds the failed run and terminal DEVEE chain in a separat
   assert.deepEqual(readRollbackSandboxManifest(workflow(apply),sha),apply);
   assert.throws(()=>readRollbackSandboxManifest(workflow({...apply,originalJournalTip:'0'.repeat(64)}),sha),/PLAN_CHANGED/u);
   assert.throws(()=>rollbackSandboxManifest(sha,'recovery-apply'),/PLAN_INVALID/u);
+});
+
+test('the separate production manifest permits only the exact metadata package and completed sandbox receipt',()=>{
+  const plan=rollbackProductionManifest(sha);
+  const env=manifest=>({...workflow(manifest),FCOS_METADATA_PHASE:'production',FCOS_METADATA_SANDBOX_RECEIPT:'8967489032'});
+  assert.deepEqual(readRollbackProductionManifest(env(plan),sha),{manifest:plan,hash:digest(plan)});
+  assert.deepEqual(plan.components,['ApexClass:FCOSNomBLiveRollback','ApexClass:FCOSNomBLiveRollbackTest','PermissionSet:FCOS_NomB_Rollback_Only']);
+  assert.throws(()=>readRollbackProductionManifest({...env(plan),FCOS_METADATA_SANDBOX_RECEIPT:'8967373352'},sha),/MANIFEST_CHANGED/u);
+  assert.throws(()=>readRollbackProductionManifest(env({...plan,filingEnablement:true}),sha),/MANIFEST_CHANGED/u);
+  assert.throws(()=>readRollbackProductionManifest(env({...plan,pilotAccessChange:true}),sha),/MANIFEST_CHANGED/u);
+  assert.throws(()=>readRollbackProductionManifest(workflow(plan),sha),/MANIFEST_CHANGED/u);
+});
+
+test('the production metadata provider refuses a sandbox target before invoking Salesforce',()=>{
+  const sourceFiles={
+    'permissionsets/FCOS_NomB_Rollback_Only.permissionset':Buffer.from('<PermissionSet/>'),
+    ...Object.fromEntries(rollbackSandbox.components.flatMap(name=>[
+      ['classes/'+name+'.cls',Buffer.from('class '+name+' {}')],
+      ['classes/'+name+'.cls-meta.xml',Buffer.from('<apiVersion>64.0</apiVersion><status>Active</status>')],
+    ])),
+  };
+  const native=createRollbackProductionNative({sourceFiles,run:()=>assert.fail('Salesforce should not be called')});
+  assert.throws(()=>native.prepareValidation(fcosSalesforceEnvironment('devee')),/SANDBOX_ONLY/u);
+  assert.throws(()=>native.assertPilotClosed(fcosSalesforceEnvironment('qat'),'005000000000000AAA'),/SANDBOX_ONLY/u);
 });

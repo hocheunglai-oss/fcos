@@ -8,6 +8,7 @@ import { githubRequestDiagnostic } from './lib/rapid-release/github-request-diag
 import { DeploymentJournal, pendingOperations } from './lib/rapid-release/journal.mjs';
 import { nomBRevisionDeveeAdmission as revision } from './lib/rapid-release/outlook-nom-b-revision-devee-admission.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
+import { rollbackProductionKind, runRollbackProduction } from './lib/rapid-release/private-nom-b-rollback-production.mjs';
 import { privateNomBNativeAdapter } from './lib/rapid-release/private-nom-b-native.mjs';
 import { privateNomBProductionMetadata as pin, readPrivateNomBProductionRelease, verifyPrivateNomBHostedJwtReceipt,
   verifyPrivateNomBProductionMembers, verifyPrivateNomBProductionSandbox } from './lib/rapid-release/private-nom-b-production-metadata.mjs';
@@ -158,6 +159,9 @@ async function apply(directory, manifest, hash, get) {
 
 async function main() {
   const controllerSha = git(cwd,['rev-parse','HEAD']);
+  if (JSON.parse(env.FCOS_METADATA_MANIFEST || '{}')?.kind === rollbackProductionKind) {
+    return runRollbackProduction({env,cwd,controllerSha,mode:process.argv[2]});
+  }
   const {manifest,hash} = readPrivateNomBProductionRelease(env,controllerSha);
   const mode = process.argv[2];
   if (mode === '--preflight') {
