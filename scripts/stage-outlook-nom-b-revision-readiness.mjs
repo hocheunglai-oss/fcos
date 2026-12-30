@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest, git, isDigest, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
+import { githubRequestDiagnostic } from './lib/rapid-release/github-request-diagnostic.mjs';
 import { DeploymentJournal } from './lib/rapid-release/journal.mjs';
 import { isolatedNomBJwtScope } from './lib/rapid-release/outlook-nom-b-isolated-jwt-scope.mjs';
 import { originalNomBStore } from './lib/rapid-release/outlook-nom-b-oidc-recovery.mjs';
@@ -155,6 +156,8 @@ async function main() {
 
 try {console.log(JSON.stringify(await main()));}
 catch(error){
+  const diagnostic = githubRequestDiagnostic(error);
+  if (diagnostic) console.error(JSON.stringify(diagnostic));
   const code=error?.code??error?.message;
   console.error(/^[A-Z][A-Z_0-9]+$/u.test(code??'')?code:'NOM_B_READINESS_STAGE_REFUSED');
   process.exitCode=1;

@@ -132,8 +132,25 @@ export async function readSalesforceMetadataEvidenceOwner({ env, cwd, manifestHa
   return context;
 }
 
-export async function withSalesforceMetadataReleaseOwner({ env, cwd, phase, manifestHash, candidateSha, sandboxReceiptId, execute }) {
+// Native environment reviews do not include the decision timestamp. A timed
+// owner binds the original approval time in the exact review comment.
+export function timedSalesforceMetadataDecision({ run, jobs, reviews, decision }, now = Date.now()) {
+  const prefix = decision.comment + ' | approved-at ';
+  const entries = reviews.filter(entry => entry.state === 'approved' && entry.comment?.startsWith(prefix)
+    && entry.environments?.some(gate => gate.id === gateId && gate.name === productionGate));
+  check(entries.length === 1, 'SALESFORCE_METADATA_RELEASE_TIMED_REVIEW_REQUIRED');
+  const value = entries[0].comment.slice(prefix.length);
+  const approvedAt = Date.parse(value);
+  const startedAt = Date.parse(jobs.jobs.find(job => job.name === decision.job && job.status === 'in_progress')?.started_at);
+  check(Number.isFinite(approvedAt) && new Date(approvedAt).toISOString() === value
+    && approvedAt >= Date.parse(run.created_at) && approvedAt <= startedAt && startedAt <= now
+    && now < approvedAt + 120 * 60_000, 'SALESFORCE_METADATA_RELEASE_TIMED_REVIEW_EXPIRED_OR_INVALID');
+  return { ...decision, comment:prefix + value };
+}
+
+export async function withSalesforceMetadataReleaseOwner({ env, cwd, phase, manifestHash, candidateSha, sandboxReceiptId, timedProduction = false, execute }) {
   const decision = salesforceMetadataDecision({ phase, manifestHash, sandboxReceiptId });
+  check(!timedProduction || phase === 'production', 'SALESFORCE_METADATA_RELEASE_DECISION_INVALID');
   check(URL.parse(env.FCOS_RAPID_DATABASE_URL || '')?.username === fcosConnectionIdentifier('supabase', 'Database release read-only user')
     && env.FCOS_RAPID_DATABASE_CA && (phase === 'production' || !productionCredentialPresent(env)),
   'SALESFORCE_METADATA_RELEASE_PROTECTED_RUN_REQUIRED');
@@ -146,7 +163,8 @@ export async function withSalesforceMetadataReleaseOwner({ env, cwd, phase, mani
         github.read(route), github.read(route + '/attempts/1/jobs?per_page=100'), github.read(repo + '/branches/main'),
         github.read(repo + '/environments/' + decision.environment), github.read(route + '/approvals'), verifyNativeHandoverDatabase(db, active),
       ]);
-      const reviewDigest = verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate, reviews, runId, dispatcherSha, decision });
+      const nativeDecision = timedProduction ? timedSalesforceMetadataDecision({ run, jobs, reviews, decision }) : decision;
+      const reviewDigest = verifySalesforceMetadataNativeDecision({ run, jobs, branch, gate, reviews, runId, dispatcherSha, decision:nativeDecision });
       if (branch.commit.sha !== dispatcherSha) {
         // Ordinary code can move main while the active controller retains the same workflow blob.
         await assertFrozenWorkflow({ github, controllerSha, dispatcherSha: branch.commit.sha, path: salesforceMetadataWorkflow });

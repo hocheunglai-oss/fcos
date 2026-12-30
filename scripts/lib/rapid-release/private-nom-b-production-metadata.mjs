@@ -78,9 +78,14 @@ export function verifyPrivateNomBProductionSandbox({ receipt, run, mirror }) {
 export function verifyPrivateNomBProductionPackage({ archiveBase64, members }) {
   const archive = readPrivateNomBArchive(archiveBase64);
   archive.fill(0);
-  check(Array.isArray(members) && members.length === privateNomBArchiveFiles.length
+  return verifyPrivateNomBProductionMembers(members);
+}
+
+export function verifyPrivateNomBProductionMembers(members, { mirrorOnly = false } = {}) {
+  const paths = mirrorOnly ? privateNomBArchiveFiles.filter(name => name !== 'package.xml') : privateNomBArchiveFiles;
+  check(Array.isArray(members) && members.length === paths.length
     && new Set(members.map(item => item?.name)).size === members.length
-    && privateNomBArchiveFiles.every(name => members.some(item => item?.name === name && Buffer.isBuffer(item.bytes))),
+    && paths.every(name => members.some(item => item?.name === name && Buffer.isBuffer(item.bytes))),
   'PRIVATE_NOM_B_PRODUCTION_PACKAGE_SCOPE_CHANGED');
   check(members.every(item => digest(item.bytes) === packageMembers[item.name]),
     'PRIVATE_NOM_B_PRODUCTION_PACKAGE_MEMBER_CHANGED');
@@ -102,4 +107,39 @@ export function verifyPrivateNomBProductionDecision({ controllerSha, manifestHas
   check(manifestHash === digest(manifest), 'PRIVATE_NOM_B_PRODUCTION_MANIFEST_CHANGED');
   const decision = salesforceMetadataDecision({ phase:'production', manifestHash, sandboxReceiptId:pin.sandboxReceipt });
   return verifySalesforceMetadataNativeDecision({ ...native, decision });
+}
+
+const receiptId = value => Number.isSafeInteger(value) && value > 0;
+
+export function privateNomBProductionReleaseManifest(controllerSha, hostedJwtReceipt) {
+  check(receiptId(hostedJwtReceipt), 'PRIVATE_NOM_B_PRODUCTION_HOSTED_JWT_RECEIPT_REQUIRED');
+  return { ...privateNomBProductionManifest(controllerSha), hostedJwtReceipt };
+}
+
+export function readPrivateNomBProductionRelease(env, controllerSha) {
+  const requested = JSON.parse(env.FCOS_METADATA_MANIFEST || '{}');
+  const expected = privateNomBProductionReleaseManifest(controllerSha, requested.hostedJwtReceipt);
+  const hash = digest(expected);
+  check(env.FCOS_METADATA_PHASE === 'production' && env.FCOS_METADATA_CANDIDATE_SHA === pin.application
+    && env.FCOS_METADATA_SANDBOX_RECEIPT === String(pin.sandboxReceipt)
+    && digest(requested) === hash && env.FCOS_METADATA_MANIFEST_HASH === hash, 'PRIVATE_NOM_B_PRODUCTION_MANIFEST_CHANGED');
+  return { manifest:expected, hash };
+}
+
+export function verifyPrivateNomBHostedJwtReceipt(receipt, expectedId) {
+  const { recordHash, ...entry } = receipt?.payload ?? {};
+  const data = entry.data, proof = data?.proof;
+  check(receiptId(expectedId) && receipt?.id === expectedId && receipt.creator?.id === 265701760
+    && receipt.creator.login === targets().account && receipt.sha === pin.application
+    && receipt.environment === 'fcos-release-journal-v1' && recordHash === digest(entry)
+    && isDigest(entry.manifestHash) && entry.releaseId === 'outlook-nom-b-revision-jwt-' + entry.manifestHash
+    && entry.event === 'outlook_nom_b_isolated_host.result' && data.action === 'identity-readiness'
+    && data.manifestHash === entry.manifestHash && data.proofHash === digest(proof ?? null)
+    && proof?.manifestHash === entry.manifestHash && proof.application === pin.application
+    && proof.sandboxReceipt === pin.sandboxReceipt && proof.stageReceipt === 8950792671
+    && /^dpl_[A-Za-z0-9]+$/u.test(proof.hostDeployment ?? '') && proof.org === production.orgId
+    && /^005[A-Za-z0-9]{15}$/u.test(proof.actor ?? '') && proof.hostedJwtVerified === true
+    && proof.sessionRevoked === true && proof.filingOff === true && proof.previewsProtected === 2
+    && proof.businessWrites === 0, 'PRIVATE_NOM_B_PRODUCTION_HOSTED_JWT_RECEIPT_CHANGED');
+  return { receiptId:expectedId, proofHash:data.proofHash, actor:proof.actor };
 }
