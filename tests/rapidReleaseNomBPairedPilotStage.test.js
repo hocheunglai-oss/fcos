@@ -8,7 +8,8 @@ import {
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import {
   ALIGNED_NOM_B_PILOT_LIVE, ALIGNED_NOM_B_PILOT_QUALIFICATION_ID, NOM_B_PILOT_CSP_QUALIFICATION_ID,
-  EXCEPTION_REVIEW_LIVE, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE,
+  EXCEPTION_REVIEW_LIVE, NOM_B_REVISION_DEVEE_PDF_QUALIFICATION_ID, NOM_B_REVISION_DEVEE_RETRY_QUALIFICATION_ID,
+  STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE,
   assertOutlookTermsPilotDeployment, isAlignedNomBPilotStage, requireTradeFxRuntimeAdmission, tradeFxRuntimeProfileArgs,
   tradeFxRuntimeProfileBinding, usesContractRegister,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
@@ -61,6 +62,27 @@ test('the CSP handover has a distinct qualification identity on the unchanged li
   assert.equal(historical.build.buildId, successor.build.buildId);
   assert.notEqual(validateManifest(historical), validateManifest(successor));
   assert.deepEqual(successor.candidate, historical.candidate);
+});
+
+test('corrected DEVEE PDF qualification keeps the retired qualification journal separate', () => {
+  const input = {
+    candidate: gmDirectCharges.candidate, controllerSha: 'a'.repeat(40), previous: ALIGNED_NOM_B_PILOT_LIVE,
+    paths: [], moduleInventory, publicEnvironment: {
+      VITE_SUPABASE_URL: 'https://' + targets().supabaseProject + '.supabase.co',
+      VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_qualification_only',
+    },
+  };
+  const retired = createManifest({ ...input, releaseId: NOM_B_REVISION_DEVEE_RETRY_QUALIFICATION_ID });
+  const corrected = createManifest({ ...input, releaseId: NOM_B_REVISION_DEVEE_PDF_QUALIFICATION_ID });
+  assert.notEqual(corrected.releaseId, retired.releaseId);
+  assert.notEqual(validateManifest(corrected), validateManifest(retired));
+  assert.equal(corrected.build.buildId, retired.build.buildId);
+  assert.deepEqual(corrected.candidate, retired.candidate);
+  assert.equal(corrected.selection.salesforce, false);
+  assert.equal(corrected.selection.database, false);
+  assert.throws(() => createManifest({
+    ...input, releaseId: corrected.releaseId, previous: EXCEPTION_REVIEW_LIVE,
+  }), /NOM_B_REVISION_DEVEE_PDF_CONTROLLER_QUALIFICATION_SCOPE_INVALID/u);
 });
 
 test('baseline and generic smoke can classify a request before a manifest exists', () => {
