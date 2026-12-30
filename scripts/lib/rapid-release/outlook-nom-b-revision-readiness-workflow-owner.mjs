@@ -44,6 +44,27 @@ export function assertNomBReadinessLease({expiresAt,original,operationId,planHas
   check(matching.length===1,'NOM_B_READINESS_ORIGINAL_UPLOAD_REQUIRED_AFTER_EXPIRY');
 }
 
+// The protected workflow's vars context selects the handover. Under the shared
+// staging lock the latest finalized database receipt proves it is still current.
+// Repository-variable REST reads require a separate permission that the job token lacks.
+export async function readNomBReadinessOwner({ github, verifyDatabase, runId, handoverId,
+  dispatcherSha, controllerSha, requestDigest, candidateSha }) {
+  const runPath = repo + '/actions/runs/' + runId;
+  const [run, jobs, branch, gate, reviews, active] = await Promise.all([
+    github.read(runPath), github.read(runPath + '/attempts/1/jobs?per_page=100'), github.read(repo + '/branches/main'),
+    github.read(repo + '/environments/' + stagingGate), github.read(runPath + '/approvals'),
+    github.read(repo + '/deployments/' + handoverId),
+  ]);
+  assertNomBReadinessNativeRun({ run, jobs, branch, gate, reviews, requestDigest, dispatcherSha, runId });
+  check(active.id === handoverId, 'NOM_B_READINESS_ACTIVE_OWNER_CHANGED');
+  const plan = assertPermanentHandover(active, { controllerSha }, ownerId);
+  const frozen = await assertFrozenWorkflow({ github, controllerSha, dispatcherSha, path: nomBReadinessWorkflow });
+  const database = await verifyDatabase(plan);
+  check(database.databaseReceiptId === plan.databaseReceiptId, 'NOM_B_READINESS_ACTIVE_OWNER_CHANGED');
+  return digest({ controllerSha, dispatcherSha, runId, handoverId, requestDigest, candidateSha, stageGateId: gate.id,
+    workflow: frozen.blobSha, databaseReceiptId: database.databaseReceiptId });
+}
+
 export async function withNomBReadinessWorkflowOwner({ env, cwd, requestDigest, candidateSha, execute }) {
   const runId = Number(env.GITHUB_RUN_ID);
   const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
@@ -66,21 +87,8 @@ export async function withNomBReadinessWorkflowOwner({ env, cwd, requestDigest, 
   const identity = await github.identity();
   check(identity.user.id === actionsBot && identity.repo.id === 1278654816,'NOM_B_READINESS_NATIVE_BOT_CHANGED');
   return withPinnedReadOnlyDatabase({env,lockStage:true},async db=>{
-    const runPath = repo + '/actions/runs/' + runId;
-    const assertOwner = async () => {
-      const [run,jobs,branch,gate,reviews,active,pointer] = await Promise.all([
-        github.read(runPath),github.read(runPath+'/attempts/1/jobs?per_page=100'),github.read(repo+'/branches/main'),
-        github.read(repo+'/environments/'+stagingGate),github.read(runPath+'/approvals'),
-        github.read(repo+'/deployments/'+handoverId),github.read(repo+'/actions/variables/FCOS_RAPID_RELEASE_HANDOVER_ID'),
-      ]);
-      assertNomBReadinessNativeRun({run,jobs,branch,gate,reviews,requestDigest,dispatcherSha,runId});
-      check(pointer.value === String(handoverId) && active.id === handoverId,'NOM_B_READINESS_ACTIVE_OWNER_CHANGED');
-      const plan = assertPermanentHandover(active,{controllerSha},ownerId);
-      const frozen = await assertFrozenWorkflow({github,controllerSha,dispatcherSha,path:nomBReadinessWorkflow});
-      const database = await verifyNativeHandoverDatabase(db,plan);
-      return digest({controllerSha,dispatcherSha,runId,handoverId,requestDigest,candidateSha,stageGateId:gate.id,
-        workflow:frozen.blobSha,databaseReceiptId:database.databaseReceiptId});
-    };
+    const assertOwner = () => readNomBReadinessOwner({ github, runId, handoverId, dispatcherSha, controllerSha,
+      requestDigest, candidateSha, verifyDatabase: plan => verifyNativeHandoverDatabase(db, plan) });
     const ownerDigest = await assertOwner();
     return execute({github,assertOwner,ownerDigest,runId,handoverId,controllerSha,dispatcherSha});
   });
