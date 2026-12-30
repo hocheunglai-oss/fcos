@@ -8,6 +8,7 @@ import { nomBRevisionDeveePlanHash as planHash } from './outlook-nom-b-revision-
 import { nomBRevisionDeveeReleaseId, nomBRevisionDeveeWorkflow } from './outlook-nom-b-revision-stage-evidence.mjs';
 import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
 import { assertFrozenWorkflow, assertPermanentHandover, nativeWorkflowPath } from './providers.mjs';
+import { nomBRevisionRetry, verifyNomBRevisionPreviousRehearsal } from './outlook-nom-b-revision-retry.mjs';
 import { verifyProformaDateDeveeGithub } from './proforma-date-devee-owner.mjs';
 
 const repositoryId = 1278654816;
@@ -22,13 +23,13 @@ const liveDeployment = 'dpl_9dKWa65yfGyvyqPZfAtGVUXQXhDm';
 export const nomBRevisionHandoverId = controllerSha => 'fcos-devee-nom-b-revision-' + controllerSha.slice(0, 12);
 
 export function assertNomBRevisionHandover({ receipt, predecessor, controllerSha }) {
-  check(Number.isSafeInteger(receipt?.id) && receipt.id > scope.handoverReceipt && receipt.creator?.id === ownerId
-    && predecessor?.id === scope.handoverReceipt && predecessor.creator?.id === ownerId, ownershipRefused);
+  check(Number.isSafeInteger(receipt?.id) && receipt.id > nomBRevisionRetry.predecessorReceipt && receipt.creator?.id === ownerId
+    && predecessor?.id === nomBRevisionRetry.predecessorReceipt && predecessor.creator?.id === ownerId, ownershipRefused);
   const handover = assertPermanentHandover(receipt, { controllerSha }, ownerId);
   const linked = handover.plan.supersedes;
-  const prior = assertPermanentHandover(predecessor, { controllerSha: linked?.controllerSha }, ownerId);
-  check(handover.handoverId === nomBRevisionHandoverId(controllerSha) && linked?.deploymentId === scope.handoverReceipt
-    && linked.planHash === prior.planHash && linked.handoverId === prior.handoverId
+  const prior = assertPermanentHandover(predecessor, { controllerSha: nomBRevisionRetry.predecessorController }, ownerId);
+  check(handover.handoverId === nomBRevisionHandoverId(controllerSha) && linked?.deploymentId === nomBRevisionRetry.predecessorReceipt
+    && linked.controllerSha === nomBRevisionRetry.predecessorController && linked.planHash === prior.planHash && linked.handoverId === prior.handoverId
     && linked.databaseReceiptId === prior.databaseReceiptId
     && linked.nativeCoordinatorReadbackDigest === prior.nativeCoordinatorReadbackDigest
     && handover.plan.candidateSha === liveSha && handover.plan.previousProductionId === liveDeployment, ownershipRefused);
@@ -64,7 +65,7 @@ export async function withNomBRevisionDeveeOwner({ env, cwd, github, operator = 
   check(isSha(controllerSha) && !git(cwd, ['status', '--porcelain', '--untracked-files=no']), ownershipRefused);
   await verifyProformaDateDeveeGithub(github, { actions:hosted });
   const receiptId = Number((await github.read(pointer)).value);
-  check(Number.isSafeInteger(receiptId) && receiptId > scope.handoverReceipt, ownershipRefused);
+  check(Number.isSafeInteger(receiptId) && receiptId > nomBRevisionRetry.predecessorReceipt, ownershipRefused);
 
   const journal = new DeploymentJournal({
     github, releaseId:nomBRevisionDeveeReleaseId, manifestHash:planHash,
@@ -80,7 +81,7 @@ export async function withNomBRevisionDeveeOwner({ env, cwd, github, operator = 
         github.read(repo + '/actions/variables/FCOS_RAPID_RELEASE_ENABLED'),
         github.read(repo + '/branches/main'),
         github.read(repo + '/deployments/' + receiptId),
-        github.read(repo + '/deployments/' + scope.handoverReceipt),
+        github.read(repo + '/deployments/' + nomBRevisionRetry.predecessorReceipt),
       ]);
       check(current.value === String(receiptId) && enabled.value === 'true' && branch.protected === true
         && isSha(branch.commit?.sha) && receipt.id === receiptId, ownershipRefused);
@@ -108,6 +109,7 @@ export async function withNomBRevisionDeveeOwner({ env, cwd, github, operator = 
       receiptId,controllerSha,runId:admitted.runId,assertExclusive,execution:hosted ? 'actions' : 'operator',
       assertFilingOff:() => verifyNomBProductionFilingOff(liveSha),
     };
+    await verifyNomBRevisionPreviousRehearsal(github);
     await journal.assertNoUnresolvedOtherRelease();
     await owner.assertFilingOff();
     return execute({owner,journal});

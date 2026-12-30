@@ -41,6 +41,19 @@ export function createNomBRevisionDeveeNative({ command, cwd, env, run = execFil
       'NOM_B_REVISION_DEVEE_ORG_CHANGED');
     return { orgId: org.orgId, isSandbox:true, username:org.username };
   }
+  function deployArchive(archive, { dryRun, tests }) {
+    verifyTarget();
+    const directory = mkdtempSync(join(tmpdir(),'fcos-nom-b-revision-deploy-'));
+    const archivePath = join(directory,'metadata.zip');
+    try {
+      writeFileSync(archivePath,archive,{mode:0o600,flag:'wx'});
+      return sf(['project','deploy','start','--metadata-dir',archivePath,'--single-package','--api-version','64.0',
+        ...(dryRun ? ['--dry-run'] : []),'--async','--test-level','RunSpecifiedTests',...tests.flatMap(test=>['--tests',test])]).id;
+    } finally {
+      rmSync(directory,{recursive:true,force:true});
+    }
+  }
+  const baseTests = ['FCOSNominationFilingRestTest','FileUploadBinderControllerTest'];
   return {
     verifyTarget,
     readReport(id) {
@@ -74,22 +87,17 @@ export function createNomBRevisionDeveeNative({ command, cwd, env, run = execFil
       return { [scope.permissionSet]: permissions.length === 1, ...observedClasses };
     },
     quickDeploy(validationId) {
-      check(jobId.test(validationId) && ![scope.installValidation, scope.preimagesValidation].includes(validationId),'NOM_B_REVISION_DEVEE_QUICK_VALIDATION_INVALID');
+      check(jobId.test(validationId) && ![scope.installValidation, scope.wrapperValidation, scope.preimagesValidation].includes(validationId),'NOM_B_REVISION_DEVEE_QUICK_VALIDATION_INVALID');
       verifyTarget();
       return sf(['project','deploy','quick','--job-id',validationId,'--async']).id;
     },
+    deployRetryInstall(archive) {
+      check(Buffer.isBuffer(archive) && digest(archive) === scope.wrapperInstallArchive,'NOM_B_REVISION_DEVEE_INSTALL_ARCHIVE_CHANGED');
+      return deployArchive(archive,{dryRun:false,tests:['FCOSDeveeNomBRollbackTest',...baseTests]});
+    },
     validateRestore(archive) {
       check(Buffer.isBuffer(archive) && digest(archive) === scope.restoreArchive,'NOM_B_REVISION_DEVEE_RESTORE_ARCHIVE_CHANGED');
-      verifyTarget();
-      const directory = mkdtempSync(join(tmpdir(),'fcos-nom-b-revision-restore-'));
-      const path = join(directory,'restore.zip');
-      try {
-        writeFileSync(path,archive,{mode:0o600,flag:'wx'});
-        return sf(['project','deploy','start','--metadata-dir',path,'--single-package','--api-version','64.0','--dry-run','--async',
-          '--test-level','RunSpecifiedTests','--tests','FCOSNominationFilingRestTest','--tests','FileUploadBinderControllerTest']).id;
-      } finally {
-        rmSync(directory,{recursive:true,force:true});
-      }
+      return deployArchive(archive,{dryRun:true,tests:baseTests});
     },
   };
 }

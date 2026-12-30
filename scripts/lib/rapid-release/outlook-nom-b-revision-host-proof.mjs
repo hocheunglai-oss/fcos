@@ -1,3 +1,4 @@
+import { nomBRevisionRetry } from './outlook-nom-b-revision-retry.mjs';
 import { digest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { nomBRevisionDeveeAdmission as scope } from './outlook-nom-b-revision-devee-admission.mjs';
 
@@ -6,7 +7,7 @@ const projectId = 'prj_dviygOrSrbDYtWgIJdkSUYr18ekr';
 const host = 'fcos-outlook-startup-pilot.vercel.app';
 const leaseRef = 'codex/lease/fcos-outlook-isolated-review';
 const dormant = 'dpl_2kaYf6Yet8KFuUwmZV73PY8Ec5oA';
-const artifactDigest = '0d8b2ba6f0b8cfb612fcdbbbdfeb13f757bfbbc21274125a0dafbec83147ff9f';
+const artifactDigest = nomBRevisionRetry.correctedArtifact;
 const refuse = 'NOM_B_REVISION_ISOLATED_HOST_UNVERIFIED';
 
 export async function readNomBRevisionActiveHost({ github, getVercel, lease, controllerSha, operatorPublicKey, now = Date.now() }) {

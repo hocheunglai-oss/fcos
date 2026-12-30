@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { advanceNomBRevisionDeveeRehearsal } from '../scripts/lib/rapid-release/outlook-nom-b-revision-devee-rehearsal.mjs';
-import { nomBRevisionDeveeAdmission } from '../scripts/lib/rapid-release/outlook-nom-b-revision-devee-admission.mjs';
+import { nomBRevisionDeveeAdmission, verifyNomBRevisionRetryInstallReport } from '../scripts/lib/rapid-release/outlook-nom-b-revision-devee-admission.mjs';
 import { createNomBRevisionDeveeNative } from '../scripts/lib/rapid-release/outlook-nom-b-revision-devee-native.mjs';
+import { nomBRevisionRetry, verifyNomBRevisionPreviousRehearsal } from '../scripts/lib/rapid-release/outlook-nom-b-revision-retry.mjs';
 import { withNomBRevisionDeveeOwner } from '../scripts/lib/rapid-release/outlook-nom-b-revision-devee-owner.mjs';
 import { isOutlookNomBPreviewBaseline } from '../scripts/lib/rapid-release/outlook-nom-b-preview-plan.mjs';
 
@@ -20,12 +21,12 @@ test('fresh exact-source signed capture is required before opening any DEVEE wri
       mode: 'rehearse',
       owner: {
         runId: 123,
-        receiptId: nomBRevisionDeveeAdmission.handoverReceipt + 1,
+        receiptId: nomBRevisionRetry.predecessorReceipt + 1,
         controllerSha: 'a'.repeat(40),
         assertFilingOff: async () => {},
         assertExclusive: async ({ planHash }) => ({
           planHash,
-          receiptId: nomBRevisionDeveeAdmission.handoverReceipt + 1,
+          receiptId: nomBRevisionRetry.predecessorReceipt + 1,
           orgId: fcosSalesforceEnvironment('devee').orgId,
         }),
       },
@@ -87,4 +88,34 @@ test('protected rehearsal owner refuses local invocation before reading credenti
     },
     execute: async () => assert.fail('Unexpected protected operation'),
   }), /NOM_B_REVISION_DEVEE_HOSTED_OWNER_REFUSED/);
+});
+
+test('the retry refuses to open DEVEE when the original closure is unavailable', async () => {
+  await assert.rejects(verifyNomBRevisionPreviousRehearsal({ pages: async () => [] }),
+    /NOM_B_REVISION_ORIGINAL_REHEARSAL_NOT_CLOSED/u);
+});
+
+test('retry requires a fresh installed report with all 35 tests and the exact package scope', () => {
+  const id = '0AfHF00000700010AA';
+  const startedAt = '2026-12-29T20:00:00.000Z';
+  const now = Date.parse('2026-12-29T20:04:00.000Z');
+  const report = {
+    id, done:true, success:true, status:'Succeeded', checkOnly:false, rollbackOnError:true,
+    createdDate:startedAt, completedDate:'2026-12-29T20:03:00.000Z',
+    numberTestErrors:0, numberComponentErrors:0, numberTestsCompleted:35,
+    details:{
+      componentSuccesses:Object.keys(nomBRevisionDeveeAdmission.postimages).map(fullName=>({
+        fullName, componentType:fullName===nomBRevisionDeveeAdmission.permissionSet?'PermissionSet':'ApexClass',
+      })),
+      runTestResult:{successes:Array.from({length:35},(_,index)=>({
+        name:['FCOSDeveeNomBRollbackTest','FCOSNominationFilingRestTest','FileUploadBinderControllerTest'][index%3],
+      }))},
+    },
+  };
+  assert.equal(verifyNomBRevisionRetryInstallReport({report,id,startedAt,now}).testCount,35);
+  for (const change of [{checkOnly:true},{numberTestsCompleted:34},{createdDate:'2026-12-29T19:00:00.000Z'},
+    {details:{...report.details,componentSuccesses:report.details.componentSuccesses.slice(1)}}]) {
+    assert.throws(()=>verifyNomBRevisionRetryInstallReport({report:{...report,...change},id,startedAt,now}),
+      /NOM_B_REVISION_DEVEE_(?:VALIDATION_REFUSED|VALIDATION_STALE|COMPONENT_SCOPE_CHANGED)/u);
+  }
 });
