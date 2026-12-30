@@ -41,7 +41,7 @@ export async function verifyAlignedNomBPilotDeveeEvidence({ github, route }) {
 }
 
 // The caller owns dispatcher and approval verification. This guard only reads GitHub.
-export async function verifyOrdinaryReporterSource({ github, manifest }) {
+export async function verifyOrdinaryReporterSource({ github, manifest, execution }) {
   const candidate = manifest?.candidate?.sha, previous = manifest?.previous?.sha;
   check(typeof github?.read === 'function' && isSha(candidate) && isSha(previous) && candidate !== previous, fail);
   const v1 = matchesRoutineRelease(candidate, manifest?.releaseId);
@@ -227,7 +227,7 @@ export async function verifyOrdinaryReporterSource({ github, manifest }) {
     check(ref?.ref === `refs/heads/${aligned.headRef}` && ref.object?.type === 'commit' && ref.object.sha === candidate, fail);
     if (aligned === nomBRevisionStage) {
       const { verifyNomBRevisionStageEvidence } = await import('./outlook-nom-b-revision-stage-evidence.mjs');
-      await verifyNomBRevisionStageEvidence({ github, controllerSha: manifest.controllerSha });
+      await verifyNomBRevisionStageEvidence({ github, controllerSha: manifest.controllerSha, execution });
     } else {
       await verifyAlignedNomBPilotDeveeEvidence({ github, route });
     }
