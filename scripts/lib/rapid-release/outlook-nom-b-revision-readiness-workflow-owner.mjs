@@ -33,6 +33,17 @@ export function assertNomBReadinessNativeRun({ run, jobs, branch, gate, reviews,
   'NOM_B_READINESS_NATIVE_STAGE_GATE_CHANGED');
 }
 
+export function assertNomBReadinessLease({expiresAt,original,operationId,planHash},now=Date.now()){
+  const expires=Date.parse(expiresAt);
+  check(Number.isFinite(expires) && new Date(expires).toISOString()===expiresAt && expires-now<=900_000
+    && isDigest(operationId) && isDigest(planHash), 'NOM_B_READINESS_LEASE_INVALID');
+  if(expires-now>=60_000) return;
+  const matching=original.filter(row=>row.payload.event==='outlook_nom_b_isolated_host.intent'
+    && row.payload.data.operationId===operationId && row.payload.data.planHash===planHash
+    && row.payload.data.action==='revision-identity-host');
+  check(matching.length===1,'NOM_B_READINESS_ORIGINAL_UPLOAD_REQUIRED_AFTER_EXPIRY');
+}
+
 export async function withNomBReadinessWorkflowOwner({ env, cwd, requestDigest, candidateSha, execute }) {
   const runId = Number(env.GITHUB_RUN_ID);
   const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);

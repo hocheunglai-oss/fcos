@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertNomBReadinessNativeRun, nomBReadinessRunTitle, nomBReadinessWorkflow } from
+import { assertNomBReadinessNativeRun, assertNomBReadinessLease, nomBReadinessRunTitle, nomBReadinessWorkflow } from
   '../scripts/lib/rapid-release/outlook-nom-b-revision-readiness-workflow-owner.mjs';
 
 function evidence() {
@@ -34,4 +34,17 @@ test('a native Production gate and a skipped qualification both refuse the readi
   const noPreflight=evidence();
   noPreflight.jobs.jobs[0].conclusion='skipped';
   assert.throws(()=>assertNomBReadinessNativeRun(noPreflight),/NATIVE_JOBS_CHANGED/u);
+});
+
+
+test('an expired stage request can read its original deployment and cannot authorize a fresh upload',()=>{
+  const now=Date.parse('2026-12-30T12:00:00Z');
+  const operationId='c'.repeat(64),planHash='d'.repeat(64);
+  const lease={expiresAt:new Date(now-1000).toISOString(),operationId,planHash};
+  const intent={payload:{event:'outlook_nom_b_isolated_host.intent',
+    data:{operationId,planHash,action:'revision-identity-host'}}};
+  assert.doesNotThrow(()=>assertNomBReadinessLease({...lease,original:[intent]},now));
+  assert.throws(()=>assertNomBReadinessLease({...lease,original:[]},now),/ORIGINAL_UPLOAD_REQUIRED/u);
+  assert.throws(()=>assertNomBReadinessLease({...lease,planHash:'e'.repeat(64),original:[intent]},now),/ORIGINAL_UPLOAD_REQUIRED/u);
+  assert.doesNotThrow(()=>assertNomBReadinessLease({...lease,expiresAt:new Date(now+300000).toISOString(),original:[]},now));
 });

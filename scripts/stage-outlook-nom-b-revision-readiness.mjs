@@ -8,7 +8,7 @@ import { isolatedNomBJwtScope } from './lib/rapid-release/outlook-nom-b-isolated
 import { originalNomBStore } from './lib/rapid-release/outlook-nom-b-oidc-recovery.mjs';
 import { createNomBRevisionIdentityLifecycle, createNomBRevisionIdentityNativeAdapter } from
   './lib/rapid-release/outlook-nom-b-revision-identity-owner.mjs';
-import { withNomBReadinessWorkflowOwner, nomBReadinessWorkflow } from
+import { withNomBReadinessWorkflowOwner, nomBReadinessWorkflow, assertNomBReadinessLease } from
   './lib/rapid-release/outlook-nom-b-revision-readiness-workflow-owner.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
 import { privateNomBProductionMetadata as revision } from
@@ -40,7 +40,7 @@ async function main() {
     && review.stageReceipt === 8950792671 && review.controllerSha === controllerSha
     && isDigest(review.artifactDigest) && isDigest(review.sourceDigest) && digest(review) === requestDigest);
   const expiry = Date.parse(review.identityExpiresAt);
-  assertScope(Number.isFinite(expiry) && expiry > Date.now() && expiry-Date.now() <= 900_000
+  assertScope(Number.isFinite(expiry) && expiry-Date.now() <= 900_000
     && new Date(expiry).toISOString() === review.identityExpiresAt);
   assertScope(typeof review.signerPublicKey === 'string' && review.signerPublicKey.length <= 1024
     && review.signerPublicKey.startsWith('-----BEGIN PUBLIC KEY-----\n'));
@@ -50,6 +50,16 @@ async function main() {
   const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
   assertScope(env.FCOS_RAPID_RELEASE_ENABLED === 'true' && Number.isSafeInteger(handoverId) && handoverId > 0);
   const github = githubClient({token:env.GITHUB_TOKEN,actions:true,candidateSha:review.application});
+  const plan = {kind:'fcos-outlook-nom-b-isolated-host/v1',controller:controllerSha,project:target.projectId,team:target.teamId,
+    liveDeployment:isolatedNomBJwtScope.liveDeployment,installedReceipt:isolatedNomBJwtScope.installedReceipt,
+    qualificationDigest:isolatedNomBJwtScope.qualificationDigest,filingOff:true,originalPreviewsProtected:2,
+    artifactDigest:review.artifactDigest,sourceDigest:review.sourceDigest,signerDigest,fixturePlanDigest:requestDigest,
+    nominationPrefix:'a0N'};
+  const planHash=digest(plan),operationId=digest({action:'protected-host',planHash});
+  const releaseId='outlook-nom-b-revision-host-'+requestDigest;
+  const originalJournal=new DeploymentJournal({github,releaseId,manifestHash:requestDigest,
+    actorIds:[41898282],otherReleaseActorIds:[265701760,41898282]});
+  assertNomBReadinessLease({expiresAt:review.identityExpiresAt,original:await originalJournal.read(),operationId,planHash});
   const readCurrent = async () => {
     const [native, sandbox, run, stage, smoke, branch] = await Promise.all([
       github.read(repo+'/deployments/'+handoverId),github.read(repo+'/deployments/'+revision.sandboxReceipt),
@@ -83,12 +93,6 @@ async function main() {
 
   await readCurrent();
   const directory = join(env.RUNNER_TEMP,'nom-b-identity-worker');
-  const plan = {kind:'fcos-outlook-nom-b-isolated-host/v1',controller:controllerSha,project:target.projectId,team:target.teamId,
-    liveDeployment:isolatedNomBJwtScope.liveDeployment,installedReceipt:isolatedNomBJwtScope.installedReceipt,
-    qualificationDigest:isolatedNomBJwtScope.qualificationDigest,filingOff:true,originalPreviewsProtected:2,
-    artifactDigest:review.artifactDigest,sourceDigest:review.sourceDigest,signerDigest,fixturePlanDigest:requestDigest,
-    nominationPrefix:'a0N'};
-  const planHash=digest(plan),operationId=digest({action:'protected-host',planHash});
   const link=JSON.parse(readFileSync(join(directory,'.vercel/project.json'),'utf8'));
   assertScope(link.projectId===target.projectId && link.orgId===target.teamId && env.VERCEL_TOKEN);
   const cli=(args, alreadyScoped=false)=>execFileSync('vercel',
@@ -120,7 +124,7 @@ async function main() {
 
   return withNomBReadinessWorkflowOwner({env,cwd:process.cwd(),requestDigest,candidateSha:review.application,
     execute:async ({github:api,assertOwner,runId})=>{
-      const journal=new DeploymentJournal({github:api,releaseId:'outlook-nom-b-revision-host-'+requestDigest,
+      const journal=new DeploymentJournal({github:api,releaseId,
         manifestHash:requestDigest,actorIds:[41898282],otherReleaseActorIds:[265701760,41898282]});
       await journal.assertNoUnresolvedOtherRelease();
       assertNativeProject();
