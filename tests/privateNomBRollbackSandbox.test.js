@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { createRollbackProductionNative, createRollbackSandboxNative, normalizeRollbackPermission } from '../scripts/lib/rapid-release/private-nom-b-rollback-native.mjs';
 import { readRollbackMirrorDraft } from '../scripts/lib/rapid-release/private-nom-b-rollback-sandbox.mjs';
@@ -7,7 +10,7 @@ import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { assertRollbackArchiveMembers, readRollbackArchive, readRollbackSandboxManifest, rollbackMembers, rollbackSandbox,
   rollbackRecovery, rollbackSandboxManifest, rollbackSandboxReleaseId, verifyRollbackQualification } from '../scripts/lib/rapid-release/private-nom-b-rollback-plan.mjs';
 
-import { readRollbackProductionManifest, rollbackProductionManifest }
+import { readRollbackProductionManifest, rollbackProductionManifest, withRollbackProductionDirectory }
   from '../scripts/lib/rapid-release/private-nom-b-rollback-production.mjs';
 
 const sha='a'.repeat(40);
@@ -133,6 +136,7 @@ test('the separate production manifest permits only the exact metadata package a
   assert.throws(()=>readRollbackProductionManifest({...env(plan),FCOS_METADATA_SANDBOX_RECEIPT:'8967373352'},sha),/MANIFEST_CHANGED/u);
   assert.throws(()=>readRollbackProductionManifest(env({...plan,filingEnablement:true}),sha),/MANIFEST_CHANGED/u);
   assert.throws(()=>readRollbackProductionManifest(env({...plan,pilotAccessChange:true}),sha),/MANIFEST_CHANGED/u);
+  assert.throws(()=>readRollbackProductionManifest(env({...plan,originalProductionRun:123}),sha),/MANIFEST_CHANGED/u);
   assert.throws(()=>readRollbackProductionManifest(workflow(plan),sha),/MANIFEST_CHANGED/u);
 });
 
@@ -147,4 +151,26 @@ test('the production metadata provider refuses a sandbox target before invoking 
   const native=createRollbackProductionNative({sourceFiles,run:()=>assert.fail('Salesforce should not be called')});
   assert.throws(()=>native.prepareValidation(fcosSalesforceEnvironment('devee')),/SANDBOX_ONLY/u);
   assert.throws(()=>native.assertPilotClosed(fcosSalesforceEnvironment('qat'),'005000000000000AAA'),/SANDBOX_ONLY/u);
+});
+
+test('retains the Production archive directory across async owner admission and removes it on settle',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'fcos-test-rollback-dir-'));
+  try{
+    let directory, authorize;
+    const pending=withRollbackProductionDirectory(root,async path=>{
+      directory=path;
+      await new Promise(resolve=>{authorize=resolve;});
+      writeFileSync(join(path,'reviewed.zip'),'fixture',{flag:'wx'});
+      return 'applied';
+    });
+    assert.ok(existsSync(directory));
+    authorize();
+    assert.equal(await pending,'applied');
+    assert.equal(existsSync(directory),false);
+    await assert.rejects(withRollbackProductionDirectory(root,async path=>{
+      directory=path;
+      throw new Error('owner refused');
+    }),/owner refused/u);
+    assert.equal(existsSync(directory),false);
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
