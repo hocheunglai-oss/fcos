@@ -67,7 +67,25 @@ const alignedNomBPilotBlobs = Object.freeze([
     ['tests/outlookPilotPdf.test.js', null, 'a81d582f22a4ed41d5690cf45a0ca1bde01bd79b'],
 ].map(row => Object.freeze(row)));
 
+export const issuedReceivableRelease = Object.freeze({
+  scope: 'issued-buyer-receivables',
+  candidate: Object.freeze({
+    "sha": "6f5daae271b2db2d067f53bce8410845296f00b3",
+    "sourceDigest": "f7b2aa54f8189f39031ffbdb4e8f18af6ae467513617bef795310e6413ae1927",
+    "lockDigest": "8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5"
+}),
+});
+
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  [issuedReceivableRelease.scope]: [
+    ['api/_buyerFinancialAmount.js', 'eae945efeca9d3708b03b96d345a0ee0fc4a241b', '57e442f526e6a61ca831e4188e5792217313a63a'],
+    ['api/_dashboardAccountInsight.js', 'a692648c7cdf09f598ffdd707279ed55fa28a4ab', 'e9a3d0fc16b772bb4f7528a93c3230cb4cb75a8c'],
+    ['api/_dashboardAccountInsightService.js', '59de5e99180b1606cdfa9ac403e3dfcc904f1df1', '958e812beaad3e0846ba9401de11e46bdb9026bf'],
+    ['api/_dashboardBuyerPaymentAnalysisService.js', 'dea972ae424564ff08c52b97e6a5d288d27ee0a2', '5313408524cea07520a951eb6e93a00ae5309930'],
+    ['api/functions/[name].js', 'e3aca22e49f3e884677cccf746638690a8c71cbb', 'a69778151c0ed9c4ab90726751463ff749762fed'],
+    ['tests/buyerFinancialAmount.test.js', '7f0caac668cdb550a157e08810601c3e5206913e', '38767585f7e02bc8069ddb170c79e64da830e956'],
+    ['tests/dashboardBuyerPaymentAnalysisService.test.js', 'b3157c4b2077c82b7a504c6efc5f5be266781cd6', '20f8b8bbeb648fc98eb316d83dcc1dfe685c7c16'],
+  ],
   [gmDirectCharges.scope]: [
     ['e2e/fixtures/variable-charge-review.jsx', '10c96d7531db8bb51f66e8162d83883f1af3dd2d', '6a769381c84e74fb3a4b5f35d8be6c028db7265f'],
     ['e2e/variable-charge-review.spec.js', 'dfeb3a460561e74e913bfeffdba9da86ad3bf9a7', '38ad8bc9ed91c048ca7fdac66650f5a2e37e8e0b'],
