@@ -11,8 +11,8 @@ export function isDisputeHandoffQualification(releaseId) {
 export const DISPUTE_HANDOFF_RELEASE = Object.freeze({
   "releaseId": DISPUTE_ROUTING_RELEASE_ID,
   "candidate": {
-    "sha": "c58268760da1d490e8afb4f56f950b5f21dc10fe",
-    "sourceDigest": "5e4b7722d2e85b70ca571e182889e246226de97d245a505c653518b079021801",
+    "sha": "85fe8633383a60ee52d41135f1212ae2b7bc3d17",
+    "sourceDigest": "ee85d6cf1cacfbe3ceb2514832841662028bb243bcae6858c31354a2ddd303be",
     "lockDigest": "8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5"
   },
   "previous": {
@@ -32,12 +32,14 @@ export const DISPUTE_HANDOFF_RELEASE = Object.freeze({
     "api/functions/[name].js",
     "scripts/fixtures/dispute-sender-migration-replay.sql",
     "scripts/fixtures/release-audit-migration-replay.mjs",
+    "scripts/prepare-ci-supabase-replay.mjs",
     "src/components/common/DisputeHandoffPanel.jsx",
     "src/pages/DisputeWorkflow.jsx",
     "supabase/migrations/20261231085500_dispute_settlement_handoffs.sql",
     "tests/disputeBuyerCredit.test.js",
     "tests/disputeHandoffMigration.test.js",
-    "tests/disputeHandoffs.test.js"
+    "tests/disputeHandoffs.test.js",
+    "tests/releaseAuditMigrationReplay.test.js"
   ]
 });
 
