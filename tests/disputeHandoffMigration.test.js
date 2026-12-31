@@ -104,8 +104,43 @@ test('disposable PostgreSQL verifies atomic snapshots, semantic dedup, server gr
       });
     }
     await db.query(baseline);
+    // Match hosted Dxtm defaults exactly for all three non-owner roles. New
+    // functions and sequences are owner-only on the hosted database.
+    await db.query(`alter default privileges in schema public grant truncate,references,trigger,maintain on tables to anon,authenticated,service_role;
+      alter default privileges revoke execute on functions from public;`);
     await db.query(migration);
     const scalar=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
+    await t.test('hosted table defaults are reduced to the exact owned postimage',async()=>{
+      assert.ok(Number((await db.query('show server_version_num')).rows[0].server_version_num)>=170000);
+      const tables=['dispute_handoff_buyer_credits','dispute_handoff_outbox'];
+      const privileges=await db.query(`select c.relname,a.privilege_type,a.is_grantable
+        from pg_class c cross join lateral aclexplode(c.relacl) a
+        where c.oid=any($1::regclass[]) and a.grantee='service_role'::regrole::oid
+        order by c.relname collate "C",a.privilege_type collate "C"`,[tables]);
+      assert.deepEqual(privileges.rows,tables.flatMap(relname=>['INSERT','SELECT','UPDATE'].map(privilege_type=>({relname,privilege_type,is_grantable:false}))));
+      for(const table of tables){
+        assert.equal(await scalar("select has_table_privilege('service_role',$1,'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') v",[table]),false);
+        for(const role of ['anon','authenticated']){
+          assert.equal(await scalar("select has_table_privilege($1,$2,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') v",[role,table]),false);
+        }
+      }
+      assert.deepEqual((await db.query(`select
+        has_sequence_privilege('service_role','dispute_handoff_outbox_event_sequence_seq','USAGE') as usage,
+        has_sequence_privilege('service_role','dispute_handoff_outbox_event_sequence_seq','SELECT') as read,
+        has_sequence_privilege('service_role','dispute_handoff_outbox_event_sequence_seq','UPDATE') as write`)).rows,
+        [{usage:true,read:true,write:false}]);
+      for(const routine of ['capture_dispute_handoff()','protect_dispute_handoff_evidence()',
+        'save_dispute_workflow_draft_before_handoff(jsonb,jsonb,jsonb,jsonb,text)']){
+        assert.equal(await scalar("select has_function_privilege('service_role',$1,'EXECUTE') v",[routine]),false);
+      }
+      for(const routine of ['approve_dispute_workflow_case(uuid,jsonb,text,text)',
+        'save_dispute_workflow_draft(jsonb,jsonb,jsonb,jsonb,text)',
+        'request_dispute_buyer_amendment(uuid,numeric,text,text,text,text,jsonb)']){
+        assert.equal(await scalar("select has_function_privilege('service_role',$1,'EXECUTE') v",[routine]),true);
+        for(const role of ['anon','authenticated']) assert.equal(await scalar("select has_function_privilege($1,$2,'EXECUTE') v",[role,routine]),false);
+      }
+    });
+
     const actor={id:randomUUID(),email:'staff@example.invalid'};
     const actionId=randomUUID();
     const parties=[{account_id:'001000000000001AAA',account_key:'001000000000001',account_name:'Synthetic Buyer'}];
@@ -168,5 +203,10 @@ test('disposable PostgreSQL verifies atomic snapshots, semantic dedup, server gr
       await assert.rejects(db.query("update dispute_handoff_outbox set notice_state='processing' where event_id=$1",[id]),/Reconcile/);
       await assert.rejects(db.query("update dispute_handoff_outbox set snapshot='{}' where event_id=$1",[id]),/immutable/);
     });
-  }finally{await db.end();}
+  }finally{
+    await db.query('rollback');
+    await db.query(`alter default privileges in schema public revoke all on tables from anon,authenticated,service_role;
+      alter default privileges grant execute on functions to public;`);
+    await db.end();
+  }
 });
