@@ -206,15 +206,6 @@
       "salesforce": false,
       "database": true,
       "databaseWrite": true
-    },
-    {
-      "id": "dispute-handoff-migration",
-      "status": "qualified",
-      "sourceDigest": "cc1fe8b1c9df59d0c03000dee4b9f858235e931f502d0697910f7c9130d529cc",
-      "path": "scripts/lib/rapid-release/dispute-handoff-migration-adapter.mjs",
-      "salesforce": false,
-      "database": true,
-      "databaseWrite": true
     }
   ]
 }
