@@ -423,11 +423,11 @@ const migrated = {
         "search_path=\"\""
       ],
       true,
-      false,
-      false,
+      true,
+      true,
       [
         [
-          "PUBLIC",
+          "service_role",
           "EXECUTE",
           false
         ]
@@ -580,6 +580,8 @@ for(const [name,change] of [
  ['exposed browser table grants',x=>x.tables[0].browserDenied=false],
  ['column level browser grants',x=>x.tables[0].columnAclEmpty=false],
  ['extra service delete authority',x=>x.tables[0].service[3]=true],
+ ['inherited service truncate authority',x=>x.tables[0].service[4]=true],
+ ['public execution of internal approval',x=>x.functions[0][11].push(['PUBLIC','EXECUTE',false])],
  ['disabled evidence trigger',x=>x.tables[0].triggers[0][1]='D'],
  ['added permissive RLS policy',x=>x.tables[0].policies=1],
  ['weakened constraint',x=>x.tables[0].constraints.pop()],
