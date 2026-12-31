@@ -124,6 +124,8 @@ Verify that the pinned public repository returns the exact journal receipts unde
 
 If migration acknowledgement is lost, reconcile the original durable submission. A post-migration schema is eligible for readback only with the original protected approval and exact submission digest. Alias promotion still requires the verified migration result and a fresh reporter read.
 
+SC LEGACY run `53019819403` submitted its dispute migration on attempt 1. The native schema, migration ledger and sender route stayed at the original preimage. Use `fcos-sc-legacy-rollback-closure.yml` once through the existing protected environment. It verifies the original submission and run, current controller, exact live application and schema, and absent migration effects before recording one terminal rollback result. The result closes the old intent and bars that release from promotion. The staged deployment remains available as evidence. A corrected migration requires its own qualified release and exact final decision.
+
 ### Ordinary Markets app fixes with the dedicated reporter
 
 Use this path for a reviewed change to the existing Markets Trading module and its allowed tests. Prepare with the active controller using `--ordinary-app true` and the existing dedicated reporter profile, actor digest and configuration digest. Supply the verified live deployment as the baseline. The eligibility check requires the same dependency lock, configuration and schema as the verified Release List anchor. Broader changes use their existing review path.
