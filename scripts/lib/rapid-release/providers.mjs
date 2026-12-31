@@ -1,3 +1,4 @@
+import { assertDisputeRecipientDeployment, disputeRecipientDeploymentArgs } from './dispute-recipient-binding.mjs';
 import { execFileSync } from 'node:child_process';
 import { assertOutlookTermsPilotDeployment, assertTradeFxRuntimeDeployment, tradeFxRuntimeProfileArgs } from './trade-fx-runtime-profile.mjs';
 import { requiresOutlookStartupProof } from './outlook-startup-release.mjs';
@@ -155,6 +156,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
     requireCondition(/^dpl_[A-Za-z0-9]+$/.test(id), 'DEPLOYMENT_ID_INVALID');
     const d = get(`/v13/deployments/${id}`);
     requireCondition(d.projectId === pins.projectId && d.ownerId === pins.teamId && d.target === 'production', 'DEPLOYMENT_TARGET_MISMATCH');
+    assertDisputeRecipientDeployment(manifest, d);
     if (verifyTermsPilot && d.readyState === 'READY') assertOutlookTermsPilotDeployment(manifest, d);
     return { id: d.id, url: `https://${d.url}`, state: d.readyState, target: d.target,
       sha: d.meta?.githubCommitSha, buildId: d.meta?.fcosRapidBuildId, artifactDigest: d.meta?.fcosRapidArtifactDigest,
@@ -314,6 +316,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
       return { ...deployment, aliasAssigned: alias.id === id };
     },
     async assertOwnership({ phase }) {
+      if (phase === 'stage') disputeRecipientDeploymentArgs(manifest, env);
       if (ownershipVerifier) await ownershipVerifier({ phase, manifest, manifestHash: digest(manifest) });
       else {
         const execution = await verifyExecution({ github, manifest, env, phase });
@@ -333,6 +336,7 @@ export function vercelProvider({ manifest, github, env = process.env, execute = 
         '--meta', `githubCommitSha=${manifest.candidate.sha}`, '--meta', `fcosRapidBuildId=${build.buildId}`,
         '--meta', `fcosRapidArtifactDigest=${build.artifactDigest}`, '--meta', `fcosRapidOperationId=${operationId}`, '--meta', `fcosRapidManifestHash=${manifestHash}`,
         ...(handoverPlanHash ? ['--meta', `fcosHandoverPlanHash=${handoverPlanHash}`] : []), ...tradeFxRuntimeProfileArgs(manifest, manifestHash),
+        ...disputeRecipientDeploymentArgs(manifest, env),
         ...(requiresOutlookStartupProof(manifest) ? [
           '--env', 'FCOS_ENABLE_NOMINATION_FILING=false', '--env', 'FCOS_ENABLE_NOM_B_PREVIEW_IDENTITY=false',
         ] : [])]);

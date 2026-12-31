@@ -6,6 +6,7 @@ import {digest} from '../scripts/lib/rapid-release/contract.mjs';
 import {readDisputeHandoffCatalog,runDisputeHandoffMigration,disputeHandoffMigration} from '../scripts/lib/rapid-release/dispute-handoff-migration-adapter.mjs';
 const baseline = {
   "dependencies": true,
+  "senderAvailable": true,
   "tables": [],
   "functions": [
     [
@@ -63,6 +64,7 @@ const baseline = {
 };
 const migrated = {
   "dependencies": true,
+  "senderAvailable": true,
   "tables": [
     {
       "acl": [
@@ -549,7 +551,7 @@ const migrated = {
     45
   ],
   "route": {
-    "configured": false,
+    "configured": true,
     "registered": true
   },
   "sequence": [
@@ -567,10 +569,12 @@ test('exact old RPC code qualifies only the untouched baseline',async()=>{
  const changed=structuredClone(baseline);changed.functions[0][4]='a'.repeat(64);
  await assert.rejects(readDisputeHandoffCatalog(mock(changed)),{code:'DISPUTE_HANDOFF_MIGRATION_CATALOG_DRIFT'});
 });
-test('postimage permits an unassigned sender and preserves its proof after configuration',async()=>{
- const a=await readDisputeHandoffCatalog(mock(migrated));assert.equal(a.state,'migrated');assert.equal(a.senderConfigured,false);
- const configured=structuredClone(migrated);configured.route.configured=true;
- const b=await readDisputeHandoffCatalog(mock(configured));assert.equal(b.senderConfigured,true);assert.equal(b.evidenceDigest,a.evidenceDigest);
+test('postimage requires the exact verified sender assignment',async()=>{
+ const a=await readDisputeHandoffCatalog(mock(migrated));assert.equal(a.state,'migrated');assert.equal(a.senderConfigured,true);
+ const invalid=structuredClone(migrated);invalid.route.configured=false;
+ await assert.rejects(readDisputeHandoffCatalog(mock(invalid)),{code:'DISPUTE_HANDOFF_MIGRATION_CATALOG_DRIFT'});
+ const unavailable=structuredClone(baseline);unavailable.senderAvailable=false;
+ await assert.rejects(readDisputeHandoffCatalog(mock(unavailable)),{code:'DISPUTE_HANDOFF_MIGRATION_APPROVED_SENDER_DRIFT'});
 });
 for(const [name,change] of [
  ['exposed browser table grants',x=>x.tables[0].browserDenied=false],

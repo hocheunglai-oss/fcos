@@ -3,7 +3,7 @@ import { reviewedMigrationAdapter } from './reviewed-migration-adapter.mjs';
 import { runReviewedMigrationTransaction } from './reviewed-migration-transaction.mjs';
 export const disputeHandoffMigration = Object.freeze({
  path:'supabase/migrations/20261231085500_dispute_settlement_handoffs.sql',
- digest:'59095823dad42a875502a3513b55ab4c2ef24f2dc6dc206212e5a42e9ae95673',transactionEnvelope:true,
+ digest:'6b14f3bc9b4b03efab4d26198b1dcdb8084303b03fb2d162b91fbaf99d443bee',transactionEnvelope:true,
 });
 const errorPrefix='DISPUTE_HANDOFF_MIGRATION';
 const functionNames=['approve_dispute_workflow_case','capture_dispute_handoff','protect_dispute_handoff_evidence',
@@ -186,6 +186,13 @@ const catalogSql=`with owned as (
  select p.*,l.lanname from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid=p.pronamespace
  join pg_catalog.pg_language l on l.oid=p.prolang
  where n.nspname='public' and p.proname::text=any($1::text[])
+), approved_sender as (
+ select m.id from public.email_sender_mailboxes m
+ join public.email_sender_routes r on r.mailbox_id=m.id
+ join public.email_sender_purposes p on p.purpose_key=r.purpose_key
+ where m.id='9e4d1521-dfb4-4231-bb51-41f0b97e291b'::uuid and m.active
+ and m.verification_state='verified' and p.purpose_key='outstanding_invoice_reports' and p.enabled
+ and encode(sha256(convert_to(m.email_address,'UTF8')),'hex')='0ee69f1d5d6b38912eebe02ca709f265d5e009684d4093bff6b53fcfdb127c0e'
 )
 select (
  to_regclass('public.dispute_beta_cases') is not null and to_regclass('public.dispute_beta_actions') is not null
@@ -193,6 +200,7 @@ select (
  and to_regclass('public.dispute_workflow_supplier_instructions') is not null
  and to_regclass('public.email_sender_purposes') is not null and to_regclass('public.email_sender_routes') is not null
 ) as dependencies,
+exists(select 1 from approved_sender) as "senderAvailable",
 (select coalesce(jsonb_agg(jsonb_build_object(
  'name',c.relname,'kind',c.relkind,'rls',c.relrowsecurity,'forceRls',c.relforcerowsecurity,
  'browserDenied',not has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
@@ -238,7 +246,8 @@ select (
  and (t.tgname='capture_dispute_handoff_event' or t.tgfoid=to_regprocedure('public.capture_dispute_handoff()'))) as "eventTriggers",
 (select jsonb_build_array(p.purpose_key,p.label,p.description,p.module_id,p.enabled,p.sort_order)
  from public.email_sender_purposes p where p.purpose_key='dispute_updates') as purpose,
-(select jsonb_build_object('registered',true,'configured',r.mailbox_id is not null)
+(select jsonb_build_object('registered',true,'configured',
+  exists(select 1 from approved_sender m where m.id=r.mailbox_id))
  from public.email_sender_routes r where r.purpose_key='dispute_updates') as route,
 (select jsonb_build_array(c.relkind,
  not has_sequence_privilege('anon',c.oid,'USAGE,SELECT,UPDATE') and not has_sequence_privilege('authenticated',c.oid,'USAGE,SELECT,UPDATE'),
@@ -251,8 +260,8 @@ export async function readDisputeHandoffCatalog(db) {
  await db.query("select set_config('search_path','public, pg_catalog',true)");
  const {rows:[row]}=await db.query(catalogSql,[functionNames]);
  requireCondition(row?.dependencies===true&&Array.isArray(row.functions)&&Array.isArray(row.tables),errorPrefix+'_DEPENDENCY_DRIFT');
- const evidence={...row,route:row.route&&{registered:row.route.registered}};
- const evidenceDigest=digest(evidence);
+ requireCondition(row.senderAvailable===true,errorPrefix+'_APPROVED_SENDER_DRIFT');
+ const evidenceDigest=digest(row);
  if(row.tables.length===0&&row.currency===null&&row.currencyConstraints.length===0&&row.purpose===null
    &&row.route===null&&row.sequence===null&&row.eventTriggers.length===0
    &&digest(row.functions)===digest(baselineFunctions)&&digest(row.eventConstraint)===postimage.originalEventConstraintDigest){
@@ -262,8 +271,8 @@ export async function readDisputeHandoffCatalog(db) {
    &&digest(row.currency)===digest(['text',false,null])&&digest(row.currencyConstraints)===postimage.currencyConstraintsDigest
    &&digest(row.eventConstraint)===postimage.eventConstraintDigest&&digest(row.eventTriggers)===postimage.eventTriggersDigest
    &&digest(row.sequence)===postimage.sequenceDigest&&digest(row.purpose)===postimage.purposeDigest
-   &&row.route?.registered===true&&typeof row.route.configured==='boolean',errorPrefix+'_CATALOG_DRIFT');
- return {state:'migrated',evidenceDigest,senderConfigured:row.route.configured};
+   &&row.route?.registered===true&&row.route.configured===true,errorPrefix+'_CATALOG_DRIFT');
+ return {state:'migrated',evidenceDigest,senderConfigured:true};
 }
 export const runDisputeHandoffMigration=input=>runReviewedMigrationTransaction(input,{
  reviewedMigrations:[disputeHandoffMigration],readCatalog:readDisputeHandoffCatalog,errorPrefix,
