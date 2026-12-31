@@ -1,8 +1,9 @@
+import { isOriginalBuyerReceivableMirrorIntent } from './buyer-receivable-mirror-recovery-pin.mjs';
 import { canonical, digest, isSha, requireCondition, targets } from './contract.mjs';
 import { isOriginalDeveeRollbackInstallChain, isOriginalDeveeQuickRemovalChain } from './outlook-devee-rollback-metadata.mjs';
 import { isHistoricalDeveeFixtureCleanupChain } from './outlook-devee-rollback-historical-fixture.mjs';
 import { NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
-  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID, NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID, NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID, NOM_B_EXPIRED_IDENTITY_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
+  BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID, NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID, NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID, NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID, NOM_B_EXPIRED_IDENTITY_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
 import { isOriginalInvoiceTriggerPendingChain } from './invoice-trigger-devee-recovery.mjs';
 import { isOriginalNomBStorePendingChain } from './outlook-nom-b-oidc-recovery.mjs';
 import { isOriginalNomBIdentityPendingChain } from './outlook-nom-b-identity-intent-recovery.mjs';
@@ -247,6 +248,7 @@ export class DeploymentJournal {
         && (this.releaseId === NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID && isOriginalDeveeRollbackInstallChain(chain)
           || this.releaseId === NOM_B_DEVEE_HISTORICAL_CLEANUP_ID && isHistoricalDeveeFixtureCleanupChain(chain)
           || this.releaseId === NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID && isOriginalDeveeQuickRemovalChain(chain)
+          || this.releaseId === BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID && isOriginalBuyerReceivableMirrorIntent(chain)
           || this.releaseId === INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID && isOriginalInvoiceTriggerPendingChain(chain)
           || this.releaseId === NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID && isOriginalNomBBridgePendingChain(chain)
           || this.releaseId === NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID && isOriginalNomBStorePendingChain(chain)

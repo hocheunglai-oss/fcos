@@ -58,3 +58,16 @@ test('unpacks and verifies only the seven reviewed files from the real private a
   assert.equal(digest(readFileSync(result.archive)),pin.archive);
   assert.equal(receivableInventoryDigest(name=>readFileSync(join(result.candidateRoot,name))),pin.after);
 });
+
+test('recovery binds the new dispatch to the existing journal and cannot substitute the mirror successor',async()=>{
+  const {buyerReceivableRecoveryPin:original}=await import('../scripts/lib/rapid-release/buyer-receivable-mirror-recovery-pin.mjs');
+  const firstManifest=privateReceivableManifest(original.controller);
+  assert.equal(digest(firstManifest),original.manifest);
+  const request=readPrivateReceivableRequest(sandbox,controller);
+  assert.equal(request.journalHash,original.manifest);
+  assert.notEqual(request.manifestHash,request.journalHash);
+  assert.equal(request.manifest.recovery.run,original.run);
+  const altered={...plan,recovery:{...plan.recovery,mirror:'c'.repeat(40)}};
+  assert.throws(()=>readPrivateReceivableRequest({...sandbox,FCOS_METADATA_MANIFEST:JSON.stringify(altered),
+    FCOS_METADATA_MANIFEST_HASH:digest(altered)},controller),/RELEASE_REQUEST_CHANGED/u);
+});
