@@ -1,8 +1,8 @@
 export const DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID = 'rapid-58250220c01d-dispute-handoff-qualification';
 export const DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID = 'rapid-58250220c01d-dispute-handoff-qualification-recovery';
 export const DISPUTE_HANDOFF_TERMS_QUALIFICATION_ID = 'rapid-58250220c01d-dispute-handoff-terms-smoke';
-export const DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID = 'rapid-58250220c01d-dispute-routing-qualification';
-export const DISPUTE_ROUTING_RELEASE_ID = 'rapid-sc-legacy-dispute-routing-v1';
+export const DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID = 'rapid-58250220c01d-dispute-hosted-acl-qualification';
+export const DISPUTE_ROUTING_RELEASE_ID = 'rapid-sc-legacy-dispute-hosted-acl-v2';
 
 export function isDisputeHandoffQualification(releaseId) {
   return releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID || releaseId === DISPUTE_HANDOFF_TERMS_QUALIFICATION_ID;
@@ -11,8 +11,8 @@ export function isDisputeHandoffQualification(releaseId) {
 export const DISPUTE_HANDOFF_RELEASE = Object.freeze({
   "releaseId": DISPUTE_ROUTING_RELEASE_ID,
   "candidate": {
-    "sha": "85fe8633383a60ee52d41135f1212ae2b7bc3d17",
-    "sourceDigest": "ee85d6cf1cacfbe3ceb2514832841662028bb243bcae6858c31354a2ddd303be",
+    "sha": "ac2093a7335dccd1f93c8643c1c1e671893bd4d7",
+    "sourceDigest": "fbe2f34aa347cf46cb24444310b9b6280d5d4c2f14f1ab536e97f6878039dff5",
     "lockDigest": "8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5"
   },
   "previous": {
@@ -45,6 +45,6 @@ export const DISPUTE_HANDOFF_RELEASE = Object.freeze({
 
 export const disputeHandoffMigrations = Object.freeze([Object.freeze({
   path: 'supabase/migrations/20261231085500_dispute_settlement_handoffs.sql',
-  digest: '6b14f3bc9b4b03efab4d26198b1dcdb8084303b03fb2d162b91fbaf99d443bee',
+  digest: 'e6aabb8f06ee386740741e15de7b97b6af2fa3236a9a9d9fb2a418fafb967cc4',
   transactionEnvelope: true,
 })]);
