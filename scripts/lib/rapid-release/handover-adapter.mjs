@@ -1,3 +1,4 @@
+import { isOriginalBuyerReceivableMirrorIntent } from './buyer-receivable-mirror-recovery-pin.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { handoverDigest, handoverPins, readFinalizedHandover, validateAdministratorApplicationInventory, withHandoverReadOnlyTransaction, OLD_RELEASE_VARIABLES, OLD_RELEASE_WORKFLOWS } from './handover.mjs';
@@ -11,7 +12,7 @@ import { runStagedSmoke } from './smoke.mjs';
 import { qualifyDownloadedArtifact } from '../../rapid-release-artifact.mjs';
 import { isCurrentPendingTraderBaselineQualification, NOM_B_DEVEE_INSTALL_READBACK_RECOVERY_ID,
   NOM_B_DEVEE_INSTALL_STAGE_RECOVERY_ID, NOM_B_DEVEE_HISTORICAL_CLEANUP_ID,
-  NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID, NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID, NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID, NOM_B_EXPIRED_IDENTITY_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
+  BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID, NOM_B_DEVEE_QUICK_REMOVAL_CLOSURE_ID, INVOICE_TRIGGER_RECOVERY_QUALIFICATION_ID, NOM_B_BRIDGE_RECOVERY_QUALIFICATION_ID, NOM_B_STORE_OIDC_RECOVERY_QUALIFICATION_ID, NOM_B_EXPIRED_IDENTITY_RECOVERY_QUALIFICATION_ID } from './trade-fx-runtime-profile.mjs';
 import { isOriginalInvoiceTriggerPendingChain } from './invoice-trigger-devee-recovery.mjs';
 import { isOriginalNomBStorePendingChain } from './outlook-nom-b-oidc-recovery.mjs';
 import { isOriginalNomBIdentityPendingChain } from './outlook-nom-b-identity-intent-recovery.mjs';
@@ -86,7 +87,9 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
       && isOriginalNomBStorePendingChain(chain);
     const recoveringIdentity = ignoredQualification.releaseId === NOM_B_EXPIRED_IDENTITY_RECOVERY_QUALIFICATION_ID
       && isOriginalNomBIdentityPendingChain(chain);
-    if (!recoveringIdentity && !recoveringNomBStore && !recoveringDeveeInstall && !recoveringDeveeFixture && !closingDeveeQuickRemoval && !recoveringInvoiceTrigger && !recoveringNomBBridge) {
+    const recoveringReceivableMirror = ignoredQualification.releaseId === BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID
+      && isOriginalBuyerReceivableMirrorIntent(chain);
+    if (!recoveringReceivableMirror && !recoveringIdentity && !recoveringNomBStore && !recoveringDeveeInstall && !recoveringDeveeFixture && !closingDeveeQuickRemoval && !recoveringInvoiceTrigger && !recoveringNomBBridge) {
       unresolvedProduction += pendingOperations(chain).length;
     }
     evidence.push(...chain.map(row => row.payload));
