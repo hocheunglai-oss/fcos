@@ -1,4 +1,4 @@
-import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
+import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_TERMS_QUALIFICATION_ID, isDisputeHandoffQualification, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { isStaffPaymentStageRecovery, exactStaffPaymentActivation, isStaffPaymentBootstrapLocator, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
@@ -1526,7 +1526,7 @@ export function isDisputeHandoffContinuation(manifest) {
 }
 
 export function usesContractRegister(manifest) {
-  return isDisputeHandoffContinuation(manifest) || manifest?.releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID
+  return isDisputeHandoffContinuation(manifest) || isDisputeHandoffQualification(manifest?.releaseId)
     || isIssuedReceivableFollowup(manifest) || isContractRegister(manifest) || isRenewalScheduler(manifest) || isExceptionReviewRelease(manifest)
     || isAlignedNomBPilotStage(manifest) || isDisabledAfterReview(manifest) || isHkAgentChargeReview(manifest) || isGmDirectChargeReview(manifest);
 }
@@ -1536,7 +1536,7 @@ const outlookNativeHandoffBaselines = new Map([
   ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
 ]);
 
-for (const id of [DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID]) {
+for (const id of [DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_TERMS_QUALIFICATION_ID, DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID]) {
   reporterHandoverAnchors.set(id, [issuedReceivableRelease.candidate, DISPUTE_HANDOFF_RELEASE.previous, 'DISPUTE_HANDOFF']);
 }
 
@@ -1733,7 +1733,7 @@ export function isReleaseListControllerQualification(manifest) {
     VARIABLE_CHARGE_PAIRED_GM_SCHEMA_ORDER_QUALIFICATION_ID, ELEKTRA_POST_DOLPHIN_QUALIFICATION_ID,
     NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID, DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID,
     DECEMBER_DASHBOARD_LINEAGE_QUALIFICATION_ID, DECEMBER_DASHBOARD_PILOT_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
-  return manifest?.releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID
+  return isDisputeHandoffQualification(manifest?.releaseId)
     || manifest?.releaseId === ISSUED_RECEIVABLE_FCOS_QUALIFICATION_ID
     || manifest?.releaseId === BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID
     || manifest?.releaseId === BUYER_RECEIVABLE_INTAKE_QUALIFICATION_ID
@@ -2262,13 +2262,12 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
 
 /** These values belong to the staged deployment. No project environment write is required. */
 export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
-  const isDisputeHandoffQualification = manifest.releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID;
-  if (manifest.runtimeProfile === undefined && !isDisputeHandoffQualification) return [];
+  if (manifest.runtimeProfile === undefined && !isDisputeHandoffQualification(manifest.releaseId)) return [];
   const continuityArgs = [
     ...(usesContractRegister(manifest) ? ['--env', 'FCOS_CONTRACT_REGISTER=enabled'] : []),
     ...(carriesTermsPilot(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
       '--env', 'FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'] : []),
-    ...(isDisputeHandoffContinuation(manifest) || manifest?.releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID
+    ...(isDisputeHandoffContinuation(manifest) || isDisputeHandoffQualification(manifest?.releaseId)
       || isIssuedReceivableFollowup(manifest) || isDisabledNomBFilingClient(manifest) || isHkAgentChargeReview(manifest) || isGmDirectChargeReview(manifest) ? ['--env', 'FCOS_ENABLE_NOMINATION_FILING=false'] : []),
   ];
   if (manifest.runtimeProfile === undefined) {
@@ -2322,7 +2321,7 @@ export function assertTradeFxRuntimeContinuity(manifest, current) {
 
 export async function requireTradeFxRuntimeAdmission({ manifest, manifestHash, phase, verify, staged }) {
   if (isDisabledNomBFilingClient(manifest)) enforce(phase === 'stage', 'NOM_B_FILING_CLIENT_STAGE_ONLY');
-  if (manifest.releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID) {
+  if (isDisputeHandoffQualification(manifest.releaseId)) {
     enforce(phase === 'handover-qualification' && manifest.runtimeProfile === undefined,
       'DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ONLY');
     validateTradeFxRuntimeProfile(undefined, manifest);
