@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
-import { releaseAuditMigrationName, releaseAuditReplayFixture } from '../scripts/fixtures/release-audit-migration-replay.mjs';
+import { disputeSenderFixtureVersion, disputeSenderMigrationName, releaseAuditMigrationName, releaseAuditReplayFixture } from '../scripts/fixtures/release-audit-migration-replay.mjs';
 
 const directory = new URL('../supabase/migrations/', import.meta.url);
 const read = name => readFileSync(new URL(name, directory), 'utf8');
@@ -73,5 +76,37 @@ test('a busy CI replay port is rejected before modifying the fixture', async () 
     assert.equal(server.listening, true);
   } finally {
     await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('fresh CI bootstrap injects the digest-bound sender precondition and preserves every source migration byte', async () => {
+  const runner = await mkdtemp(join(tmpdir(), 'fcos-ci-replay-fixture-'));
+  const target = join(runner, 'fcos-ci-migration-replay', 'fcos', 'supabase');
+  const server = createServer();
+  server.listen(0, '0.0.0.0');
+  await once(server, 'listening');
+  const { port } = server.address();
+  await new Promise(resolve => server.close(resolve));
+  try {
+    await mkdir(target, { recursive: true });
+    await writeFile(join(target, 'config.toml'), '[db]\nport = 54322\n');
+    await promisify(execFile)(process.execPath, ['scripts/prepare-ci-supabase-replay.mjs'], {
+      cwd: new URL('..', import.meta.url),
+      env: { ...process.env, GITHUB_ACTIONS: 'true', RUNNER_TEMP: runner, FCOS_CI_REPLAY_DB_PORT: String(port) },
+    });
+    const copiedDirectory = join(target, 'migrations');
+    const copied = (await readdir(copiedDirectory)).filter(name => name.endsWith('.sql')).sort();
+    const source = (await readdir(directory)).filter(name => name.endsWith('.sql')).sort();
+    for (const name of source) {
+      assert.deepEqual(await readFile(join(copiedDirectory, name)), await readFile(new URL(name, directory)));
+    }
+    const fixtureName = disputeSenderFixtureVersion + '_disposable_dispute_sender_fixture.sql';
+    assert.equal(copied.indexOf(disputeSenderMigrationName), copied.indexOf(fixtureName) + 1);
+    assert.equal(copied.length, source.length + 2);
+    assert.equal(await readFile(join(copiedDirectory, fixtureName), 'utf8'),
+      releaseAuditReplayFixture({ name: disputeSenderMigrationName, sql: read(disputeSenderMigrationName) }));
+    assert.equal(await readFile(join(target, 'config.toml'), 'utf8'), '[db]\nport = ' + port + '\n');
+  } finally {
+    await rm(runner, { recursive: true, force: true });
   }
 });

@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join, resolve, sep } from 'node:path';
-import { releaseAuditFixtureVersion, releaseAuditMigrationName, releaseAuditReplayFixture } from './fixtures/release-audit-migration-replay.mjs';
+import { disputeSenderFixtureVersion, disputeSenderMigrationName, releaseAuditFixtureVersion, releaseAuditMigrationName, releaseAuditReplayFixture } from './fixtures/release-audit-migration-replay.mjs';
 
 const runner = process.env.RUNNER_TEMP;
 if (process.env.GITHUB_ACTIONS !== 'true' || !runner) throw new Error('Disposable GitHub runner required.');
@@ -24,14 +24,18 @@ if (!defaultDatabasePort.test(config)) throw new Error('Unexpected Supabase-gene
 await writeFile(configPath, config.replace(defaultDatabasePort, (_match, section) => `${section}port = ${databasePort}`));
 const source = new URL('../supabase/migrations/', import.meta.url);
 const files = (await readdir(source)).filter(name => name.endsWith('.sql'));
-if (files.some(name => name.startsWith(releaseAuditFixtureVersion + '_'))) {
-  throw new Error('Disposable release-audit fixture version collides with a source migration.');
-}
-const fixture = releaseAuditReplayFixture({
-  name: releaseAuditMigrationName,
-  sql: await readFile(new URL(releaseAuditMigrationName, source), 'utf8'),
-});
+const fixtureSources = [
+  { version: releaseAuditFixtureVersion, name: releaseAuditMigrationName, suffix: 'disposable_release_audit_fixture' },
+  { version: disputeSenderFixtureVersion, name: disputeSenderMigrationName, suffix: 'disposable_dispute_sender_fixture' },
+];
+const fixtures = await Promise.all(fixtureSources.map(async ({ version, name, suffix }) => {
+  if (files.some(file => file.startsWith(version + '_'))) {
+    throw new Error('Disposable replay fixture version collides with a source migration.');
+  }
+  const sql = await readFile(new URL(name, source), 'utf8');
+  return { filename: version + '_' + suffix + '.sql', sql: releaseAuditReplayFixture({ name, sql }) };
+}));
 const migrationDirectory = join(target, 'supabase', 'migrations');
 await mkdir(migrationDirectory, { recursive: true, mode: 0o700 });
 await Promise.all(files.map(name => copyFile(new URL(name, source), migrationDirectory + sep + name)));
-await writeFile(join(migrationDirectory, releaseAuditFixtureVersion + '_disposable_release_audit_fixture.sql'), fixture, { flag: 'wx' });
+await Promise.all(fixtures.map(fixture => writeFile(join(migrationDirectory, fixture.filename), fixture.sql, { flag: 'wx' })));
