@@ -1,4 +1,5 @@
-export const DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID = 'rapid-58250220c01d-dispute-handoff-qualification';
+export const DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID = 'rapid-58250220c01d-dispute-handoff-qualification';
+export const DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID = 'rapid-58250220c01d-dispute-handoff-qualification-recovery';
 
 export const DISPUTE_HANDOFF_RELEASE = Object.freeze({
   "releaseId": "rapid-a9c974bb0cd7-dispute-handoff",

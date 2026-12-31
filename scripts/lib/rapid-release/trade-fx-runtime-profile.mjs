@@ -1,4 +1,4 @@
-import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
+import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { isStaffPaymentStageRecovery, exactStaffPaymentActivation, isStaffPaymentBootstrapLocator, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
@@ -1536,8 +1536,9 @@ const outlookNativeHandoffBaselines = new Map([
   ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
 ]);
 
-reporterHandoverAnchors.set(DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID,
-  [issuedReceivableRelease.candidate, DISPUTE_HANDOFF_RELEASE.previous, 'DISPUTE_HANDOFF']);
+for (const id of [DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID]) {
+  reporterHandoverAnchors.set(id, [issuedReceivableRelease.candidate, DISPUTE_HANDOFF_RELEASE.previous, 'DISPUTE_HANDOFF']);
+}
 
 const appReporterReleases = [DISPUTE_HANDOFF_RELEASE, REVIEW_RELEASE, RENEWAL_RELEASE, CONTRACT_REGISTER_RELEASE, POST_INVOICE_GM_REASON_RELEASE, PENDING_TRADER_RELEASE, VARIABLE_CHARGE_PAIRED_GM_RELEASE, AI_MODEL_CATALOG_RELEASE, EMAIL_ROUTER_DESTINATION_RELEASE, TERMS_PILOT_RELEASE, MONTHLY_OFFICE_REPORTER_RELEASE, DOLPHIN_REPORTER_RELEASE, DASHBOARD_REPORTER_RELEASE, NOM_B_WEEKLY_REPORTER_RELEASE, CIA_REPORTER_RELEASE, RELEASE_LIST_REPORTER_RELEASE, AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, WEEKLY_OUTCOME_RELEASE, DASHBOARD_CLEAR_RELEASE, WEEKLY_COVERAGE_RELEASE, BUYER_SCOPE_RELEASE, WEEKLY_CUTOFF_RELEASE, DIRECT_FILING_RELEASE, FIXED_EXTRA_COST_RELEASE, REVIEWED_ROSTER_RELEASE];
 
@@ -2261,7 +2262,19 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
 
 /** These values belong to the staged deployment. No project environment write is required. */
 export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
-  if (manifest.runtimeProfile === undefined) return [];
+  const isDisputeHandoffQualification = manifest.releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID;
+  if (manifest.runtimeProfile === undefined && !isDisputeHandoffQualification) return [];
+  const continuityArgs = [
+    ...(usesContractRegister(manifest) ? ['--env', 'FCOS_CONTRACT_REGISTER=enabled'] : []),
+    ...(carriesTermsPilot(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
+      '--env', 'FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'] : []),
+    ...(isDisputeHandoffContinuation(manifest) || manifest?.releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID
+      || isIssuedReceivableFollowup(manifest) || isDisabledNomBFilingClient(manifest) || isHkAgentChargeReview(manifest) || isGmDirectChargeReview(manifest) ? ['--env', 'FCOS_ENABLE_NOMINATION_FILING=false'] : []),
+  ];
+  if (manifest.runtimeProfile === undefined) {
+    validateTradeFxRuntimeProfile(undefined, manifest);
+    return continuityArgs;
+  }
   const { environment, runtimeDigest } = runtimeIdentity(manifest);
   const staffPaymentActivation = activatesStaffPaymentReporter(manifest);
   const staffPaymentContinuity = retainsStaffPaymentReporter(manifest) || inheritsStemFixedReporter(manifest);
@@ -2269,11 +2282,7 @@ export function tradeFxRuntimeProfileArgs(manifest, manifestHash) {
     enforce(typeof manifestHash === 'string' && /^[a-f0-9]{64}$/u.test(manifestHash), 'STAFF_PAYMENT_STAGE_MANIFEST_HASH_REQUIRED');
   }
   return [
-    ...(usesContractRegister(manifest) ? ['--env', 'FCOS_CONTRACT_REGISTER=enabled'] : []),
-    ...(carriesTermsPilot(manifest) ? ['--env', 'FCOS_TERMS_MODE=pilot',
-      '--env', 'FCOS_TERMS_MANAGER_SHA256=f908ea75b4885600c32b912706ec6e24c3dcb30cf95b29b185e81877c25b74ce'] : []),
-    ...(isDisputeHandoffContinuation(manifest) || manifest?.releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID
-      || isIssuedReceivableFollowup(manifest) || isDisabledNomBFilingClient(manifest) || isHkAgentChargeReview(manifest) || isGmDirectChargeReview(manifest) ? ['--env', 'FCOS_ENABLE_NOMINATION_FILING=false'] : []),
+    ...continuityArgs,
     ...Object.entries(environment).flatMap(([key,value]) => ['--env', key + '=' + value]),
     '--meta', 'fcosRapidTradeFxRuntimeDigest=' + runtimeDigest,
     ...(usesTradeFxDedicatedReporter(manifest) ? [
@@ -2313,6 +2322,12 @@ export function assertTradeFxRuntimeContinuity(manifest, current) {
 
 export async function requireTradeFxRuntimeAdmission({ manifest, manifestHash, phase, verify, staged }) {
   if (isDisabledNomBFilingClient(manifest)) enforce(phase === 'stage', 'NOM_B_FILING_CLIENT_STAGE_ONLY');
+  if (manifest.releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID) {
+    enforce(phase === 'handover-qualification' && manifest.runtimeProfile === undefined,
+      'DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ONLY');
+    validateTradeFxRuntimeProfile(undefined, manifest);
+    return;
+  }
   if (isReleaseListControllerQualification(manifest)) {
     enforce(phase === 'handover-qualification' && manifest.runtimeProfile === undefined,
       'RELEASE_LIST_CONTROLLER_QUALIFICATION_ONLY');
