@@ -15,6 +15,7 @@ import { createWorkflowMetricsReader, recordWorkflowMetric } from '../_workflowM
 import { createWorkspaceSearch } from '../_workspaceSearch.js';
 import { createSystemIncidentVerifier } from '../_systemIncidentRecovery.js';
 import { createDisputeSettlementEvidenceHandlers } from '../_disputeSettlementEvidence.js';
+import { createDisputeHandoffHandlers } from '../_disputeHandoffHandlers.js';
 import { chunkIds, cleanRecord, getApiVersion, getInstanceUrl, salesforceAuthMode, salesforceConfiguredAuthModes, sendJson, sfCompositeQueries, sfDownload, sfQuery, sfRequest, sfUserCurrencyInfo } from '../_salesforce.js';
 import { downloadMonthlyOfficeReport } from '../_monthlyOfficeReportExport.js';
 import { assertStemReadRequest } from '../../shared/salesforceReadRequest.js';
@@ -1424,6 +1425,9 @@ const HANDLER_MODULE_ACCESS = {
   disputeWorkflowReject: ['disputes'],
   disputeWorkflowSettlementEvidence: ['disputes'],
   disputeWorkflowAccountingUpdate: ['disputes'],
+  disputeWorkflowHandoffStatus: ['disputes'],
+  disputeWorkflowHandoffRetry: ['disputes'],
+  disputeWorkflowBuyerAmendment: ['disputes'],
   disputeWorkflowSupplierInstructionUpdate: ['disputes'],
   disputeWorkflowSupplierOffsetOptions: ['disputes'],
   disputeWorkflowSupplierAmountAmend: ['disputes'],
@@ -6058,7 +6062,10 @@ const DISPUTE_WORKFLOW_MAX_DOCUMENT_BYTES = 3 * 1024 * 1024;
 const DISPUTE_WORKFLOW_DOCUMENT_DIRECTIONS = new Set(['from_supplier', 'to_supplier', 'from_buyer', 'to_buyer']);
 const DISPUTE_BETA_CASE_SELECT = 'id,stem_id,stem_name,buyer_name,supplier_names,current_salesforce_status,workflow_status,approval_status,latest_note,submitted_by,submitted_by_email,submitted_at,approved_by,approved_by_email,approved_at,rejected_by,rejected_by_email,rejected_at,rejection_reason,closed_by,closed_by_email,closed_at,settlement_financials,settlement_pnl,salesforce_writeback_status,salesforce_writeback_error,external_closure_detected_at,external_closure_salesforce_status,external_closure_salesforce_modified_at,external_closure_accepted_at,external_closure_accepted_by,external_closure_accepted_by_email,external_closure_acceptance_reason,created_at,updated_at';
 const DISPUTE_WORKFLOW_PARTY_SELECT = 'id,case_id,stem_id,account_id,account_key,account_name,roles,source_types,source_record_ids,payment_terms,products,cancelled_source_only,created_by,created_by_email,updated_by,updated_by_email,created_at,updated_at';
-const DISPUTE_BETA_ACTION_SELECT = 'id,case_id,stem_id,party_id,party_side,action_type,action_label,amount,special_sell_price,special_buy_price,quantity,quantity_unit,close_reason,balance_payment_instruction,description,requires_attachment,execution_status,instruction_reference,instruction_date,instruction_amount,settlement_reference,settlement_date,settlement_amount,accounting_note,accounting_by,accounting_by_email,accounting_at,executed_by,executed_by_email,executed_at,execution_note,linked_agreed_compensation_id,linked_compensation_snapshot,linked_compensation_by,linked_compensation_by_email,linked_compensation_at,created_by,created_by_email,updated_by,updated_by_email,created_at,updated_at';
+const DISPUTE_BETA_ACTION_SELECT = 'id,case_id,stem_id,party_id,party_side,action_type,action_label,amount,currency_iso_code,special_sell_price,special_buy_price,quantity,quantity_unit,close_reason,balance_payment_instruction,description,requires_attachment,execution_status,instruction_reference,instruction_date,instruction_amount,settlement_reference,settlement_date,settlement_amount,accounting_note,accounting_by,accounting_by_email,accounting_at,executed_by,executed_by_email,executed_at,execution_note,linked_agreed_compensation_id,linked_compensation_snapshot,linked_compensation_by,linked_compensation_by_email,linked_compensation_at,created_by,created_by_email,updated_by,updated_by_email,created_at,updated_at';
+// Protected Preview reads use the installed schema until the approved migration.
+const disputeActionSelect = () => isDeploymentReadOnly()
+  ? DISPUTE_BETA_ACTION_SELECT.replace(',currency_iso_code', '') : DISPUTE_BETA_ACTION_SELECT;
 const DISPUTE_SUPPLIER_INSTRUCTION_SELECT = 'id,case_id,action_id,party_id,stem_id,instruction_type,recovery_method,source_supplier_invoice_id,source_supplier_invoice_name,source_stem_id,target_supplier_invoice_id,target_supplier_invoice_name,target_stem_id,currency_iso_code,planned_amount,allocated_amount,source_invoice_amount_snapshot,source_payable_balance_snapshot,source_paid_amount_snapshot,target_invoice_amount_snapshot,target_payable_amount_snapshot,source_invoice_snapshot,source_stem_snapshot,target_invoice_snapshot,target_stem_snapshot,payment_snapshot,allocation_fingerprint,status,matched_salesforce_payment_id,matching_payment_snapshot,instruction_reference,instruction_date,instruction_amount,settlement_reference,settlement_date,settlement_amount,accounting_note,revision,created_by,created_by_email,updated_by,updated_by_email,created_at,updated_at,acknowledged_by,acknowledged_by_email,acknowledged_at,settled_by,settled_by_email,settled_at';
 const DISPUTE_SUPPLIER_INSTRUCTION_STATUSES = new Set(['Provisional Hold', 'Hold Acknowledged', 'Pending Accounting', 'Instruction Issued', 'Settled', 'Not Required', 'Superseded']);
 const DISPUTE_BETA_EVENT_SELECT = 'id,case_id,action_id,stem_id,event_type,note,metadata,actor_user_id,actor_email,created_at';
@@ -14780,7 +14787,11 @@ async function salesforceDisputeStems(body, req = null, accessContext = null) {
     { limit, softFail: true },
   );
 
-  const financialRows = await readBuyerReceivables(rows, sfCompositeQueries);
+  const buyerInvoiceEvidence = await readBuyerInvoiceEvidence(rows, sfCompositeQueries);
+  const financialRows = projectBuyerReceivables(rows, buyerInvoiceEvidence);
+  const activeBuyerCreditIds = new Set(buyerInvoiceEvidence.filter(invoice => invoice.Proforma__c === false &&
+    invoice.Deprecated__c === false && (invoice.Original_Invoice__c || isBuyerCreditNote(invoice)) && invoice.Amount__c != null)
+    .map(invoice => disputeSalesforceIdKey(invoice.Id)));
   const stemIds = financialRows.map((stem) => stem.Id).filter(Boolean);
   const lineItemsByStem = {};
   const extraCostsByStem = {};
@@ -14815,7 +14826,7 @@ async function salesforceDisputeStems(body, req = null, accessContext = null) {
       compositeQueryRows(
         chunkIds(stemIds).map((chunk) => {
           const inList = chunk.map((id) => `'${escapeSoql(id)}'`).join(',');
-          const extraCostSelectFields = ['Id', 'STEM__c', 'Supplier_Name__c', 'Quantity__c', 'Quantity_Delivered_Per_BDN__c', 'Quantity_in_MT__c', 'Quantity_Range_Max__c', 'Is_Quantity_Range__c', 'Unit_Price__c', 'Unit_Cost__c', 'Line_Total__c', 'Line_Total_Buy__c', 'Supplier_Invoice__c', 'Cancelled__c', extraCostFieldNames.has('Fixed__c') ? 'Fixed__c' : null, extraCostFieldNames.has('Payment_Term__c') ? 'Payment_Term__c' : null, extraCostFieldNames.has('Product2Id__c') ? 'Product2Id__r.Name' : null, extraCostSupplierLookup.valid ? extraCostSupplierField : null, extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Name` : null, extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Inactive_Suspended__c` : null].filter(Boolean);
+          const extraCostSelectFields = ['Id', 'STEM__c', 'Description__c', 'Buyer_Invoice__c', 'Supplier_Name__c', 'Quantity__c', 'Quantity_Delivered_Per_BDN__c', 'Quantity_in_MT__c', 'Quantity_Range_Max__c', 'Is_Quantity_Range__c', 'Unit_Price__c', 'Unit_Cost__c', 'Line_Total__c', 'Line_Total_Buy__c', 'Supplier_Invoice__c', 'Cancelled__c', extraCostFieldNames.has('Fixed__c') ? 'Fixed__c' : null, extraCostFieldNames.has('Payment_Term__c') ? 'Payment_Term__c' : null, extraCostFieldNames.has('Product2Id__c') ? 'Product2Id__r.Name' : null, extraCostSupplierLookup.valid ? extraCostSupplierField : null, extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Name` : null, extraCostSupplierLookup.valid && extraCostSupplierRelationship ? `${extraCostSupplierRelationship}.Inactive_Suspended__c` : null].filter(Boolean);
           return {
             soql: `
           SELECT ${[...new Set(extraCostSelectFields)].join(', ')}
@@ -15061,6 +15072,12 @@ async function salesforceDisputeStems(body, req = null, accessContext = null) {
         const buyerInvoiceResolution = resolveBuyerFinancialAmount({ salesforceAmount: stem.Total_Invoice_Amount__c, calculatedAmount: calculatedBuyerInvoice, finalInvoiceIssued: stem._Buyer_Invoice_Issued });
         const buyerInvoiceAmount = buyerInvoiceResolution.amount;
         const stemBasePnl = buyerInvoiceAmount == null ? null : Number(buyerInvoiceAmount || 0) - Number(calculatedSupplierInvoice || 0);
+        const disputeBuyerCreditsInBase = extraCosts.filter(item => !item.Cancelled__c
+          && /^\[FCOS-DISPUTE-BUYER:[a-f0-9]{64}\] /.test(item.Description__c || '')
+          && (buyerInvoiceResolution.source === 'calculated_unissued'
+            || buyerInvoiceResolution.source === 'issued_invoice' && activeBuyerCreditIds.has(disputeSalesforceIdKey(item.Buyer_Invoice__c))))
+          .reduce((sum, item) => sum + Math.min(0, Number(extraSellAmount(item, stemHasDelivery) || 0)), 0);
+
         const supplierInvoicePayable = supplierInvoicePayableByStem[stem.Id];
         const payableBalance = stem.Payable_Balance__c ?? (supplierInvoicePayable != null ? supplierInvoicePayable : null);
         const supplierFinanceByAccount = new Map();
@@ -15253,6 +15270,7 @@ async function salesforceDisputeStems(body, req = null, accessContext = null) {
           _Supplier_Invoice_Exposure_Rows: supplierInvoiceExposureRows,
           _Supplier_Settlement_Schema: supplierSettlementSchema,
           _Stem_Base_Pnl: stemBasePnl,
+          _Dispute_Buyer_Credits_In_Base: disputeBuyerCreditsInBase,
           _Buyer_Dispute_Label: null,
           _Supplier_Dispute_Label: null,
           _Supplier_Invoice_Split_Label: supplierFinanceRows.map((dispute) => dispute.supplierInvoiceAmount).join('\n') || null,
@@ -15521,7 +15539,7 @@ function serializeDisputeBetaAction(row, partyMap = new Map(), instructionRows =
     actionLabel: DISPUTE_BETA_ACTION_LABELS[actionType] || row.action_label || actionType,
     amount: row.amount == null ? null : Number(row.amount),
     disputeAmount: row.amount == null ? null : Number(row.amount),
-    currencyIsoCode: supplierInstructions[0]?.currencyIsoCode || 'USD',
+    currencyIsoCode: row.party_side === 'buyer' ? row.currency_iso_code || null : supplierInstructions[0]?.currencyIsoCode || row.currency_iso_code || 'USD',
     invoiceAllocations: [...invoiceAllocationMap.values()],
     supplierInstructions,
     totalDoNotPay: supplierInstructions.filter((instruction) => instruction.instructionType === 'withhold_unpaid').reduce((sum, instruction) => sum + instruction.plannedAmount, 0),
@@ -15657,8 +15675,8 @@ function normalizeDisputeBetaAction(input = {}, caseRow, profile = {}, registry)
     String(input.currencyIsoCode || input.currency_iso_code || 'USD')
       .trim()
       .toUpperCase() || 'USD';
-  if (actionType === 'resolve_supplier_dispute' && !/^[A-Z]{3}$/.test(currencyIsoCode)) {
-    throw appError('Supplier dispute currency must be a three-letter ISO code.', 400);
+  if (['resolve_supplier_dispute', 'issue_buyer_credit_note'].includes(actionType) && !/^[A-Z]{3}$/.test(currencyIsoCode)) {
+    throw appError('Dispute currency must be a three-letter ISO code.', 400);
   }
 
   return {
@@ -15794,7 +15812,7 @@ async function loadDisputeBetaWorkflowMap(client, stemIds = []) {
   const [casesRes, partiesRes, actionsRes, instructionsRes, eventsRes, documentsRes] = await Promise.all([
     client.from('dispute_beta_cases').select(DISPUTE_BETA_CASE_SELECT).in('stem_id', ids),
     client.from('dispute_workflow_parties').select(DISPUTE_WORKFLOW_PARTY_SELECT).in('stem_id', ids).order('created_at', { ascending: true }),
-    client.from('dispute_beta_actions').select(DISPUTE_BETA_ACTION_SELECT).in('stem_id', ids).order('created_at', { ascending: true }),
+    client.from('dispute_beta_actions').select(disputeActionSelect()).in('stem_id', ids).order('created_at', { ascending: true }),
     client.from('dispute_workflow_supplier_instructions').select(DISPUTE_SUPPLIER_INSTRUCTION_SELECT).in('stem_id', ids).order('created_at', { ascending: true }),
     client
       .from('dispute_beta_events')
@@ -15975,7 +15993,7 @@ function disputePartyRowMap(partyRows = []) {
 }
 
 async function loadDisputeWorkflowActions(client, caseId) {
-  const [partyRows, actionsResult, instructionsResult] = await Promise.all([loadDisputeWorkflowParties(client, caseId), client.from('dispute_beta_actions').select(DISPUTE_BETA_ACTION_SELECT).eq('case_id', caseId).order('created_at', { ascending: true }), client.from('dispute_workflow_supplier_instructions').select(DISPUTE_SUPPLIER_INSTRUCTION_SELECT).eq('case_id', caseId).order('created_at', { ascending: true })]);
+  const [partyRows, actionsResult, instructionsResult] = await Promise.all([loadDisputeWorkflowParties(client, caseId), client.from('dispute_beta_actions').select(disputeActionSelect()).eq('case_id', caseId).order('created_at', { ascending: true }), client.from('dispute_workflow_supplier_instructions').select(DISPUTE_SUPPLIER_INSTRUCTION_SELECT).eq('case_id', caseId).order('created_at', { ascending: true })]);
   if (actionsResult.error) throw actionsResult.error;
   if (instructionsResult.error) throw instructionsResult.error;
   const instructionRows = instructionsResult.data || [];
@@ -16445,10 +16463,10 @@ async function disputeBetaSaveDraft(body = {}, req, accessContext = null) {
     seenActionSides.add(key);
   }
   const financials = calculateDisputeBetaSettlement(normalizedActions);
-  await patchDisputeWorkflowStatusInSalesforce(existingCase || { stem_id: stemId }, 'Open - Trader Review');
   const casePayload = {
     ...disputeBetaCaseFromStem(currentStem),
-    current_salesforce_status: 'Open - Trader Review',
+    current_salesforce_status: currentStem.Dispute_Status__c || null,
+    expected_updated_at: existingCase?.updated_at || null,
     workflow_status: 'Draft',
     approval_status: 'Draft',
     latest_note: String(body.latestNote || '').trim(),
@@ -16477,7 +16495,7 @@ async function disputeBetaSaveDraft(body = {}, req, accessContext = null) {
   await clearInvalidDisputeCompensationLinks(client, updatedCase, profile);
   const workflowPromise = loadDisputeWorkflowActions(client, updatedCase.id);
   const documentsPromise = loadDisputeWorkflowDocuments(client, updatedCase.id);
-  const statusPromise = recordDisputeWorkflowSalesforceWriteback(client, updatedCase, profile, 'Open - Trader Review');
+  const statusPromise = writeDisputeWorkflowStatusToSalesforce(client, updatedCase, profile, 'Open - Trader Review');
   const [{ partyRows, actions, supplierInstructions }, documents, statusCase] = await Promise.all([workflowPromise, documentsPromise, statusPromise]);
   const events = await loadDisputeWorkflowEvents(client, updatedCase.id);
   return {
@@ -16568,33 +16586,15 @@ async function disputeBetaApprove(body = {}, req, accessContext = null) {
     const eligibility = zeroBalanceClosureEligibility(actions, partyRows, currentStem, instructionRows);
     if (!eligibility.eligible) throw appError(eligibility.reasons.join(' '), 409);
   }
-  const salesforceStatus = 'Approved - Pending Accounting';
-  const { error: pendingError } = await client
-    .from('dispute_beta_cases')
-    .update({
-      salesforce_writeback_status: 'not_started',
-      salesforce_writeback_error: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', caseRow.id);
-  if (pendingError) throw pendingError;
-  try {
-    await patchDisputeWorkflowStatusInSalesforce(caseRow, salesforceStatus);
-  } catch (error) {
-    await recordDisputeWorkflowSalesforceWriteback(client, caseRow, profile, salesforceStatus, 'failed', error.message);
-    throw error;
-  }
   const { error: approvalError } = await client.rpc('approve_dispute_workflow_case', {
     p_case_id: caseRow.id,
     p_actor: { id: profile.id, email: profile.email },
     p_note: body.note || 'Approved by dispute administrator.',
-    p_salesforce_status: salesforceStatus,
+    p_salesforce_status: currentStem.Dispute_Status__c || caseRow.current_salesforce_status,
   });
   if (approvalError) throw approvalError;
-  let updatedCase = await getDisputeBetaCase(client, caseRow.id);
-  if (updatedCase.workflow_status !== salesforceStatus) {
-    updatedCase = await writeDisputeWorkflowStatusToSalesforce(client, updatedCase, profile, updatedCase.workflow_status);
-  }
+  const committedCase = await getDisputeBetaCase(client, caseRow.id);
+  const updatedCase = await writeDisputeWorkflowStatusToSalesforce(client, committedCase, profile, committedCase.workflow_status);
   const accountingState = await loadDisputeWorkflowActions(client, caseRow.id);
   const documents = await loadDisputeWorkflowDocuments(client, caseRow.id);
   if (body.closeAfter === true) {
@@ -16654,6 +16654,14 @@ async function disputeBetaReject(body = {}, req, accessContext = null) {
   return { case: serializeDisputeBetaCase(statusCase) };
 }
 
+const {
+  finishDisputeHandoffs, disputeWorkflowHandoffStatus, disputeWorkflowHandoffRetry, disputeWorkflowBuyerAmendment,
+} = createDisputeHandoffHandlers({
+  appError, requireActiveUser, requireCapability, requireInterofficeStemAccess, getDisputeBetaCase,
+  loadDisputeWorkflowActions, serializeDisputeBetaCase, escapeSoql, queryRows, sfRequest,
+  writeDisputeWorkflowStatusToSalesforce, isSalesforceDisputeClosed,
+});
+
 async function disputeWorkflowDocuments(body = {}, req, accessContext = null) {
   const { client, profile } = accessContext || (await requireActiveUser(req));
   const caseRow = await getDisputeBetaCase(client, body.caseId || body.stemId);
@@ -16691,7 +16699,7 @@ async function disputeWorkflowUploadDocument(body = {}, req, accessContext = nul
   const supplierInstructionId = String(body.supplierInstructionId || '').trim() || null;
   let action = null;
   if (actionId) {
-    const { data, error } = await client.from('dispute_beta_actions').select(DISPUTE_BETA_ACTION_SELECT).eq('id', actionId).eq('case_id', caseRow.id).maybeSingle();
+    const { data, error } = await client.from('dispute_beta_actions').select(disputeActionSelect()).eq('id', actionId).eq('case_id', caseRow.id).maybeSingle();
     if (error) throw error;
     if (!data) throw appError('The selected workflow action was not found.', 404);
     action = data;
@@ -16706,7 +16714,7 @@ async function disputeWorkflowUploadDocument(body = {}, req, accessContext = nul
       throw appError('The supplier instruction does not belong to the selected action.', 400);
     }
     if (!action) {
-      const { data: linkedAction, error: linkedActionError } = await client.from('dispute_beta_actions').select(DISPUTE_BETA_ACTION_SELECT).eq('id', supplierInstruction.action_id).eq('case_id', caseRow.id).maybeSingle();
+      const { data: linkedAction, error: linkedActionError } = await client.from('dispute_beta_actions').select(disputeActionSelect()).eq('id', supplierInstruction.action_id).eq('case_id', caseRow.id).maybeSingle();
       if (linkedActionError) throw linkedActionError;
       action = linkedAction;
     }
@@ -17139,7 +17147,7 @@ async function disputeWorkflowSupplierAmountAmend(body = {}, req, accessContext 
   if (amount == null || amount < 0) throw appError('Supplier dispute amount must be zero or greater.', 400);
   if (!/^[A-Z]{3}$/.test(currencyIsoCode)) throw appError('Supplier dispute currency must be a three-letter ISO code.', 400);
   if (amount === 0 && !note) throw appError('Explain why no supplier recovery is required.', 400);
-  const { data: action, error: actionError } = await client.from('dispute_beta_actions').select(DISPUTE_BETA_ACTION_SELECT).eq('id', actionId).maybeSingle();
+  const { data: action, error: actionError } = await client.from('dispute_beta_actions').select(disputeActionSelect()).eq('id', actionId).maybeSingle();
   if (actionError) throw actionError;
   if (!action || action.party_side !== 'supplier') throw appError('Supplier action not found.', 404);
   const caseRow = await getDisputeBetaCase(client, action.case_id);
@@ -17196,6 +17204,8 @@ async function disputeWorkflowSupplierAmountAmend(body = {}, req, accessContext 
   const financials = calculateDisputeBetaSettlement(rpcActions);
   const salesforceStatus = amendedStage === 'Draft' ? 'Open - Trader Review' : amendedStage;
   const casePayload = {
+    expected_updated_at: caseRow.updated_at,
+    handoff_amendment_authorized: true,
     ...disputeBetaCaseFromStem(currentStem),
     current_salesforce_status: salesforceStatus,
     workflow_status: amendedStage,
@@ -17260,7 +17270,7 @@ async function disputeWorkflowAccountingUpdate(body = {}, req, accessContext = n
   body = await verifiedSettlementInput(body, req, accessContext || { client, profile });
   const actionId = String(body.actionId || '').trim();
   if (!actionId) throw appError('actionId is required.', 400);
-  const { data: action, error: actionLookupError } = await client.from('dispute_beta_actions').select(DISPUTE_BETA_ACTION_SELECT).eq('id', actionId).maybeSingle();
+  const { data: action, error: actionLookupError } = await client.from('dispute_beta_actions').select(disputeActionSelect()).eq('id', actionId).maybeSingle();
   if (actionLookupError) throw actionLookupError;
   if (!action) throw appError('Dispute Workflow action not found.', 404);
   if (action.action_type === 'resolve_supplier_dispute') {
@@ -17310,7 +17320,7 @@ async function disputeWorkflowAccountingUpdate(body = {}, req, accessContext = n
     throw appError('Explain why accounting is not required.', 400);
   }
 
-  const { data: currentActionRows, error: currentActionsError } = await client.from('dispute_beta_actions').select(DISPUTE_BETA_ACTION_SELECT).eq('case_id', caseRow.id).order('created_at', { ascending: true });
+  const { data: currentActionRows, error: currentActionsError } = await client.from('dispute_beta_actions').select(disputeActionSelect()).eq('case_id', caseRow.id).order('created_at', { ascending: true });
   if (currentActionsError) throw currentActionsError;
   const projectedActions = (currentActionRows || []).map((row) => (row.id === actionId ? { ...row, execution_status: accountingStatus } : row));
   const allSettled = projectedActions.length > 0 && projectedActions.every((row) => row.execution_status === 'Settled' || row.execution_status === 'Not Required');
@@ -17342,7 +17352,7 @@ async function disputeWorkflowAccountingUpdate(body = {}, req, accessContext = n
       updated_at: nowIso,
     })
     .eq('id', actionId)
-    .select(DISPUTE_BETA_ACTION_SELECT)
+    .select(disputeActionSelect())
     .single();
   if (error) throw error;
   await writeDisputeBetaEvent(client, caseRow, 'accounting_updated', profile, {
@@ -17361,7 +17371,7 @@ async function disputeWorkflowAccountingUpdate(body = {}, req, accessContext = n
       partyAccountId: notRequiredReasonWaived ? notRequiredEligibility.partyAccountId : null,
     },
   });
-  const { data: actionRows, error: actionsError } = await client.from('dispute_beta_actions').select(DISPUTE_BETA_ACTION_SELECT).eq('case_id', caseRow.id).order('created_at', { ascending: true });
+  const { data: actionRows, error: actionsError } = await client.from('dispute_beta_actions').select(disputeActionSelect()).eq('case_id', caseRow.id).order('created_at', { ascending: true });
   if (actionsError) throw actionsError;
   const actions = actionRows || [];
   const { data: statusCase, error: caseError } = await client.from('dispute_beta_cases').update({ workflow_status: workflowStatus, updated_at: nowIso }).eq('id', caseRow.id).select(DISPUTE_BETA_CASE_SELECT).single();
@@ -19382,6 +19392,9 @@ const handlers = {
   disputeWorkflowReject: disputeBetaReject,
   disputeWorkflowSettlementEvidence,
   disputeWorkflowAccountingUpdate,
+  disputeWorkflowHandoffStatus,
+  disputeWorkflowHandoffRetry,
+  disputeWorkflowBuyerAmendment,
   disputeWorkflowSupplierInstructionUpdate,
   disputeWorkflowSupplierOffsetOptions,
   disputeWorkflowSupplierAmountAmend,
@@ -19529,7 +19542,8 @@ async function handler(req, res) {
             contractVersion: FUNCTION_CONTRACT_VERSION,
           });
         }
-        const data = await fn(body, req, accessContext);
+        const output = await fn(body, req, accessContext);
+        const data = await finishDisputeHandoffs(name, body, output, req, accessContext);
         metricResult = data;
         return sendJson(res, data);
       } catch (error) {

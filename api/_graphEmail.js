@@ -3,6 +3,7 @@ import { isExternalActionEnabled, requireExternalActionGate } from './_externalA
 
 const PURPOSE_KEYS = new Set([
   'payment_reminders',
+  'dispute_updates',
   'outstanding_invoice_reports',
   'missing_nom_b_reminders',
   'missing_nom_b_weekly',
