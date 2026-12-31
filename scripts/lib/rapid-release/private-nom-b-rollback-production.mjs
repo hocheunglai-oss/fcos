@@ -28,12 +28,30 @@ const sandbox = Object.freeze({
 const components = Object.freeze([...pin.components.map(name => 'ApexClass:' + name), 'PermissionSet:' + pin.permissionSet]);
 const tests = Object.freeze({ level: 'RunSpecifiedTests', tests: pin.tests, minimumTests: pin.minimumTests });
 const hostedJwtReceipt = 8963691716;
+const failed = Object.freeze({
+  run: 52828399131, owner: 8968165150, database: 458,
+  controller: '25903d968ce16b62a85490f55f0040f8532e7669',
+  main: '2d944c64276b42967e2a6cbc68f4281051f278b7',
+  manifest: 'f520ccd3c7e8ab7f4903d213a98c4a5c56c46d908295cd4e623f89e4c770abc3',
+});
+const productionReleaseId = 'outlook-nom-b-private-rollback-metadata-production-v1';
+
+export async function withRollbackProductionDirectory(root, execute) {
+  const directory = mkdtempSync(join(root,'fcos-nom-b-rollback-production-'));
+  try {
+    return await execute(directory);
+  } finally {
+    rmSync(directory,{recursive:true,force:true});
+  }
+}
+
 
 export function rollbackProductionManifest(controllerSha) {
-  check(isSha(controllerSha) && controllerSha !== sandbox.controller, 'PRIVATE_NOM_B_ROLLBACK_PRODUCTION_CONTROLLER_INVALID');
+  check(isSha(controllerSha) && controllerSha !== sandbox.controller && controllerSha !== failed.controller, 'PRIVATE_NOM_B_ROLLBACK_PRODUCTION_CONTROLLER_INVALID');
   return { kind: rollbackProductionKind, controllerSha, application: pin.application, live: pin.live,
     sandboxReceipt: sandbox.receipt, archive: pin.archive, mirror: sandbox.mirror, hostedJwtReceipt,
-    components, tests, filingEnablement: false, pilotAccessChange: false };
+    components, tests, filingEnablement: false, pilotAccessChange: false,
+    originalProductionRun: failed.run, originalProductionManifest: failed.manifest };
 }
 
 export function readRollbackProductionManifest(env, controllerSha) {
@@ -49,16 +67,33 @@ export function readRollbackProductionManifest(env, controllerSha) {
 async function readProtectedRelease(github, handoverId, controllerSha) {
   const original = new DeploymentJournal({ github, releaseId: rollbackSandboxReleaseId('recovery-apply'),
     manifestHash: sandbox.manifest, actorIds: [41898282] });
-  const [handover, run, chain, identity] = await Promise.all([
+  const failedPath = repository + '/actions/runs/' + failed.run;
+  const previousProduction = new DeploymentJournal({github,releaseId:productionReleaseId,
+    manifestHash:failed.manifest,actorIds:[41898282]});
+  const [handover, run, chain, identity, stopped, stoppedJobs, stoppedReviews, previousChain] = await Promise.all([
     github.read(repository + '/deployments/' + handoverId),
     github.read(repository + '/actions/runs/' + sandbox.run),
     original.read(),
     github.read(repository + '/deployments/' + hostedJwtReceipt),
+    github.read(failedPath), github.read(failedPath + '/attempts/1/jobs?per_page=100'),
+    github.read(failedPath + '/approvals'), previousProduction.read(),
   ]);
+  const priorDecision='Approve FCOS Salesforce metadata production '+failed.manifest+' after sandbox receipt '+sandbox.receipt;
+  check(stopped?.id===failed.run && stopped.run_attempt===1 && stopped.head_sha===failed.main
+    && stopped.repository?.id===1278654816 && stopped.actor?.id===265701760 && stopped.triggering_actor?.id===265701760
+    && stopped.event==='workflow_dispatch' && nativeWorkflowPath(stopped)===salesforceMetadataWorkflow
+    && stopped.status==='completed' && stopped.conclusion==='failure'
+    && stopped.display_title==='FCOS Salesforce metadata production '+failed.manifest
+    && ['preflight','sandbox-evidence','production'].every(name=>stoppedJobs?.jobs?.some(job=>job.name===name
+      && job.run_id===failed.run && job.run_attempt===1 && job.status==='completed'
+      && job.conclusion===(name==='production'?'failure':'success')))
+    && stoppedReviews.length===1 && stoppedReviews[0].state==='approved' && stoppedReviews[0].user?.id===265701760
+    && stoppedReviews[0].comment===priorDecision && stoppedReviews[0].environments?.some(env=>env.id===23178773471)
+    && previousChain.length===0,'PRIVATE_NOM_B_ROLLBACK_ORIGINAL_PRODUCTION_EFFECT_UNRESOLVED');
   assertPermanentHandover(handover, { controllerSha }, 265701760);
   const parent = handover.payload.plan.supersedes;
-  check(parent?.deploymentId === sandbox.owner && parent.databaseReceiptId === sandbox.database
-    && parent.controllerSha === sandbox.controller && handover.payload.plan.candidateSha === pin.live,
+  check(parent?.deploymentId === failed.owner && parent.databaseReceiptId === failed.database
+    && parent.controllerSha === failed.controller && handover.payload.plan.candidateSha === pin.live,
   'PRIVATE_NOM_B_ROLLBACK_PRODUCTION_OWNER_CHANGED');
   const terminal = chain.at(-1), data = terminal?.payload.data;
   check(run?.id === sandbox.run && run.run_attempt === 1 && run.event === 'workflow_dispatch'
@@ -143,8 +178,7 @@ export async function runRollbackProduction({ env, cwd, controllerSha, mode }) {
   }
   check(!mode || mode === '--verify-sandbox-evidence','PRIVATE_NOM_B_ROLLBACK_PRODUCTION_MODE_INVALID');
 
-  const directory = mkdtempSync(join(env.RUNNER_TEMP,'fcos-nom-b-rollback-production-'));
-  try {
+  return withRollbackProductionDirectory(env.RUNNER_TEMP,async directory=>{
     const get = path => JSON.parse(execFileSync('gh',['api',path],{
       cwd,encoding:'utf8',timeout:25000,maxBuffer:4<<20,stdio:['ignore','pipe','pipe'],
       env:{PATH:env.PATH,HOME:directory,GH_HOST:'github.com',GH_TOKEN:env.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN,GH_PROMPT_DISABLED:'1'},
@@ -166,7 +200,7 @@ export async function runRollbackProduction({ env, cwd, controllerSha, mode }) {
       sandboxReceiptId:sandbox.receipt,execute:async ({github,assertOwner,runId}) => {
         const evidence = await readProtectedRelease(github,handoverId,controllerSha);
         check(env.FCOS_METADATA_SANDBOX_EVIDENCE === evidenceProof(evidence),'PRIVATE_NOM_B_ROLLBACK_PRODUCTION_EVIDENCE_CHANGED');
-        const journal = new DeploymentJournal({github,releaseId:'outlook-nom-b-private-rollback-metadata-production-v1',
+        const journal = new DeploymentJournal({github,releaseId:productionReleaseId,
           manifestHash:hash,actorIds:[41898282],otherReleaseActorIds:[265701760,41898282]});
         await journal.assertNoUnresolvedOtherRelease();
         check((await journal.read()).length === 0,'PRIVATE_NOM_B_ROLLBACK_PRODUCTION_ORIGINAL_REQUIRES_READBACK');
@@ -200,5 +234,5 @@ export async function runRollbackProduction({ env, cwd, controllerSha, mode }) {
         const receipt = await journal.append('release.complete',result,{expectedPreviousHash:chain.at(-1).payload.recordHash});
         return {...result,receipt:receipt.id};
       }});
-  } finally {rmSync(directory,{recursive:true,force:true});}
+  });
 }
