@@ -8,6 +8,7 @@ import { applyExactReviewedMetadata, exactBundleReport } from './exact-reviewed-
 import { DeploymentJournal, pendingOperations } from './journal.mjs';
 import { assertFrozenWorkflow, githubClient, nativeWorkflowPath } from './providers.mjs';
 import { authenticateHostedSalesforce } from './salesforce-hosted-auth.mjs';
+import { salesforceSandboxEvidenceProof } from './salesforce-metadata-release-plan.mjs';
 import { publishSalesforceMetadataMirror } from './salesforce-metadata-release-mirror.mjs';
 import { readSalesforceMetadataEvidenceOwner, salesforceMetadataDecision, salesforceMetadataWorkflow,
   withSalesforceMetadataReleaseOwner } from './salesforce-metadata-release-owner.mjs';
@@ -57,12 +58,27 @@ function prepareMirror({ directory, env, commit, candidateRoot }) {
     GH_PROMPT_DISABLED:'1', GIT_TERMINAL_PROMPT:'0' };
   const exec = (command,args,cwd=directory) => execFileSync(command,args,{ cwd,env:mirrorEnv,
     encoding:'utf8',timeout:60000,maxBuffer:8<<20,stdio:['ignore','pipe','pipe'] });
-  const readDraft = () => readRollbackMirrorDraft(path => JSON.parse(exec('gh',['api',path])));
+  const readApi = path => JSON.parse(exec('gh',['api',path]));
+  const assertPrivate = () => {
+    const account=readApi('user');
+    const repo=readApi('repos/ivanyk20/fcbhk');
+    check(account.id===265701760 && account.login===targets().account
+      && repo.id===1318388488 && repo.full_name==='ivanyk20/fcbhk' && repo.private===true,
+    'BUYER_RECEIVABLE_PRIVATE_MIRROR_UNVERIFIED');
+  };
+  const readDraft = () => {
+    assertPrivate();
+    return readRollbackMirrorDraft(readApi);
+  };
   check(readDraft().head === commit,'BUYER_RECEIVABLE_MIRROR_HEAD_CHANGED');
   const checkout = join(directory,'private-parent');
   exec('git',['-c','credential.helper=','-c','credential.helper=!gh auth git-credential','clone','--no-tags',
     '--single-branch','--branch',draftBranch,'https://github.com/ivanyk20/fcbhk.git',checkout]);
   check(exec('git',['rev-parse','HEAD'],checkout).trim()===commit,'BUYER_RECEIVABLE_MIRROR_HEAD_CHANGED');
+  const tree = exec('git',['ls-tree','-rz','HEAD','--','src','.fcos-salesforce-mirror.json'],checkout);
+  check(tree.length>0 && tree.endsWith('\0')
+    && tree.slice(0,-1).split('\0').every(entry=>entry.startsWith('100644 blob ')),
+  'BUYER_RECEIVABLE_MIRROR_SCOPE_CHANGED');
   if (commit!==mirror.parent) {
     const successor = readSharedMirrorSuccessor({pullRequest:mirror.pullRequest,parent:mirror.parent,files:mirror.changedPaths});
     check(successor?.commit===commit && sourceInventory(join(checkout,'src')).sourceTreeHash===mirror.fullAfterHash,
@@ -92,14 +108,37 @@ function checkMirror(source,commit,job) {
     && result.pullRequest?.headRefOid===commit,'BUYER_RECEIVABLE_MIRROR_HEAD_CHANGED');
 }
 
-function verifyNativeJobs(provider,org,record) {
+function verifyNativeJobs(provider,org,record,checkpoints) {
   check(provider.readInventory(org)===pin.after && record?.inventoryDigest===pin.after
     && record.packageSha256===pin.archive,'BUYER_RECEIVABLE_NATIVE_POSTIMAGE_CHANGED');
-  const original=provider.readReport(org,record.validationJob);
-  const applied=provider.readReport(org,record.deploymentJob);
-  exactBundleReport(original,org,{id:record.validationJob,submittedAt:original.createdDate},pin.testPlan,pin.components);
-  exactBundleReport(applied,org,{id:record.deploymentJob,submittedAt:applied.createdDate},pin.testPlan,pin.components,
-    {id:record.validationJob,report:original});
+  const validation=checkpoints.find(row=>row.stage===org.key && row.operation==='validation');
+  const deployment=checkpoints.find(row=>row.stage===org.key && row.operation==='deployment');
+  check(validation?.outcome==='resolved' && deployment?.outcome==='resolved'
+    && validation.job.id===record.validationJob && validation.job.validationId===null
+    && validation.job.packageSha256===pin.archive && deployment.job.id===record.deploymentJob
+    && deployment.job.validationId===validation.job.id,
+  'BUYER_RECEIVABLE_NATIVE_CHECKPOINT_CHANGED');
+  const checked=provider.readReport(org,validation.job.id);
+  const applied=provider.readReport(org,deployment.job.id);
+  const validationProof=exactBundleReport(checked,org,validation.job,pin.testPlan,pin.components);
+  const deploymentProof=exactBundleReport(applied,org,deployment.job,pin.testPlan,pin.components,
+    {id:validation.job.id,report:checked});
+  for (const [checkpoint,proof,savedDigest] of [
+    [validation,validationProof,record.validationReportDigest],
+    [deployment,deploymentProof,record.deploymentReportDigest],
+  ]) {
+    const job=checkpoint.job;
+    check(proof.reportSha256===savedDigest && checkpoint.evidenceDigest===digest({
+      status:'Succeeded',jobId:job.id,validationJobId:job.validationId,submittedAt:job.submittedAt,
+      ...(job.packageSha256 && {packageSha256:job.packageSha256}),reportDigest:savedDigest,
+    }),'BUYER_RECEIVABLE_NATIVE_REPORT_CHANGED');
+  }
+}
+
+function evidenceProof(scope,receipt,ownership) {
+  return salesforceSandboxEvidenceProof({
+    scope:{...scope,controllerSha:scope.manifest.controller},sandbox:receipt.payload.recordHash,ownership,
+  });
 }
 
 async function readSandboxReceipt(journal,scope,github) {
@@ -164,6 +203,7 @@ async function sandboxApply({scope,env,cwd,directory,archiveInput,owner}) {
     proofResolver:mirrorProof(mirror.afterHash,appliedDevee.deploymentJob),baselineProofResolver:mirrorProof(mirror.beforeHash,null),
     assertOwner:own,assertPublicationCurrent:()=>{
       source.assertUnchanged();
+      check(source.readDraft().head===mirror.parent,'BUYER_RECEIVABLE_MIRROR_HEAD_CHANGED');
       check(provider.readInventory(devee)===pin.after,'BUYER_RECEIVABLE_NATIVE_POSTIMAGE_CHANGED');
     },transport:{readTarget:source.readDraft}});
   prepareMirrorSuccessor(published.commit,source,appliedDevee.deploymentJob);
@@ -184,16 +224,19 @@ function prepareMirrorSuccessor(commit,source,job) {
 }
 
 async function productionEvidence({scope,env,cwd,directory}) {
-  const {github}=await readSalesforceMetadataEvidenceOwner({env,cwd,...scope});
-  const receipt=await readSandboxReceipt(journalFor(github,scope),scope,github);
+  const ownership=await readSalesforceMetadataEvidenceOwner({env,cwd,...scope});
+  const {github}=ownership;
+  const journal=journalFor(github,scope);
+  const receipt=await readSandboxReceipt(journal,scope,github);
   const data=receipt.payload.data;
   const source=prepareMirror({directory,env,commit:data.mirror.commit});
   checkMirror(source,data.mirror.commit,data.devee.deploymentJob);
   const auth=authenticateHostedSalesforce({directory,cwd,env:{...env,HOME:directory},sandboxOnly:true});
   const provider=createPrivateReceivableNative({directory,cwd,auth,stages:['devee','qat']});
-  for (const key of ['devee','qat']) verifyNativeJobs(provider,fcosSalesforceEnvironment(key),data[key]);
+  const checkpoints=await journal.readSalesforceCheckpoints(scope.manifestHash);
+  for (const key of ['devee','qat']) verifyNativeJobs(provider,fcosSalesforceEnvironment(key),data[key],checkpoints);
   await verifyNomBProductionFilingOff(receivableLiveApp);
-  return {state:'buyer_receivable_sandbox_evidence_verified',proof:digest({manifestHash:scope.manifestHash,record:receipt.payload.recordHash})};
+  return {state:'buyer_receivable_sandbox_evidence_verified',proof:evidenceProof(scope,receipt,ownership)};
 }
 
 async function productionApply({scope,env,cwd,directory,archiveInput,owner}) {
@@ -202,7 +245,7 @@ async function productionApply({scope,env,cwd,directory,archiveInput,owner}) {
   await journal.assertNoUnresolvedOtherRelease();
   const receipt=await readSandboxReceipt(journal,scope,github);
   const data=receipt.payload.data;
-  check(env.FCOS_METADATA_SANDBOX_EVIDENCE===digest({manifestHash:scope.manifestHash,record:receipt.payload.recordHash}),
+  check(env.FCOS_METADATA_SANDBOX_EVIDENCE===evidenceProof(scope,receipt,owner),
     'BUYER_RECEIVABLE_SANDBOX_EVIDENCE_CHANGED');
   const source=prepareMirror({directory,env,commit:data.mirror.commit,candidateRoot:archiveInput.candidateRoot});
   checkMirror(source,data.mirror.commit,data.devee.deploymentJob);

@@ -86,12 +86,15 @@ export function createPrivateReceivableNative({ directory, cwd, auth, archive, s
     check(r.id===id,'BUYER_RECEIVABLE_JOB_CHANGED');
     return r;
   };
+  const assertArchive = () => check(typeof archive==='string' && lstatSync(archive).isFile()
+    && digest(readFileSync(archive))===pin.archive,'BUYER_RECEIVABLE_PACKAGE_NOT_ADMITTED');
+  function assertQuiet(org) {
+    check(query(org,"SELECT Id FROM DeployRequest WHERE Status NOT IN ('Succeeded','Failed','Canceled','SucceededPartial') LIMIT 1",true).length===0,
+        'BUYER_RECEIVABLE_DEPLOYMENT_ALREADY_ACTIVE');
+  }
   return {
     verifyIdentity,
-    assertQuiet(org) {
-      check(query(org,"SELECT Id FROM DeployRequest WHERE Status NOT IN ('Succeeded','Failed','Canceled','SucceededPartial') LIMIT 1",true).length===0,
-        'BUYER_RECEIVABLE_DEPLOYMENT_ALREADY_ACTIVE');
-    },
+    assertQuiet,
     readInventory(org) {
       verifyIdentity(org);
       const temp=mkdtempSync(join(directory,'native-'));
@@ -120,13 +123,19 @@ export function createPrivateReceivableNative({ directory, cwd, auth, archive, s
       }
     },
     prepareValidation(org) {
-      check(typeof archive==='string','BUYER_RECEIVABLE_PACKAGE_NOT_ADMITTED');
-      return {packageSha256:pin.archive,submit:()=>call(org,['project','deploy','start','--metadata-dir',archive,
-        '--single-package','--api-version','64.0','--dry-run','--test-level','RunSpecifiedTests','--tests',
-        ...pin.testPlan.tests,'--async'])};
+      assertArchive();
+      return {packageSha256:pin.archive,submit:()=>{
+        assertArchive();
+        assertQuiet(org);
+        return call(org,['project','deploy','start','--metadata-dir',archive,
+          '--single-package','--api-version','64.0','--dry-run','--test-level','RunSpecifiedTests','--tests',
+          ...pin.testPlan.tests,'--async']);
+      }};
     },
     deploy(org,id) {
-      check(typeof archive==='string' && jobId.test(id ?? ''),'BUYER_RECEIVABLE_PACKAGE_NOT_ADMITTED');
+      assertArchive();
+      check(jobId.test(id ?? ''),'BUYER_RECEIVABLE_PACKAGE_NOT_ADMITTED');
+      assertQuiet(org);
       return call(org,['project','deploy','quick','--job-id',id,'--async']);
     },
     readReport,
