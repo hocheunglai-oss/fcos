@@ -3,7 +3,7 @@ import { reviewedMigrationAdapter } from './reviewed-migration-adapter.mjs';
 import { runReviewedMigrationTransaction } from './reviewed-migration-transaction.mjs';
 export const disputeHandoffMigration = Object.freeze({
  path:'supabase/migrations/20261231085500_dispute_settlement_handoffs.sql',
- digest:'6b14f3bc9b4b03efab4d26198b1dcdb8084303b03fb2d162b91fbaf99d443bee',transactionEnvelope:true,
+ digest:'e6aabb8f06ee386740741e15de7b97b6af2fa3236a9a9d9fb2a418fafb967cc4',transactionEnvelope:true,
 });
 const errorPrefix='DISPUTE_HANDOFF_MIGRATION';
 const functionNames=['approve_dispute_workflow_case','capture_dispute_handoff','protect_dispute_handoff_evidence',
@@ -67,11 +67,11 @@ const migratedFunctions=[
       "search_path=\"\""
     ],
     true,
-    false,
-    false,
+    true,
+    true,
     [
       [
-        "PUBLIC",
+        "service_role",
         "EXECUTE",
         false
       ]
