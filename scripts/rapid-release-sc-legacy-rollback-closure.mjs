@@ -1,7 +1,8 @@
 import { pathToFileURL } from 'node:url';
-import { assertNativeHandoverState, nativeCompatibilityReader } from './lib/rapid-release/compatibility.mjs';
-import { digest, git, isDigest, requireCondition as check, targets, validateManifest } from './lib/rapid-release/contract.mjs';
+import { SCHEMA_FINGERPRINT_SQL, verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './lib/rapid-release/compatibility.mjs';
+import { digest, git, requireCondition as check, targets, validateManifest } from './lib/rapid-release/contract.mjs';
 import { DeploymentJournal, pendingOperations, validateChain } from './lib/rapid-release/journal.mjs';
+import { lockStagingTransition } from './lib/rapid-release/staging-ownership.mjs';
 import { assertFrozenWorkflow, assertPermanentHandover, githubClient, nativeWorkflowPath, vercelProvider } from './lib/rapid-release/providers.mjs';
 
 const original = Object.freeze({
@@ -56,10 +57,13 @@ export function verifyDisputeRollbackEvidence(rows, baseline, previous) {
     && Object.keys(rows[0]).sort().join(',') === expectedKeys.join(',')
     && expectedKeys.every(key => rows[0][key] === true), 'SC_LEGACY_CLOSURE_ROLLBACK_UNVERIFIED');
   check(baseline.sha === previous.sha && baseline.currentDeploymentId === previous.deploymentId
-    && baseline.configurationDigest === previous.configurationDigest && baseline.schemaDigest === previous.schemaDigest,
+    && baseline.configurationDigest === previous.configurationDigest && baseline.schemaDigest === previous.schemaDigest
+    && baseline.tradeFxRuntimeDigest === previous.tradeFxRuntimeDigest
+    && baseline.tradeFxReporterDigest === previous.tradeFxReporterDigest,
   'SC_LEGACY_CLOSURE_BASELINE_CHANGED');
   return { ...rows[0], sha: baseline.sha, deploymentId: baseline.currentDeploymentId,
-    configurationDigest: baseline.configurationDigest, schemaDigest: baseline.schemaDigest };
+    configurationDigest: baseline.configurationDigest, schemaDigest: baseline.schemaDigest,
+    tradeFxRuntimeDigest: baseline.tradeFxRuntimeDigest, tradeFxReporterDigest: baseline.tradeFxReporterDigest };
 }
 
 function verifyOriginal({ run, jobs, reviews, records }) {
@@ -86,15 +90,15 @@ function verifyOriginal({ run, jobs, reviews, records }) {
   const pending = pendingOperations(chain);
   const receipt = chain[originalRecordIds.length];
   if (receipt) {
+    const expectedProof = { ledger_absent: true, objects_absent: true, route_absent: true, ...manifest.previous };
     check(owner(receipt.creator) && receipt.payload.event === 'prerequisites.result' && pending.length === 0
-      && isDigest(receipt.payload.data.evidenceDigest)
-      && digest(receipt.payload.data) === digest(closureResult(receipt.payload.data.evidenceDigest)),
+      && digest(receipt.payload.data) === digest(closureResult(digest(expectedProof))),
     'SC_LEGACY_CLOSURE_RECEIPT_CHANGED');
   } else {
     check(pending.length === 1 && pending[0].event === 'prerequisites.intent'
       && pending[0].data.operationId === operationId, 'SC_LEGACY_CLOSURE_PENDING_OPERATION_CHANGED');
   }
-  return { manifest, receipt };
+  return { manifest, receipt, stageResult: chain[3].payload.data.result };
 }
 
 async function readOriginal(github) {
@@ -149,30 +153,41 @@ async function readRollback(token) {
 async function main(env) {
   const github = githubClient({ token: env.FCOS_RAPID_CLOSURE_GITHUB_TOKEN, candidateSha: original.candidate, actions: false });
   await verifyExecution(env, github);
-  const { manifest, receipt } = await readOriginal(github);
-  if (receipt) return { originalRunId: original.runId, closureReceipt: receipt.id, businessWrites: 0 };
-  const handover = assertPermanentHandover(await github.read(repository + '/deployments/' + original.handoverId), manifest, ownerId);
-  check(handover.databaseReceiptId === original.databaseReceipt, 'SC_LEGACY_CLOSURE_CONTROLLER_CHANGED');
-  const provider = vercelProvider({ manifest, env });
-  const [baseline, rows, stage] = await Promise.all([
-    nativeCompatibilityReader({ provider, env })({ manifest }), readRollback(env.FCOS_RAPID_CLOSURE_DATABASE_READ_TOKEN),
-    provider.rawDeployment(original.stage), assertNativeHandoverState({ handover, env }),
-    assertFrozenWorkflow({ github, controllerSha: original.controller, dispatcherSha: original.dispatcher }),
-  ]);
-  const proof = verifyDisputeRollbackEvidence(rows, baseline, manifest.previous);
-  check(stage.id === original.stage && stage.readyState === 'READY' && !stage.aliasAssigned
-    && stage.meta?.githubCommitSha === original.candidate, 'SC_LEGACY_CLOSURE_ORIGINAL_STAGE_CHANGED');
-  await verifyExecution(env, github);
-  const checked = await readOriginal(github);
-  if (checked.receipt) return { originalRunId: original.runId, closureReceipt: checked.receipt.id, businessWrites: 0 };
-  const journal = new DeploymentJournal({ github, releaseId: original.releaseId, manifestHash: original.manifestHash,
-    actorIds: [ownerId, actionsId] });
-  const result = closureResult(digest(proof));
-  try { await journal.append('prerequisites.result', result, { expectedPreviousHash: original.journalHead }); }
-  catch { /* A lost acknowledgement is reconciled through readback only. */ }
-  const saved = (await readOriginal(github)).receipt;
-  check(saved && digest(saved.payload.data) === digest(result), 'SC_LEGACY_CLOSURE_APPEND_UNCERTAIN');
-  return { originalRunId: original.runId, closureReceipt: saved.id, businessWrites: 0 };
+  return withPinnedReadOnlyDatabase({ env }, async db => {
+    await lockStagingTransition(db);
+    const { manifest, receipt, stageResult } = await readOriginal(github);
+    if (receipt) return { originalRunId: original.runId, closureReceipt: receipt.id, businessWrites: 0 };
+    const handover = assertPermanentHandover(await github.read(repository + '/deployments/' + original.handoverId), manifest, ownerId);
+    check(handover.databaseReceiptId === original.databaseReceipt, 'SC_LEGACY_CLOSURE_CONTROLLER_CHANGED');
+    const provider = vercelProvider({ manifest, env });
+    await verifyNativeHandoverDatabase(db, handover);
+    const { rows: [schema] } = await db.query(SCHEMA_FINGERPRINT_SQL);
+    const [configuration, live, rows, stage] = await Promise.all([
+      provider.nativeConfiguration(), provider.currentProduction(), readRollback(env.FCOS_RAPID_CLOSURE_DATABASE_READ_TOKEN),
+      provider.rawDeployment(original.stage),
+      assertFrozenWorkflow({ github, controllerSha: original.controller, dispatcherSha: original.dispatcher }),
+    ]);
+    const proof = verifyDisputeRollbackEvidence(rows, { sha: live.sha, currentDeploymentId: live.id,
+      schemaDigest: schema?.digest, configurationDigest: digest(configuration),
+      tradeFxRuntimeDigest: live.tradeFxRuntimeDigest, tradeFxReporterDigest: live.tradeFxReporterDigest }, manifest.previous);
+    check(stage.id === original.stage && stage.readyState === 'READY' && !stage.aliasAssigned
+      && Array.isArray(stage.alias) && stage.alias.length === 0 && stage.meta?.githubCommitSha === original.candidate
+      && stage.meta?.fcosRapidBuildId === stageResult.buildId
+      && stage.meta?.fcosRapidArtifactDigest === stageResult.artifactDigest
+      && stage.meta?.fcosRapidOperationId === stageResult.operationId
+      && stage.meta?.fcosRapidManifestHash === stageResult.manifestHash, 'SC_LEGACY_CLOSURE_ORIGINAL_STAGE_CHANGED');
+    await verifyExecution(env, github);
+    const checked = await readOriginal(github);
+    if (checked.receipt) return { originalRunId: original.runId, closureReceipt: checked.receipt.id, businessWrites: 0 };
+    const journal = new DeploymentJournal({ github, releaseId: original.releaseId, manifestHash: original.manifestHash,
+      actorIds: [ownerId, actionsId] });
+    const result = closureResult(digest(proof));
+    try { await journal.append('prerequisites.result', result, { expectedPreviousHash: original.journalHead }); }
+    catch { /* A lost acknowledgement is reconciled through readback only. */ }
+    const saved = (await readOriginal(github)).receipt;
+    check(saved && digest(saved.payload.data) === digest(result), 'SC_LEGACY_CLOSURE_APPEND_UNCERTAIN');
+    return { originalRunId: original.runId, closureReceipt: saved.id, businessWrites: 0 };
+  });
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

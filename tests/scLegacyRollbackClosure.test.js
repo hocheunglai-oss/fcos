@@ -8,12 +8,16 @@ const previous = {
   deploymentId: 'dpl_ScLegacyPrior',
   configurationDigest: 'b'.repeat(64),
   schemaDigest: 'c'.repeat(64),
+  tradeFxRuntimeDigest: 'd'.repeat(64),
+  tradeFxReporterDigest: 'e'.repeat(64),
 };
 const baseline = {
   sha: previous.sha,
   currentDeploymentId: previous.deploymentId,
   configurationDigest: previous.configurationDigest,
   schemaDigest: previous.schemaDigest,
+  tradeFxRuntimeDigest: previous.tradeFxRuntimeDigest,
+  tradeFxReporterDigest: previous.tradeFxReporterDigest,
 };
 const absent = { ledger_absent: true, objects_absent: true, route_absent: true };
 
