@@ -25,7 +25,7 @@ import { disputeQueueExtraCostProductName } from '../_disputeQueue.js';
 import { buyerInvoiceDueCandidates, buyerInvoiceDueDateInRange, resolvedBuyerInvoiceDueDate } from '../_buyerInvoiceDates.js';
 import { assertBuyerInvoiceReportConfirmation, buyerInvoiceReportConfirmation, submitBuyerInvoiceReportOnce } from '../_buyerInvoiceReportDelivery.js';
 import { scopeCollectionDocumentMetadata } from '../_salesforceDocumentAccess.js';
-import { isFinalBuyerInvoice, resolveBuyerFinancialAmount } from '../_buyerFinancialAmount.js';
+import { isBuyerCreditNote, isIssuedBuyerInvoice, projectBuyerReceivables, readBuyerInvoiceEvidence, readBuyerReceivables, resolveBuyerFinancialAmount } from '../_buyerFinancialAmount.js';
 import { buyerInvoiceEmailSettingsPatch, canonicalizeBuyerInvoiceEmail } from '../../src/lib/buyerInvoiceEmailSettings.js';
 import { buyerInvoiceDaysAhead, DEFAULT_BUYER_INVOICE_DAYS_AHEAD, overdueDisplayValue, overdueSeverity } from '../../src/lib/buyerInvoiceHorizon.js';
 import { earliestEtaDate, summarizeBuyerPaymentEvidence } from '../../src/lib/paymentCollectionEvidence.js';
@@ -4299,7 +4299,7 @@ async function buyerCollectionSalesforceState(stemIds, accessContext = null) {
     salesforceObjectFields({ objectName: 'Payment__c' }).catch(() => ({ fields: [] })),
   ]);
   const stemFieldNames = new Set((stemDescribe.fields || []).map((field) => field.name));
-  if (!stemFieldNames.has('Receivable_Balance__c')) {
+  if (!stemFieldNames.has('Receivable_Balance__c') || !stemFieldNames.has('Total_Invoice_Amount__c')) {
     throw appError('Payment Collections requires STEM__c.Receivable_Balance__c for live reconciliation.', 503);
   }
   const accountDescribe = stemFieldNames.has('Account__c')
@@ -4313,6 +4313,7 @@ async function buyerCollectionSalesforceState(stemIds, accessContext = null) {
     'Name',
     'CreatedDate',
     'Receivable_Balance__c',
+    'Total_Invoice_Amount__c',
     ...selectedFields(stemFieldNames, [
       'KeyStem__c',
       'Payment_Date__c',
@@ -4343,7 +4344,8 @@ async function buyerCollectionSalesforceState(stemIds, accessContext = null) {
     limit: 5000,
     softFail: false,
   })))).flat();
-  const stems = Object.fromEntries(stemRows.map((stem) => [stem.Id, stem]));
+  const verifiedStems = await readBuyerReceivables(stemRows, sfCompositeQueries);
+  const stems = Object.fromEntries(verifiedStems.map((stem) => [stem.Id, stem]));
 
   const paymentFields = paymentDescribe.fields || [];
   const paymentFieldNames = new Set(paymentFields.map((field) => field.name));
@@ -5744,13 +5746,24 @@ async function salesforceDescribeChildren(body) {
 async function salesforceTopBuyers(body = {}, req = null, accessContext = null) {
   const interofficeCondition = await interofficeStemAccessCondition(accessContext);
   const whereClause = interofficeCondition ? `WHERE ${interofficeCondition}` : '';
-  const rows = await sfQuery(`SELECT Account__r.Name buyer, SUM(Total_Invoice_Amount__c) total FROM stem__c ${whereClause} GROUP BY Account__r.Name ORDER BY SUM(Total_Invoice_Amount__c) DESC LIMIT 10`, { clean: true, softFail: true });
-  return {
-    buyers: (rows.records || []).map((r) => ({
-      name: r.buyer || 'Unknown',
-      total: r.total || 0,
-    })),
-  };
+  const candidateScope = combineWhereConditions([interofficeCondition,
+    "Id IN (SELECT STEM__c FROM Invoice__c WHERE Proforma__c = true AND Deprecated__c = false)"]);
+  const [totals, candidates] = await Promise.all([
+    sfQuery(`SELECT Account__r.Name buyer, SUM(Total_Invoice_Amount__c) total FROM STEM__c ${whereClause} GROUP BY Account__r.Name`),
+    sfQuery(`SELECT Id, Account__r.Name, Total_Invoice_Amount__c FROM STEM__c WHERE ${candidateScope}`, { clean: true, limit: 5000 }),
+  ]);
+  if (totals.totalSize !== totals.records.length || candidates.totalSize !== candidates.records.length) {
+    throw appError('Buyer totals could not be verified for the complete Dashboard scope.', 503);
+  }
+  const corrected = await readBuyerReceivables(candidates.records, sfCompositeQueries);
+  const byBuyer = new Map(totals.records.map(row => [row.buyer || null, Number(row.total || 0)]));
+  corrected.forEach((stem, index) => {
+    const buyer = stem.Account__r?.Name || null;
+    const delta = Number(stem.Total_Invoice_Amount__c || 0) - Number(candidates.records[index].Total_Invoice_Amount__c || 0);
+    byBuyer.set(buyer, (byBuyer.get(buyer) ?? 0) + delta);
+  });
+  return { buyers: Array.from(byBuyer, ([name, total]) => ({ name: name || 'Unknown', total }))
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)).slice(0, 10) };
 }
 
 async function queryRows(soql, { limit = 5000, softFail = false } = {}) {
@@ -8288,7 +8301,7 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
     buyerBrokerCommissionField
       ? decisionDashboardRowsForStemIds('STEM_Buyer_Broker__c', ['STEM__c', buyerBrokerCommissionField], stemIds)
       : Promise.resolve([]),
-    decisionDashboardRowsForStemIds('Invoice__c', ['Id', 'Name', 'STEM__c', 'Proforma__c', 'Deprecated__c', ...(monthlyInvoiceBasis ? ['Amount__c'] : [])], stemIds),
+    readBuyerInvoiceEvidence(pageStems, sfCompositeQueries),
     monthlyInvoiceBasis ? decisionDashboardRowsForStemIds('Supplier_Invoice__c', ['Id', 'STEM__c', 'Proforma__c', 'Invoice_Amount__c'], stemIds) : [],
     monthlyInvoiceBasis ? decisionDashboardRowsForStemIds('Commission_Invoice__c', ['STEM__c', 'Invoice_Amount__c'], stemIds) : [],
   ]) : [[], [], [], [], [], []];
@@ -8301,7 +8314,8 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
       : item)
     : [];
   const monthlyAmounts = monthlyInvoiceBasis
-    ? dashboardMonthlyInvoiceAmounts({ buyerInvoices, supplierInvoices, commissionInvoices, extraCosts: invoiceBasisExtraCosts,
+    ? dashboardMonthlyInvoiceAmounts({ buyerInvoices: buyerInvoices.filter(invoice =>
+      isIssuedBuyerInvoice(invoice) || invoice.Original_Invoice__c || isBuyerCreditNote(invoice)), supplierInvoices, commissionInvoices, extraCosts: invoiceBasisExtraCosts,
       lineItems: lineItems.map(item => ({ STEM__c: item.STEM__c, Cancelled__c: item.Cancelled__c, Supplier_Invoice__c: item.Supplier_Invoice__c,
         buyAmount: lineBuyAmount(item, !undeliveredStemIds.has(item.STEM__c)) })) })
     : null;
@@ -8309,12 +8323,12 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
   const lineByStem = new Map();
   const extraByStem = new Map();
   const buyerBrokerByStem = new Map();
-  const finalBuyerInvoiceStemIds = new Set(buyerInvoices.filter(isFinalBuyerInvoice).map((invoice) => invoice.STEM__c).filter(Boolean));
+  const financialStems = projectBuyerReceivables(pageStems, buyerInvoices);
   for (const item of lineItems) if (!item.Cancelled__c) lineByStem.set(item.STEM__c, [...(lineByStem.get(item.STEM__c) || []), item]);
   for (const item of extraCosts) if (!item.Cancelled__c) extraByStem.set(item.STEM__c, [...(extraByStem.get(item.STEM__c) || []), item]);
   for (const item of buyerBrokers) buyerBrokerByStem.set(item.STEM__c, (buyerBrokerByStem.get(item.STEM__c) || 0) + decisionDashboardNumber(item[buyerBrokerCommissionField]));
   let uomWarningCount = 0;
-  const rows = pageStems.map((stem) => {
+  const rows = financialStems.map((stem) => {
     const delivered = Boolean(stem.Delivery_Date__c);
     const lines = lineByStem.get(stem.Id) || [];
     const extras = extraByStem.get(stem.Id) || [];
@@ -8363,7 +8377,7 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
       };
     }, { sell: 0, uninvoicedBuy: 0, invoicedBuy: 0, sellOnlyUninvoiced: 0 });
     const calculatedBuyer = lineTotals.sell + extraTotals.sell;
-    const buyerResolution = resolveBuyerFinancialAmount({ salesforceAmount: decisionDashboardNullable(stem.Total_Invoice_Amount__c), calculatedAmount: calculatedBuyer, finalInvoiceIssued: finalBuyerInvoiceStemIds.has(stem.Id) });
+    const buyerResolution = resolveBuyerFinancialAmount({ salesforceAmount: decisionDashboardNullable(stem.Total_Invoice_Amount__c), calculatedAmount: calculatedBuyer, finalInvoiceIssued: stem._Buyer_Invoice_Issued });
     const buyer = buyerResolution.amount;
     const qlikSupplierCost = stem.QLIK_STEM_Line_Item_Total_Cost__c != null || stem.QLIK_Costs_Total_Cost__c != null
       ? decisionDashboardNumber(stem.QLIK_STEM_Line_Item_Total_Cost__c) + decisionDashboardNumber(stem.QLIK_Costs_Total_Cost__c)
@@ -8476,7 +8490,7 @@ async function loadDecisionDashboardScope(body = {}, req = null, accessContext =
       supplierProductRows,
       currency: dashboardCurrency(stem.CurrencyIsoCode), buyer, supplier, costs, brokerCommissions,
       buyerAmountSource: buyerResolution.source,
-      buyerInvoiceIssued: finalBuyerInvoiceStemIds.has(stem.Id),
+      buyerInvoiceIssued: stem._Buyer_Invoice_Issued,
       netPnl,
       supplierAllocations,
       volumeMt: lineTotals.volumeMt,
@@ -8714,7 +8728,7 @@ async function dashboardAnalyticsUncached(body = {}, req = null, accessContext =
 }
 
 async function cachedDecisionDashboard(handler, body, req, accessContext, ttlSeconds, loader, financeContext = null) {
-  const cachePayload = { ...body, cancellationFilterVersion: 2, ...(body.disputeOnly === true ? { disputeFilterVersion: 2 } : {}), ...(financeContext ? { financeVersion: 7, financeSnapshot: { revision: financeContext.settings.revision, asOfDate: financeContext.asOfDate } } : {}) };
+  const cachePayload = { ...body, buyerReceivableProjection: 1, cancellationFilterVersion: 2, ...(body.disputeOnly === true ? { disputeFilterVersion: 2 } : {}), ...(financeContext ? { financeVersion: 7, financeSnapshot: { revision: financeContext.settings.revision, asOfDate: financeContext.asOfDate } } : {}) };
   delete cachePayload.force;
   delete cachePayload.forceRefresh;
   delete cachePayload.refresh;
@@ -8922,6 +8936,8 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
   const allStemIds = [...new Set([...(allStemsRes.records || []).map((s) => s.Id), ...(monthlyStemsRes.records || []).map((s) => s.Id)])];
   const stemById = {};
   for (const stem of [...(allStemsRes.records || []), ...(monthlyStemsRes.records || [])]) stemById[stem.Id] = stem;
+  const financialStems = await readBuyerReceivables(Object.values(stemById), sfCompositeQueries);
+  for (const stem of financialStems) stemById[stem.Id] = stem;
   const monthlyMonthByStem = {};
   for (const stem of monthlyStemsRes.records || []) {
     const effectiveDate = stem.Delivery_Date__c || stem.Expected_Delivery_Date__c;
@@ -9158,7 +9174,9 @@ async function salesforceDashboardFilteredUncached(body, req = null, accessConte
 
   const calculateStem = (stem) => {
     const calculatedBuyer = (lineItemSellByStem[stem.Id] || 0) + (extraCostSellByStem[stem.Id] || 0);
-    const buyer = !stem.Delivery_Date__c && calculatedBuyer > 0 ? calculatedBuyer : stem[bf];
+    const posted = stemById[stem.Id];
+    const buyer = posted?._Buyer_Invoice_Issued || stem.Delivery_Date__c || calculatedBuyer <= 0
+      ? posted?.[bf] ?? stem[bf] : calculatedBuyer;
     const invoicedSupplier = stem[sf2] ?? 0;
     const supplierLineBuy = supplierLineBuyByStem[stem.Id] || 0;
     const uninvoicedSupplierLineBuy = uninvoicedSupplierLineBuyByStem[stem.Id] || 0;
@@ -9493,7 +9511,7 @@ async function salesforceDashboardFilteredFull(body, req = null, accessContext =
     cachePayload.serverWhereHash = createHash('sha256').update(internalOptions.serverWhere).digest('hex');
   }
   const cached = await cachedSalesforceValue({
-    namespace: `salesforce-dashboard-${mode}`,
+    namespace: `salesforce-dashboard-issued-invoices-${mode}`,
     ttlSeconds: 60,
     payload: cachePayload,
     tags: ['salesforce:dashboard', `salesforce:dashboard:${mode}`, 'salesforce:stem'],
@@ -9783,7 +9801,7 @@ async function stemPnlFull(body, req = null, accessContext = null) {
 
   const stemIds = stems.map((s) => s.Id);
   const idChunks = chunkIds(stemIds);
-  const [lineItemArrays, buyerBrokerArrays, extraCostArrays, buyerInvoiceArrays] = await Promise.all([
+  const [lineItemArrays, buyerBrokerArrays, extraCostArrays, financialStems] = await Promise.all([
     Promise.all(
       idChunks.map((chunk) => {
         const inList = chunk.map((id) => `'${id}'`).join(',');
@@ -9826,16 +9844,12 @@ async function stemPnlFull(body, req = null, accessContext = null) {
         );
       }),
     ),
-    Promise.all(idChunks.map((chunk) => queryRows(
-      `SELECT Id, Name, STEM__c, Proforma__c, Deprecated__c FROM Invoice__c WHERE STEM__c IN (${chunk.map((id) => `'${id}'`).join(',')}) LIMIT 5000`,
-      { limit: 5000, softFail: true },
-    ))),
+    readBuyerReceivables(stems, sfCompositeQueries),
   ]);
 
   const lineItems = lineItemArrays.flat();
   const buyerBrokerItems = buyerBrokerArrays.flat();
   const extraCosts = extraCostArrays.flat();
-  const finalBuyerInvoiceStemIds = new Set(buyerInvoiceArrays.flat().filter(isFinalBuyerInvoice).map((invoice) => invoice.STEM__c).filter(Boolean));
   const stemById = Object.fromEntries(stems.map((stem) => [stem.Id, stem]));
   const byId = {};
   const initStem = (id) => {
@@ -9888,10 +9902,10 @@ async function stemPnlFull(body, req = null, accessContext = null) {
     if (!ec.Supplier_Invoice__c && buy === 0 && sell > 0) byId[ec.STEM__c].sellOnlyExtraSell += sell;
   }
 
-  const rows = stems.map((s) => {
+  const rows = financialStems.map((s) => {
     const agg = byId[s.Id] || {};
     const calculatedBuyer = (agg.buyerLineSell ?? 0) + (agg.extraCostSell ?? 0);
-    const buyerResolution = resolveBuyerFinancialAmount({ salesforceAmount: s.Total_Invoice_Amount__c, calculatedAmount: calculatedBuyer, finalInvoiceIssued: finalBuyerInvoiceStemIds.has(s.Id) });
+    const buyerResolution = resolveBuyerFinancialAmount({ salesforceAmount: s.Total_Invoice_Amount__c, calculatedAmount: calculatedBuyer, finalInvoiceIssued: s._Buyer_Invoice_Issued });
     const buyer = buyerResolution.amount ?? 0;
     const supplierBase = (s.Total_Invoiced_Amount_From_Suppliers__c ?? 0) + (agg.hasSupplierInvoice ? (agg.uninvoicedSupplierLineBuy ?? 0) : (agg.supplierLineBuy ?? 0));
     const rawSupplier = supplierBase + (agg.extraCostBuy ?? 0);
@@ -9911,7 +9925,7 @@ async function stemPnlFull(body, req = null, accessContext = null) {
       Delivery_Date: s.Delivery_Date__c,
       Expected_Delivery_Date: s.Expected_Delivery_Date__c,
       Buyer: s['Account__r']?.Name ?? null,
-      Buyer_Invoice: buyer || null,
+      Buyer_Invoice: buyerResolution.amount,
       Buyer_Invoice_Source: buyerResolution.source,
       Supplier_Invoice: supplier || null,
       Supplier_Broker_Name: agg.suppBrokerName || null,
@@ -10053,7 +10067,8 @@ async function salesforceBuyerInvoicesSnapshot(body, req = null, accessContext =
     { limit: rowLimit, softFail: true },
   );
 
-  const stemsInRange = stems.map((stem) => ({ stem, dueDate: buyerInvoiceDueDateInRange(stem, dueThrough) }))
+  const financialStems = await readBuyerReceivables(stems, sfCompositeQueries);
+  const stemsInRange = financialStems.map((stem) => ({ stem, dueDate: buyerInvoiceDueDateInRange(stem, dueThrough) }))
     .filter(({ dueDate }) => dueDate);
   const stemIds = stemsInRange.map(({ stem }) => stem.Id);
   const traderByStem = {};
@@ -10342,7 +10357,7 @@ async function salesforceBuyerInvoicesDue(body, req = null, accessContext = null
   const thresholdState = await loadPaymentCollectionThresholds(safeSupabaseAdminClient());
   const thresholdCacheKey = paymentCollectionThresholdCacheKey(thresholdState);
   const cached = await cachedSalesforceValue({
-    namespace: 'salesforce-buyer-invoices-v2',
+    namespace: 'salesforce-buyer-invoices-v3',
     ttlSeconds: 60,
     payload: { daysAhead, thresholdCacheKey, paymentDataReliableFrom: PAYMENT_DATA_RELIABLE_FROM },
     tags: ['salesforce:buyer-invoices', 'salesforce:stem', 'salesforce:account'],
@@ -11685,7 +11700,8 @@ async function incomingBuyerCiaInvoices({ thresholdState, accessContext = null }
   `,
     { limit: 1000, softFail: true },
   );
-  const stemIds = stems.map((stem) => stem.Id).filter(Boolean);
+  const financialStems = await readBuyerReceivables(stems, sfCompositeQueries);
+  const stemIds = financialStems.map((stem) => stem.Id).filter(Boolean);
   if (!stemIds.length) return [];
 
   const traderByStem = {};
@@ -11764,7 +11780,7 @@ async function incomingBuyerCiaInvoices({ thresholdState, accessContext = null }
     calculatedByStem[item.STEM__c] = (calculatedByStem[item.STEM__c] || 0) + extraSellAmount(item, !!stem?.Delivery_Date__c);
   }
 
-  return stems.filter((stem) => {
+  return financialStems.filter((stem) => {
     if (stem.Receivable_Balance__c == null) return true;
     return !paymentCollectionBalanceIsSettled(
       stem.Receivable_Balance__c,
@@ -11773,7 +11789,8 @@ async function incomingBuyerCiaInvoices({ thresholdState, accessContext = null }
   }).map((stem) => {
     const account = stem['Account__r'] || {};
     const traderInfo = traderByStem[stem.Id] || {};
-    const calculatedAmount = calculatedByStem[stem.Id] > 0 ? calculatedByStem[stem.Id] : incomingPaymentNumber(stem.Total_Invoice_Amount__c);
+    const calculatedAmount = stem._Buyer_Invoice_Issued || !(calculatedByStem[stem.Id] > 0)
+      ? incomingPaymentNumber(stem.Total_Invoice_Amount__c) : calculatedByStem[stem.Id];
     return {
       id: stem.Id,
       stemId: stem.Id,
@@ -11921,7 +11938,7 @@ async function incomingPaymentsListSnapshot(body, req = null, accessContext = nu
         };
       }),
     );
-    for (const stem of stemChunks.flat()) stemMap[stem.Id] = stem;
+    for (const stem of await readBuyerReceivables(stemChunks.flat(), sfCompositeQueries)) stemMap[stem.Id] = stem;
   }
   let brokerCommissionGroupsByStem = {};
   let lineItemsByStem = {};
@@ -12251,7 +12268,7 @@ async function incomingPaymentsList(body, req = null, accessContext = null) {
   const dateTo = dateOnly(body.dateTo || body.date_to || today);
   const limit = Math.max(100, Math.min(Number(body.limit) || 5000, 10000));
   const { value: snapshot } = await cachedSalesforceValue({
-    namespace: 'incoming-payments',
+    namespace: 'incoming-payments-issued-invoices',
     payload: { dateFrom, dateTo, limit, thresholds: paymentCollectionThresholdCacheKey(settings), paymentDataReliableFrom: PAYMENT_DATA_RELIABLE_FROM },
     ttlSeconds: 60,
     tags: ['salesforce:incoming-payments', 'salesforce:stem', 'salesforce:account', 'salesforce:object:Payment__c', 'salesforce:object:Supplier_Invoice__c'],
@@ -12668,7 +12685,7 @@ async function incomingPaymentInterestCalculation(body = {}, accessContext = nul
   `,
     { limit: 1, softFail: true },
   );
-  const stem = stemRows[0];
+  const [stem] = await readBuyerReceivables(stemRows, sfCompositeQueries);
   if (!stem) throw appError('STEM was not found in Salesforce.', 404);
   if (!isPaymentDataReliableStem(stem)) {
     throw appError('This STEM is settled legacy data. Late-payment interest actions are unavailable before 1 Jan 2026.', 409);
@@ -14763,16 +14780,16 @@ async function salesforceDisputeStems(body, req = null, accessContext = null) {
     { limit, softFail: true },
   );
 
-  const stemIds = rows.map((stem) => stem.Id).filter(Boolean);
+  const financialRows = await readBuyerReceivables(rows, sfCompositeQueries);
+  const stemIds = financialRows.map((stem) => stem.Id).filter(Boolean);
   const lineItemsByStem = {};
   const extraCostsByStem = {};
   const supplierInvoicesByStem = {};
   const supplierInvoicePayableByStem = {};
   const supplierPaymentsByInvoice = {};
-  const finalBuyerInvoiceStemIds = new Set();
 
   if (stemIds.length) {
-    const [lineItemArrays, extraCostArrays, supplierInvoiceArrays, buyerInvoiceArrays] = await Promise.all([
+    const [lineItemArrays, extraCostArrays, supplierInvoiceArrays] = await Promise.all([
       compositeQueryRows(
         chunkIds(stemIds).map((chunk) => {
           const inList = chunk.map((id) => `'${escapeSoql(id)}'`).join(',');
@@ -14829,14 +14846,9 @@ async function salesforceDisputeStems(body, req = null, accessContext = null) {
             }),
           )
         : Promise.resolve([]),
-      compositeQueryRows(chunkIds(stemIds).map((chunk) => ({
-        soql: `SELECT Id, Name, STEM__c, Proforma__c, Deprecated__c FROM Invoice__c WHERE STEM__c IN (${chunk.map((id) => `'${escapeSoql(id)}'`).join(',')}) LIMIT 5000`,
-        limit: 5000,
-        softFail: true,
-      }))),
+
     ]);
 
-    for (const invoice of buyerInvoiceArrays.flat().filter(isFinalBuyerInvoice)) if (invoice.STEM__c) finalBuyerInvoiceStemIds.add(invoice.STEM__c);
 
     for (const item of lineItemArrays.flat()) {
       if (!item.STEM__c) continue;
@@ -14901,7 +14913,7 @@ async function salesforceDisputeStems(body, req = null, accessContext = null) {
   }
 
   return {
-    rows: rows
+    rows: financialRows
       .filter((stem) => !hasDisputeStatus || !['no dispute', 'no disputes'].includes(String(stem.Dispute_Status__c || '').toLowerCase()))
       .map((stem) => {
         const stemHasDelivery = !!stem.Delivery_Date__c;
@@ -15046,7 +15058,7 @@ async function salesforceDisputeStems(body, req = null, accessContext = null) {
         const supplierOverstatement = qlikSupplierCost == null ? 0 : rawSupplier - qlikSupplierCost;
         const calculatedSupplierInvoice = unmatchedSellOnlyExtra > 0 && supplierOverstatement > 0 && supplierOverstatement <= unmatchedSellOnlyExtra + 0.05 ? qlikSupplierCost : rawSupplier;
         const calculatedBuyerInvoice = lineSellTotal + extraSellTotal;
-        const buyerInvoiceResolution = resolveBuyerFinancialAmount({ salesforceAmount: stem.Total_Invoice_Amount__c, calculatedAmount: calculatedBuyerInvoice, finalInvoiceIssued: finalBuyerInvoiceStemIds.has(stem.Id) });
+        const buyerInvoiceResolution = resolveBuyerFinancialAmount({ salesforceAmount: stem.Total_Invoice_Amount__c, calculatedAmount: calculatedBuyerInvoice, finalInvoiceIssued: stem._Buyer_Invoice_Issued });
         const buyerInvoiceAmount = buyerInvoiceResolution.amount;
         const stemBasePnl = buyerInvoiceAmount == null ? null : Number(buyerInvoiceAmount || 0) - Number(calculatedSupplierInvoice || 0);
         const supplierInvoicePayable = supplierInvoicePayableByStem[stem.Id];
@@ -16314,7 +16326,7 @@ async function disputeBetaList(body = {}, req, accessContext = null) {
   const { client, profile } = accessContext || (await requireActiveUser(req));
   const limit = body.limit || 10000;
   const cached = await cachedSalesforceValue({
-    namespace: 'salesforce-dispute-queue',
+    namespace: 'salesforce-dispute-queue-issued-invoices',
     ttlSeconds: 30,
     payload: { limit },
     tags: ['salesforce:disputes', 'salesforce:stem', 'salesforce:account'],
@@ -17569,7 +17581,7 @@ async function salesforceStemDetailUncached(body, req = null, accessContext = nu
   assertStemReadRequest(body);
   const actualStemId = await resolveStemId(body.stemId, accessContext);
 
-  const [recordRaw, lineItems, extraCosts, buyerBrokers, buyerInvoices] = await Promise.all([
+  const [nativeStem, lineItems, extraCosts, buyerBrokers, buyerInvoices] = await Promise.all([
     sfRequest(`/sobjects/stem__c/${actualStemId}`).then(cleanRecord),
     loadStemDetailLineItems(actualStemId, {
       query: queryRows,
@@ -17585,8 +17597,9 @@ async function salesforceStemDetailUncached(body, req = null, accessContext = nu
     }),
     queryRows(`SELECT Id, Name, Description__c, Product2Id__c, Product2Id__r.Name, Product2Id__r.Family, Supplier_Name__c, Quantity__c, Quantity_Delivered_Per_BDN__c, Quantity_in_MT__c, Quantity_Range_Max__c, Is_Quantity_Range__c, Fixed__c, Unit_Price__c, Unit_Cost__c, Line_Total__c, Line_Total_Buy__c, Supplier_Invoice__c, Supplier_Issued__c, Payment_Term__c, Cancelled__c FROM STEM_Extra_Cost__c WHERE STEM__c = '${actualStemId}' ORDER BY CreatedDate ASC`, { softFail: false }),
     queryRows(`SELECT Id, STEM__c, Buyer_Broker__c, Refcode_Index__c, Exported__c FROM STEM_Buyer_Broker__c WHERE STEM__c = '${actualStemId}' ORDER BY CreatedDate ASC`, { softFail: false }),
-    queryRows(`SELECT Id, Name, STEM__c, Proforma__c, Deprecated__c, Amount__c FROM Invoice__c WHERE STEM__c = '${actualStemId}' ORDER BY CreatedDate ASC`, { softFail: false }),
+    queryRows(`SELECT Id, Name, STEM__c, Proforma__c, Deprecated__c, Amount__c, Original_Invoice__c, File__c FROM Invoice__c WHERE STEM__c = '${actualStemId}' ORDER BY CreatedDate ASC`, { softFail: false }),
   ]);
+  const [recordRaw] = projectBuyerReceivables([nativeStem], buyerInvoices);
   const supplierInvoiceIds = [...new Set([...lineItems.map((item) => item.Supplier_Invoice__c), ...extraCosts.map((item) => item.Supplier_Invoice__c)].filter(isSalesforceId))];
   const supplierInvoiceNameMap = await namesByIds('Supplier_Invoice__c', supplierInvoiceIds);
   const supplierInvoiceSupplierNameMap = {};
@@ -17811,7 +17824,7 @@ async function salesforceStemDetailUncached(body, req = null, accessContext = nu
     return sum + extraSellAmount(ec, stemHasDelivery);
   }, 0);
   const calculatedUndatedBuyerInvoice = calculatedLineItemSell + calculatedExtraCostSell;
-  const buyerInvoiceResolution = resolveBuyerFinancialAmount({ salesforceAmount: recordRaw.Total_Invoice_Amount__c, calculatedAmount: calculatedUndatedBuyerInvoice, finalInvoiceIssued: buyerInvoices.some(isFinalBuyerInvoice) });
+  const buyerInvoiceResolution = resolveBuyerFinancialAmount({ salesforceAmount: recordRaw.Total_Invoice_Amount__c, calculatedAmount: calculatedUndatedBuyerInvoice, finalInvoiceIssued: recordRaw._Buyer_Invoice_Issued });
   const calculatedSupplierInvoice = payableAmountCandidates[0] ?? 0;
   const record = {
     ...recordRaw,
@@ -17822,7 +17835,7 @@ async function salesforceStemDetailUncached(body, req = null, accessContext = nu
     }),
     Total_Invoice_Amount__c: buyerInvoiceResolution.amount,
     _Buyer_Invoice_Amount_Source: buyerInvoiceResolution.source,
-    _Buyer_Invoice_Issued: buyerInvoices.some(isFinalBuyerInvoice),
+    _Buyer_Invoice_Issued: recordRaw._Buyer_Invoice_Issued,
     _Supplier_Invoice_Amount: calculatedSupplierInvoice,
     _Buyer_Pay_Term_Date: paymentReliability.reliable
       ? resolvedBuyerInvoiceDueDate(recordRaw)
@@ -17859,7 +17872,7 @@ async function salesforceStemDetailFull(body, req = null, accessContext = null) 
   assertStemReadRequest(body);
   const stemId = String(body?.stemId || '').trim();
   const cached = await cachedSalesforceValue({
-    namespace: 'salesforce-stem-detail-v4-native-prices',
+    namespace: 'salesforce-stem-detail-v5-issued-invoices',
     ttlSeconds: 15,
     payload: { stemId },
     tags: ['salesforce:stem', `salesforce:stem:${stemId}`],

@@ -5,7 +5,7 @@ const accountId = '001000000000001AAA';
 const stemId = 'a00000000000001AAA';
 const schemas = {
   STEM__c: ['Id','Account__c','CreatedDate','Delivery_Date__c','Expected_Delivery_Date__c','CurrencyIsoCode','Total_Invoice_Amount__c','QLIK_Receivable_Balance__c'],
-  Invoice__c: ['Id','Name','STEM__c','CreatedDate','Amount__c','Invoice_Due_Date__c','CurrencyIsoCode','Proforma__c','Deprecated__c'],
+  Invoice__c: ['Id','Name','STEM__c','CreatedDate','Amount__c','Invoice_Due_Date__c','CurrencyIsoCode','Proforma__c','Deprecated__c','Original_Invoice__c','File__c'],
   Payment__c: ['Id','STEM__c','Account__c','Amount__c','Date__c','CurrencyIsoCode','RecordTypeId','Supplier_Invoice__c','Is_Deposit__c','Is_Volume_Discount__c','Commission_Invoice__c'],
 };
 const describe = async (object) => ({ fields: schemas[object].map((name) => ({ name })) });

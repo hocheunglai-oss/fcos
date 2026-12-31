@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
-import { isFinalBuyerInvoice, resolveBuyerFinancialAmount } from '../api/_buyerFinancialAmount.js';
+import { readBuyerReceivables, resolveBuyerFinancialAmount } from '../api/_buyerFinancialAmount.js';
 import {
   financialQuantityLabel,
   financialQuantityValue,
@@ -111,7 +111,12 @@ test('STEM P&L uses fixed extra-cost totals before delivery and keeps ordered pr
     'stemPnlFull',
   ].join('\n'), {
     financialQuantity: financialQuantityValue,
-    isFinalBuyerInvoice,
+    readBuyerReceivables,
+    sfCompositeQueries: async batches => batches.map(({ soql, softFail }) => {
+      assert.match(soql, /FROM Invoice__c/);
+      assert.equal(softFail, false);
+      return { records: [], totalSize: 0 };
+    }),
     resolveBuyerFinancialAmount,
     salesforceObjectFields: async () => ({ fields: [] }),
     buildDashboardDateScopeWhere: () => '',

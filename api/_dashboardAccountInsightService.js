@@ -1,3 +1,4 @@
+import { projectBuyerReceivables } from './_buyerFinancialAmount.js';
 import { koreaDeskDescribeCacheVersion, normalizeKoreaDeskMode, koreaDeskMatches, requireKoreaDeskField } from './_koreaDeskScope.js';
 import { chunkIds, getApiVersion, getInstanceUrl, sfCompositeQueries, sfQuery, sfRequest } from './_salesforce.js';
 import { getOrLoadRuntimeCache } from './_runtimeCache.js';
@@ -559,7 +560,7 @@ async function queryBuyerInvoices(stemIds, fields, invoiceValuation, query = sfC
     if (invoiceValuation) throw invoiceValuationSchemaError();
     return [];
   }
-  const baseFields = selected(fields, ['Id', 'Name', 'STEM__c', 'Amount__c', 'CurrencyIsoCode', 'Invoice_Date__c', 'Proforma__c', 'Deprecated__c', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c', 'LastModifiedDate']);
+  const baseFields = selected(fields, ['Id', 'Name', 'STEM__c', 'Amount__c', 'CurrencyIsoCode', 'Invoice_Date__c', 'Proforma__c', 'Deprecated__c', 'File__c', 'Original_Invoice__c', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c', 'LastModifiedDate']);
   const selectFields = [...new Set([...baseFields, ...selectInvoiceValuationFields(fields, 'buyer', invoiceValuation)])];
   const rows = await queryChildren(stemIds, selectFields, 'Invoice__c', 50_000, query);
   if (!invoiceValuation) return rows;
@@ -727,7 +728,8 @@ async function loadSalesforceDataset({ accountId, role, entityType, includedAcco
   const extraFields = fieldMap(extraDescribe);
   const buyerBrokerFields = fieldMap(buyerBrokerDescribe);
   const buyerInvoiceFields = fieldMap(buyerInvoiceDescribe);
-  if (!buyerInvoiceFields.has('STEM__c') || !buyerInvoiceFields.has('Proforma__c') || !buyerInvoiceFields.has('Deprecated__c')) throw serviceError('Issued Buyer Invoice evidence is unavailable. Refresh after invoice access is restored.', 503, 'ACCOUNT_INSIGHT_BUYER_INVOICE_SCHEMA');
+  if (!['STEM__c', 'Amount__c', 'Proforma__c', 'Deprecated__c', 'File__c', 'Original_Invoice__c']
+    .every(field => buyerInvoiceFields.has(field))) throw serviceError('Issued Buyer Invoice evidence is unavailable. Refresh after invoice access is restored.', 503, 'ACCOUNT_INSIGHT_BUYER_INVOICE_SCHEMA');
   const invoiceFields = fieldMap(invoiceDescribe);
   const paymentFields = fieldMap(paymentDescribe);
   const buyerLookup = stemFields.get('Account__c');
@@ -778,6 +780,7 @@ async function loadSalesforceDataset({ accountId, role, entityType, includedAcco
     _Buyer_Broker_Name: buyerBrokerConfig.relationshipName ? row[buyerBrokerConfig.relationshipName]?.Name || null : null,
     _Buyer_Broker_CL_Key: buyerBrokerConfig.relationshipName ? row[buyerBrokerConfig.relationshipName]?.Company_Code__c || null : null,
   }));
+  const financialStems = projectBuyerReceivables([...current.records, ...previous.records], buyerInvoices);
   const currentIds = new Set(current.records.map((stem) => stem.Id));
   const previousIds = new Set(previous.records.map((stem) => stem.Id));
   const reliableStems = current.records.filter(isPaymentDataReliableStem);
@@ -821,9 +824,9 @@ async function loadSalesforceDataset({ accountId, role, entityType, includedAcco
     availableRoles: unique(availableRoles),
     period,
     scopeAccounts: scope.accounts,
-    stems: current.records,
+    stems: financialStems.slice(0, current.records.length),
     matchedStemCount: current.totalSize,
-    previousStems: previous.records,
+    previousStems: financialStems.slice(current.records.length),
     lineItems: lineItems.filter((row) => currentIds.has(row.STEM__c)),
     previousLineItems: lineItems.filter((row) => previousIds.has(row.STEM__c)),
     extraCosts: extraCosts.filter((row) => currentIds.has(row.STEM__c)),
@@ -1079,7 +1082,7 @@ export async function loadDashboardAccountInsight({ body = {}, accessContext, fo
   const cachePayload = { accountId: idKey(accountId), role, entityType, includedAccountIds, period, paymentEvidence, ...(invoiceValuation ? { invoiceValuation } : {}) };
   const cached = await getOrLoadRuntimeCache({
     namespace: 'salesforce-dashboard-account-insight',
-    version: '7-korea-desk-membership',
+    version: '8-issued-buyer-invoice',
     accessScope: interoffice ? 'interoffice' : 'standard',
     apiVersion: `${getApiVersion()}@${getInstanceUrl()}`,
     payload: cachePayload,

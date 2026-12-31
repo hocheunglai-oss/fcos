@@ -44,3 +44,43 @@ test('Dashboard, P&L, disputes, and STEM detail no longer use Delivery Date as i
   assert.doesNotMatch(source, /!stem\.Delivery_Date__c\s*&&\s*calculatedBuyerInvoice/);
   assert.doesNotMatch(source, /!recordRaw\.Delivery_Date__c\s*&&\s*calculatedUndatedBuyerInvoice/);
 });
+
+test('verified issued buyer amounts replace proformas and keep signed credits and offsets', async () => {
+  const { projectBuyerReceivables } = await import('../api/_buyerFinancialAmount.js');
+  const stem = { Id: 'a0H000000000001', Total_Invoice_Amount__c: 186924, Receivable_Balance__c: 93396 };
+  const doc = (number, fields) => ({
+    Id: `a0K00000000000${number}`, STEM__c: stem.Id, Proforma__c: false, Deprecated__c: false, Original_Invoice__c: null, File__c: null, ...fields,
+  });
+  const proforma = doc(1, { Amount__c: 93528, Proforma__c: true });
+  const issued = doc(2, { Amount__c: 93396, File__c: 'issued' });
+  const credit = doc(3, { Amount__c: -75, Original_Invoice__c: issued.Id });
+  const deprecated = doc(4, { Amount__c: 25000, Deprecated__c: true });
+  assert.deepEqual(projectBuyerReceivables([stem], [proforma, issued, deprecated]), [{
+    ...stem, Total_Invoice_Amount__c: 93396, Receivable_Balance__c: -132, _Buyer_Invoice_Issued: true,
+  }]);
+  assert.deepEqual(projectBuyerReceivables([{ ...stem, Total_Invoice_Amount__c: 186849, Receivable_Balance__c: 93321 }],
+    [proforma, issued, credit])[0].Receivable_Balance__c, -207);
+  const zero = projectBuyerReceivables([{ ...stem, Total_Invoice_Amount__c: 93528 }],
+    [proforma, { ...issued, Amount__c: 0 }])[0];
+  assert.equal(zero.Total_Invoice_Amount__c, 0);
+  assert.equal(zero._Buyer_Invoice_Issued, true);
+  const draft = projectBuyerReceivables([stem], [proforma, { ...issued, File__c: null }])[0];
+  assert.equal(draft.Total_Invoice_Amount__c, 93528);
+  assert.equal(draft._Buyer_Invoice_Issued, false);
+  const { File__c: _file, ...incompleteFinal } = issued;
+  assert.throws(() => projectBuyerReceivables([stem], [proforma, incompleteFinal]),
+    { code: 'BUYER_RECEIVABLE_EVIDENCE_INCOMPLETE' });
+  assert.throws(() => projectBuyerReceivables([{ ...stem, Total_Invoice_Amount__c: 1 }], [issued, proforma]),
+    { code: 'BUYER_RECEIVABLE_EVIDENCE_INCOMPLETE' });
+});
+
+test('receivable reads reject incomplete batches and never query a STEM outside the admitted scope', async () => {
+  const { readBuyerReceivables } = await import('../api/_buyerFinancialAmount.js');
+  const stem = { Id: 'a0H000000000001', Total_Invoice_Amount__c: 0 };
+  await assert.rejects(readBuyerReceivables([stem], async ([batch]) => {
+    assert.match(batch.soql, /STEM__c IN \('a0H000000000001'\)/);
+    assert.doesNotMatch(batch.soql, /\bLIMIT\b/);
+    assert.equal(batch.softFail, false);
+    return [{ records: [], totalSize: 1 }];
+  }), { code: 'BUYER_RECEIVABLE_EVIDENCE_INCOMPLETE' });
+});

@@ -779,9 +779,9 @@ function buildStemFinancialRow(stem, context) {
   const sellOnlyUninvoicedExtra = activeExtraCosts.filter((item) => !item.Supplier_Invoice__c && Math.abs(extraBuyAmount(item, stemHasDelivery)) <= ZERO_TOLERANCE).reduce((sum, item) => sum + extraSellAmount(item, stemHasDelivery), 0);
   const salesforceBuyerAmount = number(stem.Total_Invoice_Amount__c);
   const estimatedBuyerAmount = lineSell + extraSell;
-  const finalInvoiceIssued = context.buyerInvoiceStateKnown
+  const finalInvoiceIssued = stem._Buyer_Invoice_Issued ?? (context.buyerInvoiceStateKnown
     ? context.finalBuyerInvoiceStemIds.has(stem.Id)
-    : salesforceBuyerAmount != null && Math.abs(salesforceBuyerAmount) > ZERO_TOLERANCE;
+    : salesforceBuyerAmount != null && Math.abs(salesforceBuyerAmount) > ZERO_TOLERANCE);
   const buyerResolution = resolveBuyerFinancialAmount({
     salesforceAmount: salesforceBuyerAmount,
     calculatedAmount: estimatedBuyerAmount,

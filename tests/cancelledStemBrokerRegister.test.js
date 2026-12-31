@@ -1,3 +1,4 @@
+import { projectBuyerReceivables } from '../api/_buyerFinancialAmount.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -124,7 +125,7 @@ async function detail(lines, { pricingFields = [], staged = false } = {}) {
     resolveViaQuery: async () => 'Broker', financialQuantity: financialQuantityValue,
     lineSellAmount: (item) => item.Total_Price__c || 0, lineBuyAmount: (item) => item.Total_Cost__c || 0,
     extraSellAmount: () => 0, extraBuyAmount: () => 0,
-    isFinalBuyerInvoice: () => false, resolveBuyerFinancialAmount: ({ salesforceAmount }) => ({ amount: salesforceAmount, source: 'Salesforce' }),
+    projectBuyerReceivables, resolveBuyerFinancialAmount: ({ salesforceAmount }) => ({ amount: salesforceAmount, source: 'Salesforce' }),
     resolvedBuyerInvoiceDueDate: () => null, paymentDataReliabilityMetadata: () => ({}),
   });
   const result = await handler({ stemId });
@@ -156,7 +157,7 @@ test('actual detail cache namespaces prevent reuse of old unfiltered server proj
     cachedSalesforceValue, PAYMENT_DATA_RELIABLE_FROM: '2026-01-01', salesforceBrokerRegisterUncached: () => { throw Error('Unexpected loader'); },
   });
   await detailFull({ stemId }); await registerFull({});
-  assert.deepEqual(namespaces, ['salesforce-stem-detail-v4-native-prices', 'salesforce-broker-register-v2-active-lines']);
+  assert.deepEqual(namespaces, ['salesforce-stem-detail-v5-issued-invoices', 'salesforce-broker-register-v2-active-lines']);
 });
 
 test('actual detail reads complete side-specific native price fields in the existing scoped query', async () => {
