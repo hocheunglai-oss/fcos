@@ -4,7 +4,7 @@ import { pendingOperations, validateChain } from './journal.mjs';
 import { verifyWeeklyConfigurationLineage } from './nom-b-weekly-activation/configuration-lineage.mjs';
 import { alignedNomBPilotStage, decemberDashboardPilotRecoveryId, nomBDisabledFilingCandidate, nomBRevisionStage } from './routine-reporter-scope.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
-  ALIGNED_NOM_B_PILOT_LIVE, NOM_B_REVISION_STAGE_LIVE, REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation, isHkAgentChargeReview, isGmDirectChargeReview, isAlignedNomBPilotStage, HK_AGENT_CHARGES_LIVE,
+  ALIGNED_NOM_B_PILOT_LIVE, NOM_B_REVISION_STAGE_LIVE, REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation, isHkAgentChargeReview, isGmDirectChargeReview, isIssuedReceivableFollowup, isAlignedNomBPilotStage, HK_AGENT_CHARGES_LIVE,
   FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
   BUYER_SCOPE_RELEASE, isBuyerScopeContinuation,
@@ -411,7 +411,7 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     // configuration digests. Only this identified edge can carry both pins.
     let predecessorConfiguration = configurationDigest;
     if (requiresKenNomB) predecessorConfiguration = KEN_NOM_B_WEEKLY_LIVE.configurationDigest;
-    if (successor.candidate.sha === nomBRevisionStage.candidate.sha) {
+    if (successor.candidate.sha === nomBRevisionStage.candidate.sha || isIssuedReceivableFollowup(successor)) {
       requireCondition(isGmDirectChargeReview(original)
         && configurationDigest === NOM_B_REVISION_STAGE_LIVE.configurationDigest, error);
       predecessorConfiguration = ALIGNED_NOM_B_PILOT_LIVE.configurationDigest;
