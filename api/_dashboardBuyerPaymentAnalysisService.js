@@ -1,3 +1,4 @@
+import { isBuyerCreditNote, isIssuedBuyerInvoice, projectBuyerReceivables } from './_buyerFinancialAmount.js';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { buildDashboardBuyerPaymentAnalysis } from './_dashboardBuyerPaymentAnalysis.js';
 
@@ -67,7 +68,7 @@ export async function loadDashboardBuyerPaymentAnalysis({ scopedStemIds, complet
   const [stem, invoice, payment] = await Promise.all(['STEM__c', 'Invoice__c', 'Payment__c'].map((object) => readProvider(() => describe(object))));
   const stemSelect = fields(stem, ['Id', 'Account__c', 'CreatedDate', 'Delivery_Date__c', 'Expected_Delivery_Date__c', 'Total_Invoice_Amount__c', 'QLIK_Receivable_Balance__c'], ['CurrencyIsoCode', 'Status__c']);
   stemSelect.push('Account__r.Name');
-  const invoiceSelect = fields(invoice, ['Id', 'Name', 'STEM__c', 'CreatedDate', 'Amount__c', 'Invoice_Due_Date__c', 'Proforma__c', 'Deprecated__c'], ['CurrencyIsoCode', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c', 'FX_Valuation_Basis__c']);
+  const invoiceSelect = fields(invoice, ['Id', 'Name', 'STEM__c', 'CreatedDate', 'Amount__c', 'Invoice_Due_Date__c', 'Proforma__c', 'Deprecated__c', 'Original_Invoice__c', 'File__c'], ['CurrencyIsoCode', 'Is_Credit_Note__c', 'Credit_Note__c', 'CreditNote__c', 'FX_Valuation_Basis__c']);
   const paymentSelect = fields(payment, ['Id', 'STEM__c', 'Account__c', 'Amount__c', 'Date__c', 'RecordTypeId', 'Supplier_Invoice__c', 'Is_Deposit__c', 'Is_Volume_Discount__c', 'Commission_Invoice__c'], ['CurrencyIsoCode', 'Status__c', 'Payment_Status__c']);
   paymentSelect.push('RecordType.DeveloperName', 'RecordType.Name');
   const references = (payment.fields || []).filter((field) => field.type === 'reference' && field.referenceTo?.includes('Supplier_Invoice__c')).map((field) => field.name);
@@ -117,7 +118,9 @@ export async function loadDashboardBuyerPaymentAnalysis({ scopedStemIds, complet
   const normalizeCurrency = (row) => reportingCurrency ? { ...row, CurrencyIsoCode: reportingCurrency } : row;
   const normalizedPayments = payments.map((row) => ({ ...normalizeCurrency(row), Supplier_Invoice__c: references.map((field) => row[field]).find(Boolean) || row.Supplier_Invoice__c }));
   return {
-    ...buildDashboardBuyerPaymentAnalysis({ stems: stems.map(normalizeCurrency), invoices: invoices.map(normalizeCurrency), payments: normalizedPayments, complete: true, today }),
+    ...buildDashboardBuyerPaymentAnalysis({ stems: projectBuyerReceivables(stems, invoices).map(normalizeCurrency),
+      invoices: invoices.filter(invoice => invoice.Proforma__c || invoice.Original_Invoice__c
+        || isBuyerCreditNote(invoice) || isIssuedBuyerInvoice(invoice)).map(normalizeCurrency), payments: normalizedPayments, complete: true, today }),
     currencyBasis: reportingCurrency ? { mode: 'verified_single_currency_organization', currency: reportingCurrency } : { mode: 'per_record_currency' },
     timing: { elapsedMs: Date.now() - startedAt, queryCount, organizationReadCount: reportingCurrency ? 1 : 0, describeCount: 3, stemCount: stems.length, invoiceCount: invoices.length, paymentCount: payments.length },
   };
