@@ -3,17 +3,27 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import { releaseAuditReplayFixture } from '../scripts/fixtures/release-audit-migration-replay.mjs';
 
 const migration=await readFile(new URL('../supabase/migrations/20261231085500_dispute_settlement_handoffs.sql',import.meta.url),'utf8');
 const connectionString=process.env.FCOS_DISPUTE_HANDOFF_TEST_DATABASE_URL;
 
-test('dispute handoff migration captures prospective committed events without a sender assignment',()=>{
+test('dispute handoff migration captures prospective events and binds only the reviewed sender',()=>{
   assert.match(migration,/deferrable initially deferred/);
   assert.match(migration,/v_previous_hash = v_hash/);
   assert.match(migration,/for update/);
   assert.match(migration,/where key in/);
-  assert.match(migration,/insert into public.email_sender_routes\(purpose_key\) values\('dispute_updates'\)/);
+  assert.match(migration,/values\('dispute_updates',v_mailbox_id\)/);
+  assert.match(migration,/m\.verification_state = 'verified'/);
+  assert.match(migration,/purpose_sender_assigned/);
   assert.doesNotMatch(migration,/insert into public\.dispute_handoff_outbox[^;]*select[^;]*from public\.dispute_beta_events/);
+});
+
+test('the disposable sender fixture is bound to the exact reviewed migration',()=>{
+  const fixture=releaseAuditReplayFixture({name:'20261231085500_dispute_settlement_handoffs.sql',sql:migration});
+  assert.match(fixture,/Synthetic reviewed operational sender/);
+  assert.match(fixture,/outstanding_invoice_reports/);
+  assert.throws(()=>releaseAuditReplayFixture({name:'20261231085500_dispute_settlement_handoffs.sql',sql:migration+'\n'}),/changed migration/);
 });
 
 test('disposable PostgreSQL verifies atomic snapshots, semantic dedup, server grants and preserved credits',{skip:!connectionString},async t=>{
@@ -23,7 +33,7 @@ test('disposable PostgreSQL verifies atomic snapshots, semantic dedup, server gr
   const db=new pg.Client({connectionString});
   await db.connect();
   try{
-    await db.query(`drop schema public cascade;create schema public;
+    const baseline = `drop schema public cascade;create schema public;
       do $$begin
         if not exists(select 1 from pg_roles where rolname='anon') then create role anon;end if;
         if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated;end if;
@@ -48,7 +58,12 @@ test('disposable PostgreSQL verifies atomic snapshots, semantic dedup, server gr
         note text,metadata jsonb not null default '{}',actor_user_id uuid,actor_email text,created_at timestamptz default now(),
         constraint dispute_beta_events_event_type_check check(event_type<>'not_valid'));
       create table email_sender_purposes(purpose_key text primary key,label text,description text,module_id text,enabled boolean,sort_order integer);
-      create table email_sender_routes(purpose_key text primary key,mailbox_id uuid);
+      create table email_sender_mailboxes(id uuid primary key,email_address text not null unique,active boolean,verification_state text);
+      create table email_sender_routes(purpose_key text primary key,mailbox_id uuid,revision bigint not null default 1);
+      create table email_sender_events(id uuid primary key default gen_random_uuid(),event_type text,mailbox_id uuid,purpose_key text,reason text,metadata jsonb);
+      insert into email_sender_mailboxes values('9e4d1521-dfb4-4231-bb51-41f0b97e291b','info@cosulich.com.hk',true,'verified');
+      insert into email_sender_purposes values('outstanding_invoice_reports','Existing invoice reports','','buyer_invoices',true,20);
+      insert into email_sender_routes(purpose_key,mailbox_id) values('outstanding_invoice_reports','9e4d1521-dfb4-4231-bb51-41f0b97e291b');
       create function save_dispute_workflow_draft(p_case jsonb,p_parties jsonb,p_actions jsonb,p_actor jsonb,p_event_note text default null)
       returns uuid language plpgsql as $$declare cid uuid; p jsonb; a jsonb; pid uuid;begin
         insert into public.dispute_beta_cases(stem_id,stem_name,buyer_name,workflow_status,approval_status,latest_note,current_salesforce_status,salesforce_writeback_status)
@@ -68,7 +83,27 @@ test('disposable PostgreSQL verifies atomic snapshots, semantic dedup, server gr
         insert into public.dispute_beta_events(case_id,stem_id,event_type,note,actor_email) values(cid,p_case->>'stem_id','draft_saved',p_event_note,p_actor->>'email');return cid;
       end$$;
       grant all on all tables in schema public to service_role;
-      grant execute on all functions in schema public to service_role;`);
+      grant execute on all functions in schema public to service_role;`;
+    for (const [name,change] of [
+      ['the reviewed mailbox is missing',"delete from email_sender_routes;delete from email_sender_mailboxes"],
+      ['the mailbox is inactive',"update email_sender_mailboxes set active=false"],
+      ['the mailbox is unverified',"update email_sender_mailboxes set verification_state='unverified'"],
+      ['the mailbox address differs',"update email_sender_mailboxes set email_address='other@example.invalid'"],
+      ['the source purpose is disabled',"update email_sender_purposes set enabled=false"],
+      ['the source route differs',"update email_sender_routes set mailbox_id=null"],
+      ['a dispute route already exists',"insert into email_sender_routes(purpose_key) values('dispute_updates')"],
+    ]) {
+      await t.test('sender binding aborts atomically when '+name,async()=>{
+        await db.query(baseline);
+        await db.query(change);
+        await assert.rejects(db.query(migration),/requires? (?:verification|review)/);
+        await db.query('rollback');
+        const after=await db.query("select to_regclass('public.dispute_handoff_outbox') as outbox,(select count(*)::int from email_sender_events) as events");
+        assert.equal(after.rows[0].outbox,null);
+        assert.equal(after.rows[0].events,0);
+      });
+    }
+    await db.query(baseline);
     await db.query(migration);
     const scalar=async(sql,args=[]) => (await db.query(sql,args)).rows[0]?.v;
     const actor={id:randomUUID(),email:'staff@example.invalid'};
@@ -82,7 +117,10 @@ test('disposable PostgreSQL verifies atomic snapshots, semantic dedup, server gr
       assert.equal(await scalar("select currency_iso_code v from dispute_beta_actions where id=$1",[actionId]),'HKD');
       assert.equal(await scalar("select snapshot#>>'{actions,0,currencyIsoCode}' v from dispute_handoff_outbox"),'HKD');
       assert.equal(await scalar('select count(*)::int v from dispute_handoff_outbox'),1);
-      assert.equal(await scalar("select mailbox_id v from email_sender_routes where purpose_key='dispute_updates'"),null);
+      assert.equal(await scalar("select mailbox_id v from email_sender_routes where purpose_key='dispute_updates'"),'9e4d1521-dfb4-4231-bb51-41f0b97e291b');
+      assert.equal(await scalar("select count(*)::int v from email_sender_events where purpose_key='dispute_updates' and event_type='purpose_sender_assigned' and metadata->>'source'='reviewed_migration'"),1);
+      assert.equal(await scalar("select revision::int v from email_sender_routes where purpose_key='outstanding_invoice_reports'"),1);
+      assert.equal(await scalar("select count(*)::int v from email_sender_events where event_type like '%delivery%'"),0);
     });
     await t.test('consecutive unchanged draft and boilerplate audit create no notice',async()=>{
       await save();

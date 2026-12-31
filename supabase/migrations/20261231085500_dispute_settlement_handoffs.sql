@@ -477,6 +477,40 @@ insert into public.email_sender_purposes(purpose_key,label,description,module_id
 values('dispute_updates','Dispute updates and Finance handoff',
   'Internal saved dispute updates and approved buyer credit instructions.','disputes',true,45)
 on conflict(purpose_key) do nothing;
-insert into public.email_sender_routes(purpose_key) values('dispute_updates') on conflict(purpose_key) do nothing;
+do $$
+declare
+  v_mailbox_id uuid;
+  v_route_revision bigint;
+begin
+  -- Reuse the independently verified operational sender under the same transaction.
+  select m.id into v_mailbox_id
+  from public.email_sender_mailboxes m
+  join public.email_sender_routes r on r.mailbox_id = m.id
+  join public.email_sender_purposes p on p.purpose_key = r.purpose_key
+  where m.id = '9e4d1521-dfb4-4231-bb51-41f0b97e291b'::uuid
+    and m.active = true and m.verification_state = 'verified'
+    and encode(sha256(convert_to(m.email_address,'UTF8')),'hex') =
+      '0ee69f1d5d6b38912eebe02ca709f265d5e009684d4093bff6b53fcfdb127c0e'
+    and r.purpose_key = 'outstanding_invoice_reports' and p.enabled = true
+  for share of m,r,p;
+  if v_mailbox_id is null then
+    raise exception 'The reviewed operational sender requires verification.' using errcode = '23514';
+  end if;
+
+  insert into public.email_sender_routes(purpose_key,mailbox_id)
+  values('dispute_updates',v_mailbox_id)
+  on conflict(purpose_key) do nothing
+  returning revision into v_route_revision;
+  if v_route_revision is null then
+    raise exception 'The dispute sender route already exists and requires review.' using errcode = '23514';
+  end if;
+  insert into public.email_sender_events(event_type,mailbox_id,purpose_key,reason,metadata)
+  values('purpose_sender_assigned',v_mailbox_id,'dispute_updates',
+    'Assign the reviewed operational sender for approved internal dispute updates.',
+    jsonb_build_object('revision',v_route_revision,'source','reviewed_migration',
+      'migration','20261231085500_dispute_settlement_handoffs.sql',
+      'sourcePurpose','outstanding_invoice_reports'));
+end;
+$$;
 
 commit;
