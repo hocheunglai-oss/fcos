@@ -1110,6 +1110,7 @@ export const NOM_B_ROLLBACK_MIRROR_RECOVERY_QUALIFICATION_ID = 'rapid-163e32fb49
 export const NOM_B_ROLLBACK_PRODUCTION_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-rollback-production';
 export const NOM_B_ROLLBACK_PRODUCTION_RECOVERY_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-rollback-production-runtime-recovery';
 export const BUYER_RECEIVABLE_INTAKE_QUALIFICATION_ID = 'rapid-163e32fb499a-buyer-receivable-private-intake';
+export const BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID = 'rapid-163e32fb499a-buyer-receivable-mirror-recovery';
 export const NOM_B_REVISION_STAGE_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-stage-recovery-qualification';
 export const NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID = 'rapid-163e32fb499a-nom-b-revision-devee-uri-qualification';
 export const HK_AGENT_CHARGES_QUALIFICATION_ID = 'rapid-f8c2d64b9f8b-hk-agent-charges-qualification';
@@ -1162,6 +1163,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_PRIVATE_ROLLBACK_SANDBOX_QUALIFICATION_ID
   || releaseId === NOM_B_ROLLBACK_MIRROR_RECOVERY_QUALIFICATION_ID
   || releaseId === NOM_B_ROLLBACK_PRODUCTION_QUALIFICATION_ID
+  || releaseId === BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID
   || releaseId === BUYER_RECEIVABLE_INTAKE_QUALIFICATION_ID
   || releaseId === NOM_B_ROLLBACK_PRODUCTION_RECOVERY_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_STAGE_QUALIFICATION_ID
@@ -1443,6 +1445,8 @@ reporterHandoverAnchors.set(NOM_B_ROLLBACK_MIRROR_RECOVERY_QUALIFICATION_ID,
   [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'NOM_B_ROLLBACK_MIRROR_RECOVERY']);
 reporterHandoverAnchors.set(NOM_B_ROLLBACK_PRODUCTION_QUALIFICATION_ID,
   [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'NOM_B_ROLLBACK_PRODUCTION']);
+reporterHandoverAnchors.set(BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID,
+  [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'BUYER_RECEIVABLE_MIRROR_RECOVERY']);
 reporterHandoverAnchors.set(BUYER_RECEIVABLE_INTAKE_QUALIFICATION_ID,
   [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'BUYER_RECEIVABLE_INTAKE']);
 reporterHandoverAnchors.set(NOM_B_ROLLBACK_PRODUCTION_RECOVERY_QUALIFICATION_ID,
@@ -1710,7 +1714,8 @@ export function isReleaseListControllerQualification(manifest) {
     VARIABLE_CHARGE_PAIRED_GM_SCHEMA_ORDER_QUALIFICATION_ID, ELEKTRA_POST_DOLPHIN_QUALIFICATION_ID,
     NOM_B_SCHEMA_CONTROLLER_QUALIFICATION_ID, DECEMBER_DASHBOARD_CONTROLLER_QUALIFICATION_ID,
     DECEMBER_DASHBOARD_LINEAGE_QUALIFICATION_ID, DECEMBER_DASHBOARD_PILOT_QUALIFICATION_ID].includes(manifest?.releaseId)) return true;
-  return manifest?.releaseId === BUYER_RECEIVABLE_INTAKE_QUALIFICATION_ID
+  return manifest?.releaseId === BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID
+    || manifest?.releaseId === BUYER_RECEIVABLE_INTAKE_QUALIFICATION_ID
     || manifest?.releaseId === RELEASE_LIST_CONTROLLER_QUALIFICATION_ID
     || manifest?.releaseId === ROUTINE_SPEED_QUALIFICATION_ID
     || manifest?.releaseId === ORDINARY_REPORTER_QUALIFICATION_ID
