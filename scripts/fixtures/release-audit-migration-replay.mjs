@@ -9,7 +9,7 @@ const migrationDigest = 'ba75eb6fb0a0214360a871d5296dd44f1ee24afea3f47183d3de8a2
 
 export function releaseAuditReplayFixture({ name, sql }) {
   if (name === disputeSenderMigrationName) {
-    if (createHash('sha256').update(sql).digest('hex') !== '6b14f3bc9b4b03efab4d26198b1dcdb8084303b03fb2d162b91fbaf99d443bee') {
+    if (createHash('sha256').update(sql).digest('hex') !== 'e6aabb8f06ee386740741e15de7b97b6af2fa3236a9a9d9fb2a418fafb967cc4') {
       throw new Error('Review the disposable dispute-sender fixture against the changed migration.');
     }
     return readFileSync(new URL('dispute-sender-migration-replay.sql', import.meta.url), 'utf8');

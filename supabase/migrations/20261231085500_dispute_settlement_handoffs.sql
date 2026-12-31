@@ -52,9 +52,11 @@ create index dispute_handoff_buyer_credits_case_idx
 alter table public.dispute_handoff_outbox enable row level security;
 alter table public.dispute_handoff_buyer_credits enable row level security;
 revoke all on public.dispute_handoff_outbox, public.dispute_handoff_buyer_credits
-  from public, anon, authenticated;
+  from public, anon, authenticated, service_role;
 grant select, insert, update on public.dispute_handoff_outbox,
   public.dispute_handoff_buyer_credits to service_role;
+revoke all on sequence public.dispute_handoff_outbox_event_sequence_seq
+  from public, anon, authenticated, service_role;
 grant usage, select on sequence public.dispute_handoff_outbox_event_sequence_seq
   to service_role;
 
@@ -97,7 +99,7 @@ begin
   return new;
 end;
 $$;
-revoke all on function public.protect_dispute_handoff_evidence() from public, anon, authenticated;
+revoke all on function public.protect_dispute_handoff_evidence() from public, anon, authenticated, service_role;
 create trigger protect_dispute_handoff_outbox before update on public.dispute_handoff_outbox
   for each row execute function public.protect_dispute_handoff_evidence();
 create trigger protect_dispute_handoff_buyer_credits before update on public.dispute_handoff_buyer_credits
@@ -179,7 +181,7 @@ begin
   return new;
 end;
 $$;
-revoke all on function public.capture_dispute_handoff() from public, anon, authenticated;
+revoke all on function public.capture_dispute_handoff() from public, anon, authenticated, service_role;
 create constraint trigger capture_dispute_handoff_event
   after insert on public.dispute_beta_events deferrable initially deferred
   for each row execute function public.capture_dispute_handoff();
@@ -269,7 +271,7 @@ begin
 end;
 $$;
 revoke all on function public.save_dispute_workflow_draft(jsonb,jsonb,jsonb,jsonb,text)
-  from public, anon, authenticated;
+  from public, anon, authenticated, service_role;
 grant execute on function public.save_dispute_workflow_draft(jsonb,jsonb,jsonb,jsonb,text) to service_role;
 
 -- Approval and its handoff commit before external Salesforce work.
@@ -413,6 +415,10 @@ begin
 end;
 $$;
 
+revoke all on function public.approve_dispute_workflow_case(uuid,jsonb,text,text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.approve_dispute_workflow_case(uuid,jsonb,text,text) to service_role;
+
 alter table public.dispute_beta_events drop constraint dispute_beta_events_event_type_check;
 alter table public.dispute_beta_events add constraint dispute_beta_events_event_type_check
 check(event_type in (
@@ -469,7 +475,7 @@ begin
 end;
 $$;
 revoke all on function public.request_dispute_buyer_amendment(uuid,numeric,text,text,text,text,jsonb)
-  from public, anon, authenticated;
+  from public, anon, authenticated, service_role;
 grant execute on function public.request_dispute_buyer_amendment(uuid,numeric,text,text,text,text,jsonb)
   to service_role;
 
