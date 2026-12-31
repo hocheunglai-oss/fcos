@@ -26,6 +26,10 @@ on:
         description: Use the exact private NOM B metadata package
         type: boolean
         default: false
+      private_buyer_receivable:
+        description: Use the exact private buyer receivable metadata package
+        type: boolean
+        default: false
       sandbox_receipt:
         description: Exact completed sandbox receipt for Production
         type: string
@@ -56,6 +60,7 @@ jobs:
           CANDIDATE: ${{ inputs.candidate_sha }}
           MANIFEST_HASH: ${{ inputs.manifest_hash }}
           PRIVATE_NOM_B: ${{ inputs.private_nom_b_revision }}
+          PRIVATE_BUYER_RECEIVABLE: ${{ inputs.private_buyer_receivable }}
           PHASE: ${{ inputs.phase }}
         run: |
           test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
@@ -72,9 +77,13 @@ jobs:
           current=$(gh api "$workflow?ref=$GITHUB_SHA" --jq .sha)
           [[ "$current" =~ ^[a-f0-9]{40}$ ]]
           test "$current" = "$(gh api "$workflow?ref=$controller" --jq .sha)"
+          [[ "$PRIVATE_NOM_B" != true || "$PRIVATE_BUYER_RECEIVABLE" != true ]] || exit 1
           if [[ "$PRIVATE_NOM_B" == true ]]; then
-            [[ "$PHASE" == sandbox || "$PHASE" == production ]]
+            [[ "$PHASE" == sandbox || "$PHASE" == production ]] || exit 1
             test "$CANDIDATE" = bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f
+          elif [[ "$PRIVATE_BUYER_RECEIVABLE" == true ]]; then
+            [[ "$PHASE" == sandbox || "$PHASE" == production ]] || exit 1
+            test "$CANDIDATE" = 163e32fb499a451e1360d289ac406d6e76b37d41
           else
             test "$CANDIDATE" = "$(gh api "$repo/git/ref/heads/codex/fcos-salesforce-review/$CANDIDATE" --jq .object.sha)"
           fi
@@ -86,7 +95,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        if: '!inputs.private_nom_b_revision'
+        if: '!inputs.private_nom_b_revision && !inputs.private_buyer_receivable'
         with:
           ref: ${{ inputs.candidate_sha }}
           path: candidate
@@ -98,7 +107,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: controller
       - name: Verify plan and prior receipts without provider credentials
-        if: '!inputs.private_nom_b_revision'
+        if: '!inputs.private_nom_b_revision && !inputs.private_buyer_receivable'
         working-directory: controller
         run: node scripts/release-salesforce-metadata.mjs --preflight
         env:
@@ -110,7 +119,7 @@ jobs:
           FCOS_METADATA_SANDBOX_RECEIPT: ${{ inputs.sandbox_receipt }}
 
       - name: Verify the private sandbox plan and prior proof
-        if: inputs.private_nom_b_revision
+        if: inputs.private_nom_b_revision && !inputs.private_buyer_receivable
         working-directory: controller
         run: |
           if [[ "$FCOS_METADATA_PHASE" == production ]]; then
@@ -118,6 +127,19 @@ jobs:
           else
             node scripts/release-private-nom-b-sandbox.mjs --preflight
           fi
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_METADATA_PHASE: ${{ inputs.phase }}
+          FCOS_METADATA_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          FCOS_METADATA_MANIFEST_HASH: ${{ inputs.manifest_hash }}
+          FCOS_METADATA_MANIFEST: ${{ inputs.manifest_json }}
+          FCOS_METADATA_SANDBOX_RECEIPT: ${{ inputs.sandbox_receipt }}
+          FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ vars.FCOS_RAPID_RELEASE_HANDOVER_ID }}
+
+      - name: Verify the private buyer receivable plan without provider credentials
+        if: inputs.private_buyer_receivable && !inputs.private_nom_b_revision
+        working-directory: controller
+        run: node scripts/release-private-buyer-receivable.mjs --preflight
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FCOS_METADATA_PHASE: ${{ inputs.phase }}
@@ -160,7 +182,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        if: '!inputs.private_nom_b_revision'
+        if: '!inputs.private_nom_b_revision && !inputs.private_buyer_receivable'
         with:
           ref: ${{ inputs.candidate_sha }}
           path: candidate
@@ -179,8 +201,11 @@ jobs:
         run: |
           set -euo pipefail
           evidence_file="$RUNNER_TEMP/salesforce-sandbox-evidence.json"
+          [[ "$PRIVATE_NOM_B" != true || "$PRIVATE_BUYER_RECEIVABLE" != true ]] || exit 1
           if [[ "$PRIVATE_NOM_B" == true ]]; then
             node scripts/release-private-nom-b-production.mjs --verify-sandbox-evidence > "$evidence_file"
+          elif [[ "$PRIVATE_BUYER_RECEIVABLE" == true ]]; then
+            node scripts/release-private-buyer-receivable.mjs --verify-sandbox-evidence > "$evidence_file"
           else
             node scripts/release-salesforce-metadata.mjs --verify-sandbox-evidence > "$evidence_file"
           fi
@@ -190,6 +215,7 @@ jobs:
           printf 'proof=%s\n' "$proof" >> "$GITHUB_OUTPUT"
         env:
           PRIVATE_NOM_B: ${{ inputs.private_nom_b_revision }}
+          PRIVATE_BUYER_RECEIVABLE: ${{ inputs.private_buyer_receivable }}
           GITHUB_TOKEN: ${{ github.token }}
           FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID }}
           FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY }}
@@ -234,6 +260,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTROLLER: ${{ needs.preflight.outputs.controller }}
           PRIVATE_NOM_B: ${{ inputs.private_nom_b_revision }}
+          PRIVATE_BUYER_RECEIVABLE: ${{ inputs.private_buyer_receivable }}
         run: |
           [[ "$FCOS_RAPID_RELEASE_HANDOVER_ID" =~ ^[1-9][0-9]*$ ]]
           [[ "$CONTROLLER" =~ ^[a-f0-9]{40}$ ]]
@@ -241,9 +268,13 @@ jobs:
           test "$CONTROLLER" = "$(gh api "$repo/deployments/$FCOS_RAPID_RELEASE_HANDOVER_ID" --jq '.payload.controllerSha')"
           workflow="$repo/contents/.github/workflows/fcos-salesforce-metadata-release.yml"
           test "$(gh api "$workflow?ref=$GITHUB_SHA" --jq .sha)" = "$(gh api "$workflow?ref=$CONTROLLER" --jq .sha)"
+          [[ "$PRIVATE_NOM_B" != true || "$PRIVATE_BUYER_RECEIVABLE" != true ]] || exit 1
           if [[ "$PRIVATE_NOM_B" == true ]]; then
-            [[ "$FCOS_METADATA_PHASE" == sandbox || "$FCOS_METADATA_PHASE" == production ]]
+            [[ "$FCOS_METADATA_PHASE" == sandbox || "$FCOS_METADATA_PHASE" == production ]] || exit 1
             test "$FCOS_METADATA_CANDIDATE_SHA" = bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f
+          elif [[ "$PRIVATE_BUYER_RECEIVABLE" == true ]]; then
+            [[ "$FCOS_METADATA_PHASE" == sandbox || "$FCOS_METADATA_PHASE" == production ]] || exit 1
+            test "$FCOS_METADATA_CANDIDATE_SHA" = 163e32fb499a451e1360d289ac406d6e76b37d41
           else
             test "$FCOS_METADATA_CANDIDATE_SHA" = "$(gh api "$repo/git/ref/heads/codex/fcos-salesforce-review/$FCOS_METADATA_CANDIDATE_SHA" --jq .object.sha)"
           fi
@@ -254,7 +285,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        if: '!inputs.private_nom_b_revision'
+        if: '!inputs.private_nom_b_revision && !inputs.private_buyer_receivable'
         with:
           ref: ${{ inputs.candidate_sha }}
           path: candidate
@@ -273,7 +304,7 @@ jobs:
         env:
           FCOS_CA: ${{ secrets.FCOS_RAPID_DATABASE_CA }}
       - name: Apply DEVEE and QAT metadata through the verified mirror
-        if: inputs.phase == 'sandbox' && !inputs.private_nom_b_revision
+        if: inputs.phase == 'sandbox' && !inputs.private_nom_b_revision && !inputs.private_buyer_receivable
         working-directory: controller
         run: node scripts/release-salesforce-metadata.mjs
         env:
@@ -286,7 +317,7 @@ jobs:
           FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY }}
           FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
       - name: Qualify or apply the reviewed private sandbox package
-        if: inputs.phase == 'sandbox' && inputs.private_nom_b_revision
+        if: inputs.phase == 'sandbox' && inputs.private_nom_b_revision && !inputs.private_buyer_receivable
         working-directory: controller
         run: node scripts/release-private-nom-b-sandbox.mjs
         env:
@@ -299,8 +330,22 @@ jobs:
           FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY }}
           FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
           FCOS_PRIVATE_NOM_B_ARCHIVE: ${{ secrets.FCOS_PRIVATE_NOM_B_ARCHIVE }}
+      - name: Apply private buyer receivable metadata through DEVEE, mirror and QAT
+        if: inputs.phase == 'sandbox' && inputs.private_buyer_receivable && !inputs.private_nom_b_revision
+        working-directory: controller
+        run: node scripts/release-private-buyer-receivable.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/salesforce-metadata-release-ca.pem
+          FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_DEVEE_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_QAT_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
+          FCOS_PRIVATE_BUYER_RECEIVABLE_ARCHIVE: ${{ secrets.FCOS_PRIVATE_BUYER_RECEIVABLE_ARCHIVE }}
       - name: Apply the exact approved Production metadata
-        if: inputs.phase == 'production' && !inputs.private_nom_b_revision
+        if: inputs.phase == 'production' && !inputs.private_nom_b_revision && !inputs.private_buyer_receivable
         working-directory: controller
         run: node scripts/release-salesforce-metadata.mjs
         env:
@@ -316,7 +361,7 @@ jobs:
           FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY }}
           FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
       - name: Apply only the approved private Production metadata
-        if: inputs.phase == 'production' && inputs.private_nom_b_revision
+        if: inputs.phase == 'production' && inputs.private_nom_b_revision && !inputs.private_buyer_receivable
         working-directory: controller
         run: node scripts/release-private-nom-b-production.mjs
         env:
@@ -328,3 +373,16 @@ jobs:
           FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY }}
           FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
           FCOS_PRIVATE_NOM_B_PRODUCTION_ARCHIVE: ${{ secrets.FCOS_PRIVATE_NOM_B_PRODUCTION_ARCHIVE }}
+      - name: Apply the approved private buyer receivable metadata in Production
+        if: inputs.phase == 'production' && inputs.private_buyer_receivable && !inputs.private_nom_b_revision
+        working-directory: controller
+        run: node scripts/release-private-buyer-receivable.mjs
+        env:
+          FCOS_METADATA_SANDBOX_EVIDENCE: ${{ needs.sandbox-evidence.outputs.proof }}
+          GITHUB_TOKEN: ${{ github.token }}
+          FCOS_RAPID_DATABASE_URL: ${{ secrets.FCOS_RAPID_READONLY_DATABASE_URL }}
+          FCOS_RAPID_DATABASE_CA: ${{ runner.temp }}/salesforce-metadata-release-ca.pem
+          FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_CLIENT_ID }}
+          FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY: ${{ secrets.FCOS_RAPID_SALESFORCE_PRODUCTION_PRIVATE_KEY }}
+          FCOS_RAPID_SALESFORCE_MIRROR_TOKEN: ${{ secrets.FCOS_RAPID_SALESFORCE_MIRROR_TOKEN }}
+          FCOS_PRIVATE_BUYER_RECEIVABLE_ARCHIVE: ${{ secrets.FCOS_PRIVATE_BUYER_RECEIVABLE_ARCHIVE }}
