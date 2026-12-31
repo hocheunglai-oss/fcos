@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from '../scripts/lib/rapid-release/dispute-handoff-release-scope.mjs';
+import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from '../scripts/lib/rapid-release/dispute-handoff-release-scope.mjs';
 import {
   STAFF_PAYMENT_REPORTER_PREDECESSOR, assertOutlookTermsPilotDeployment, dedicatedReporterSchemaDigest, requireTradeFxRuntimeAdmission,
   tradeFxRuntimeProfileArgs, validateTradeFxRuntimeProfile,
 } from '../scripts/lib/rapid-release/trade-fx-runtime-profile.mjs';
 
-import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
+import { createManifest, selectChecks, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
+import { assertSmokeProof, stageRelease } from '../scripts/lib/rapid-release/engine.mjs';
+import { MemoryJournal } from '../scripts/lib/rapid-release/journal.mjs';
 import { issuedReceivableRelease } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 
 const profile = 'eur-hkd-dedicated-reporter-v1';
@@ -59,9 +61,20 @@ test('the exact unchanged-app handover qualification carries the required runtim
       VITE_SUPABASE_PUBLISHABLE_KEY: `sb_publishable_${'p'.repeat(25)}`,
     },
     paths: [],
+    moduleInventory: [
+      { id: 'dashboard', path: '/' },
+      { id: 'markets', path: '/markets' },
+      { id: 'terms_management', path: '/terms-management' },
+    ],
   });
   assert.notEqual(manifest.releaseId, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID);
   assert.equal(manifest.runtimeProfile, undefined);
+  assert.deepEqual(manifest.selection.modules, ['terms_management']);
+  assert.equal(manifest.selection.normalRole, true);
+  assert.deepEqual(selectChecks([], manifest.moduleInventory, {
+    releaseId: DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID,
+  }).modules, []);
+  assert.throws(() => selectChecks([], [], { releaseId: manifest.releaseId }), /DISPUTE_HANDOFF_QUALIFICATION_TERMS_ROUTE_REQUIRED/);
   const args = tradeFxRuntimeProfileArgs(manifest, validateManifest(manifest));
   const environment = Object.fromEntries(args.filter((_, index) => index % 2 === 1).map(entry => entry.split('=')));
   assert.equal(environment.FCOS_CONTRACT_REGISTER, 'enabled');
@@ -75,4 +88,43 @@ test('the exact unchanged-app handover qualification carries the required runtim
   await requireTradeFxRuntimeAdmission({ manifest, phase: 'handover-qualification' });
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'stage' }), /DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ONLY/);
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ONLY/);
+  const build = {
+    schemaVersion: 1, buildId: manifest.build.buildId, candidateSha: manifest.candidate.sha,
+    sourceDigest: manifest.candidate.sourceDigest, lockDigest: manifest.candidate.lockDigest,
+    artifactDigest: 'b'.repeat(64), controllerSha: manifest.controllerSha, node: manifest.build.node,
+    qualityPassed: true, performancePassed: true,
+  };
+  const ready = { ...deployment, sha: manifest.candidate.sha, target: 'production', state: 'READY',
+    buildId: build.buildId, artifactDigest: build.artifactDigest };
+  const readPath = '/api/functions/termsReviewList';
+  const smoke = async ({ manifest: qualified, staged }) => {
+    const planned = qualified.selection.modules.includes('terms_management') && qualified.selection.normalRole;
+    const reads = planned ? [{ module: 'terms_management', path: readPath, authenticated: true,
+      status: 200, dataVerified: true }] : [];
+    const desktopChecks = planned ? [{ module: 'terms_management', route: '/terms-management',
+      rendered: true, businessSurface: true, contractRegister: true, dataSource: readPath }] : [];
+    return { passed: true, deploymentId: staged.id, buildId: staged.buildId, login: true,
+      restrictedAccess: true, normalRole: true, businessWrites: 0, modules: qualified.selection.modules,
+      normalRoleEvidence: { reads, desktopChecks },
+      monthlyOffice: { downloadVerified: true, tabsVerified: true, monthlyRowsVerified: true,
+        hongKongCutoffVerified: true, outlinesVerified: true } };
+  };
+  const journal = new MemoryJournal();
+  const provider = {
+    async assertOwnership() {},
+    async stage() {
+      assertOutlookTermsPilotDeployment(manifest, { ...deployment, env: Object.keys(environment) });
+      return ready;
+    },
+    async ready() { return ready; },
+    async currentProduction() { return { id: manifest.previous.deploymentId }; },
+  };
+  const proof = await smoke({ manifest, staged: ready });
+  assert.throws(() => assertSmokeProof({ ...proof, normalRoleEvidence: { ...proof.normalRoleEvidence, desktopChecks: [] } },
+    manifest, ready), /TERMS_PILOT_DESKTOP_EVIDENCE_REQUIRED/);
+  assert.throws(() => assertSmokeProof({ ...proof, normalRoleEvidence: { ...proof.normalRoleEvidence, reads: [] } },
+    manifest, ready), /TERMS_PILOT_DESKTOP_EVIDENCE_REQUIRED/);
+  const outcome = await stageRelease({ manifest, journal, provider, build, smoke, async verifyStageBaseline() {}, handoverQualification: true });
+  assert.equal(outcome.state, 'ready_for_decision');
+  assert.equal((await journal.read()).at(-1).payload.event, 'smoke.passed');
 });

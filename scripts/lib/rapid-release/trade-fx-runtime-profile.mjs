@@ -1,4 +1,4 @@
-import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
+import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { isStaffPaymentStageRecovery, exactStaffPaymentActivation, isStaffPaymentBootstrapLocator, staffPaymentBootstrapPin } from './staff-payment-cutover-policy.mjs';
@@ -1536,7 +1536,7 @@ const outlookNativeHandoffBaselines = new Map([
   ['68f709ee89bb002eb5e75bc378c07d1bfb057dac', OUTLOOK_AFTER_BIMCO_LIVE],
 ]);
 
-for (const id of [DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID]) {
+for (const id of [DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID]) {
   reporterHandoverAnchors.set(id, [issuedReceivableRelease.candidate, DISPUTE_HANDOFF_RELEASE.previous, 'DISPUTE_HANDOFF']);
 }
 

@@ -1,3 +1,4 @@
+import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID } from './dispute-handoff-release-scope.mjs';
 import { routineReporterScope } from './routine-reporter-scope.mjs';
 import { createHash } from 'node:crypto';
 import { requiresDashboardExpectedProfitSmoke, ROUTINE_APP_HANDOVER_QUALIFICATION_ID, REVIEWED_ROSTER_QUALIFICATION_ID, isReviewedRosterContinuation, FIXED_EXTRA_COST_QUALIFICATION_ID, isFixedExtraCostContinuation, DIRECT_FILING_QUALIFICATION_ID, isDirectFilingContinuation, WEEKLY_CUTOFF_QUALIFICATION_ID, isWeeklyCutoffContinuation, BUYER_SCOPE_QUALIFICATION_ID, isBuyerScopeContinuation, WEEKLY_COVERAGE_QUALIFICATION_ID, isWeeklyCoverageContinuation, DASHBOARD_CLEAR_QUALIFICATION_ID, isDashboardClearContinuation, validateTradeFxRuntimeProfile, usesTradeFxSignedRuntime, usesTradeFxRuntimeContinuation, activatesStaffPaymentReporter } from './trade-fx-runtime-profile.mjs';
@@ -59,7 +60,7 @@ const modulePaths = {
   terms_management: ['src/pages/TermsManagement','src/components/terms/','api/_terms'],
   special_terms: ['src/pages/SpecialTerms', 'src/pages/SpecialTermEditor'], hedge_desk: ['src/pages/HedgeDesk', 'src/hedge/'],
 };
-export function selectChecks(paths, moduleInventory = DEFAULT_MODULE_INVENTORY, { runtimeProfile } = {}) {
+export function selectChecks(paths, moduleInventory = DEFAULT_MODULE_INVENTORY, { runtimeProfile, releaseId } = {}) {
   const modules = new Set(), reasons = new Set();
   let broad = usesTradeFxRuntimeContinuation({ runtimeProfile });
   if (broad) reasons.add('trade_fx_runtime');
@@ -76,6 +77,11 @@ export function selectChecks(paths, moduleInventory = DEFAULT_MODULE_INVENTORY, 
   }
   // All test/harness edits are broad: an edited test is not evidence for skipping a product regression.
   if (paths.some(path => /^(?:tests|e2e)\//.test(path))) { broad = true; reasons.add('test_contract'); }
+  if (releaseId === DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID) {
+    requireCondition(moduleInventory.some(module => module.id === 'terms_management' && module.path === '/terms-management'),
+      'DISPUTE_HANDOFF_QUALIFICATION_TERMS_ROUTE_REQUIRED');
+    modules.add('terms_management');
+  }
   if (broad) normalizeModuleInventory(moduleInventory).forEach(module => modules.add(module.id));
   return { broad, modules: [...modules].sort(), reasons: [...reasons].sort(),
     salesforce: reasons.has('salesforce'), database: reasons.has('database'),
@@ -179,7 +185,7 @@ export function createManifest({ candidate, controllerSha, previous, paths, publ
   requireCondition(/^dpl_[A-Za-z0-9]+$/.test(previous?.deploymentId || '') && isSha(previous.sha)
     && isDigest(previous.configurationDigest) && isDigest(previous.schemaDigest), 'BASELINE_EVIDENCE_REQUIRED');
   requireCondition(/^[a-z0-9][a-z0-9-]{7,95}$/.test(releaseId || ''), 'RELEASE_ID_INVALID');
-  const buildEnvironment = publicBuildEnvironment(publicEnvironment), modules = normalizeModuleInventory(moduleInventory), selection = selectChecks(paths, modules, { runtimeProfile });
+  const buildEnvironment = publicBuildEnvironment(publicEnvironment), modules = normalizeModuleInventory(moduleInventory), selection = selectChecks(paths, modules, { runtimeProfile, releaseId });
   if (prerequisites !== null) requireCondition((selection.salesforce || selection.database)
     && /^[a-z][a-z0-9-]{3,64}$/.test(prerequisites.adapter || '') && isDigest(prerequisites.adapterDigest)
     && prerequisites.plan && Object.getPrototypeOf(prerequisites.plan) === Object.prototype, 'PREREQUISITE_DESCRIPTOR_INVALID');
