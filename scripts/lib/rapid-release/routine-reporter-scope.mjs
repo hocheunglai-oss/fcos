@@ -67,7 +67,28 @@ const alignedNomBPilotBlobs = Object.freeze([
     ['tests/outlookPilotPdf.test.js', null, 'a81d582f22a4ed41d5690cf45a0ca1bde01bd79b'],
 ].map(row => Object.freeze(row)));
 
+export const issuedReceivableRelease = Object.freeze({
+  scope: 'issued-buyer-receivables',
+  candidate: Object.freeze({
+    "sha": "58250220c01db1717a6f02dce596cba1162ec8bd",
+    "sourceDigest": "9397d34029e0112007751bc295788ba29d0b4fcb51f57b77b81432fec2f69c65",
+    "lockDigest": "8d212b18bd5f5016717c8cc844a7bed0665b43e41690e7bfc9710c8d54560ea5"
+}),
+});
+
 export const reviewedRoutineReporterBlobs = Object.freeze({
+  [issuedReceivableRelease.scope]: [
+    ['api/_buyerFinancialAmount.js', 'eae945efeca9d3708b03b96d345a0ee0fc4a241b', '57cccf48758430c8d31506eac0ea617ea0391d12'],
+    ['api/_dashboardAccountInsight.js', 'a692648c7cdf09f598ffdd707279ed55fa28a4ab', 'e9a3d0fc16b772bb4f7528a93c3230cb4cb75a8c'],
+    ['api/_dashboardAccountInsightService.js', '59de5e99180b1606cdfa9ac403e3dfcc904f1df1', 'b3c72b59d43877e75dd48af548d140cc0f6a6e92'],
+    ['api/_dashboardBuyerPaymentAnalysisService.js', 'dea972ae424564ff08c52b97e6a5d288d27ee0a2', '5313408524cea07520a951eb6e93a00ae5309930'],
+    ['api/functions/[name].js', 'e3aca22e49f3e884677cccf746638690a8c71cbb', 'a69778151c0ed9c4ab90726751463ff749762fed'],
+    ['tests/buyerFinancialAmount.test.js', '7f0caac668cdb550a157e08810601c3e5206913e', '4f54c52900b3bb248fda9c2f4c953ca59bc4fe50'],
+    ['tests/buyerInvoiceHorizon.test.js', 'abe45df36d22eef3ad75c08118c9051cf908c6bb', '47a3d56873255b0b3cb2e1af91e9ede5c3fb2c17'],
+    ['tests/cancelledStemBrokerRegister.test.js', '9bdbb22359a3b6736450096d933410f8b33ddd95', 'ebd0b46b561d0c18a2389975f7733ed94b9d57cc'],
+    ['tests/dashboardBuyerPaymentAnalysisService.test.js', 'b3157c4b2077c82b7a504c6efc5f5be266781cd6', '20f8b8bbeb648fc98eb316d83dcc1dfe685c7c16'],
+    ['tests/financialQuantity.test.js', '1da821b34ae35dc7cd45ecf9c9cab8ae4fffb2a8', 'a5a0196a02c843fd2c1a8e741b720f358bc8dacc'],
+  ],
   [gmDirectCharges.scope]: [
     ['e2e/fixtures/variable-charge-review.jsx', '10c96d7531db8bb51f66e8162d83883f1af3dd2d', '6a769381c84e74fb3a4b5f35d8be6c028db7265f'],
     ['e2e/variable-charge-review.spec.js', 'dfeb3a460561e74e913bfeffdba9da86ad3bf9a7', '38ad8bc9ed91c048ca7fdac66650f5a2e37e8e0b'],
