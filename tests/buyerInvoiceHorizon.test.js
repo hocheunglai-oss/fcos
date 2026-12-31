@@ -1,3 +1,4 @@
+import { readBuyerReceivables } from '../api/_buyerFinancialAmount.js';
 import { assertBuyerInvoiceReportConfirmation, buyerInvoiceReportConfirmation, submitBuyerInvoiceReportOnce } from '../api/_buyerInvoiceReportDelivery.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -124,6 +125,16 @@ function harness() {
       return `Account__c = '${deskAccount}'`;
     },
     accountInvoiceFormatFields: () => [], accountBrokerEmailFields: () => [], isSalesforceId: () => false,
+    readBuyerReceivables: async (rows, query) => {
+      // These fixtures use names as IDs throughout the URL and scheduling tests.
+      const keyed = rows.map((row, index) => ({ ...row, Id: `a0H${String(index + 1).padStart(12, '0')}` }));
+      return (await readBuyerReceivables(keyed, query)).map((row, index) => ({ ...row, Id: rows[index].Id }));
+    },
+    sfCompositeQueries: async batches => batches.map(({ soql, softFail }) => {
+      assert.match(soql, /FROM Invoice__c/);
+      assert.equal(softFail, false);
+      return { records: [], totalSize: 0 };
+    }),
     queryRows: async (query, options) => {
       assert.equal(options.limit, 10000);
       assert.match(query, /LIMIT 10000/);
