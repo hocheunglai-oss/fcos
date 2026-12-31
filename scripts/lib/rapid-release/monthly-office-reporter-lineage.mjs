@@ -4,7 +4,7 @@ import { pendingOperations, validateChain } from './journal.mjs';
 import { verifyWeeklyConfigurationLineage } from './nom-b-weekly-activation/configuration-lineage.mjs';
 import { alignedNomBPilotStage, decemberDashboardPilotRecoveryId, nomBDisabledFilingCandidate, nomBRevisionStage } from './routine-reporter-scope.mjs';
 import { AUTOMATION_REPORTER_RELEASE, BACKLOG_APP_REPORTER_RELEASE, CIA_REPORTER_RELEASE,
-  ALIGNED_NOM_B_PILOT_LIVE, NOM_B_REVISION_STAGE_LIVE, REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation, isHkAgentChargeReview, isGmDirectChargeReview, isIssuedReceivableFollowup, isAlignedNomBPilotStage, HK_AGENT_CHARGES_LIVE,
+  ALIGNED_NOM_B_PILOT_LIVE, NOM_B_REVISION_STAGE_LIVE, REVIEWED_ROSTER_RELEASE, isReviewedRosterContinuation, isHkAgentChargeReview, isGmDirectChargeReview, isIssuedReceivableFollowup, isDisputeHandoffContinuation, isAlignedNomBPilotStage, HK_AGENT_CHARGES_LIVE,
   FIXED_EXTRA_COST_RELEASE, isFixedExtraCostContinuation, DIRECT_FILING_RELEASE, isDirectFilingContinuation,
   WEEKLY_CUTOFF_RELEASE, isWeeklyCutoffContinuation,
   BUYER_SCOPE_RELEASE, isBuyerScopeContinuation,
@@ -171,7 +171,7 @@ const environment = 'fcos-release-journal-v1';
 const monthlyError = 'MONTHLY_OFFICE_REPORTER_PREDECESSOR_UNVERIFIED';
 
 function usesOrdinaryReporterLineage(manifest) {
-  return isExceptionReviewRelease(manifest) || isRenewalScheduler(manifest) || isContractRegister(manifest) || isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
+  return isDisputeHandoffContinuation(manifest) || isExceptionReviewRelease(manifest) || isRenewalScheduler(manifest) || isContractRegister(manifest) || isPostInvoiceGmReasonContinuation(manifest) || isPendingTraderContinuation(manifest) || isVariableChargePairedGmContinuation(manifest) || isAiModelCatalogContinuation(manifest) || isEmailRouterDestinationContinuation(manifest) || isTermsPilot(manifest) || isOrdinaryAppReporterContinuation(manifest) || isRoutineAppReporterContinuation(manifest) || isNomBWeeklyActivationContinuation(manifest)
     || isReleaseListAutomation(manifest)
     || isBacklogAppReporterContinuation(manifest) || isWeeklyOutcomeContinuation(manifest) || isDashboardClearContinuation(manifest)
     || isWeeklyCoverageContinuation(manifest) || isBuyerScopeContinuation(manifest)
@@ -425,6 +425,9 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
         && successor.previous.sha === alignedNomBPilotStage.previousSha
         && successor.previous.deploymentId === alignedNomBPilotStage.previousDeploymentId
         && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (isDisputeHandoffContinuation(successor)) {
+      requireCondition(isIssuedReceivableFollowup(original) && original.previous.schemaDigest === schemaDigest, error);
     }
     else if (isGmDirectChargeReview(successor)) {
       requireCondition(isHkAgentChargeReview(original)
