@@ -1,5 +1,6 @@
 import { usePageState } from '@/hooks/usePageState';
 import { useRecordDraft } from '@/hooks/useRecordDraft';
+import { BuyerCreditAmendmentModal, DisputeHandoffPanel } from '@/components/common/DisputeHandoffPanel';
 import RecordSaveStatus from '@/components/common/RecordSaveStatus';
 import DisputeSettlementSuggestions from '@/components/common/DisputeSettlementSuggestions';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -1335,6 +1336,24 @@ function ManageWorkflowModal({ stem, open, onClose, onSaved, capabilities }) {
   const [accountingAction, setAccountingAction] = useState(null);
   const [supplierInstruction, setSupplierInstruction] = useState(null);
   const [amendAction, setAmendAction] = useState(null);
+  const [buyerAmendment, setBuyerAmendment] = useState(null);
+  const [handoffs, setHandoffs] = useState([]);
+  const [handoffWarning, setHandoffWarning] = useState('');
+  const caseId = caseRow?.id;
+  useEffect(() => {
+    if (!open || !caseId) return;
+    let mounted = true;
+    setHandoffs([]);
+    setHandoffWarning('');
+    appClient.functions.invoke('disputeWorkflowHandoffStatus', { caseId })
+      .then(result => {
+        if (!mounted) return;
+        if (result.data?.error) setHandoffWarning('Handoff status is unavailable. Refresh and try again.');
+        else setHandoffs(result.data?.handoffs || []);
+      })
+      .catch(() => { if (mounted) setHandoffWarning('Handoff status is unavailable. Refresh and try again.'); });
+    return () => { mounted = false; };
+  }, [open, caseId]);
   const [compensationAction, setCompensationAction] = useState(null);
   const [previewDocument, setPreviewDocument] = useState(null);
   const [decisionMode, setDecisionMode] = useState(null);
@@ -1406,7 +1425,8 @@ function ManageWorkflowModal({ stem, open, onClose, onSaved, capabilities }) {
     && (canEdit || canAccount || capabilities?.canApprove);
   const financials = settlementFinancials(actions);
   const basePnl = stemBasePnl(stem);
-  const stemPnlIncludingDispute = basePnl == null ? null : basePnl + financials.settlementPnl;
+  const buyerCreditAlreadyInBase = Math.max(financials.buyerImpact, Math.min(0, Number(stem._Dispute_Buyer_Credits_In_Base || 0)));
+  const stemPnlIncludingDispute = basePnl == null ? null : basePnl + financials.settlementPnl - buyerCreditAlreadyInBase;
   const selectedAccountKeys = new Set(selectedAccountIds.map((id) => String(id || '').slice(0, 15)));
   const selectedPartySides = (partyRegistry?.candidates || []).flatMap((candidate) => {
     if (!selectedAccountKeys.has(String(candidate.accountId || '').slice(0, 15))) return [];
@@ -1452,6 +1472,8 @@ function ManageWorkflowModal({ stem, open, onClose, onSaved, capabilities }) {
 
   const refreshAfter = async (response, options = {}) => {
     if (response?.closureWarning) setError(response.closureWarning);
+    if (response?.handoffs) setHandoffs(response.handoffs);
+    if (response?.handoffs || response?.handoffWarning) setHandoffWarning(response.handoffWarning || '');
     if (response?.case) setCaseRow(response.case);
     if (response?.parties) {
       setParties(response.parties);
@@ -1640,6 +1662,12 @@ function ManageWorkflowModal({ stem, open, onClose, onSaved, capabilities }) {
               {caseRow.salesforceWritebackError ? <pre className="mt-1 whitespace-pre-wrap font-mono text-[11px]">{caseRow.salesforceWritebackError}</pre> : null}
             </div>
           )}
+
+          <DisputeHandoffPanel handoffs={handoffs} warning={handoffWarning} busy={busy}
+            canAccount={capabilities?.canAccount} onRetry={() => invokeWorkflow('disputeWorkflowHandoffRetry', { caseId })}
+            amendmentActions={caseRow?.approvalStatus === 'Approved'
+              ? actions.filter(action => action.actionType === 'issue_buyer_credit_note' && action.executionStatus === 'Settled') : []}
+            onAmend={setBuyerAmendment} />
 
           {!legacyReadOnly && !candidateSchemaValid && (
             <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
@@ -1863,6 +1891,11 @@ function ManageWorkflowModal({ stem, open, onClose, onSaved, capabilities }) {
     <DocumentUploadModal caseRow={uploadTarget?.caseRow} party={uploadTarget?.party} partySide={uploadTarget?.partySide} action={uploadTarget?.action} supplierInstruction={uploadTarget?.supplierInstruction} existingDocuments={documents} open={Boolean(uploadTarget)} onClose={() => setUploadTarget(null)} onUploaded={documentUploaded} />
     <AccountingUpdateModal canClose={capabilities?.canClose && !externalClosure && partiesValid && !reconciliationError && !missingUocClaimLinks.length && !missingRequiredDocuments.length && isFinalSettlement({ actionId: accountingAction?.id, actions, instructions: supplierInstructions })} action={accountingAction} stem={stem} open={Boolean(accountingAction)} onClose={() => setAccountingAction(null)} onSaved={refreshAfter} />
     <SupplierInstructionModal canClose={capabilities?.canClose && !externalClosure && partiesValid && !reconciliationError && !missingUocClaimLinks.length && !missingRequiredDocuments.length && isFinalSettlement({ instructionId: supplierInstruction?.id, actions, instructions: supplierInstructions })} instruction={supplierInstruction} stem={stem} approvalStatus={caseRow?.approvalStatus} open={Boolean(supplierInstruction)} onClose={() => setSupplierInstruction(null)} onSaved={refreshAfter} />
+    <BuyerCreditAmendmentModal action={buyerAmendment} open={Boolean(buyerAmendment)} busy={busy}
+      onClose={() => setBuyerAmendment(null)} onSubmit={async (revisedAmount, reason) => {
+        const result = await invokeWorkflow('disputeWorkflowBuyerAmendment', { caseId, actionId: buyerAmendment.id, revisedAmount, reason });
+        if (result?.amendmentRequested) setBuyerAmendment(null);
+      }} />
     <SupplierAmountAmendModal action={amendAction} stem={stem} open={Boolean(amendAction)} onClose={() => setAmendAction(null)} onSaved={refreshAfter} />
     <CompensationClaimLinkModal action={compensationAction} open={Boolean(compensationAction)} onClose={() => setCompensationAction(null)} onLinked={compensationClaimLinked} canCreateClaim={hasModuleAccess('unofficial_compensation')} />
     <DocumentPreviewModal document={previewDocument} onClose={() => setPreviewDocument(null)} />
