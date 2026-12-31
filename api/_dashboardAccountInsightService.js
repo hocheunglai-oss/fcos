@@ -728,7 +728,8 @@ async function loadSalesforceDataset({ accountId, role, entityType, includedAcco
   const extraFields = fieldMap(extraDescribe);
   const buyerBrokerFields = fieldMap(buyerBrokerDescribe);
   const buyerInvoiceFields = fieldMap(buyerInvoiceDescribe);
-  if (!buyerInvoiceFields.has('STEM__c') || !buyerInvoiceFields.has('Proforma__c') || !buyerInvoiceFields.has('Deprecated__c')) throw serviceError('Issued Buyer Invoice evidence is unavailable. Refresh after invoice access is restored.', 503, 'ACCOUNT_INSIGHT_BUYER_INVOICE_SCHEMA');
+  if (!['STEM__c', 'Amount__c', 'Proforma__c', 'Deprecated__c', 'File__c', 'Original_Invoice__c']
+    .every(field => buyerInvoiceFields.has(field))) throw serviceError('Issued Buyer Invoice evidence is unavailable. Refresh after invoice access is restored.', 503, 'ACCOUNT_INSIGHT_BUYER_INVOICE_SCHEMA');
   const invoiceFields = fieldMap(invoiceDescribe);
   const paymentFields = fieldMap(paymentDescribe);
   const buyerLookup = stemFields.get('Account__c');

@@ -49,7 +49,7 @@ test('verified issued buyer amounts replace proformas and keep signed credits an
   const { projectBuyerReceivables } = await import('../api/_buyerFinancialAmount.js');
   const stem = { Id: 'a0H000000000001', Total_Invoice_Amount__c: 186924, Receivable_Balance__c: 93396 };
   const doc = (number, fields) => ({
-    Id: `a0K00000000000${number}`, STEM__c: stem.Id, Proforma__c: false, Deprecated__c: false, ...fields,
+    Id: `a0K00000000000${number}`, STEM__c: stem.Id, Proforma__c: false, Deprecated__c: false, Original_Invoice__c: null, File__c: null, ...fields,
   });
   const proforma = doc(1, { Amount__c: 93528, Proforma__c: true });
   const issued = doc(2, { Amount__c: 93396, File__c: 'issued' });
@@ -67,6 +67,9 @@ test('verified issued buyer amounts replace proformas and keep signed credits an
   const draft = projectBuyerReceivables([stem], [proforma, { ...issued, File__c: null }])[0];
   assert.equal(draft.Total_Invoice_Amount__c, 93528);
   assert.equal(draft._Buyer_Invoice_Issued, false);
+  const { File__c: _file, ...incompleteFinal } = issued;
+  assert.throws(() => projectBuyerReceivables([stem], [proforma, incompleteFinal]),
+    { code: 'BUYER_RECEIVABLE_EVIDENCE_INCOMPLETE' });
   assert.throws(() => projectBuyerReceivables([{ ...stem, Total_Invoice_Amount__c: 1 }], [issued, proforma]),
     { code: 'BUYER_RECEIVABLE_EVIDENCE_INCOMPLETE' });
 });

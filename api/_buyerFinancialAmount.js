@@ -78,9 +78,13 @@ export function projectBuyerReceivables(stems, invoices) {
     const key = idKey(invoice.Id);
     if (!group || !isSalesforceId(invoice.Id) || seen.has(key)) throw receivableEvidenceError();
     seen.add(key);
-    if (invoice.Deprecated__c === true || invoice.Amount__c == null) continue;
-    if (finiteAmount(invoice.Amount__c) == null || typeof invoice.Proforma__c !== 'boolean'
-      || invoice.Deprecated__c !== false) throw receivableEvidenceError();
+    if (invoice.Deprecated__c === true) continue;
+    if (typeof invoice.Proforma__c !== 'boolean' || invoice.Deprecated__c !== false
+      || !Object.hasOwn(invoice, 'Amount__c')
+      || (!invoice.Proforma__c && (!Object.hasOwn(invoice, 'File__c')
+        || !Object.hasOwn(invoice, 'Original_Invoice__c')))) throw receivableEvidenceError();
+    if (invoice.Amount__c == null) continue;
+    if (finiteAmount(invoice.Amount__c) == null) throw receivableEvidenceError();
     group.push(invoice);
   }
   return stems.map(stem => {
