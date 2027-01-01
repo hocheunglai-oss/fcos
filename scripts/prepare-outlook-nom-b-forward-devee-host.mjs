@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
-import { lstatSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { fcosConnectionIdentifier as pin } from '../config/fcosConnections.js';
 import { providerRuntime } from './fcos-connections.mjs';
@@ -65,37 +65,50 @@ async function main() {
   }
 
   check(rehearsal?.request && rehearsal.runtime && rehearsal.fixture && rehearsal.captureLease && rehearsal.accessConfig, refused);
-  return runProtectedNomBForwardDevee(owner, {
-    ...transport, request: rehearsal.request, runtime: rehearsal.runtime,
-    async connect() {
-      // Called only after the exact controller, host result and release locks
-      // have been verified. The private keys stay in the local signer.
-      const sf = providerRuntime('salesforce');
-      const operatorSigner = createPrivateKey(readPrivateFile(rehearsal.hostOperatorKeyPath));
-      const publicKey = createPublicKey(operatorSigner);
-      check(operatorSigner.asymmetricKeyType === 'ed25519'
-        && digest(publicKey.export({ type: 'spki', format: 'der' })) === hostPlan.signerDigest, refused);
-      const salesforceSigning = readDeveeRollbackJwt(rehearsal.salesforceSigning);
-      check(digest(salesforceSigning.clientId) === '740dffb16c9166021279f02cb49a4dd803abef2dfdfdad0af6ed49f20efa00df', refused);
-      const automationAccess = readPrivateFile(rehearsal.automationAccessPath).trim();
-      check(/^[\x21-\x7e]{8,2048}$/u.test(automationAccess), refused);
-      const captureLease = rehearsal.captureLease;
-      const routes = new Set(['/v9/projects/prj_dviygOrSrbDYtWgIJdkSUYr18ekr',
-        '/v4/aliases/fcos-outlook-startup-pilot.vercel.app', '/v13/deployments/' + captureLease.deploymentId]);
-      check(/^dpl_[A-Za-z0-9]+$/u.test(captureLease.deploymentId ?? ''), refused);
-      const getVercel = async path => {
-        check(routes.has(path), refused);
-        return JSON.parse(invoke(vercelRuntime.command, ['api', path + '?teamId=' + targets().teamId,
-          '--method', 'GET', '--raw', '--scope', targets().team, '--no-color'], vercelRuntime.env));
-      };
-      return {
-        access: { config: rehearsal.accessConfig },
-        captureConnection: { lease: captureLease, operatorKey: readPrivateFile(rehearsal.captureOperatorKeyPath), getVercel },
-        fixture: { ...rehearsal.fixture, command: sf.command, env: { ...sf.env, SF_DISABLE_LOG_FILE: 'true' } },
-        hostAccess: { operatorSigner, automationAccess, salesforceSigning },
-      };
-    },
-  });
+  const diagnostics = openSync(filename + '.diagnostics.jsonl',
+    constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  const diagnose = record => {
+    writeSync(diagnostics, JSON.stringify({ ...record, at: new Date().toISOString() }) + '\n');
+    fsyncSync(diagnostics);
+  };
+  try {
+    const stat = fstatSync(diagnostics);
+    check(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 && (stat.mode & 0o077) === 0, refused);
+    return await runProtectedNomBForwardDevee(owner, {
+      ...transport, request: rehearsal.request, runtime: rehearsal.runtime,
+      diagnose,
+      async connect() {
+        // Called only after the exact controller, host result and release locks
+        // have been verified. The private keys stay in the local signer.
+        const sf = providerRuntime('salesforce');
+        const operatorSigner = createPrivateKey(readPrivateFile(rehearsal.hostOperatorKeyPath));
+        const publicKey = createPublicKey(operatorSigner);
+        check(operatorSigner.asymmetricKeyType === 'ed25519'
+          && digest(publicKey.export({ type: 'spki', format: 'der' })) === hostPlan.signerDigest, refused);
+        const salesforceSigning = readDeveeRollbackJwt(rehearsal.salesforceSigning);
+        check(digest(salesforceSigning.clientId) === '740dffb16c9166021279f02cb49a4dd803abef2dfdfdad0af6ed49f20efa00df', refused);
+        const automationAccess = readPrivateFile(rehearsal.automationAccessPath).trim();
+        check(/^[\x21-\x7e]{8,2048}$/u.test(automationAccess), refused);
+        const captureLease = rehearsal.captureLease;
+        const routes = new Set(['/v9/projects/prj_dviygOrSrbDYtWgIJdkSUYr18ekr',
+          '/v4/aliases/fcos-outlook-startup-pilot.vercel.app', '/v13/deployments/' + captureLease.deploymentId]);
+        check(/^dpl_[A-Za-z0-9]+$/u.test(captureLease.deploymentId ?? ''), refused);
+        const getVercel = async path => {
+          check(routes.has(path), refused);
+          return JSON.parse(invoke(vercelRuntime.command, ['api', path + '?teamId=' + targets().teamId,
+            '--method', 'GET', '--raw', '--scope', targets().team, '--no-color'], vercelRuntime.env));
+        };
+        return {
+          access: { config: rehearsal.accessConfig },
+          captureConnection: { lease: captureLease, operatorKey: readPrivateFile(rehearsal.captureOperatorKeyPath), getVercel },
+          fixture: { ...rehearsal.fixture, command: sf.command, env: { ...sf.env, SF_DISABLE_LOG_FILE: 'true' } },
+          hostAccess: { operatorSigner, automationAccess, salesforceSigning },
+        };
+      },
+    });
+  } finally {
+    closeSync(diagnostics);
+  }
 }
 
 try {

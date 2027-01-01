@@ -9,6 +9,9 @@ const pilot = Object.freeze({ devee: '005HF000006agBlYAI', production: '005fu000
 const enrollEvent = 'outlook_nom_b_production_fixture';
 const unresolved = 'NOM_B_ROLLBACK_ENROLLMENT_ORIGINAL_REQUIRES_READBACK';
 const nativeId = /^[A-Za-z0-9]{18}$/u;
+export const forwardDeveeFixtureWindowMs = 480_000;
+export const forwardDeveeFixtureIntentReserveMs = 210_000;
+export const forwardDeveeFixtureSubmitReserveMs = 150_000;
 
 export function planNomBRollbackEnrollment({ environment, actor, operator, reviewDigest, issuedAt, expiresAt }) {
   check(environment === 'devee' || environment === 'production', invalid);
@@ -16,7 +19,8 @@ export function planNomBRollbackEnrollment({ environment, actor, operator, revie
   const issued = Date.parse(issuedAt);
   const expires = Date.parse(expiresAt);
   check(actor === pilot[environment] && userId.test(operator ?? '') && actor !== operator && isDigest(reviewDigest)
-    && Number.isFinite(issued) && Number.isFinite(expires) && expires > issued && expires - issued <= 300_000
+    && Number.isFinite(issued) && Number.isFinite(expires) && expires > issued
+    && expires - issued <= (environment === 'devee' ? forwardDeveeFixtureWindowMs : 300_000)
     && issued % 1000 === 0 && expires % 1000 === 0, invalid);
   const binding = { environment, org: target.orgId, actor, operator, reviewDigest,
     issuedAt: new Date(issued).toISOString(), expiresAt: new Date(expires).toISOString() };
@@ -128,7 +132,7 @@ function assertEnrolledPair(observed, binding) {
 
 // Intent must be durable before the native transaction. An uncertain response
 // leaves the original operation eligible for readback only, even after expiry.
-export async function enrollNomBRollbackFixtures({ owner, journal, plan, provider, now = Date.now }) {
+export async function enrollNomBRollbackFixtures({ owner, journal, plan, provider, now = Date.now, diagnose = () => {} }) {
   const apex = createNomBRollbackEnrollmentApex(plan);
   const { org, actor, operator, operation: operationId } = plan;
   const binding = { org, actor, operator, operationId, planHash: digest(plan), apexDigest: digest(Buffer.from(apex)) };
@@ -144,17 +148,43 @@ export async function enrollNomBRollbackFixtures({ owner, journal, plan, provide
   await owned('fixture-enrollment-readback');
   const initial = await chain();
   if (!initial.events.length) {
+    const deveeBudget = plan.environment === 'devee'
+      && Date.parse(plan.expiresAt) - Date.parse(plan.issuedAt) === forwardDeveeFixtureWindowMs;
+    const requireDevTime = (phase, minimum) => {
+      if (!deveeBudget) return;
+      const remainingMs = Math.max(0, Date.parse(plan.expiresAt) - now());
+      diagnose({ phase, status: remainingMs >= minimum ? 'ready' : 'insufficient_time', remainingMs });
+      check(remainingMs >= minimum, 'NOM_B_DEVEE_FIXTURE_TIME_BUDGET');
+    };
     check(Date.parse(plan.issuedAt) <= now() && now() < Date.parse(plan.expiresAt), invalid);
+    requireDevTime('enrollment-entry', forwardDeveeFixtureIntentReserveMs);
     const before = await provider.readOriginal(binding);
     check(before?.state === 'absent' && before.operationId === operationId && before.planHash === binding.planHash
       && before.org === org && before.actor === actor && before.operator === operator, unresolved);
     await owned('fixture-enrollment-intent');
+    requireDevTime('enrollment-intent', forwardDeveeFixtureIntentReserveMs);
     await journal.append(enrollEvent + '.intent', record, { expectedPreviousHash: initial.tail });
     await owned('fixture-enrollment-submit');
-    check(now() < Date.parse(plan.expiresAt), unresolved);
+    if (!deveeBudget) check(now() < Date.parse(plan.expiresAt), unresolved);
     try {
+      requireDevTime('enrollment-preflight', forwardDeveeFixtureSubmitReserveMs);
       await provider.submitOnce({ ...binding, apex });
-    } catch { /* Resolve the original native operation. Never submit it again. */ }
+    } catch (error) {
+      if (deveeBudget && error.message === 'NOM_B_DEVEE_FIXTURE_TIME_BUDGET') {
+        // This code is emitted only before the native write call. Still require
+        // exact native absence and the original journal before closing the intent.
+        await owned('fixture-enrollment-no-submission');
+        const observed = await provider.readOriginal(binding);
+        check(observed?.state === 'absent' && observed.operationId === operationId && observed.planHash === binding.planHash
+          && observed.org === org && observed.actor === actor && observed.operator === operator, unresolved);
+        const state = await chain();
+        check(state.events.length === 1, unresolved);
+        await journal.append(enrollEvent + '.result', { ...record, outcome: 'not_applied', reason: 'devee_fixture_time_budget' },
+          { expectedPreviousHash: state.tail });
+        throw error;
+      }
+      // Resolve uncertain acknowledgements by reading the original operation.
+    }
   }
   await owned('fixture-enrollment-readback');
   const ids = assertEnrolledPair(await provider.readOriginal(binding), binding);
