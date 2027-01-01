@@ -18,7 +18,8 @@ import { createIsolatedNomBVercelProvider } from './outlook-nom-b-isolated-verce
 import { bindNomBForwardHostedCases } from './outlook-nom-b-forward-hosted-client.mjs';
 import { createNomBForwardCaptureReader } from './outlook-nom-b-forward-capture.mjs';
 import { createNomBRollbackEnrollmentCli } from './outlook-nom-b-live-enrollment-cli.mjs';
-import { createNomBRollbackEnrollmentApex, enrollNomBRollbackFixtures, planNomBRollbackEnrollment } from './outlook-nom-b-live-fixture-enrollment.mjs';
+import { createNomBRollbackEnrollmentApex, enrollNomBRollbackFixtures, forwardDeveeFixtureWindowMs,
+  planNomBRollbackEnrollment } from './outlook-nom-b-live-fixture-enrollment.mjs';
 import { createNomBDeveeFixtureCli } from './outlook-nom-b-live-fixture-cli.mjs';
 import { createNomBLiveRehearsalAdapter } from './outlook-nom-b-live-rehearsal-adapter.mjs';
 import { produceNomBDeveeHostedQualification } from './outlook-nom-b-live-rehearsal.mjs';
@@ -267,7 +268,7 @@ export async function prepareNomBForwardDeveeHost(input, { hostPlan, directory, 
 // rehearsal rather than to the earlier application stage. Keep the two locks
 // through filing and cleanup, with the Keychain credential kept on this Mac.
 export async function runProtectedNomBForwardDevee(input, { request, runtime, connect,
-  hostPlan, directory, signerPublicKey, vercelEnv, executeVercel }) {
+  hostPlan, directory, signerPublicKey, vercelEnv, executeVercel, diagnose }) {
   const { controllerSha, handoverId, github, verifyFilingOff, env } = input;
   check(env.GITHUB_ACTIONS !== 'true' && typeof connect === 'function' && isDigest(request?.reviewDigest)
     && request.controllerSha === controllerSha && request.actor === deveeRollbackPrincipal.actor
@@ -346,7 +347,8 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, co
       && plan.reviewDigest === request.reviewDigest && isAbsolute(idsReceipt) && operator?.id === plan.operator
       && cleanupDeadline === pilotDeadline + 120_000
       && cleanupDeadline - Date.parse(plan.issuedAt) <= 600_000
-      && Date.parse(plan.expiresAt) <= pilotDeadline, refused);
+      && Date.parse(plan.expiresAt) === pilotDeadline
+      && pilotDeadline - Date.parse(plan.issuedAt) === forwardDeveeFixtureWindowMs, refused);
     const planHash = digest(plan);
     const enrollmentEvent = 'outlook_nom_b_production_fixture';
     const readEnrollmentChain = async () => (await journal.read())
@@ -365,7 +367,7 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, co
     const config = transport.access.config;
     const readPilotAccess = () => enrollment.readDeveePilotAccess(config);
     const enrollment = createNomBRollbackEnrollmentCli({ plan, owner: fixtureOwner, journal,
-      command, env: cliEnv, cwd: checkout, readPilotAccess });
+      command, env: cliEnv, cwd: checkout, readPilotAccess, diagnose });
     const access = { config, native: createDeveeRollbackNative({ command, env: cliEnv, cwd: checkout, planHash }) };
     const operatorProvider = createDeveeOutlookFixtureOperatorProvider({ command, env: cliEnv, cwd: checkout,
       operator, assertOwner: () => assertExclusive(identity) });
@@ -389,7 +391,7 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, co
 
     async function bindFixtures({ recoveryOnly }) {
       const original = await readEnrollmentChain();
-      const readOrEnroll = () => enrollNomBRollbackFixtures({ owner: fixtureOwner, journal, plan, provider: enrollment });
+      const readOrEnroll = () => enrollNomBRollbackFixtures({ owner: fixtureOwner, journal, plan, provider: enrollment, diagnose });
       const pending = pendingOperations(await journal.read());
       const operatorGrantPending = phase => pending.some(event =>
         event.event === 'outlook_nom_b_fixture_operator.grant.intent' && event.data.deveePhase === phase
@@ -402,6 +404,11 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, co
       if (recoveryOnly && operatorGrantPending('cleanup')) {
         await withFixtureOperator('cleanup', () => undefined);
       }
+      if (recoveryOnly && original.length === 2
+        && original[1].payload.event === enrollmentEvent + '.result'
+        && original[1].payload.data.planHash === planHash
+        && original[1].payload.data.outcome === 'not_applied'
+        && original[1].payload.data.reason === 'devee_fixture_time_budget') return undefined;
       if (recoveryOnly && original.length === 0) return undefined;
       let retained;
       try {
