@@ -6,6 +6,7 @@ import { promoteRelease } from '../scripts/lib/rapid-release/engine.mjs';
 import { DISPUTE_HANDOFF_RELEASE } from '../scripts/lib/rapid-release/dispute-handoff-release-scope.mjs';
 import { nomBForwardControllerQualificationId, nomBForwardLive, nomBForwardQualificationId, nomBForwardReleaseId }
   from '../scripts/lib/rapid-release/outlook-nom-b-forward-stage-pin.mjs';
+import { nomBForwardDeveeClosureQualificationId } from '../scripts/lib/rapid-release/outlook-nom-b-forward-devee-closure-scope.mjs';
 import { findAlignedNomBPilotStage, nomBForwardStage, nomBRevisionStage, reviewedRoutineReporterBlobs }
   from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import { requireTradeFxRuntimeAdmission, STAFF_PAYMENT_REPORTER_PREDECESSOR, TRADE_FX_DEDICATED_REPORTER_PROFILE }
@@ -70,5 +71,18 @@ test('a successor qualification gets its own controller-bound journal ID and rem
   await assert.doesNotReject(requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'handover-qualification' }));
   for (const phase of ['stage', 'promote']) {
     await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: qualification, phase }), /QUALIFICATION_ONLY/);
+  }
+});
+
+test('the DEVEE cleanup controller qualifies only the unchanged application and cannot stage or promote it', async () => {
+  const proposal = { ...base, candidate: DISPUTE_HANDOFF_RELEASE.candidate, paths: [],
+    releaseId: nomBForwardDeveeClosureQualificationId(base.controllerSha) };
+  const manifest = createManifest(proposal);
+  assert.throws(() => createManifest({...proposal, controllerSha: 'c'.repeat(40)}), /QUALIFICATION_CONTROLLER_MISMATCH/);
+  assert.throws(() => createManifest({...proposal, candidate: nomBForwardStage.candidate}), /QUALIFICATION_SCOPE_INVALID/);
+  assert.throws(() => createManifest({...proposal, paths: ['api/outlook/nomination-filing.js']}), /QUALIFICATION_SCOPE_INVALID/);
+  await assert.doesNotReject(requireTradeFxRuntimeAdmission({manifest, phase: 'handover-qualification'}));
+  for (const phase of ['stage', 'promote']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({manifest, phase}), /QUALIFICATION_ONLY/);
   }
 });

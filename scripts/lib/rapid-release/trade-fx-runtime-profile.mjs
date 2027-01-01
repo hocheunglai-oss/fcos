@@ -1,5 +1,7 @@
 import { isNomBForwardControllerQualification, nomBForwardControllerQualificationId,
   nomBForwardLive, nomBForwardQualificationId } from './outlook-nom-b-forward-stage-pin.mjs';
+import { isNomBForwardDeveeClosureQualification, nomBForwardDeveeClosureQualificationId }
+  from './outlook-nom-b-forward-devee-closure-scope.mjs';
 import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_TERMS_QUALIFICATION_ID, isDisputeHandoffQualification, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -1174,6 +1176,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_REVISION_STAGE_QUALIFICATION_ID
   || releaseId === nomBForwardQualificationId
   || isNomBForwardControllerQualification(releaseId)
+  || isNomBForwardDeveeClosureQualification(releaseId)
   || releaseId === NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID
   || releaseId === HK_AGENT_CHARGES_QUALIFICATION_ID
   || releaseId === NOM_B_ROUTE_PAIR_ID
@@ -1848,7 +1851,13 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     enforce(releaseId === nomBForwardControllerQualificationId(controllerSha),
       'NOM_B_FORWARD_QUALIFICATION_CONTROLLER_MISMATCH');
   }
-  const qualification = reporterHandoverAnchors.get(scopedForwardQualification ? nomBForwardQualificationId : releaseId);
+  const scopedDeveeClosure = isNomBForwardDeveeClosureQualification(releaseId);
+  if (scopedDeveeClosure) {
+    enforce(releaseId === nomBForwardDeveeClosureQualificationId(controllerSha),
+      'NOM_B_DEVEE_CLOSURE_QUALIFICATION_CONTROLLER_MISMATCH');
+  }
+  const qualification = reporterHandoverAnchors.get(scopedForwardQualification || scopedDeveeClosure
+    ? nomBForwardQualificationId : releaseId);
   if (qualification) {
     const [liveSource, liveDeployment, name] = qualification;
     if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID].includes(releaseId)

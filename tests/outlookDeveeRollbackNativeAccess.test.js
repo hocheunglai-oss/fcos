@@ -6,7 +6,8 @@ import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { produceNomBDeveeHostedQualification } from '../scripts/lib/rapid-release/outlook-nom-b-live-rehearsal.mjs';
 import { nomBForwardCandidateSha, nomBForwardLive } from '../scripts/lib/rapid-release/outlook-nom-b-forward-stage-pin.mjs';
 import { nomBForwardStaging as staged } from '../scripts/lib/rapid-release/outlook-nom-b-forward-staging-proof.mjs';
-import { readRollbackPilotAccess, runRollbackPilotAccess, rollbackPilotAccessCompileProbe } from '../scripts/lib/rapid-release/outlook-devee-rollback-native-access.mjs';
+import { readRollbackPilotAccess, runRollbackPilotAccess, rollbackPilotAccessCompileProbe,
+  revokeExpiredRevisionPilotAccess } from '../scripts/lib/rapid-release/outlook-devee-rollback-native-access.mjs';
 
 const actor='005HF000006agBlYAI', psl='0PL1m00000074cQGAQ';
 const config={username:'pilot@example.test',profileId:'00e000000000001AAA',sets:[{name:'FCOS_Nomination_Filing',id:'0PS000000000001AAA'},{name:'FCOS_Devee_NomB_Rollback',id:'0PS000000000002AAA'}]};
@@ -112,6 +113,31 @@ function pilotWindow() {
   };
   return { f, input, rehearsals: () => rehearsals };
 }
+
+test('cleanup deactivates the exact expired DEVEE pilot after Salesforce removes the assignment', async () => {
+  const { f, input } = pilotWindow();
+  const enrolled = await runRollbackPilotAccess({ ...input, phase: 'enroll', expected: empty() });
+  const expired = Date.parse(input.config.expiresAt);
+  f.state = { ...enrolled.after, assignments: [] };
+  const residual = await readRollbackPilotAccess(f.native, input.config, expired);
+  const recovery = { ...input, original: enrolled.after };
+  await assert.rejects(revokeExpiredRevisionPilotAccess({ ...recovery, expected: residual, now: () => expired - 1 }),
+    /EXPIRED_PREIMAGE_MISMATCH/u);
+  assert.equal(f.writes, 1);
+  f.state.sessions = [{ id: '0Ak000000000001AAA' }];
+  await assert.rejects(revokeExpiredRevisionPilotAccess({ ...recovery, expected: f.state, now: () => expired }),
+    /EXPIRED_PREIMAGE_MISMATCH/u);
+  assert.equal(f.writes, 1);
+  f.state.sessions = [];
+  f.state.licenses = [{ id: '2LA000000000002AAA', permissionSetLicenseId: psl }];
+  await assert.rejects(revokeExpiredRevisionPilotAccess({ ...recovery, expected: f.state, now: () => expired }),
+    /EXPIRED_PREIMAGE_MISMATCH/u);
+  assert.equal(f.writes, 1);
+  f.state.licenses = residual.licenses;
+  const restored = await revokeExpiredRevisionPilotAccess({ ...recovery, expected: residual, now: () => expired });
+  assert.deepEqual(restored, empty());
+  assert.equal(f.writes, 2);
+});
 
 test('the protected DEVEE window restores the original closed pilot and cannot replay either access write', async () => {
   const { f, input, rehearsals } = pilotWindow();
