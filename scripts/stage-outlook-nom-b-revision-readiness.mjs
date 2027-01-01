@@ -12,6 +12,8 @@ import { createNomBRevisionIdentityLifecycle, createNomBRevisionIdentityNativeAd
 import { withNomBReadinessWorkflowOwner, nomBReadinessWorkflow, assertNomBReadinessLease } from
   './lib/rapid-release/outlook-nom-b-revision-readiness-workflow-owner.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
+import { nomBForwardLive } from './lib/rapid-release/outlook-nom-b-forward-stage-pin.mjs';
+import { nomBForwardStaging, readNomBForwardStagingJournal } from './lib/rapid-release/outlook-nom-b-forward-staging-proof.mjs';
 import { readNomBPilotWorkflowAcceptance } from './lib/rapid-release/outlook-nom-b-pilot-workflow-acceptance.mjs';
 import { readPrivateNomBRevisionProofs } from './lib/rapid-release/private-nom-b-sandbox-plan.mjs';
 import { privateNomBProductionMetadata as revision, verifyPrivateNomBHostedJwtReceipt } from
@@ -27,7 +29,7 @@ const exactKeys = (value, keys) => value && digest(Object.keys(value).sort()) ==
 const store = originalNomBStore.storeId;
 
 async function main() {
-  assertScope(['preflight','deploy','pilot-acceptance'].includes(mode) && process.argv.length === 3);
+  assertScope(['preflight','deploy','pilot-acceptance','forward-stage-readback'].includes(mode) && process.argv.length === 3);
   assertScope(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
     && env.GITHUB_REPOSITORY === target.repository && env.GITHUB_REPOSITORY_ID === '1278654816'
     && env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_REF_PROTECTED === 'true' && env.GITHUB_RUN_ATTEMPT === '1'
@@ -37,6 +39,22 @@ async function main() {
   const review = JSON.parse(env.FCOS_NOM_B_READINESS_REQUEST || '{}');
   const requestDigest = env.FCOS_NOM_B_READINESS_REQUEST_DIGEST;
   const controllerSha = git(process.cwd(),['rev-parse','HEAD']);
+
+  if (mode === 'forward-stage-readback') {
+    assertScope(exactKeys(review, ['controllerSha','stageReceipt','smokeReceipt','manifestHash'])
+      && review.controllerSha === controllerSha && review.stageReceipt === nomBForwardStaging.stageReceipt
+      && review.smokeReceipt === nomBForwardStaging.smokeReceipt && review.manifestHash === nomBForwardStaging.manifestHash
+      && digest(review) === requestDigest);
+    const github = await readBoundReadinessJob({ controllerSha,
+      title: 'FCOS NOM B forward stage readback ' + requestDigest });
+    const [{ manifest, staged, smoke }] = await Promise.all([
+      readNomBForwardStagingJournal({ github }),
+      verifyNomBProductionFilingOff(nomBForwardLive.sha),
+    ]);
+    return { state: 'forward_stage_journal_verified', candidate: manifest.candidate.sha,
+      deployment: staged.id, buildId: staged.buildId, stageReceipt: review.stageReceipt, smokeReceipt: review.smokeReceipt,
+      businessWrites: smoke.businessWrites, filingOff: true, previewsProtected: 2, promotionAuthorized: false };
+  }
 
   if (mode === 'pilot-acceptance') {
     assertScope(exactKeys(review, ['controllerSha','rehearsalReceipt','rehearsalRecordHash'])
@@ -163,25 +181,33 @@ async function main() {
   });
 }
 
-async function readPilotAcceptance({ review, controllerSha, requestDigest }) {
+async function readBoundReadinessJob({ controllerSha, title }) {
   const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
   assertScope(env.FCOS_RAPID_RELEASE_ENABLED === 'true' && Number.isSafeInteger(handoverId) && handoverId > 0
     && !env.VERCEL_TOKEN && !env.FCOS_RAPID_DATABASE_URL
     && !Object.keys(env).some(key => key.startsWith('FCOS_RAPID_SALESFORCE_PRODUCTION_')));
   const github = githubClient({token:env.GITHUB_TOKEN,actions:true,candidateSha:revision.application});
   const get = id => github.read(repo + '/deployments/' + id);
-  const [identity, active, main, run, production, jwt, outlook] = await Promise.all([
+  const [identity, active, main, run] = await Promise.all([
     github.identity(), get(handoverId), github.read(repo + '/branches/main'),
-    github.read(repo + '/actions/runs/' + env.GITHUB_RUN_ID), get(8964015990), get(8963691716), get(8949962868),
+    github.read(repo + '/actions/runs/' + env.GITHUB_RUN_ID),
   ]);
   assertScope(identity.user.id === 41898282 && identity.repo.id === 1278654816 && active.id === handoverId
     && main.protected === true && main.commit.sha === env.GITHUB_SHA
     && run.id === Number(env.GITHUB_RUN_ID) && run.run_attempt === 1 && run.event === 'workflow_dispatch'
     && run.status === 'in_progress' && run.repository?.id === 1278654816 && run.head_sha === env.GITHUB_SHA
     && run.head_branch === 'main' && nativeWorkflowPath(run) === nomBReadinessWorkflow && run.actor?.id === 265701760 && run.triggering_actor?.id === 265701760
-    && run.display_title === 'FCOS NOM B signed pilot acceptance ' + requestDigest);
+    && run.display_title === title);
   assertPermanentHandover(active, {controllerSha}, 265701760);
   await assertFrozenWorkflow({github,controllerSha,dispatcherSha:env.GITHUB_SHA,path:nomBReadinessWorkflow});
+  return github;
+}
+
+async function readPilotAcceptance({ review, controllerSha, requestDigest }) {
+  const handoverId = Number(env.FCOS_RAPID_RELEASE_HANDOVER_ID);
+  const github = await readBoundReadinessJob({ controllerSha, title: 'FCOS NOM B signed pilot acceptance ' + requestDigest });
+  const [production, jwt, outlook] = await Promise.all([8964015990, 8963691716, 8949962868]
+    .map(id => github.read(repo + '/deployments/' + id)));
   await readPrivateNomBRevisionProofs(github);
   const {recordHash,...entry} = production.payload;
   assertScope(production.id === 8964015990 && production.creator?.id === 41898282 && production.sha === revision.application
