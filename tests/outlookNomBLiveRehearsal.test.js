@@ -3,6 +3,8 @@ import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { MemoryJournal, pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
 import { produceNomBLivePilotAcceptance, runNomBLiveRehearsal } from '../scripts/lib/rapid-release/outlook-nom-b-live-rehearsal.mjs';
+import { createNomBLiveRehearsalAdapter } from '../scripts/lib/rapid-release/outlook-nom-b-live-rehearsal-adapter.mjs';
+import { assertNomBWrapperReceiptCase, readNomBWrapperReceiptProof } from '../scripts/lib/rapid-release/outlook-nom-b-wrapper-receipt-proof.mjs';
 import { describeNomBProductionWindow } from '../scripts/lib/rapid-release/outlook-nom-b-production-window.mjs';
 import { privateNomBSandbox as revision } from '../scripts/lib/rapid-release/private-nom-b-sandbox-plan.mjs';
 
@@ -48,6 +50,7 @@ function fixture() {
     }),
     readSignedCapture:async()=>({deployment:runtime.deployment,mailbox:request.mailbox,mailboxVerified:true,synthetic:true,
       captureDigest:request.captureDigest,expiresAt:time(180_000),cases:cases.map(item=>item.review)}),
+    verifyFixtureReader:async()=>{},
     verifyClosedPreimage:async()=>trace.push('verify preimage'),
     open:async input=>install(input,'opened',{openedAt:time(-1_000),expiresAt:time(120_000),
       captureDigest:request.captureDigest,fixtureDigest:request.fixtureDigest,mailbox:request.mailbox}),
@@ -72,11 +75,45 @@ function fixture() {
       newRequestsRejected:true,mailboxRetryDenied:true,lateEnrollmentDenied:true}),
     readSwitchOff:read,
     cleanup:async input=>install(input,'cleaned',{fixtureDigest:request.fixtureDigest,activeGrants:0,activeSessions:0,
-      residualFixtureRecords:0,residualFiles:0,snapshotsRestored:true,observedAt:time(11_000)}),
+      residualFixtureRecords:0,residualFiles:0,snapshotsRestored:true,snapshotProofDigest:digest('verified rollback snapshots'),observedAt:time(11_000)}),
     readCleanup:read,
   };
-  const owner = { assertExclusive:async scope=>assert.equal(scope.reviewDigest,request.reviewDigest), verifyGuardrails:async()=>{} };
-  return { trace,mutations,adapter,journal,evidence,runtime,request,args:{owner,adapter,journal,evidence,runtime,request,cases,now:()=>at} };
+  const accessPlan = { actor: request.actor, committingPermission: '0PS000000000001AAA',
+    rollbackPermission: '0PS000000000002AAA', originalAssignment: '0Pa000000000001AAA',
+    originalExpiration: null, expiresAt: time(150_000), installedReceipt: 8975974812 };
+  request.rollbackAccessPlanDigest = digest(accessPlan);
+  let activeAssignments = [{ actor: request.actor, permission: accessPlan.committingPermission,
+    id: accessPlan.originalAssignment, active: true, expiration: null }];
+  const accessTrace = [];
+  const provider = {
+    async readAccess() {
+      const [row] = activeAssignments;
+      return { actor: request.actor, actorActive: true, installedReceipt: accessPlan.installedReceipt,
+        rollbackOnlyClassVerified: true, noBroadAccountAccess: true, scopeClosed: true, sessionClosed: true,
+        committingClassAccess: row?.permission === accessPlan.committingPermission,
+        rollbackClassAccess: row?.permission === accessPlan.rollbackPermission, assignments: structuredClone(activeAssignments) };
+    },
+    async removeAssignment(row) {
+      assert.equal(row.id, activeAssignments[0].id);
+      accessTrace.push(row.permission === accessPlan.committingPermission ? 'remove committing' : 'revoke rollback');
+      activeAssignments = [];
+    },
+    async addAssignment(row) {
+      assert.equal(activeAssignments.length, 0);
+      const rollback = row.permission === accessPlan.rollbackPermission;
+      accessTrace.push(rollback ? 'grant rollback' : 'restore committing');
+      activeAssignments = [{ actor: row.actor, permission: row.permission, expiration: row.expiration,
+        id: rollback ? '0Pa000000000002AAA' : '0Pa000000000003AAA', active: true }];
+    },
+  };
+  const owner = {
+    assertExclusive: async scope => assert.equal(scope.reviewDigest,request.reviewDigest), verifyGuardrails:async()=>{},
+    assertRollbackAccessTransition: async scope => assert.equal(scope.accessPlanDigest, request.rollbackAccessPlanDigest),
+    assertRollbackWindowClosed: async () => {},
+  };
+  return { trace,mutations,adapter,journal,evidence,runtime,request,provider,accessTrace,
+    produce: input => produceNomBLivePilotAcceptance(input, { createAccessProvider: () => provider }),
+    args:{owner,adapter,journal,evidence,runtime,request,cases,now:()=>at,access:{plan:accessPlan}} };
 }
 
 test('two signed rollback transactions, exact switch-off and cleanup produce the protected workflow acceptance',async()=>{
@@ -149,9 +186,18 @@ test('the runner refuses unverified mailbox captures and hashes before opening t
 });
 
 test('both cases and shutdown publish exactly one terminal acceptance record',async()=>{
-  const { args,journal,trace }=fixture();
-  const first=await produceNomBLivePilotAcceptance(args);
-  const second=await produceNomBLivePilotAcceptance(args);
+  const { args,journal,trace,accessTrace,produce,adapter,provider }=fixture();
+  const runRollback=adapter.runRollback;
+  adapter.runRollback=async input=>{
+    const state=await provider.readAccess();
+    assert.equal(state.committingClassAccess,false);
+    assert.equal(state.rollbackClassAccess,true);
+    return runRollback(input);
+  };
+  const first=await produce(args);
+  const second=await produce(args);
+  assert.deepEqual(accessTrace,['remove committing','grant rollback','revoke rollback','restore committing']);
+  assert.equal(first.payload.data.accessRestoration.verified,true);
   assert.equal(first,second);
   assert.equal((await journal.read()).filter(row=>row.payload.event==='release.complete').length,1);
   assert.equal(trace.filter(action=>action==='opened').length,1);
@@ -167,4 +213,193 @@ test('switch-off cannot complete while an in-flight enrollment could still take 
   await assert.rejects(runNomBLiveRehearsal(args),/SWITCH_OFF_UNVERIFIED/u);
   assert.ok(trace.includes('switched off'));
   assert.ok(!trace.includes('cleaned'));
+});
+
+
+test('a changed protected plan or signed mailbox stops before either access write', async () => {
+  const f = fixture();
+  await assert.rejects(f.produce({ ...f.args, access: undefined }), /ROLLBACK_ACCESS_REQUIRED/u);
+  f.adapter.readSignedCapture = async () => ({ mailboxVerified: false });
+  await assert.rejects(f.produce(f.args), /WINDOW_CHANGED/u);
+  assert.deepEqual(f.accessTrace, []);
+});
+
+test('missing receipt visibility stops before opening the rehearsal or changing actor permissions', async () => {
+  const f = fixture();
+  f.adapter.verifyFixtureReader = async () => { throw Error('NOM_B_ROLLBACK_NATIVE_RECEIPT_FIELD_UNAVAILABLE'); };
+  await assert.rejects(f.produce(f.args), /NATIVE_RECEIPT_FIELD_UNAVAILABLE/u);
+  assert.deepEqual(f.accessTrace, []);
+  assert.deepEqual(f.trace, []);
+  assert.deepEqual(await f.journal.read(), []);
+});
+
+test('a lost grant response uses the original native outcome and never regrants', async () => {
+  const f = fixture();
+  const add = f.provider.addAssignment;
+  f.provider.addAssignment = async row => {
+    await add(row);
+    if (row.expiration) throw Error('lost provider response');
+  };
+  await f.produce(f.args);
+  assert.equal(f.accessTrace.filter(step => step === 'grant rollback').length, 1);
+});
+
+test('an uncertain original grant fences the protected pilot and refuses a second write', async () => {
+  const f = fixture();
+  let calls = 0;
+  f.provider.addAssignment = async () => { calls++; throw Error('provider response unavailable'); };
+  await assert.rejects(f.produce(f.args), /ACCESS_ORIGINAL_REQUIRES_READBACK/u);
+  await assert.rejects(f.produce(f.args), /ACCESS_ORIGINAL_REQUIRES_READBACK/u);
+  assert.equal(calls, 1);
+  assert.deepEqual(f.trace, []);
+  assert.equal(pendingOperations(await f.journal.read()).length,1);
+});
+
+test('cleanup failure leaves the committing class denied until the original window is closed', async () => {
+  const f = fixture();
+  const closed = f.args.owner.assertRollbackWindowClosed;
+  f.args.owner.assertRollbackWindowClosed = async scope => {
+    if (scope.phase === 'before-restore') throw Error('original closure unverified');
+    await closed(scope);
+  };
+  await assert.rejects(f.produce(f.args), /original closure unverified/u);
+  assert.equal((await f.provider.readAccess()).committingClassAccess, false);
+  assert.equal((await f.journal.read()).filter(row => row.payload.event === 'release.complete').length, 0);
+});
+
+test('losing the original role removal response does not remove a second assignment', async () => {
+  const f = fixture();
+  const remove = f.provider.removeAssignment;
+  f.provider.removeAssignment = async row => {
+    await remove(row);
+    if (row.expiration === null) throw Error('lost provider response');
+  };
+  await f.produce(f.args);
+  assert.equal(f.accessTrace.filter(step => step === 'remove committing').length, 1);
+});
+
+test('wrapper proof binds rollback to the exact original claim and checks closure time', async () => {
+  const f = fixture();
+  const entry = f.args.cases[0];
+  const operationId = digest('exact operation');
+  const scope = { deployment: f.runtime.deployment, reviewDigest: f.request.reviewDigest,
+    controllerReceipt: f.evidence.controllerReceipt, installedReceipt: 8975974812 };
+  await f.adapter.runRollback({ entry, operationId });
+  const { proof } = await f.adapter.readRollback({ operationId });
+  const row = { ...proof, ...scope, operationId, terminal: true, sourceKind: entry.review.source };
+  const input = { row, entry, scope, operationId, opened: at - 1000, closed: at + 10000 };
+  const verified = assertNomBWrapperReceiptCase(input);
+  assert.equal(verified.nominationId, entry.nominationId);
+  assert.equal(verified.outcome, 'rolled-back');
+  assert.equal(verified.proof.historicalReceiptVerified, true);
+  for (const drift of [{ terminal: false }, { reviewDigest: digest('different review') }, { sessionRevoked: false },
+    { controllerReceipt: scope.controllerReceipt + 1 }, { receiptObservedAt: time(10001) }]) {
+    assert.throws(() => assertNomBWrapperReceiptCase({ ...input, row: { ...row, ...drift } }), /WRAPPER_RECEIPT_PROOF_UNVERIFIED/u);
+  }
+  assert.throws(() => assertNomBWrapperReceiptCase({ ...input,
+    row: { ...row, result: { ...row.result, noResidue: false } } }), /NOM_B_REVISION_CASE_PROOF_UNVERIFIED/u);
+});
+
+test('a missing case cannot supply an installed-wrapper receipt witness', async () => {
+  const f = fixture();
+  let reads = 0;
+  await assert.rejects(readNomBWrapperReceiptProof({ github: { read: async () => { reads++; } },
+    scope: { deployment: f.runtime.deployment, reviewDigest: f.request.reviewDigest, controllerReceipt: f.evidence.controllerReceipt,
+      fixtureDigest: f.request.fixtureDigest, installedReceipt: 8975974812 },
+    cases: f.args.cases.slice(0, 1), readOriginal: async () => { reads++; }, assertExclusive: async () => {} }),
+  /WRAPPER_RECEIPT_PROOF_UNVERIFIED/u);
+  assert.equal(reads, 0);
+});
+
+function connectHostedRehearsal(f, { failWitness = false, pending = 0, missingSnapshotProof = false } = {}) {
+  const { cases } = f.args;
+  const { adapter: original, runtime, request, evidence } = f;
+  const identity = { deployment: runtime.deployment, reviewDigest: request.reviewDigest, controllerReceipt: evidence.controllerReceipt };
+  const calls = [];
+  const closeAt = time(10_000);
+  const mockHosted = {
+    async runRollback(_expected, { sourceKind, operationId, bytes }) {
+      assert.equal(digest(bytes), digest(sourceKind));
+      const entry = cases.find(item => item.review.source === sourceKind);
+      await original.runRollback({ operationId, entry });
+    },
+    async readRollback(_expected, { sourceKind, operationId }) {
+      const { proof } = await original.readRollback({ operationId });
+      return { ...proof, ...identity, sourceKind, operationId, installedReceipt: 8975974812, terminal: true };
+    },
+    async switchOff() { calls.push('switch'); },
+    async readSwitchOff() {
+      return { switchedOff: true, closedAt: closeAt, pendingClaims: pending, newRequestsRejected: true,
+        lateEnrollmentDenied: pending === 0, ...identity };
+    },
+  };
+  const lifecycle = {
+    ...original,
+    verifyMailboxRetryDenied: async () => true,
+    readDenialProof: async ({ operationId }) =>
+      ({ operationId, unrelatedRecordDenied: true, swappedSourceDenied: true }),
+    async cleanupExact(input, { closure, wrapperWitness }) {
+      assert.equal(closure.unresolvedRequests, 0);
+      assert.equal(wrapperWitness.fixtureDigest, request.fixtureDigest);
+      calls.push('teardown');
+      await original.cleanup(input);
+    },
+  };
+  const fixtureCli = {
+    async verifyFixtureReader() {},
+    async prepareWrapperCleanup({ closure, cases: reviewed, readOriginal }) {
+      calls.push('receipt witness');
+      if (failWitness) throw Error('original receipt missing');
+      assert.equal(closure.unresolvedRequests, 0);
+      for (const entry of reviewed) {
+        const sourceKind = entry.review.source;
+        const proof = await readOriginal({ sourceKind, operationId: digest({ ...identity, operation: sourceKind }) });
+        assert.equal(proof.result.noResidue, true);
+      }
+      return { fixtureDigest: request.fixtureDigest };
+    },
+    async readWrapperCleanup(context) {
+      await fixtureCli.prepareWrapperCleanup(context);
+      assert.ok(f.trace.includes('cleaned'));
+      return { fixtureDigest: request.fixtureDigest, activeGrants: 0, activeSessions: 0, residualFixtureRecords: 0,
+        residualFiles: 0, snapshotsRestored: true, observedAt: time(11_000),
+        ...(missingSnapshotProof ? {} : { snapshotProofDigest: digest('verified rollback snapshots') }) };
+    },
+  };
+  const adapter = createNomBLiveRehearsalAdapter({ owner: f.args.owner, lifecycle, fixtureCli, hosted: mockHosted, identity,
+    fixtureDigest: request.fixtureDigest, reviewedCases: cases, readApprovedPdf: async source => Buffer.from(source),
+    expected: { stagedDeployment: runtime.deployment, manifestHash: request.reviewDigest, controllerReceipt: evidence.controllerReceipt },
+    rollbackScope: { deployment: runtime.deployment, controllerReceipt: evidence.controllerReceipt, installedReceipt: 8975974812,
+      cases: cases.map(row => ({ ...row.review, nominationId: row.nominationId })) } });
+  return { args: { ...f.args, adapter }, calls };
+}
+
+test('the protected runner consumes both hosted receipts before exact fixture teardown', async () => {
+  const f = fixture();
+  const { args, calls } = connectHostedRehearsal(f);
+  const result = await runNomBLiveRehearsal(args);
+  assert.equal(result.state, 'nom_b_live_pilot_rehearsal_verified');
+  assert.deepEqual(result.acceptance.cases.map(row => row.source), ['email_body', 'pdf_attachment']);
+  assert.deepEqual(calls, ['switch', 'receipt witness', 'teardown', 'receipt witness']);
+  assert.deepEqual(await runNomBLiveRehearsal(args), result);
+  assert.equal(calls.filter(call => call === 'teardown').length, 1);
+});
+
+test('a pending hosted claim or a missing wrapper receipt leaves the original teardown untouched', async () => {
+  for (const change of [{ pending: 1 }, { failWitness: true }]) {
+    const f = fixture();
+    const { args, calls } = connectHostedRehearsal(f, change);
+    await assert.rejects(runNomBLiveRehearsal(args), /ADAPTER_SCOPE_CHANGED|original receipt missing/u);
+    assert.ok(!calls.includes('teardown'));
+  }
+});
+
+
+test('unused fixture IDs alone cannot close the rehearsal without the signed rollback snapshot proof', async () => {
+  const f = fixture();
+  const { args } = connectHostedRehearsal(f, { missingSnapshotProof: true });
+  await assert.rejects(runNomBLiveRehearsal(args), /ADAPTER_SCOPE_CHANGED/u);
+  const rows = await f.args.journal.read();
+  assert.equal(pendingOperations(rows).length, 1);
+  assert.ok(!rows.some(row => row.payload.event === 'release.complete'));
 });

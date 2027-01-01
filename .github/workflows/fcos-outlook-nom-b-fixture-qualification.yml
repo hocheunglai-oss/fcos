@@ -2,6 +2,16 @@ name: FCOS Outlook NOM B fixture qualification
 
 on:
   workflow_dispatch:
+    inputs:
+      purpose:
+        description: Credential-free artifact to qualify
+        type: choice
+        options: [readback, rollback, devee-rollback]
+        default: readback
+      live_app:
+        description: Exact live FCOS commit for rollback host qualification
+        type: string
+        required: false
   pull_request:
     paths:
       - '.github/workflows/fcos-outlook-nom-b-*-fixture.yml'
@@ -9,6 +19,8 @@ on:
       - 'scripts/lib/rapid-release/outlook-nom-b-*.mjs'
       - 'scripts/lib/rapid-release/private-nom-b-rollback-*.mjs'
       - 'scripts/release-private-nom-b-sandbox.mjs'
+      - 'scripts/build-outlook-nom-b-isolated-jwt.mjs'
+      - 'scripts/qualify-outlook-nom-b-production-fixture.mjs'
       - 'tests/privateNomBRollbackSandbox.test.js'
       - 'scripts/rapid-release-outlook-nom-b-protected-fixture.mjs'
       - 'tests/outlookNomB*.test.js'
@@ -39,16 +51,25 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          FCOS_NOM_B_QUALIFICATION_PURPOSE: ${{ inputs.purpose }}
+          FCOS_NOM_B_QUALIFICATION_LIVE_APP: ${{ inputs.live_app }}
         run: node scripts/qualify-outlook-nom-b-production-fixture.mjs > nomination-fixture-qualification.json
       - name: Run the isolated worker and fixture qualification tests
-        run: node --test tests/outlookNomBIsolated*.test.js tests/outlookNomBFixture*.test.js tests/outlookNomBPilotAdmission.test.js tests/outlookNomBLiveRehearsal.test.js tests/privateNomBRollbackSandbox.test.js
+        run: node --test tests/outlookNomBIsolated*.test.js tests/outlookNomBFixture*.test.js tests/outlookNomBPilotAdmission.test.js tests/outlookNomBLive*.test.js tests/privateNomBRollbackSandbox.test.js
       - run: npm ci --prefix scripts/outlook-devee-worker --ignore-scripts --no-audit --no-fund
       - name: Build the exact unlinked diagnostic artifact
+        if: inputs.purpose != 'rollback' && inputs.purpose != 'devee-rollback'
         run: node scripts/build-outlook-nom-b-isolated-jwt.mjs "$RUNNER_TEMP/fcos-nom-b-isolated-jwt"
+      - name: Build the exact unlinked rollback artifact
+        if: inputs.purpose == 'rollback'
+        run: node scripts/build-outlook-nom-b-isolated-jwt.mjs "$RUNNER_TEMP/fcos-nom-b-isolated-jwt" --rollback
+      - name: Build the exact unlinked DEVEE rollback artifact
+        if: inputs.purpose == 'devee-rollback'
+        run: node scripts/build-outlook-nom-b-isolated-jwt.mjs "$RUNNER_TEMP/fcos-nom-b-isolated-jwt" --devee-rollback
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: github.event_name == 'workflow_dispatch'
         with:
-          name: nomination-fixture-qualification-${{ github.run_id }}
+          name: ${{ inputs.purpose == 'devee-rollback' && format('nomination-devee-rollback-qualification-{0}', github.run_id) || inputs.purpose == 'rollback' && format('nomination-rollback-qualification-{0}', github.run_id) || format('nomination-fixture-qualification-{0}', github.run_id) }}
           path: |
             nomination-fixture-qualification.json
             ${{ runner.temp }}/fcos-nom-b-isolated-jwt/build-receipt.json

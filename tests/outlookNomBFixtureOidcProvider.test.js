@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { isolatedNomBJwtScope } from '../scripts/lib/rapid-release/outlook-nom-b-isolated-jwt-scope.mjs';
-import { isolatedNomBHostPlan } from '../scripts/lib/rapid-release/outlook-nom-b-isolated-host-provision.mjs';
+import { isolatedNomBHostPlan, rollbackHostKind } from '../scripts/lib/rapid-release/outlook-nom-b-isolated-host-provision.mjs';
 import { createIsolatedNomBVercelProvider } from '../scripts/lib/rapid-release/outlook-nom-b-isolated-vercel-provider.mjs';
 
 const pin = targets();
@@ -176,4 +176,40 @@ test('fresh creation refuses the legacy token-default command when explicit OIDC
     access: 'private', environment: 'production' }), /NOM_B_HOST_VERCEL_EXPLICIT_OIDC_STORE_CREATION_UNAVAILABLE/u);
   assert.equal(h.submits(), 0);
   assert.equal(h.commands.filter(args => args[0] === 'storage').length, 0);
+});
+
+test('rollback deployment readback fences any attached alias and exposes the exact native review binding', async () => {
+  const rollbackPlan = { ...plan, kind: rollbackHostKind, liveApp: 'a'.repeat(40), liveDeployment: 'dpl_Live',
+    claimStore: input.id, rollbackInstalledReceipt: 8975974812, rollbackReviewDigest: plan.fixturePlanDigest };
+  const { planHash } = isolatedNomBHostPlan(rollbackPlan);
+  const operationId = digest({ action: 'protected-host', planHash });
+  const id = 'dpl_Rollback';
+  const host = { id, target: 'production', projectId: pin.projectId, ownerId: pin.teamId, readyState: 'READY',
+    url: 'isolated-rollback.vercel.app', meta: { fcosNomBProbeOperation: operationId, fcosNomBProbePlan: planHash,
+      fcosNomBProbeRollbackReview: rollbackPlan.rollbackReviewDigest } };
+  const alias = { projectId: pin.projectId, alias: new URL(pin.origin).hostname, deploymentId: rollbackPlan.liveDeployment };
+  let aliases = { aliases: [] };
+  const provider = createIsolatedNomBVercelProvider({ plan: rollbackPlan, owner: {}, env: { VERCEL_TOKEN: 'synthetic' },
+    fetchImpl: async () => new Response(null, { status: 302, headers: { location: 'https://vercel.com/sso-api' } }),
+    execute(_command, args) {
+      assert.equal(args[0], 'api');
+      const path = args[1].split('?')[0];
+      if (path === '/v6/deployments') return JSON.stringify({ deployments: [{ uid: id }], pagination: { next: null } });
+      if (path === '/v13/deployments/' + id) return JSON.stringify(host);
+      if (path.startsWith('/v4/aliases/')) return JSON.stringify(alias);
+      if (path === '/v13/deployments/' + rollbackPlan.liveDeployment) return JSON.stringify({ ...host, id: rollbackPlan.liveDeployment });
+      if (path === '/v2/deployments/' + id + '/aliases') return JSON.stringify(aliases);
+      assert.fail('Unexpected read ' + path);
+    },
+  });
+  const scope = { operationId, planHash };
+  assert.equal((await provider.readDeployment(scope)).rollbackReviewDigest, rollbackPlan.rollbackReviewDigest);
+  assert.equal((await provider.readDeployment(scope)).productionAlias, false);
+  aliases = { aliases: [{ alias: 'another.fcuno.example' }] };
+  assert.equal((await provider.readDeployment(scope)).productionAlias, true);
+  aliases = { aliases: [], pagination: { next: 123 } };
+  await assert.rejects(provider.readDeployment(scope), /ALIASES_UNKNOWN/);
+  aliases = { aliases: [] };
+  alias.deploymentId = id;
+  assert.equal((await provider.readDeployment(scope)).productionAlias, true);
 });

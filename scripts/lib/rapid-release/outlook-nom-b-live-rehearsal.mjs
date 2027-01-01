@@ -3,6 +3,8 @@ import { digest, isDigest, isSha, requireCondition as check } from './contract.m
 import { pendingOperations } from './journal.mjs';
 import { readNomBRevisionCaseProof } from './outlook-nom-b-revision-case-proof.mjs';
 import { assertNomBPilotRuntime } from './outlook-nom-b-production-window.mjs';
+import { assertNomBRollbackActorRestoration, withNomBRollbackActorAccess } from './outlook-nom-b-rollback-actor-access.mjs';
+import { createNomBRollbackActorNative } from './outlook-nom-b-rollback-actor-native.mjs';
 
 const mailbox = 'fcos-outlook-pilot@cosulich.com.hk';
 const sourceKinds = ['email_body', 'pdf_attachment'];
@@ -26,7 +28,7 @@ export function assertNomBLiveRollbackAdapter({ capability, runtime, request, ev
     && isDigest(capability.nativeProofDigest), unavailable);
 }
 
-export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, runtime, request, cases, now = Date.now }) {
+function validateRehearsalScope({ evidence, runtime, request, cases }) {
   assertNomBPilotRuntime({ evidence, runtime });
   check(request?.mailbox === mailbox && /^005[A-Za-z0-9]{15}$/u.test(request.actor ?? '')
     && Number.isSafeInteger(request.runId) && request.runId > 0 && isSha(request.controllerSha)
@@ -41,6 +43,20 @@ export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, 
     && new Set(cases.map(item => item.review.pdfDigest)).size === cases.length
     && digest(cases.map(item => item.review.pdfDigest)) === evidence.reviewedPairDigest
     && digest(cases.map(item => [item.nominationId,item.review.pdfDigest])) === request.fixtureDigest, windowInvalid);
+}
+
+async function readVerifiedCapture({ adapter, identity, request, cases, now }) {
+  const capture = await adapter.readSignedCapture(identity);
+  const expiresAt = Date.parse(capture?.expiresAt);
+  check(capture?.deployment === identity.deployment && capture.mailbox === mailbox && capture.mailboxVerified === true
+    && capture.synthetic === true && capture.captureDigest === request.captureDigest
+    && Number.isFinite(expiresAt) && now() < expiresAt
+    && digest(capture.cases ?? null) === digest(cases.map(item => item.review)), windowInvalid);
+  return expiresAt;
+}
+
+export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, runtime, request, cases, now = Date.now, accessDeadline }) {
+  validateRehearsalScope({ evidence, runtime, request, cases });
   const identity = { deployment:runtime.deployment, reviewDigest:request.reviewDigest, controllerReceipt:evidence.controllerReceipt };
   const scope = phase => ({ ...identity, runId:request.runId, phase });
   const native = (operation, args = {}) => ({ ...identity, operationId:digest({ ...identity, operation }), ...args });
@@ -78,7 +94,8 @@ export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, 
   const verifyLease = value => {
     const a = Date.parse(value?.openedAt), b = Date.parse(value?.expiresAt);
     check(value?.captureDigest === request.captureDigest && value.fixtureDigest === request.fixtureDigest
-      && value.mailbox === mailbox && Number.isFinite(a) && Number.isFinite(b) && a < b && b-a <= 600_000, windowInvalid);
+      && value.mailbox === mailbox && Number.isFinite(a) && Number.isFinite(b) && a < b && b-a <= 600_000
+      && (!accessDeadline || b <= Date.parse(accessDeadline)), windowInvalid);
     return { openedAt:value.openedAt, expiresAt:value.expiresAt, captureDigest:value.captureDigest,
       fixtureDigest:value.fixtureDigest, mailbox:value.mailbox };
   };
@@ -90,9 +107,10 @@ export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, 
   const verifyCleanup = value => {
     check(value?.fixtureDigest === request.fixtureDigest && value.activeGrants === 0 && value.activeSessions === 0
       && value.residualFixtureRecords === 0 && value.residualFiles === 0 && value.snapshotsRestored === true
+      && isDigest(value.snapshotProofDigest)
       && Number.isFinite(Date.parse(value.observedAt)), 'NOM_B_LIVE_REHEARSAL_CLEANUP_UNVERIFIED');
     return { fixtureDigest:value.fixtureDigest, activeGrants:0, activeSessions:0, residualFixtureRecords:0,
-      residualFiles:0, snapshotsRestored:true, observedAt:value.observedAt };
+      residualFiles:0, snapshotsRestored:true, snapshotProofDigest:value.snapshotProofDigest, observedAt:value.observedAt };
   };
 
   // Capability and the complete closed preimage must pass before the first
@@ -104,12 +122,7 @@ export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, 
     check(!(await original(closed)).length, windowInvalid);
     assertNomBLiveRollbackAdapter({ capability:await adapter.readRollbackCapability(identity), runtime, request, evidence });
     await owner.verifyGuardrails(scope('preflight'));
-    const capture = await adapter.readSignedCapture(identity);
-    captureExpiresAt = Date.parse(capture?.expiresAt);
-    check(capture?.deployment === identity.deployment && capture.mailbox === mailbox && capture.mailboxVerified === true
-      && capture.synthetic === true && capture.captureDigest === request.captureDigest
-      && Number.isFinite(captureExpiresAt) && now() < captureExpiresAt
-      && digest(capture.cases ?? null) === digest(cases.map(item => item.review)), windowInvalid);
+    captureExpiresAt = await readVerifiedCapture({ adapter, identity, request, cases, now });
     await adapter.verifyClosedPreimage({ ...identity, fixtureDigest:request.fixtureDigest });
   }
   let opened, resultsObservedAt;
@@ -184,13 +197,47 @@ export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, 
 
 // Called under the protected fixture owner's lock. A terminal record can be
 // read back after an uncertain acknowledgement without replaying provider work.
-export async function produceNomBLivePilotAcceptance(input) {
-  const result = await runNomBLiveRehearsal(input);
-  const { owner, journal, request, runtime, evidence } = input;
+export async function produceNomBLivePilotAcceptance(input, { createAccessProvider = createNomBRollbackActorNative } = {}) {
+  const { owner, journal, request, runtime, evidence, access } = input;
+  validateRehearsalScope(input);
+  check(access?.plan && isDigest(request.rollbackAccessPlanDigest)
+    && digest(access.plan) === request.rollbackAccessPlanDigest,
+  'NOM_B_LIVE_ROLLBACK_ACCESS_REQUIRED');
+  const rehearsalIdentity = { deployment: runtime.deployment, reviewDigest: request.reviewDigest,
+    controllerReceipt: evidence.controllerReceipt };
+  const identity = { ...rehearsalIdentity, actor: request.actor, runId: request.runId };
+  if (!(await journal.read()).some(row => row.payload.event === 'outlook_nom_b_rollback_actor_access.intent')) {
+    check(typeof input.adapter.verifyFixtureReader === 'function', 'NOM_B_ROLLBACK_NATIVE_FIXTURE_READER_REQUIRED');
+    await owner.assertExclusive({ ...identity, phase: 'fixture-reader-preflight' });
+    await input.adapter.verifyFixtureReader(identity);
+    const verifiedUntil = await readVerifiedCapture({ ...input, identity: rehearsalIdentity, now: input.now ?? Date.now });
+    check(Date.parse(access.plan.expiresAt) <= verifiedUntil, 'NOM_B_LIVE_ROLLBACK_ACCESS_REQUIRED');
+  }
+  const rehearse = () => runNomBLiveRehearsal({ ...input, accessDeadline: access.plan.expiresAt });
+  const provider = createAccessProvider({ ...access, now: input.now,
+    assertOwner: () => owner.assertRollbackAccessTransition({ ...identity, phase: 'salesforce-access', accessPlanDigest: request.rollbackAccessPlanDigest }) });
+  const accessResult = await withNomBRollbackActorAccess({ owner, journal, provider, plan: access.plan,
+    identity, rehearse, now: input.now, async reconcileExpired() {
+      const leaseId = digest({ ...rehearsalIdentity, operation: 'window' });
+      const originalWindow = (await journal.read()).some(row => row.payload.event === prefix + '.intent'
+        && row.payload.data.operationId === leaseId);
+      check(originalWindow, 'NOM_B_ROLLBACK_ACCESS_LEASE_INVALID');
+      return rehearse(); // Existing lease admission permits only original readback and closure.
+    }, async replayClosed() {
+      const rows = await journal.read();
+      const completed = ['window', ...sourceKinds, 'switch-off', 'cleanup'].every(operation => {
+        const operationId = digest({ ...rehearsalIdentity, operation });
+        return rows.some(row => row.payload.event === prefix + '.result' && row.payload.data.operationId === operationId);
+      });
+      check(completed, unfinished);
+      return rehearse(); // All writes are resolved, so this only replays recorded evidence.
+    } });
+  const result = { ...accessResult.result, accessRestoration: accessResult.accessRestoration };
   await owner.assertExclusive({ deployment:runtime.deployment,reviewDigest:request.reviewDigest,
     controllerReceipt:evidence.controllerReceipt,runId:request.runId,phase:'record-acceptance' });
   const rows = await journal.read();
   check(!pendingOperations(rows).length, unfinished);
+  assertNomBRollbackActorRestoration(rows, result);
   const terminal = rows.filter(row => row.payload.event === 'release.complete');
   if (terminal.length) {
     check(terminal.length === 1 && terminal[0] === rows.at(-1)

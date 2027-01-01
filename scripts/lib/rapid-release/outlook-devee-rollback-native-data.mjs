@@ -200,7 +200,6 @@ function dependencySelectors(relationship, type) {
 }
 
 export async function assertNoRollbackFixtureDependencies(native, plan, ids, { preflight = false, historicalCleanup = false, postimage } = {}) {
-  const queries = [];
   const groupsByType = new Map();
   for (const key of fixtureKeys) {
     if (!ids[key]) continue;
@@ -211,13 +210,31 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids, { p
     list.push(ids[key]);
     groupsByType.set(spec.type, list);
   }
+  return assertNoForeignFixtureDependencies(native, groupsByType, { preflight,
+    acceptsRelationship: (type, relationship, parentIds) =>
+      (historicalCleanup && verifyHistoricalDeveeCascade(native, plan, type, relationship, parentIds))
+      || (postimage && verifyFreshDeveeCascade(native, plan, type, relationship, parentIds, postimage)),
+  });
+}
+
+export async function assertNoForeignFixtureDependencies(native, groupsByType, { preflight = false,
+  acceptsRelationship = () => false } = {}) {
+  const queries = [];
+  const idsByCanonicalType = new Map();
   for (const [type, parentIds] of groupsByType) {
-    const description = native.describe(type);
-    check(description?.name === type && Array.isArray(description.childRelationships), 'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
+    check(identifier(type) && Array.isArray(parentIds) && parentIds.length && parentIds.every(id)
+      && new Set(parentIds).size === parentIds.length, 'DEVEE_ROLLBACK_INVALID_DELETE_ID');
+    const canonicalType = type.toLowerCase();
+    check(!idsByCanonicalType.has(canonicalType), 'DEVEE_ROLLBACK_INVALID_DELETE_ID');
+    idsByCanonicalType.set(canonicalType, parentIds);
+  }
+  for (const [type, parentIds] of groupsByType) {
+    const description = await native.describe(type);
+    check(description?.name?.toLowerCase() === type.toLowerCase() && Array.isArray(description.childRelationships),
+      'DEVEE_ROLLBACK_DELETE_DEPENDENCY_UNKNOWN');
     for (const relationship of description.childRelationships) {
       if (relationship.deprecatedAndHidden === true) continue;
-      if (historicalCleanup && verifyHistoricalDeveeCascade(native, plan, type, relationship, parentIds)) continue;
-      if (postimage && verifyFreshDeveeCascade(native, plan, type, relationship, parentIds, postimage)) continue;
+      if (acceptsRelationship(type, relationship, parentIds)) continue;
       const named = [
         ['RecordAction', 'RecordId', 'RecordActions'],
         ...(type === 'Account' ? [['SocialPersona', 'ParentId', 'Personas']] : []),
@@ -226,7 +243,7 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids, { p
         && relationship.restrictedDelete === false)?.[2];
       if (named) {
         const whereIds = parentIds.map(apexString).join(',');
-        const records = native.query(`SELECT Id,(SELECT Id FROM ${named} LIMIT 1) FROM ${type} WHERE Id IN (${whereIds})`);
+        const records = await native.query(`SELECT Id,(SELECT Id FROM ${named} LIMIT 1) FROM ${type} WHERE Id IN (${whereIds})`);
         check(preflight ? records.length === 0 : records.length === parentIds.length
           && new Set(records.map(row => row.Id)).size === parentIds.length
           && records.every(row => parentIds.includes(row.Id)), 'DEVEE_ROLLBACK_DEPENDENCY_PARENT_MISSING');
@@ -238,7 +255,7 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids, { p
         continue;
       }
       for (const [child, field] of dependencySelectors(relationship, type)) {
-        const own = groupsByType.get(child) ?? [];
+        const own = idsByCanonicalType.get(child.toLowerCase()) ?? [];
         const where = `${field} IN (${parentIds.map(apexString).join(',')})`
           + (own.length ? ` AND Id NOT IN (${own.map(apexString).join(',')})` : '');
         queries.push(`SELECT Id FROM ${child} WHERE ${where} LIMIT 1`);
@@ -248,7 +265,7 @@ export async function assertNoRollbackFixtureDependencies(native, plan, ids, { p
   if (typeof native.assertNoDependencies === 'function') {
     await native.assertNoDependencies(queries);
   } else {
-    for (const query of queries) check(native.query(query).length === 0, 'DEVEE_ROLLBACK_FOREIGN_FIXTURE_DEPENDENCY');
+    for (const query of queries) check((await native.query(query)).length === 0, 'DEVEE_ROLLBACK_FOREIGN_FIXTURE_DEPENDENCY');
   }
 }
 
