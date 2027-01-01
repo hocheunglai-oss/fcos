@@ -1,6 +1,6 @@
 import { isNomBForwardControllerQualification, nomBForwardControllerQualificationId,
   nomBForwardLive, nomBForwardQualificationId } from './outlook-nom-b-forward-stage-pin.mjs';
-import { isNomBForwardDeveeClosureQualification, nomBForwardDeveeClosureQualificationId }
+import { nomBDeveeClosureQualificationScope }
   from './outlook-nom-b-forward-devee-closure-scope.mjs';
 import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_TERMS_QUALIFICATION_ID, isDisputeHandoffQualification, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -1176,7 +1176,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_REVISION_STAGE_QUALIFICATION_ID
   || releaseId === nomBForwardQualificationId
   || isNomBForwardControllerQualification(releaseId)
-  || isNomBForwardDeveeClosureQualification(releaseId)
+  || Boolean(nomBDeveeClosureQualificationScope(releaseId))
   || releaseId === NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID
   || releaseId === HK_AGENT_CHARGES_QUALIFICATION_ID
   || releaseId === NOM_B_ROUTE_PAIR_ID
@@ -1851,9 +1851,9 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     enforce(releaseId === nomBForwardControllerQualificationId(controllerSha),
       'NOM_B_FORWARD_QUALIFICATION_CONTROLLER_MISMATCH');
   }
-  const scopedDeveeClosure = isNomBForwardDeveeClosureQualification(releaseId);
+  const scopedDeveeClosure = nomBDeveeClosureQualificationScope(releaseId);
   if (scopedDeveeClosure) {
-    enforce(releaseId === nomBForwardDeveeClosureQualificationId(controllerSha),
+    enforce(releaseId === scopedDeveeClosure.qualificationId(controllerSha),
       'NOM_B_DEVEE_CLOSURE_QUALIFICATION_CONTROLLER_MISMATCH');
   }
   const qualification = reporterHandoverAnchors.get(scopedForwardQualification || scopedDeveeClosure
