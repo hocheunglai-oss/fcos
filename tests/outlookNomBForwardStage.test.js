@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createManifest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { promoteRelease } from '../scripts/lib/rapid-release/engine.mjs';
 import { DISPUTE_HANDOFF_RELEASE } from '../scripts/lib/rapid-release/dispute-handoff-release-scope.mjs';
-import { nomBForwardLive, nomBForwardQualificationId, nomBForwardReleaseId }
+import { nomBForwardControllerQualificationId, nomBForwardLive, nomBForwardQualificationId, nomBForwardReleaseId }
   from '../scripts/lib/rapid-release/outlook-nom-b-forward-stage-pin.mjs';
 import { findAlignedNomBPilotStage, nomBForwardStage, nomBRevisionStage, reviewedRoutineReporterBlobs }
   from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
@@ -49,4 +49,26 @@ test('the controller qualification is confined to the exact unchanged live appli
   await assert.rejects(requireTradeFxRuntimeAdmission({manifest: qualification, phase: 'stage'}), /QUALIFICATION_ONLY/);
   assert.throws(() => createManifest({ ...base, candidate: nomBForwardStage.candidate, paths: [], releaseId: nomBForwardQualificationId }),
     /CONTROLLER_QUALIFICATION_SCOPE_INVALID/);
+});
+
+test('a successor qualification gets its own controller-bound journal ID and remains handover-only', async () => {
+  const oldController = base.controllerSha;
+  const controllerSha = 'b'.repeat(40);
+  const candidate = DISPUTE_HANDOFF_RELEASE.candidate;
+  const releaseId = nomBForwardControllerQualificationId(controllerSha);
+  const qualificationInputs = { ...base, controllerSha, candidate, paths: [], releaseId };
+  const qualification = createManifest(qualificationInputs);
+
+  assert.notEqual(releaseId, nomBForwardQualificationId);
+  assert.notEqual(releaseId, nomBForwardControllerQualificationId(oldController));
+  assert.throws(() => createManifest({ ...qualificationInputs, controllerSha: oldController }),
+    /NOM_B_FORWARD_QUALIFICATION_CONTROLLER_MISMATCH/);
+  assert.throws(() => createManifest({ ...qualificationInputs, candidate: nomBForwardStage.candidate }),
+    /NOM_B_FORWARD_STAGE_CONTROLLER_QUALIFICATION_SCOPE_INVALID/);
+  assert.throws(() => createManifest({ ...qualificationInputs, paths: ['api/outlook/nomination-filing.js'] }),
+    /NOM_B_FORWARD_STAGE_CONTROLLER_QUALIFICATION_SCOPE_INVALID/);
+  await assert.doesNotReject(requireTradeFxRuntimeAdmission({ manifest: qualification, phase: 'handover-qualification' }));
+  for (const phase of ['stage', 'promote']) {
+    await assert.rejects(requireTradeFxRuntimeAdmission({ manifest: qualification, phase }), /QUALIFICATION_ONLY/);
+  }
 });

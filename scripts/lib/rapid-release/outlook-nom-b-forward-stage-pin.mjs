@@ -3,6 +3,19 @@
 export const nomBForwardCandidateSha = 'f254afc46ba25cbaef0b10749c1532dd7f62ee9e';
 export const nomBForwardReleaseId = 'rapid-f254afc46ba2-routine-app-v1';
 export const nomBForwardQualificationId = 'rapid-ac2093a7335d-nom-b-forward-controller-qualification';
+const qualificationPrefix = 'rapid-ac2093a7335d-nom-b-handover-';
+export function nomBForwardControllerQualificationId(controllerSha) {
+  if (!/^[a-f0-9]{40}$/u.test(controllerSha || '')) {
+    throw new Error('NOM_B_FORWARD_QUALIFICATION_CONTROLLER_INVALID');
+  }
+  return qualificationPrefix + controllerSha;
+}
+
+export function isNomBForwardControllerQualification(releaseId) {
+  return typeof releaseId === 'string' && releaseId.startsWith(qualificationPrefix)
+    && /^[a-f0-9]{40}$/u.test(releaseId.slice(qualificationPrefix.length));
+}
+
 export const nomBForwardLive = Object.freeze({
   sha: 'ac2093a7335dccd1f93c8643c1c1e671893bd4d7',
   deploymentId: 'dpl_8ehWGncwxdmoVfZnE4tDnQQZ4yKq',
