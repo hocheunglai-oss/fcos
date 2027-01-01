@@ -1,24 +1,34 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { digest, isDigest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { isolatedNomBJwtScope as scope } from './outlook-nom-b-isolated-jwt-scope.mjs';
+import { originalNomBStore } from './outlook-nom-b-oidc-recovery.mjs';
 
 const prefix = 'outlook_nom_b_isolated_host';
 const protection = 'all_except_custom_domains';
 const isId = (value, prefix) => typeof value === 'string'
   && new RegExp('^' + prefix + '_[A-Za-z0-9]+$', 'u').test(value);
 
+export const rollbackHostKind = 'fcos-outlook-nom-b-isolated-rollback-host/v1';
+
 export function isolatedNomBHostPlan(plan) {
   const pin = targets();
-  check(plan?.kind === 'fcos-outlook-nom-b-isolated-host/v1' && isSha(plan.controller)
-    && plan.project === pin.projectId && plan.team === pin.teamId
+  const rollback = plan?.kind === rollbackHostKind;
+  const devee = plan?.salesforceEnvironment === 'devee';
+  const rollbackBound = rollback && isSha(plan.liveApp) && isId(plan.liveDeployment, 'dpl')
+    && plan.claimStore === originalNomBStore.storeId && plan.rollbackInstalledReceipt === 8975974812
+    && isDigest(plan.rollbackReviewDigest) && plan.rollbackReviewDigest === plan.fixturePlanDigest;
+  check((rollbackBound || plan?.kind === 'fcos-outlook-nom-b-isolated-host/v1'
+      && plan.liveDeployment === scope.liveDeployment && plan.rollbackReviewDigest === undefined)
+    && (plan.salesforceEnvironment === undefined || rollback && devee)
+    && isSha(plan.controller) && plan.project === pin.projectId && plan.team === pin.teamId
     && plan.filingOff === true && plan.originalPreviewsProtected === 2
-    && plan.liveDeployment === scope.liveDeployment && plan.installedReceipt === scope.installedReceipt
-    && plan.qualificationDigest === scope.qualificationDigest && isDigest(plan.artifactDigest)
-    && isDigest(plan.sourceDigest) && isDigest(plan.signerDigest) && isDigest(plan.fixturePlanDigest)
-    && /^[A-Za-z0-9]{3}$/u.test(plan.nominationPrefix),
+    && plan.installedReceipt === scope.installedReceipt && plan.qualificationDigest === scope.qualificationDigest
+    && isDigest(plan.artifactDigest) && isDigest(plan.sourceDigest) && isDigest(plan.signerDigest)
+    && isDigest(plan.fixturePlanDigest) && /^[A-Za-z0-9]{3}$/u.test(plan.nominationPrefix),
   'NOM_B_HOST_PROVISION_PLAN_INVALID');
   const planHash = digest(plan);
-  return { planHash, storeName: 'fcos-nom-b-claim-' + planHash.slice(0, 20) };
+  return { planHash, storeName: 'fcos-nom-b-claim-' + (rollback ? originalNomBStore.planHash : planHash).slice(0, 20),
+    purpose: devee ? 'isolated-nom-b-jwt-devee-rollback' : rollback ? 'isolated-nom-b-jwt-rollback' : 'isolated-nom-b-jwt-readback' };
 }
 
 // An unresolved intent makes the provider read-only for that operation. A
@@ -66,13 +76,20 @@ async function converge({ journal, fence, action, operationId, planHash, discove
 
 export async function provisionIsolatedNomBHost({ owner, journal, provider, plan, wait = delay }) {
   const { planHash, storeName } = isolatedNomBHostPlan(plan);
+  const rollback = plan.kind === rollbackHostKind;
   const fence = async () => {
     await owner.assertExclusive({ planHash, phase: 'isolated-host-provision' });
+    if (rollback) {
+      check(typeof owner.assertReviewedRollbackHost === 'function', 'NOM_B_HOST_ROLLBACK_REVIEW_REQUIRED');
+      await owner.assertReviewedRollbackHost({ planHash, reviewDigest: plan.rollbackReviewDigest,
+        installedReceipt: plan.rollbackInstalledReceipt, store: plan.claimStore });
+    }
     const native = await provider.readBaseline();
     check(native.project === plan.project && native.team === plan.team && native.liveDeployment === plan.liveDeployment
       && native.protection === protection && native.autoAssignCustomDomains === false
-      && native.filingOff === true && native.originalPreviewsProtected === 2
-      && native.productionCredentialCount === 4 && native.previewCredentialCount === 0,
+      && native.filingOff === true && native.originalPreviewsProtected === 2 && (!rollback || native.liveApp === plan.liveApp)
+      && native.productionCredentialCount === 4 && native.previewCredentialCount === 0
+      && (plan.salesforceEnvironment !== 'devee' || native.deveeRuntimeSecretCount === 0),
     'NOM_B_HOST_PROVISION_NATIVE_BASELINE_CHANGED');
   };
   const step = (action, operations) => {
@@ -81,7 +98,14 @@ export async function provisionIsolatedNomBHost({ owner, journal, provider, plan
       ...operations(operationId) });
   };
   await fence();
-  const store = await step('claim-store', operationId => ({
+  // This rollback host uses the already-linked OIDC store. An absent or
+  // changed link is never repaired by provisioning a second store.
+  const adopted = rollback ? await provider.readClaimStore({ operationId: digest({ action: 'claim-store', planHash }), name: storeName }) : null;
+  if (rollback) check(adopted?.id === plan.claimStore && adopted.name === storeName
+    && adopted.team === plan.team && adopted.project === plan.project && adopted.private === true
+    && adopted.oidc === true && adopted.staticToken === false && adopted.environments?.length === 1
+    && adopted.environments[0] === 'production', 'NOM_B_HOST_ROLLBACK_STORE_UNVERIFIED');
+  const store = rollback ? { id: adopted.id, name: adopted.name } : await step('claim-store', operationId => ({
     discover: () => provider.readClaimStore({ operationId, name: storeName }),
     submit: () => provider.createClaimStore({ operationId, name: storeName, project: plan.project,
       team: plan.team, access: 'private', environment: 'production' }),
@@ -103,7 +127,9 @@ export async function provisionIsolatedNomBHost({ owner, journal, provider, plan
         && /^[a-z0-9-]+\.vercel\.app$/u.test(resource.hostname) && resource.switchedOff === true
         && resource.protectionVerified === true && resource.claimStore === store.id
         && resource.artifactDigest === plan.artifactDigest && resource.sourceDigest === plan.sourceDigest
-        && resource.qualificationDigest === plan.qualificationDigest && resource.signerDigest === plan.signerDigest,
+        && resource.qualificationDigest === plan.qualificationDigest && resource.signerDigest === plan.signerDigest
+        && (!rollback || resource.rollbackReviewDigest === plan.rollbackReviewDigest)
+        && resource.rollbackEnvironment === plan.salesforceEnvironment,
       'NOM_B_HOST_PROVISION_DEPLOYMENT_SCOPE_CHANGED');
       return { id: resource.id, hostname: resource.hostname };
     },

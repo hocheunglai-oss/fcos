@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { providerRuntime } from './fcos-connections.mjs';
-import { requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
+import { digest, isSha, requireCondition as check, targets } from './lib/rapid-release/contract.mjs';
 import { githubClient } from './lib/rapid-release/providers.mjs';
 import { qualifyOutlookFixturePrerequisites } from './lib/rapid-release/outlook-nom-b-fixture-qualification.mjs';
+import { isolatedNomBJwtScope } from './lib/rapid-release/outlook-nom-b-isolated-jwt-scope.mjs';
+import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
+import { verifyNomBRollbackInstallationReceipt } from './lib/rapid-release/outlook-nom-b-rollback-actor-native.mjs';
 
 function localReader() {
   const runtime = providerRuntime('github');
@@ -25,5 +28,18 @@ if (hosted) {
     && env.GITHUB_ACTOR === targets().account, 'NOM_B_FIXTURE_QUALIFICATION_RUNNER_REQUIRED');
 }
 const github = hosted ? githubClient({ token: env.GITHUB_TOKEN }) : localReader();
-const result = await qualifyOutlookFixturePrerequisites({ github });
+const purpose = env.FCOS_NOM_B_QUALIFICATION_PURPOSE || 'readback';
+check(['readback', 'rollback', 'devee-rollback'].includes(purpose), 'NOM_B_FIXTURE_QUALIFICATION_PURPOSE_INVALID');
+let result;
+if (purpose === 'rollback' || purpose === 'devee-rollback') {
+  const liveApp = env.FCOS_NOM_B_QUALIFICATION_LIVE_APP;
+  check(isSha(liveApp), 'NOM_B_ROLLBACK_QUALIFICATION_LIVE_APP_REQUIRED');
+  await Promise.all([verifyNomBRollbackInstallationReceipt(github), verifyNomBProductionFilingOff(liveApp)]);
+  const binding = { kind: 'nomination-rollback-qualification/v1', liveApp, installedReceipt: 8975974812,
+    connectionQualificationDigest: isolatedNomBJwtScope.qualificationDigest, filingOff: true, bothPreviewsProtected: true,
+    ...(purpose === 'devee-rollback' ? { salesforceEnvironment: 'devee' } : {}) };
+  result = { binding, evidenceDigest: digest(binding) };
+} else {
+  result = await qualifyOutlookFixturePrerequisites({ github });
+}
 console.log(JSON.stringify(result));

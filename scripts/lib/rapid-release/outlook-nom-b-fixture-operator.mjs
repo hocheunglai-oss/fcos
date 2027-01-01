@@ -6,22 +6,23 @@ const permissionId = /^0PS[A-Za-z0-9]{15}$/u;
 const assignmentId = /^0Pa[A-Za-z0-9]{15}$/u;
 const tenMinutes = 600_000;
 
-// This wraps the existing all-or-none fixture transaction. The owner must hold
-// the Production release lock and the provider must use the pinned org.
+// This wraps one exact fixture transaction under its native owner and release locks.
 export async function withOutlookFixtureOperator({ owner, journal, provider, planHash, operator, expiresAt,
-  bind, now = Date.now }) {
+  bind, deveePhase, now = Date.now }) {
   const expiry = Date.parse(expiresAt);
   check(isDigest(planHash) && userId.test(operator?.id) && permissionId.test(operator.permissionSetId)
     && typeof expiresAt === 'string' && Number.isFinite(expiry) && new Date(expiry).toISOString() === expiresAt,
   'NOM_B_FIXTURE_OPERATOR_PLAN_INVALID');
   check(typeof bind === 'function', 'NOM_B_FIXTURE_BINDER_REQUIRED');
-  const scope = { planHash, operatorDigest: digest(operator), expiresAt };
+  check(deveePhase === undefined || ['enroll', 'cleanup'].includes(deveePhase), 'NOM_B_FIXTURE_OPERATOR_PLAN_INVALID');
+  const scope = { planHash, operatorDigest: digest(operator), expiresAt, ...(deveePhase ? { deveePhase } : {}) };
   const operationId = digest(scope);
   const assertOwner = () => owner.assertExclusive({ planHash, phase: 'fixture-bind' });
   await assertOwner();
   await owner.assertInstalledFixturePackage();
   const chain = await journal.read();
-  const events = name => chain.filter(row => row.payload.event === eventPrefix + '.' + name);
+  const events = name => chain.filter(row => row.payload.event === eventPrefix + '.' + name
+    && (deveePhase === undefined || row.payload.data.deveePhase === deveePhase));
   const [grantIntent, grantResult, revokeIntent, revokeResult] = [
     events('grant.intent'), events('grant.applied'), events('revoke.requested'), events('revoke.result'),
   ];
@@ -31,7 +32,7 @@ export async function withOutlookFixtureOperator({ owner, journal, provider, pla
     && revokeResult.length <= revokeIntent.length, 'NOM_B_FIXTURE_OPERATOR_JOURNAL_CONFLICT');
 
   const append = (name, data = {}, options = {}) => journal.append(eventPrefix + '.' + name,
-    { operationId, planHash, ...data }, { idempotent: true, ...options });
+    { operationId, planHash, ...(deveePhase ? { deveePhase } : {}), ...data }, { idempotent: true, ...options });
 
   const read = async () => {
     await assertOwner();

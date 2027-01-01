@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deveeRollbackFixtureFields, planDeveeRollbackFixture } from '../scripts/lib/rapid-release/outlook-devee-rollback-fixture.mjs';
-import { assertNoRollbackFixtureDependencies, cleanupRollbackFixtureApex, enrollRollbackFixtureApex,
+import { assertNoForeignFixtureDependencies, assertNoRollbackFixtureDependencies, cleanupRollbackFixtureApex, enrollRollbackFixtureApex,
   inventoryRollbackFixture, readFreshDeveeFixture } from '../scripts/lib/rapid-release/outlook-devee-rollback-native-data.mjs';
 
 const makeId = value => String(value).padStart(18, '0');
@@ -164,4 +164,21 @@ test('fresh DEVEE inventory follows the owned graph through provider-generated n
     /FRESH_POSTIMAGE_MISMATCH/u);
   data.nomOther.CreatedById = makeId(92);
   assert.throws(() => readFreshDeveeFixture(native, fresh, { submittedAt }), /FRESH_POSTIMAGE_MISMATCH/u);
+});
+
+
+test('async teardown inventory excludes only enrolled children across Salesforce API name casing', async () => {
+  const groups = new Map([['STEM__c', [ids.stemBody]], ['Stem_Status__c', [makeId(92)]]]);
+  const native = {
+    describe: async type => ({ name: type.toUpperCase(), childRelationships: type === 'STEM__c'
+      ? [{ childSObject: 'STEM_Status__c', field: 'STEM__c' }] : [] }),
+    query: async sql => {
+      assert.ok(sql.includes("Id NOT IN ('" + makeId(92) + "')"));
+      assert.ok(sql.includes("STEM__c IN ('" + ids.stemBody + "')"));
+      return [{ Id: makeId(93) }];
+    },
+  };
+  await assert.rejects(() => assertNoForeignFixtureDependencies(native, groups), /FOREIGN_FIXTURE_DEPENDENCY/u);
+  await assert.rejects(() => assertNoForeignFixtureDependencies(native,
+    new Map([...groups, ['stem_status__c', [makeId(94)]]])), /INVALID_DELETE_ID/u);
 });

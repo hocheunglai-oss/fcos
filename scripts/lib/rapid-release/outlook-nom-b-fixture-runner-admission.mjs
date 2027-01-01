@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, isDigest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { outlookFixtureRelease as installed } from './outlook-nom-b-fixture-qualification.mjs';
-import { isolatedNomBHostPlan } from './outlook-nom-b-isolated-host-provision.mjs';
+import { isolatedNomBHostPlan, rollbackHostKind } from './outlook-nom-b-isolated-host-provision.mjs';
 import { verifyIsolatedNomBArtifact } from './outlook-nom-b-isolated-vercel-command.mjs';
 import { nativeWorkflowPath } from './providers.mjs';
 
@@ -20,6 +20,7 @@ const success = row => row?.status === 'completed' && row.conclusion === 'succes
 // independently from the reviewed plan. Neither this digest nor a successful
 // qualification grants a lock, creates an owner, or authorizes a submission.
 export function outlookFixtureReviewDigest({ hostPlan, operator, runId, artifactId }) {
+  check(hostPlan?.kind === 'fcos-outlook-nom-b-isolated-host/v1', 'NOM_B_FIXTURE_REQUIRES_READBACK_HOST');
   const { planHash } = isolatedNomBHostPlan(hostPlan);
   return digest({ kind: 'fcos-outlook-nom-b-fixture-review/v1', planHash, operator, runId, artifactId });
 }
@@ -76,8 +77,17 @@ function verifyArchive({ directory, hostPlan, archive, artifact }) {
     const read = name => unzip(['-p', path, name]);
     const prefix = build.slice(0, -receipt.length);
     const evidence = JSON.parse(read(proof));
-    check(evidence.evidenceDigest === hostPlan.qualificationDigest && digest(evidence.binding) === evidence.evidenceDigest
-      && read(build).equals(readFileSync(join(directory, receipt)))
+    check(digest(evidence.binding) === evidence.evidenceDigest, 'NOM_B_FIXTURE_ARCHIVE_FILES_CHANGED');
+    if (hostPlan.kind === rollbackHostKind) {
+      check(evidence.binding?.kind === 'nomination-rollback-qualification/v1'
+        && evidence.binding.liveApp === hostPlan.liveApp
+        && evidence.binding.salesforceEnvironment === hostPlan.salesforceEnvironment
+        && evidence.binding.installedReceipt === hostPlan.rollbackInstalledReceipt
+        && evidence.binding.connectionQualificationDigest === hostPlan.qualificationDigest
+        && evidence.binding.filingOff === true && evidence.binding.bothPreviewsProtected === true,
+      'NOM_B_FIXTURE_ARCHIVE_FILES_CHANGED');
+    } else check(evidence.evidenceDigest === hostPlan.qualificationDigest, 'NOM_B_FIXTURE_ARCHIVE_FILES_CHANGED');
+    check(read(build).equals(readFileSync(join(directory, receipt)))
       && files.every(([file, hash]) => {
         const name = prefix + '.vercel/output/' + file;
         return names.includes(name) && digest(read(name)) === hash;
@@ -89,12 +99,7 @@ function verifyArchive({ directory, hostPlan, archive, artifact }) {
   }
 }
 
-// Read-only preparation for a NEW operation. Always use the original journal
-// for recovery, including after the preparation deadline has elapsed.
-// github.read and github.archive must be target-locked native GET adapters.
-export async function inspectOutlookFixtureRunnerInputs({ github, directory, ...input }) {
-  checkPrivateReview(input);
-  const { hostPlan, runId, artifactId, reviewDigest } = input;
+async function inspectQualificationArtifact({ github, directory, hostPlan, runId, artifactId }) {
   const route = repo + '/actions/runs/' + runId;
   const run = await github.read(route);
   check(run?.id === runId && sameRepo(run.repository) && sameRepo(run.head_repository)
@@ -120,16 +125,41 @@ export async function inspectOutlookFixtureRunnerInputs({ github, directory, ...
     && job.name === 'qualify' && job.run_id === runId && job.run_attempt === 1
     && job.head_sha === run.head_sha && success(job), 'NOM_B_FIXTURE_QUALIFICATION_JOB_CHANGED');
   const artifact = artifacts?.artifacts?.[0];
+  const artifactKind = hostPlan.salesforceEnvironment === 'devee' ? 'devee-rollback' : hostPlan.kind === rollbackHostKind ? 'rollback' : 'fixture';
   check(artifacts?.total_count === 1 && artifacts.artifacts.length === 1 && artifact?.id === artifactId
-    && artifact.expired === false && artifact.name === 'nomination-fixture-qualification-' + runId
+    && artifact.expired === false && artifact.name === 'nomination-' + artifactKind + '-qualification-' + runId
     && artifact.workflow_run?.id === runId && artifact.workflow_run.head_sha === run.head_sha
     && Date.parse(artifact.created_at) >= Date.parse(job.started_at)
     && Date.parse(artifact.created_at) <= Date.parse(job.completed_at),
   'NOM_B_FIXTURE_QUALIFICATION_ARTIFACT_CHANGED');
   const archive = await github.archive(repo + '/actions/artifacts/' + artifactId + '/zip');
   verifyArchive({ directory, hostPlan, archive, artifact });
+  return { controllerSha: hostPlan.controller, producerSha: run.head_sha, treeSha: controller.tree.sha,
+    runId, jobId: job.id, artifactId, archiveDigest: artifact.digest };
+}
+
+// Read-only preparation for a NEW operation. Always use the original journal
+// for recovery, including after the preparation deadline has elapsed.
+// github.read and github.archive must be target-locked native GET adapters.
+export async function inspectOutlookFixtureRunnerInputs({ github, directory, ...input }) {
+  checkPrivateReview(input);
+  const qualified = await inspectQualificationArtifact({ github, directory, ...input });
   checkPrivateReview(input);
   return { status: 'inputs_verified_only', writeAuthorized: false, installedReceipt: installed.installedReceipt,
-    reviewDigest, controllerSha: hostPlan.controller, producerSha: run.head_sha, treeSha: controller.tree.sha,
-    runId, jobId: job.id, artifactId, archiveDigest: artifact.digest };
+    reviewDigest: input.reviewDigest, ...qualified };
+}
+
+export function outlookRollbackArtifactReviewDigest({ hostPlan, runId, artifactId }) {
+  check(hostPlan?.kind === rollbackHostKind && positive(runId) && positive(artifactId), 'NOM_B_ROLLBACK_ARTIFACT_REVIEW_INVALID');
+  return digest({ kind: 'fcos-outlook-nom-b-rollback-artifact-review/v1', planHash: isolatedNomBHostPlan(hostPlan).planHash,
+    runId, artifactId });
+}
+
+export async function inspectOutlookRollbackRunnerArtifact({ github, directory, hostPlan, runId, artifactId, reviewDigest }) {
+  const expected = () => outlookRollbackArtifactReviewDigest({ hostPlan, runId, artifactId });
+  check(reviewDigest === expected(), 'NOM_B_ROLLBACK_ARTIFACT_REVIEW_INVALID');
+  const qualified = await inspectQualificationArtifact({ github, directory, hostPlan, runId, artifactId });
+  check(reviewDigest === expected(), 'NOM_B_ROLLBACK_ARTIFACT_REVIEW_INVALID');
+  return { status: 'inputs_verified_only', writeAuthorized: false, installedReceipt: hostPlan.rollbackInstalledReceipt,
+    reviewDigest, ...qualified };
 }

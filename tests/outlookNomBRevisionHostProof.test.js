@@ -1,8 +1,11 @@
+import { generateKeyPairSync, verify } from 'node:crypto';
 import { nomBRevisionRetry } from '../scripts/lib/rapid-release/outlook-nom-b-revision-retry.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest, targets } from '../scripts/lib/rapid-release/contract.mjs';
 import { nomBRevisionDeveeAdmission } from '../scripts/lib/rapid-release/outlook-nom-b-revision-devee-admission.mjs';
+import { commandBytes } from '../scripts/lib/rapid-release/devee-pair/protocol.mjs';
+import { createNomBForwardCaptureReader } from '../scripts/lib/rapid-release/outlook-nom-b-forward-capture.mjs';
 import { readNomBRevisionActiveHost } from '../scripts/lib/rapid-release/outlook-nom-b-revision-host-proof.mjs';
 
 test('native Outlook host proof is tied to exact protected alias, worker files and PR head', async () => {
@@ -42,6 +45,31 @@ test('native Outlook host proof is tied to exact protected alias, worker files a
   };
   const opts = {github,getVercel,lease,controllerSha,operatorPublicKey,now};
   assert.equal((await readNomBRevisionActiveHost(opts)).nativeScopeVerified,true);
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  deployment.meta.fcosHostedOperator = digest(publicKey.export({ type: 'spki', format: 'der' }).toString('base64'));
+  const identity = { deployment: 'dpl_RollbackWorker', reviewDigest: digest('reviewed worker'), controllerReceipt: 91 };
+  const actions = [];
+  const captureReader = createNomBForwardCaptureReader({
+    github, getVercel, lease, controllerSha, operatorKey: privateKey, now: () => now,
+    assertExclusive: async observed => assert.deepEqual(observed, identity),
+    fetchImpl: async (_url, request) => {
+      const sent = JSON.parse(request.body);
+      actions.push(sent.action);
+      assert.equal(sent.deploymentId, lease.deploymentId);
+      assert.equal(sent.operationId, lease.operationId);
+      assert.equal(verify(null, commandBytes(sent), publicKey, Buffer.from(sent.signature, 'base64url')), true);
+      assert.equal(sent.clientId, undefined);
+      assert.equal(sent.assertion, undefined);
+      return Response.json({ ok: true, closed: false, captures: [] });
+    },
+  });
+  await assert.rejects(captureReader(identity), /SIGNED_CAPTURE_UNVERIFIED/u);
+  assert.deepEqual(actions, ['read']);
+  alias.deploymentId = 'dpl_2kaYf6Yet8KFuUwmZV73PY8Ec5oA';
+  await assert.rejects(captureReader(identity), /ISOLATED_HOST_UNVERIFIED/u);
+  assert.deepEqual(actions, ['read']);
+  alias.deploymentId = lease.deploymentId;
+  deployment.meta.fcosHostedOperator = digest(operatorPublicKey);
   await assert.rejects(readNomBRevisionActiveHost({...opts,operatorPublicKey:'another key'}), /HOST_UNVERIFIED/);
   const approvedArtifact = deployment.meta.fcosOutlookStartupArtifactSha256;
   deployment.meta.fcosOutlookStartupArtifactSha256 = '0d8b2ba6f0b8cfb612fcdbbbdfeb13f757bfbbc21274125a0dafbec83147ff9f';
