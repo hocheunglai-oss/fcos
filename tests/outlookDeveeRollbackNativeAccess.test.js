@@ -120,15 +120,21 @@ test('cleanup deactivates the exact expired DEVEE pilot after Salesforce removes
   const expired = Date.parse(input.config.expiresAt);
   f.state = { ...enrolled.after, assignments: [] };
   const residual = await readRollbackPilotAccess(f.native, input.config, expired);
-  await assert.rejects(revokeExpiredRevisionPilotAccess({ ...input, expected: residual, now: () => expired - 1 }),
+  const recovery = { ...input, original: enrolled.after };
+  await assert.rejects(revokeExpiredRevisionPilotAccess({ ...recovery, expected: residual, now: () => expired - 1 }),
     /EXPIRED_PREIMAGE_MISMATCH/u);
   assert.equal(f.writes, 1);
   f.state.sessions = [{ id: '0Ak000000000001AAA' }];
-  await assert.rejects(revokeExpiredRevisionPilotAccess({ ...input, expected: f.state, now: () => expired }),
+  await assert.rejects(revokeExpiredRevisionPilotAccess({ ...recovery, expected: f.state, now: () => expired }),
     /EXPIRED_PREIMAGE_MISMATCH/u);
   assert.equal(f.writes, 1);
   f.state.sessions = [];
-  const restored = await revokeExpiredRevisionPilotAccess({ ...input, expected: residual, now: () => expired });
+  f.state.licenses = [{ id: '2LA000000000002AAA', permissionSetLicenseId: psl }];
+  await assert.rejects(revokeExpiredRevisionPilotAccess({ ...recovery, expected: f.state, now: () => expired }),
+    /EXPIRED_PREIMAGE_MISMATCH/u);
+  assert.equal(f.writes, 1);
+  f.state.licenses = residual.licenses;
+  const restored = await revokeExpiredRevisionPilotAccess({ ...recovery, expected: residual, now: () => expired });
   assert.deepEqual(restored, empty());
   assert.equal(f.writes, 2);
 });

@@ -92,7 +92,8 @@ export const nomBForwardDeveeCleanupHandoverId = 'nom-b-forward-devee-close-8999
 
 // Close only the original, expired DEVEE fixture with an absent native
 // postimage. The exact enrollment journal remains the authority for revoke.
-export async function closeNomBForwardDeveeAbsentFixture(input, { plan: suppliedPlan, config, request, runtime, command, cliEnv }) {
+export async function closeNomBForwardDeveeAbsentFixture(input, { plan: suppliedPlan, config, request, runtime,
+  originalEnrollment, command, cliEnv }) {
   const { github, controllerSha } = input;
   const pin = originalNomBForwardDeveeClosure;
   const refusal = 'NOM_B_FORWARD_DEVEE_NO_EFFECT_CLOSURE_REFUSED';
@@ -133,6 +134,7 @@ export async function closeNomBForwardDeveeAbsentFixture(input, { plan: supplied
     };
     const chain = await journal.read();
     check(isOriginalNomBForwardDeveePendingChain(chain.slice(0, 7)), refusal);
+    check(digest(originalEnrollment) === chain[1].payload.data.stateDigest, refusal);
     const evidence = { operationId: plan.operation, planHash: digest(plan), apexDigest: fixtureBinding.apexDigest,
       originalIntent: pin.fixtureIntent, outcome: 'not_applied', reason: 'expired_devee_fixture_absent',
       absenceDigest: await readAbsence() };
@@ -141,35 +143,31 @@ export async function closeNomBForwardDeveeAbsentFixture(input, { plan: supplied
     const suffix = chain.slice(7);
     const allowed = ['outlook_nom_b_production_fixture.result', 'outlook_nom_b_devee_pilot_access.intent',
       'outlook_nom_b_devee_pilot_access.result', 'release.terminated'];
+    const isRevokeForOriginal = data => data.operationId === revokeId && isDigest(data.stateDigest)
+      && Object.entries(revokeBinding).every(([key, value]) => data[key] === value);
     check(suffix.length <= allowed.length && suffix.every(({ payload }, index) => payload.event === allowed[index]
       && (index === 0 ? digest(payload.data) === digest(evidence)
         : index === 3 ? payload.data.operationId === plan.operation && payload.data.outcome === 'not_applied'
-          : payload.data.operationId === revokeId && payload.data.phase === 'revoke')), refusal);
+          : isRevokeForOriginal(payload.data))), refusal);
     if (!suffix.length) {
       const state = await readPilot();
-      check(isExpiredRevisionPilotResidue(state, config), refusal);
+      check(isExpiredRevisionPilotResidue(state, config, originalEnrollment), refusal);
       check(await readAbsence() === evidence.absenceDigest, refusal);
       await assertCurrent();
       await journal.append(allowed[0], evidence, { expectedPreviousHash: pin.tailHash });
     }
+    const isClosed = state => !state.active && !state.assignments.length && !state.licenses.length && !state.sessions.length;
     if (suffix.length < 3) {
-      const isClosed = state => !state.active && !state.assignments.length && !state.licenses.length && !state.sessions.length;
       let state = await readPilot();
       if (!suffix[1]) {
-        check(isExpiredRevisionPilotResidue(state, config) && await readAbsence() === evidence.absenceDigest, refusal);
+        check(isExpiredRevisionPilotResidue(state, config, originalEnrollment) && await readAbsence() === evidence.absenceDigest, refusal);
         const beforeRevoke = await journal.read();
         check(!pendingOperations(beforeRevoke).length, refusal);
         await assertCurrent();
         await journal.append(allowed[1], { ...revokeBinding, operationId: revokeId, stateDigest: digest(state) },
           { expectedPreviousHash: beforeRevoke.at(-1).payload.recordHash });
-      }
-      if (!isClosed(state)) {
-        const originalRevoke = (await journal.read()).at(-1)?.payload;
-        check(originalRevoke?.event === allowed[1] && originalRevoke.data.operationId === revokeId
-          && originalRevoke.data.stateDigest === digest(state) && isExpiredRevisionPilotResidue(state, config)
-          && await readAbsence() === evidence.absenceDigest, refusal);
         await assertCurrent();
-        try { await revokeExpiredRevisionPilotAccess({ native, config, expected: state }); }
+        try { await revokeExpiredRevisionPilotAccess({ native, config, original: originalEnrollment, expected: state }); }
         catch { /* An uncertain acknowledgement is resolved by the original read below. */ }
         state = await readPilot();
       }
@@ -183,7 +181,11 @@ export async function closeNomBForwardDeveeAbsentFixture(input, { plan: supplied
     const restored = await enrollment.verifyClosedDeveeActor();
     check(restored.actorInactive && restored.scopeClosed && restored.sessionsClosed && restored.noPriorOperatorGrant, refusal);
     const final = await journal.read();
-    check(pendingOperations(final).length === 0 && await readAbsence() === evidence.absenceDigest, refusal);
+    const revokeResult = final[9]?.payload;
+    const finalPilot = await readPilot();
+    check(revokeResult?.event === allowed[2] && isRevokeForOriginal(revokeResult.data)
+      && isClosed(finalPilot) && digest(finalPilot) === revokeResult.data.stateDigest
+      && pendingOperations(final).length === 0 && await readAbsence() === evidence.absenceDigest, refusal);
     const result = { state: 'devee_fixture_absence_closed_and_pilot_restored', operationId: plan.operation,
       originalIntent: pin.fixtureIntent, outcome: 'not_applied', pilotPreimageDigest: restored.stateDigest,
       signedFilingAccepted: false, filingOff: true, previewsProtected: 2 };
