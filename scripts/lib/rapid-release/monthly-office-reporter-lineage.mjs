@@ -1,3 +1,4 @@
+import { nomBForwardLive, touchesNomBForwardStage } from './outlook-nom-b-forward-stage-pin.mjs';
 import { assertAuthorization, digest, isDigest, isSha, requireCondition, targets, validateManifest } from './contract.mjs';
 import { assertBuildReceipt, assertSmokeProof } from './engine.mjs';
 import { pendingOperations, validateChain } from './journal.mjs';
@@ -42,6 +43,14 @@ const ciaRelease = Object.freeze({
   live: 8486664420, completed: 8486664841,
   // This durable approval belongs to native run 48902475074, verified successful on attempt 1.
   runId: 48902475074,
+});
+const disputeHandoffAnchor = Object.freeze({
+  releaseId: 'rapid-sc-legacy-dispute-hosted-acl-v2',
+  manifestHash: '3a3f25cbb3fc8596bb7b22d1854c04a805711a22156e0c8670770ec8fe3c53cd',
+  prepared: 8995576001, approval: 8995910115, migration: 8995929178, postMigrationSmoke: 8996006139,
+  promotion: 8996023848, live: 8996102939, completed: 8996103120, runId: 53055469882,
+  completionHash: 'cfd262ea08c4b04017dc247bd9763ae72dc141d841a14c22e849a4fff6e626fa',
+  schemaDigest: nomBForwardLive.schemaDigest,
 });
 const releaseListAnchor = Object.freeze({
   releaseId: RELEASE_LIST_REPORTER_RELEASE.releaseId,
@@ -365,7 +374,8 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
       && isRoutineAppReporterContinuation(successor)
       && sha === NOM_B_POST_PENDING_TRADER_LIVE.sha && deploymentId === NOM_B_POST_PENDING_TRADER_LIVE.deploymentId;
     const requiresPairedCharge = isRoutineAppReporterContinuation(successor) && sha === ELEKTRA_POST_DOLPHIN_LIVE.sha;
-    const migrationAnchor = isRenewalScheduler(successor) ? registerAnchor : isContractRegister(successor) ? postGmAnchor : requiresPendingTrader ? pendingTraderAnchor : requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
+    const requiresForwardNomB = touchesNomBForwardStage(successor);
+    const migrationAnchor = requiresForwardNomB ? disputeHandoffAnchor : isRenewalScheduler(successor) ? registerAnchor : isContractRegister(successor) ? postGmAnchor : requiresPendingTrader ? pendingTraderAnchor : requiresPairedCharge ? pairedChargeAnchor : requiresAiCatalog ? aiCatalogAnchor : requiresEmailRouter ? emailRouterAnchor : requiresTerms ? termsAnchor
       : crossesBacklogLock ? automationAnchor : atAnchor ? releaseListAnchor : undefined;
     requireCondition(!seenShas.has(sha) && !seenDeployments.has(deploymentId)
       && (atAnchor || depth < maximumOrdinaryPredecessors), error);
@@ -419,6 +429,10 @@ async function readOrdinaryReporterLineage({ github, manifest }) {
     requireCondition(original.previous.configurationDigest === predecessorConfiguration, error);
     if (requiresKenNomB) {
       requireCondition(isRoutineAppReporterContinuation(original) && original.previous.schemaDigest === schemaDigest, error);
+    }
+    else if (requiresForwardNomB) {
+      requireCondition(isAlignedNomBPilotStage(successor) && isDisputeHandoffContinuation(original)
+        && Object.entries(nomBForwardLive).every(([key, value]) => successor.previous[key] === value), error);
     }
     else if (isAlignedNomBPilotStage(successor)) {
       requireCondition(isGmDirectChargeReview(original)
@@ -582,7 +596,7 @@ async function verifyOrdinaryReporterJournal({ github, chain, original, pin, dep
         evidenceDigest: recovered.evidenceDigest, verified: true, intentRecorded: true }]), error);
     return recovered;
   }
-  if ([automationAnchor, emailRouterAnchor, aiCatalogAnchor, pairedChargeAnchor, pendingTraderAnchor, postGmAnchor, registerAnchor].includes(migrationAnchor)) {
+  if ([automationAnchor, emailRouterAnchor, aiCatalogAnchor, pairedChargeAnchor, pendingTraderAnchor, postGmAnchor, registerAnchor, disputeHandoffAnchor].includes(migrationAnchor)) {
     const intent = event('prerequisites.intent');
     const submitting = event('prerequisites.database_submitting');
     const operationId = `${releaseId}-prerequisites`;
