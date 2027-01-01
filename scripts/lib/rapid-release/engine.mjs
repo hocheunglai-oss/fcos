@@ -1,3 +1,4 @@
+import { touchesNomBForwardStage } from './outlook-nom-b-forward-stage-pin.mjs';
 import { githubRequestDiagnostic } from './github-request-diagnostic.mjs';
 import { assertDashboardSelectedYearDesktopReceipt } from './dashboard-selected-year-smoke.mjs';
 import { assertDashboardGpAxisDesktopReceipt } from './dashboard-gp-axis-smoke.mjs';
@@ -307,6 +308,7 @@ export async function recordProductionActivation({ manifest, journal, provider, 
   }
 }
 export async function promoteRelease({ manifest, journal, provider, approval, prerequisites, reverifyPrerequisites, smoke, observe, publishReleaseLabel, verifyTradeFxRuntimeAdmission, verifySignedTradeFxLiveReadiness, withTradeFxReportingGrant, verifyApprovedTradeFxRates, withTradeFxEntrySettings, verifyTradeFxCashWitness, preflightStaffPaymentCutover, verifyStaffPaymentCutover }) {
+  requireCondition(!touchesNomBForwardStage(manifest), 'NOM_B_FILING_CLIENT_STAGE_ONLY');
   const staffPayment = activatesStaffPaymentReporter(manifest);
   requireCondition(!usesStaffPaymentReporterSuccessor(manifest) || staffPayment, 'STAFF_PAYMENT_COMPATIBILITY_STAGE_ONLY');
   requireCondition(!staffPayment || typeof preflightStaffPaymentCutover === 'function' && typeof verifyStaffPaymentCutover === 'function',

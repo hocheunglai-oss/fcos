@@ -1,3 +1,4 @@
+import { nomBForwardLive, nomBForwardQualificationId } from './outlook-nom-b-forward-stage-pin.mjs';
 import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_TERMS_QUALIFICATION_ID, isDisputeHandoffQualification, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -8,7 +9,7 @@ import { assertTradeFxStagedDenials, verifyActivationReadback } from './trade-fx
 import { canonicalFcosE2eCandidateUrl } from '../../verify-e2e-candidate.mjs';
 import { pr542DeveeRehearsalGmBaseline, pr542DeveeRehearsalLive } from './outlook-devee-rehearsal-baseline.mjs';
 import { dashboardSelectedYearCandidate, dashboardSelectedYearLineageRecoveryId, decemberDashboardPilotRecoveryId, decemberDashboardRecoveryId, matchesRoutineRelease, outlookStartupRelease,
-  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview, nomBPairedPilotStage, alignedNomBPilotStage, alignedNomBPilotStages, nomBRevisionStage, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
+  nomBDisabledFilingCandidate, nomBDisabledFilingRecoveryId, nomBDisabledFilingLineageRecoveryId, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview, nomBPairedPilotStage, alignedNomBPilotStage, alignedNomBPilotStages, findAlignedNomBPilotStage, nomBForwardStage, nomBRevisionStage, nomBOAuthPortClearanceSource, nomBOAuthPortClearanceDeployment,
   gmDirectCharges, hkAgentCharges, issuedReceivableRelease, outlookStartupScope, outlookTermsRecoveryId, routineReporterReleaseId, routineReporterScope, updatesRecoveryId } from './routine-reporter-scope.mjs';
 
 export const TRADE_FX_RUNTIME_PROFILE = 'eur-hkd-activation-v1';
@@ -1170,6 +1171,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === BUYER_RECEIVABLE_INTAKE_QUALIFICATION_ID
   || releaseId === NOM_B_ROLLBACK_PRODUCTION_RECOVERY_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_STAGE_QUALIFICATION_ID
+  || releaseId === nomBForwardQualificationId
   || releaseId === NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID
   || releaseId === HK_AGENT_CHARGES_QUALIFICATION_ID
   || releaseId === NOM_B_ROUTE_PAIR_ID
@@ -1456,6 +1458,8 @@ reporterHandoverAnchors.set(BUYER_RECEIVABLE_INTAKE_QUALIFICATION_ID,
   [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'BUYER_RECEIVABLE_INTAKE']);
 reporterHandoverAnchors.set(NOM_B_ROLLBACK_PRODUCTION_RECOVERY_QUALIFICATION_ID,
   [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'NOM_B_ROLLBACK_PRODUCTION_RUNTIME_RECOVERY']);
+reporterHandoverAnchors.set(nomBForwardQualificationId,
+  [DISPUTE_HANDOFF_RELEASE.candidate, nomBForwardLive, 'NOM_B_FORWARD_STAGE']);
 reporterHandoverAnchors.set(NOM_B_REVISION_STAGE_QUALIFICATION_ID,
   [gmDirectCharges.candidate, NOM_B_REVISION_STAGE_LIVE, 'NOM_B_REVISION_STAGE']);
 reporterHandoverAnchors.set(ALIGNED_NOM_B_PILOT_QUALIFICATION_ID,
@@ -1869,10 +1873,10 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
       && Object.entries(EXCEPTION_REVIEW_LIVE).every(([key, value]) => previous?.[key] === value)
       && isDeepStrictEqual(selection?.modules, pilotModules), 'HK_AGENT_CHARGES_SCOPE_INVALID');
   }
-  const aligned = alignedNomBPilotStages.find(release => routineScope === release.scope || candidate?.sha === release.candidate.sha
-    || releaseId === routineReporterReleaseId(release.candidate.sha));
+  const aligned = findAlignedNomBPilotStage(routineScope, candidate?.sha, releaseId);
   if (aligned) {
-    const baseline = aligned === nomBRevisionStage ? NOM_B_REVISION_STAGE_LIVE : ALIGNED_NOM_B_PILOT_LIVE;
+    const baseline = aligned === nomBForwardStage ? nomBForwardLive
+      : aligned === nomBRevisionStage ? NOM_B_REVISION_STAGE_LIVE : ALIGNED_NOM_B_PILOT_LIVE;
     enforce(routineScope === aligned.scope && releaseId === routineReporterReleaseId(aligned.candidate.sha)
       && Object.entries(aligned.candidate).every(([key, value]) => candidate?.[key] === value)
       && Object.entries(baseline).every(([key, value]) => previous?.[key] === value)
