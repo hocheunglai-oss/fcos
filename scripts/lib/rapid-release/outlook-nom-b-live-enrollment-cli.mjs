@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
+import { readRollbackPilotAccess } from './outlook-devee-rollback-native-access.mjs';
+import { assertInstalledNomBRollbackEndpoints } from './outlook-nom-b-rollback-actor-native.mjs';
 import { digest, requireCondition as check } from './contract.mjs';
 import { createNomBRollbackEnrollmentApex, readOriginalNomBRollbackEnrollment } from './outlook-nom-b-live-fixture-enrollment.mjs';
 import { buildNomBRollbackRemoval, submitNomBRollbackRemovalOnce } from './outlook-nom-b-live-fixture-removal.mjs';
@@ -81,8 +83,32 @@ export function createNomBRollbackEnrollmentCli({ plan, owner, journal, command,
   }
 
   return {
-    async verifyClosedDeveeActor(request) {
-      validateRequest(request);
+    async readDeveePilotAccess(config) {
+      check(pinnedPlan.environment === 'devee' && config?.mode === 'revision-rollback-only', refused);
+      await owns('native-read-effective-pilot-access');
+      const state = await readRollbackPilotAccess({ verifyIdentity: native.verifyIdentity, query: all }, config, now());
+      const [rollback] = config.sets;
+      const profileSets = all("SELECT Id FROM PermissionSet WHERE IsOwnedByProfile=true AND ProfileId='"
+        + config.profileId + "' LIMIT 2");
+      check(profileSets.length === 1 && /^0PS[A-Za-z0-9]{15}$/u.test(profileSets[0].Id), refused);
+      const parents = "('" + profileSets[0].Id + "','" + rollback.id + "')";
+      const classes = all("SELECT Id,Name,Body,ApiVersion,Status FROM ApexClass WHERE NamespacePrefix=null "
+        + "AND Name IN ('FCOSNomBLiveRollback','FCOSNominationFilingRest') LIMIT 3", true);
+      assertInstalledNomBRollbackEndpoints(classes);
+      const grants = all("SELECT ParentId,SetupEntityId FROM SetupEntityAccess WHERE SetupEntityType='ApexClass' AND ParentId IN " + parents);
+      const accounts = all("SELECT Id FROM ObjectPermissions WHERE ParentId IN " + parents
+        + " AND SObjectType='Account' AND (PermissionsRead=true OR PermissionsCreate=true OR PermissionsEdit=true "
+        + "OR PermissionsDelete=true OR PermissionsViewAllRecords=true OR PermissionsModifyAllRecords=true) LIMIT 1");
+      const scopes = all("SELECT Id FROM FCOS_NomB_Pilot_Scope__c WHERE Actor_Id__c='" + pinnedPlan.actor + "' LIMIT 3");
+      check(grants.length === 1 && grants[0].ParentId === rollback.id
+        && grants[0].SetupEntityId === classes.find(row => row.Name === 'FCOSNomBLiveRollback').Id
+        && accounts.length === 0 && scopes.length <= 2, refused);
+      await owns('native-read-effective-pilot-access');
+      return { actor: pinnedPlan.actor, actorActive: state.active,
+        rollbackClassAccess: state.assignments.length === 1, committingClassAccess: false, noBroadAccountAccess: true,
+        rollbackWrapperVerified: true, sessionClosed: state.sessions.length === 0, scopeClosed: scopes.length === 0 };
+    },
+    async verifyClosedDeveeActor() {
       check(pinnedPlan.environment === 'devee', refused);
       await owns('native-closed-pilot-preflight');
       const closed = await readNomBDeveeActorPreimage({ native });

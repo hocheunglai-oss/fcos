@@ -1,15 +1,24 @@
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyNativeHandoverDatabase, withPinnedReadOnlyDatabase } from './compatibility.mjs';
 import { digest, git, isDigest, isSha, requireCondition as check, targets } from './contract.mjs';
+import { createDeveeRollbackNative } from './outlook-devee-rollback-native.mjs';
 import { revisionFixtureHashes } from './outlook-devee-wire.mjs';
 import { lockOutlookDeveePilot, verifyOutlookDeveePilotCredentials } from './outlook-devee-pilot-owner.mjs';
 import { DeploymentJournal, pendingOperations } from './journal.mjs';
 import { nomBForwardCandidateSha, nomBForwardLive } from './outlook-nom-b-forward-stage-pin.mjs';
 import { deveeRollbackPrincipal } from './outlook-nom-b-pilot-jwt-transport.mjs';
+import { withOutlookFixtureOperator } from './outlook-nom-b-fixture-operator.mjs';
+import { createDeveeOutlookFixtureOperatorProvider } from './outlook-nom-b-fixture-operator-native.mjs';
 import { inspectOutlookRollbackRunnerArtifact } from './outlook-nom-b-fixture-runner-admission.mjs';
 import { isolatedNomBHostPlan, provisionIsolatedNomBHost, rollbackHostKind } from './outlook-nom-b-isolated-host-provision.mjs';
 import { isolatedNomBDeploymentArgs } from './outlook-nom-b-isolated-vercel-command.mjs';
 import { createIsolatedNomBVercelProvider } from './outlook-nom-b-isolated-vercel-provider.mjs';
+import { bindNomBForwardHostedCases } from './outlook-nom-b-forward-hosted-client.mjs';
+import { createNomBForwardCaptureReader } from './outlook-nom-b-forward-capture.mjs';
+import { createNomBRollbackEnrollmentCli } from './outlook-nom-b-live-enrollment-cli.mjs';
+import { enrollNomBRollbackFixtures, planNomBRollbackEnrollment } from './outlook-nom-b-live-fixture-enrollment.mjs';
 import { createNomBDeveeFixtureCli } from './outlook-nom-b-live-fixture-cli.mjs';
 import { createNomBLiveRehearsalAdapter } from './outlook-nom-b-live-rehearsal-adapter.mjs';
 import { produceNomBDeveeHostedQualification } from './outlook-nom-b-live-rehearsal.mjs';
@@ -146,16 +155,16 @@ export async function prepareNomBForwardDeveeHost(input, { hostPlan, directory, 
 // The new local runner needs its own native handover, bound to the reviewed
 // rehearsal rather than to the earlier application stage. Keep the two locks
 // through filing and cleanup, with the Keychain credential kept on this Mac.
-export async function runProtectedNomBForwardDevee(input, { request, runtime, cases, connect,
+export async function runProtectedNomBForwardDevee(input, { request, runtime, connect,
   hostPlan, directory, signerPublicKey, vercelEnv, executeVercel }) {
   const { controllerSha, handoverId, github, verifyFilingOff, env } = input;
   check(env.GITHUB_ACTIONS !== 'true' && typeof connect === 'function' && isDigest(request?.reviewDigest)
     && request.controllerSha === controllerSha && request.actor === deveeRollbackPrincipal.actor
-    && runtime?.salesforceEnvironment === 'devee' && cases?.length === revisionFixtureHashes.length
-    && cases.every((item, index) => item?.review?.pdfDigest === revisionFixtureHashes[index]) && git(checkout, ['rev-parse', 'HEAD']) === controllerSha
+    && request.fixtureDigest === undefined && runtime?.salesforceEnvironment === 'devee'
+    && git(checkout, ['rev-parse', 'HEAD']) === controllerSha
     && !git(checkout, ['status', '--porcelain', '--untracked-files=no']), refused);
   const { runId, ...reviewedRequest } = request;
-  const commitment = digest({ request: reviewedRequest, runtime, cases });
+  const commitment = digest({ request: reviewedRequest, runtime });
   const binding = deveeHostInput({ controllerSha, hostPlan, directory, signerPublicKey });
   const { releaseId } = binding;
   check(hostPlan.artifactDigest === runtime.workerArtifactDigest && hostPlan.rollbackReviewDigest === request.reviewDigest, refused);
@@ -198,8 +207,9 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, ca
       await verifyFilingOff(nomBForwardLive.sha);
     };
     const verifyAdmission = async ({ request: reviewed, runtime: observed, stage, accessDeadline }) => {
-      const { runId: observedRun, ...observedRequest } = reviewed;
-      check(observedRun === runId && digest({ request: observedRequest, runtime: observed, cases }) === commitment
+      const { runId: observedRun, fixtureDigest, ...observedRequest } = reviewed;
+      check((fixtureDigest === undefined || isDigest(fixtureDigest)) && observedRun === runId
+        && digest({ request: observedRequest, runtime: observed }) === commitment
         && digest(stage) === digest(evidence.stage) && Number.isFinite(Date.parse(accessDeadline)), refused);
       await verifyGuardrails(identity);
     };
@@ -217,25 +227,147 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, ca
     const expected = { stagedDeployment: runtime.deployment, controllerReceipt: handoverId,
       manifestHash: request.reviewDigest, org: runtime.org, actor: request.actor,
       username: deveeRollbackPrincipal.username };
-    const { plan, ids, command, env: cliEnv } = transport.fixture;
-    check(plan?.environment === 'devee' && plan.org === expected.org && plan.actor === expected.actor
-      && plan.controllerReceipt === handoverId && plan.reviewDigest === request.reviewDigest
-      && digest(ids?.nominations ?? null) === digest(cases.map(item => item.nominationId)), refused);
-    const fixtureCli = createNomBDeveeFixtureCli({ plan, ids, command, env: cliEnv, cwd: checkout, github,
-      assertExclusive: () => assertExclusive(identity) });
-    await fixtureCli.verifyFixtureReader(identity);
-    const adapter = createNomBLiveRehearsalAdapter({ ...transport, fixtureCli, owner: { assertExclusive }, expected, identity,
-      reviewedCases: cases, fixtureDigest: request.fixtureDigest });
+    const { plan: suppliedPlan, command, env: cliEnv, idsReceipt, operator } = transport.fixture;
+    const plan = planNomBRollbackEnrollment(suppliedPlan);
+    check(plan.environment === 'devee' && plan.org === expected.org && plan.actor === expected.actor
+      && plan.reviewDigest === request.reviewDigest && isAbsolute(idsReceipt) && operator?.id === plan.operator
+      && operator.expiresAt === transport.access.config.expiresAt
+      && Date.parse(plan.expiresAt) <= Date.parse(operator.expiresAt), refused);
+    const planHash = digest(plan);
+    const enrollmentEvent = 'outlook_nom_b_production_fixture';
+    const readEnrollmentChain = async () => (await journal.read())
+      .filter(({ payload }) => payload.data.operationId === plan.operation);
+    const fixtureOwner = {
+      async assertExclusive(scope) {
+        const removal = ['native-removal-prepare', 'native-removal-submit'].includes(scope?.phase);
+        check(removal ? scope.deployment === identity.deployment && scope.reviewDigest === identity.reviewDigest
+          && scope.controllerReceipt === identity.controllerReceipt
+          && scope.operationId === digest({ ...identity, operation: 'cleanup' })
+          : scope?.org === plan.org && scope.actor === plan.actor && scope.operator === plan.operator
+          && scope.planHash === planHash && scope.operationId === plan.operation, refused);
+        await assertExclusive(identity);
+      },
+    };
+    const config = transport.access.config;
+    const readPilotAccess = () => enrollment.readDeveePilotAccess(config);
+    const enrollment = createNomBRollbackEnrollmentCli({ plan, owner: fixtureOwner, journal,
+      command, env: cliEnv, cwd: checkout, readPilotAccess });
+    const access = { config, native: createDeveeRollbackNative({ command, env: cliEnv, cwd: checkout, planHash }) };
+    const operatorProvider = createDeveeOutlookFixtureOperatorProvider({ command, env: cliEnv, cwd: checkout,
+      operator, assertOwner: () => assertExclusive(identity) });
+    const operatorOwner = {
+      async assertExclusive(scope) {
+        check(scope?.planHash === planHash && scope.phase === 'fixture-bind', refused);
+        await assertExclusive(identity);
+      },
+      async assertInstalledFixturePackage() {
+        await assertExclusive(identity);
+      },
+    };
+    const withFixtureOperator = async (deveePhase, bind) => (await withOutlookFixtureOperator({
+      owner: operatorOwner, journal, provider: operatorProvider, planHash, operator, expiresAt: operator.expiresAt,
+      deveePhase, bind,
+    })).result;
+    const readCapture = createNomBForwardCaptureReader({ ...transport.captureConnection,
+      github, controllerSha, assertExclusive });
+    let capture;
+    const reviews = ['email_body', 'pdf_attachment'].map((source, index) => ({ source, pdfDigest: revisionFixtureHashes[index] }));
+
+    async function bindFixtures({ recoveryOnly }) {
+      const original = await readEnrollmentChain();
+      const readOrEnroll = () => enrollNomBRollbackFixtures({ owner: fixtureOwner, journal, plan, provider: enrollment });
+      const pending = pendingOperations(await journal.read());
+      const operatorGrantPending = phase => pending.some(event =>
+        event.event === 'outlook_nom_b_fixture_operator.grant.intent' && event.data.deveePhase === phase
+        && event.data.planHash === planHash);
+      // Reconcile the operator's original grant even if the fixture transaction
+      // never started. Recovery cannot create the missing fixture.
+      if (operatorGrantPending('enroll')) {
+        await withFixtureOperator('enroll', () => original.length ? readOrEnroll() : undefined);
+      }
+      if (recoveryOnly && operatorGrantPending('cleanup')) {
+        await withFixtureOperator('cleanup', () => undefined);
+      }
+      if (recoveryOnly && original.length === 0) return undefined;
+      let retained;
+      try {
+        const stat = lstatSync(idsReceipt);
+        check(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1
+          && (stat.mode & 0o077) === 0 && stat.size <= 4096, refused);
+        retained = JSON.parse(readFileSync(idsReceipt, 'utf8'));
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (!retained) {
+        const { ids } = original.length > 0 ? await readOrEnroll() : await withFixtureOperator('enroll', readOrEnroll);
+        retained = { planHash, ids };
+        writeFileSync(idsReceipt, JSON.stringify(retained) + '\n', { mode: 0o600, flag: 'wx' });
+      }
+      const rows = await readEnrollmentChain();
+      check(rows.length === 2 && rows[0].payload.event === enrollmentEvent + '.intent'
+        && rows[1].payload.event === enrollmentEvent + '.result' && retained.planHash === planHash
+        && rows.every(row => row.payload.data.planHash === planHash) && rows[1].payload.data.outcome === 'verified'
+        && digest(retained.ids) === rows[1].payload.data.idsDigest, refused);
+      const { ids } = retained;
+      const cases = reviews.map((review, index) => ({ review, nominationId: ids.nominations[index],
+        signedCapture: { ...review, mailboxVerified: true, synthetic: true } }));
+      const fixtureDigest = digest(cases.map(item => [item.nominationId, item.review.pdfDigest]));
+      const fixtureCli = createNomBDeveeFixtureCli({
+        plan: { ...plan, controllerReceipt: handoverId, receiptEvidence: 'installed-wrapper' }, ids, command,
+        env: cliEnv, cwd: checkout, github, assertExclusive: () => assertExclusive(identity),
+      });
+      await fixtureCli.verifyFixtureReader(identity);
+      const bound = await bindNomBForwardHostedCases({ ...transport.hostAccess, expected, identity, cases,
+        fixtureCli, plan, readPilotAccess, fixtureDigest, captureDigest: request.captureDigest, journal, assertExclusive,
+        readHost: () => provider.readDeployment({ planHash: binding.planHash, operationId: binding.operationId }),
+        recoveryOnly });
+      const lifecycle = {
+        readDenialProof: bound.readDenialProof, verifyMailboxRetryDenied: bound.verifyMailboxRetryDenied,
+        readWindow: bound.readWindow, open: bound.open, verifyClosedPreimage: bound.verifyClosedPreimage,
+        async readRollbackCapability() {
+          return { ...await bound.readRollbackCapability(), environmentDigest: runtime.environmentDigest,
+            workerArtifactDigest: runtime.workerArtifactDigest };
+        },
+        readSignedCapture: readSignedReview,
+        async cleanupExact(cleanup, proof) {
+          return withFixtureOperator('cleanup', () => enrollment.cleanupExact(cleanup, proof));
+        },
+      };
+      const adapter = createNomBLiveRehearsalAdapter({ ...bound, lifecycle, fixtureCli, owner: { assertExclusive },
+        expected, identity, reviewedCases: cases, fixtureDigest,
+        readApprovedPdf(source) {
+          check(capture?.receipt.captureDigest === request.captureDigest, refused);
+          return capture.readApprovedPdf(source);
+        },
+      });
+      return { adapter, cases };
+    }
+
+    async function readSignedReview(scope) {
+      capture = await readCapture(scope);
+      return capture.receipt;
+    }
+
     const owner = {
       assertExclusive, verifyGuardrails, assertDeveeRollbackAdmission: verifyAdmission,
       async verifyPilotWindowClosed(scope) {
         await verifyGuardrails(scope);
-        return transport.verifyPilotWindowClosed(identity);
+        const native = await readPilotAccess();
+        const revoke = digest({ ...scope, phase: 'revoke' });
+        return native.scopeClosed === true && native.sessionClosed === true
+          && pendingOperations(await journal.read()).every(({ event, data }) =>
+            event === 'outlook_nom_b_devee_pilot_access.intent' && data.operationId === revoke);
       },
     };
-    const result = await produceNomBDeveeHostedQualification({ owner, journal, adapter, access: transport.access,
+    const result = await produceNomBDeveeHostedQualification({ owner, journal, access,
       evidence: { controllerReceipt: handoverId, forwardStage: evidence.stage,
-        reviewedPairDigest: digest(cases.map(item => item.review.pdfDigest)) }, runtime, request, cases });
+        reviewedPairDigest: digest(revisionFixtureHashes) }, runtime, request, reviews,
+      async readCapture(scope) {
+        const before = await enrollment.verifyClosedDeveeActor();
+        check(before.fixtureOperatorPermission === operator.permissionSetId
+          && before.rollbackPermission === transport.access.config.sets[0].id, refused);
+        return readSignedReview(scope);
+      },
+      bindFixtures,
+    });
     await verifyGuardrails(identity);
     const final = await readTerminal();
     check(!final.terminal && pendingOperations(final.chain).length === 0, refused);

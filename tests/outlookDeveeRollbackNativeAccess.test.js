@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryJournal, pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
 import { withNomBDeveePilotAccess } from '../scripts/lib/rapid-release/outlook-nom-b-devee-pilot-window.mjs';
+import { digest } from '../scripts/lib/rapid-release/contract.mjs';
+import { produceNomBDeveeHostedQualification } from '../scripts/lib/rapid-release/outlook-nom-b-live-rehearsal.mjs';
+import { nomBForwardCandidateSha, nomBForwardLive } from '../scripts/lib/rapid-release/outlook-nom-b-forward-stage-pin.mjs';
+import { nomBForwardStaging as staged } from '../scripts/lib/rapid-release/outlook-nom-b-forward-staging-proof.mjs';
 import { readRollbackPilotAccess, runRollbackPilotAccess, rollbackPilotAccessCompileProbe } from '../scripts/lib/rapid-release/outlook-devee-rollback-native-access.mjs';
 
 const actor='005HF000006agBlYAI', psl='0PL1m00000074cQGAQ';
@@ -162,4 +166,55 @@ test('resuming a granted window closes the original hosted work before revoking 
   assert.equal(f.writes, 2);
   assert.deepEqual(f.state, empty());
   assert.deepEqual(pendingOperations(await input.journal.read()), []);
+});
+
+test('a verified capture precedes temporary access and native nomination binding', async () => {
+  const { f, input } = pilotWindow();
+  const reviews = ['email_body', 'pdf_attachment'].map(source => ({ source, pdfDigest: digest(source) }));
+  const reviewDigest = input.scope.reviewDigest;
+  const captureDigest = digest('bound Outlook capture');
+  const buildId = digest('verified build');
+  const runtime = {
+    org: '00D1m0000008kioEAA', salesforceEnvironment: 'devee', application: nomBForwardCandidateSha,
+    liveDeployment: nomBForwardLive.deploymentId, deployment: 'dpl_TestWorker', buildId, smokeReceipt: staged.smokeReceipt,
+    protectionVerified: true, productionAlias: false, zeroGrantsProven: true, rollbackCompatible: true,
+    environmentDigest: digest('runtime'), workerArtifactDigest: digest('worker'),
+  };
+  const request = { actor, runId: input.scope.runId, reviewDigest, captureDigest, deveeAccessPlanDigest: digest(input.config) };
+  const evidence = {
+    controllerReceipt: input.scope.controllerReceipt, reviewedPairDigest: digest(reviews.map(review => review.pdfDigest)),
+    forwardStage: {
+      state: 'verified_stage_only', runId: staged.runId, candidate: runtime.application, buildId,
+      deploymentId: staged.deploymentId, originalStageReceipt: staged.stageReceipt, originalSmokeReceipt: staged.smokeReceipt,
+      manifestHash: staged.manifestHash, moduleCount: 18, businessWrites: 0, applicationPromotionAuthorized: false,
+      productionFilingOff: true, previewsProtected: 2,
+    },
+  };
+  const trace = [];
+  let verified = false;
+  const args = {
+    runtime, request, evidence, reviews, now: input.now, journal: input.journal,
+    access: { config: input.config, native: input.native },
+    owner: { ...input.owner, assertDeveeRollbackAdmission: async () => {} },
+    async readCapture(identity) {
+      assert.equal(f.state.active, false);
+      trace.push('signed capture');
+      return { deployment: identity.deployment, mailbox: 'fcos-outlook-pilot@cosulich.com.hk', mailboxVerified: verified,
+        synthetic: true, captureDigest, expiresAt: input.config.expiresAt, cases: reviews };
+    },
+    async bindFixtures({ recoveryOnly }) {
+      assert.equal(recoveryOnly, false);
+      assert.equal(f.state.active, true);
+      assert.equal(f.writes, 1);
+      trace.push('enrollment');
+      throw Error('fixture response unavailable');
+    },
+  };
+  await assert.rejects(produceNomBDeveeHostedQualification(args), /WINDOW_CHANGED/u);
+  assert.equal(f.writes, 0);
+  verified = true;
+  await assert.rejects(produceNomBDeveeHostedQualification(args), /fixture response unavailable/u);
+  assert.deepEqual(trace, ['signed capture', 'signed capture', 'enrollment']);
+  assert.deepEqual(f.state, empty());
+  assert.equal(f.writes, 2);
 });

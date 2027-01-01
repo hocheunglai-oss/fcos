@@ -108,6 +108,19 @@ test('issues one expiring operator grant and revokes it after the exact pair bin
   assert.deepEqual(f.operations, ['grant', 'bind', 'revoke']);
 });
 
+test('DEVEE enrollment and cleanup use separate original grants in the same protected journal', async () => {
+  const f = assignmentHarness();
+  await withOutlookFixtureOperator({ ...f.parameters, deveePhase: 'enroll' });
+  await withOutlookFixtureOperator({ ...f.parameters, deveePhase: 'cleanup' });
+  assert.deepEqual(f.operations, ['grant', 'bind', 'revoke', 'grant', 'bind', 'revoke']);
+  const intents = f.events.filter(row => row.payload.event.endsWith('.grant.intent'));
+  assert.deepEqual(intents.map(row => row.payload.data.deveePhase), ['enroll', 'cleanup']);
+  assert.notEqual(intents[0].payload.data.operationId, intents[1].payload.data.operationId);
+  assert.deepEqual(pendingOperations(f.events), []);
+  await withOutlookFixtureOperator({ ...f.parameters, deveePhase: 'cleanup' });
+  assert.equal(f.operations.filter(value => value === 'grant').length, 2);
+});
+
 test('reconciles lost grant and revoke responses without repeating either write', async () => {
   const f = assignmentHarness();
   const { grant, revoke } = f.provider;

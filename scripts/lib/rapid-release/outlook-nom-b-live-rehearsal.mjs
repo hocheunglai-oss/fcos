@@ -80,11 +80,15 @@ function validateRehearsalScope({ evidence, runtime, request, cases }, devee = f
 
 async function readVerifiedCapture({ adapter, identity, request, cases, now }) {
   const capture = await adapter.readSignedCapture(identity);
+  return assertVerifiedCapture({ capture, identity, request, reviews: cases.map(item => item.review), now });
+}
+
+function assertVerifiedCapture({ capture, identity, request, reviews, now }) {
   const expiresAt = Date.parse(capture?.expiresAt);
   check(capture?.deployment === identity.deployment && capture.mailbox === mailbox && capture.mailboxVerified === true
     && capture.synthetic === true && capture.captureDigest === request.captureDigest
     && Number.isFinite(expiresAt) && now() < expiresAt
-    && digest(capture.cases ?? null) === digest(cases.map(item => item.review)), windowInvalid);
+    && digest(capture.cases ?? null) === digest(reviews), windowInvalid);
   return expiresAt;
 }
 
@@ -100,22 +104,36 @@ export function runNomBDeveeHostedRehearsal(input) {
 
 // The sandbox owner has already matched this access plan to the exact native
 // preimage. Only the outer protected run may call this producer.
-export async function produceNomBDeveeHostedQualification(input) {
-  const { owner, adapter, journal, request, evidence, runtime, access, cases, now = Date.now } = input;
-  validateRehearsalScope(input, true);
-  check(access?.config?.mode === 'revision-rollback-only' && isDigest(request.deveeAccessPlanDigest)
-    && digest(access.config) === request.deveeAccessPlanDigest && typeof owner.assertDeveeRollbackAdmission === 'function',
-  unavailable);
+export async function produceNomBDeveeHostedQualification({
+  owner, journal, request, evidence, runtime, access, reviews, readCapture, bindFixtures, now = Date.now,
+}) {
+  assertDeveeRehearsalRuntime({ evidence, runtime, request });
+  check(Array.isArray(reviews) && reviews.length === sourceKinds.length
+    && reviews.every((review, index) => review?.source === sourceKinds[index] && isDigest(review.pdfDigest))
+    && digest(reviews.map(review => review.pdfDigest)) === evidence.reviewedPairDigest
+    && typeof readCapture === 'function' && typeof bindFixtures === 'function'
+    && access?.config?.mode === 'revision-rollback-only' && isDigest(request.deveeAccessPlanDigest)
+    && digest(access.config) === request.deveeAccessPlanDigest && typeof owner.assertDeveeRollbackAdmission === 'function', unavailable);
   await owner.assertDeveeRollbackAdmission({ request, runtime, stage: evidence.forwardStage, accessDeadline: access.config.expiresAt });
   const scope = { runId: request.runId, reviewDigest: request.reviewDigest, controllerReceipt: evidence.controllerReceipt };
   const identity = { deployment: runtime.deployment, reviewDigest: request.reviewDigest, controllerReceipt: evidence.controllerReceipt };
+  async function advance({ accessDeadline }, recoveryOnly) {
+    const settled = await bindFixtures({ identity, reviews, recoveryOnly });
+    if (!settled && recoveryOnly) return undefined;
+    check(settled?.adapter && Array.isArray(settled.cases)
+      && digest(settled.cases.map(item => item.review)) === digest(reviews), windowInvalid);
+    const fixtureDigest = digest(settled.cases.map(item => [item.nominationId, item.review.pdfDigest]));
+    return runNomBDeveeHostedRehearsal({ owner, journal, evidence, runtime, now, accessDeadline, recoveryOnly,
+      request: { ...request, fixtureDigest }, cases: settled.cases, adapter: settled.adapter });
+  }
   const accessResult = await withNomBDeveePilotAccess({ owner, journal, native: access.native, config: access.config, scope, now,
     async beforeEnroll() {
-      const captureExpiresAt = await readVerifiedCapture({ adapter, identity, request, cases, now });
+      const capture = await readCapture(identity);
+      const captureExpiresAt = assertVerifiedCapture({ capture, identity, request, reviews, now });
       check(Date.parse(access.config.expiresAt) <= captureExpiresAt, windowInvalid);
     },
-    rehearse: ({ accessDeadline }) => runNomBDeveeHostedRehearsal({ ...input, accessDeadline }),
-    recover: ({ accessDeadline }) => runNomBDeveeHostedRehearsal({ ...input, accessDeadline, recoveryOnly: true }),
+    rehearse: state => advance(state, false),
+    recover: state => advance(state, true),
   });
   check(!pendingOperations(await journal.read()).length, unfinished);
   if (!accessResult.result) return { state: 'devee_access_restored_without_rehearsal_acceptance', restoration: accessResult.restoration };

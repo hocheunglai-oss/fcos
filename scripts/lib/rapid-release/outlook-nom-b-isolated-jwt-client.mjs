@@ -10,7 +10,9 @@ export function createIsolatedNomBJwtClient({ owner, hostname, deployment, quali
   automationAccess, rollbackReviewDigest, deveeSalesforceSigning, fetchImpl = fetch, now = Date.now }) {
   check(/^[a-z0-9-]+\.vercel\.app$/u.test(hostname) && /^dpl_[A-Za-z0-9]+$/u.test(deployment)
     && qualificationDigest === isolatedNomBJwtScope.qualificationDigest && signer && typeof automationAccess === 'string' && automationAccess
-    && ['readProtectedDeployment', 'assertBoundFixtureTuple', 'readHostedActorState'].every(name => typeof owner?.[name] === 'function'),
+    && (rollbackReviewDigest === undefined
+      ? ['readProtectedDeployment', 'assertBoundFixtureTuple', 'readHostedActorState']
+      : ['readProtectedDeployment', 'assertBoundRollbackCase']).every(name => typeof owner?.[name] === 'function'),
   'NOM_B_HOST_CLIENT_CONFIGURATION_INVALID');
   check(rollbackReviewDigest === undefined || isDigest(rollbackReviewDigest), 'NOM_B_HOST_CLIENT_CONFIGURATION_INVALID');
   const endpoint = 'https://' + hostname + nomBProbePath;
