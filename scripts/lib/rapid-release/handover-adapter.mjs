@@ -1,3 +1,6 @@
+import { isNomBForwardDeveeClosureQualification, isOriginalNomBForwardDeveePendingChain,
+  nomBForwardDeveeClosureQualificationId, originalNomBForwardDeveeClosure } from './outlook-nom-b-forward-devee-closure-scope.mjs';
+import { nomBForwardLive } from './outlook-nom-b-forward-stage-pin.mjs';
 import { isOriginalBuyerReceivableMirrorIntent } from './buyer-receivable-mirror-recovery-pin.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -59,6 +62,13 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
     requireCondition(p?.kind === 'fcos_rapid_release_event' && actorIds.includes(record.creator?.id), 'HANDOVER_RAPID_JOURNAL_ACTOR_OR_RECORD_INVALID');
     const group = groups.get(p.releaseId) || []; group.push(record); groups.set(p.releaseId, group);
   }
+  const closureQualification = isNomBForwardDeveeClosureQualification(ignoredQualification.releaseId);
+  if (closureQualification) {
+    requireCondition(groups.has(originalNomBForwardDeveeClosure.releaseId)
+      && (!manifest || manifest.candidate?.sha === nomBForwardLive.sha
+        && manifest.releaseId === nomBForwardDeveeClosureQualificationId(manifest.controllerSha)),
+    'NOM_B_DEVEE_CLOSURE_QUALIFICATION_MISMATCH');
+  }
   let unresolvedProduction = 0;
   for (const [id, group] of groups) {
     const chain = validateChain(group, group[0].payload.manifestHash, id);
@@ -89,7 +99,12 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
       && isOriginalNomBIdentityPendingChain(chain);
     const recoveringReceivableMirror = ignoredQualification.releaseId === BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID
       && isOriginalBuyerReceivableMirrorIntent(chain);
-    if (!recoveringReceivableMirror && !recoveringIdentity && !recoveringNomBStore && !recoveringDeveeInstall && !recoveringDeveeFixture && !closingDeveeQuickRemoval && !recoveringInvoiceTrigger && !recoveringNomBBridge) {
+    const recoveringForwardDevee = closureQualification && id === originalNomBForwardDeveeClosure.releaseId;
+    if (recoveringForwardDevee) {
+      requireCondition(group.length === chain.length && isOriginalNomBForwardDeveePendingChain(chain),
+        'NOM_B_DEVEE_CLOSURE_ORIGINAL_CHANGED');
+    }
+    if (!recoveringForwardDevee && !recoveringReceivableMirror && !recoveringIdentity && !recoveringNomBStore && !recoveringDeveeInstall && !recoveringDeveeFixture && !closingDeveeQuickRemoval && !recoveringInvoiceTrigger && !recoveringNomBBridge) {
       unresolvedProduction += pendingOperations(chain).length;
     }
     evidence.push(...chain.map(row => row.payload));
@@ -283,7 +298,8 @@ export async function createHandoverAdapter({ plan, db, connection, env = proces
       const stagedProvider = providerFactory({ manifest, github: client, env, outputDirectory: resolve(directory, 'candidate'),
         ownershipVerifier, handoverPlanHash: planHash });
       const journal = new DeploymentJournal({ github: client, releaseId: manifest.releaseId, manifestHash: digest(manifest),
-        actorIds: [operator.id], otherReleaseActorIds: [operator.id, bot.id], handoverQualification: true });
+        actorIds: [operator.id], otherReleaseActorIds: [operator.id, bot.id], handoverQualification: true,
+        handoverControllerSha: manifest.controllerSha });
       const verifyStageBaseline = async () => {
         await journal.assertNoUnresolvedOtherRelease();
         await stagedProvider.assertOwnership({ phase: 'stage' });

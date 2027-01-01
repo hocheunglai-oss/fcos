@@ -53,6 +53,25 @@ export async function readRollbackPilotAccess(native, config, now = Date.now()) 
 }
 const baseline = s => !s.active && s.assignments.length === 0 && s.licenses.length === 0 && s.sessions.length === 0;
 const enrolled = (s,c) => s.active && s.assignments.length === c.sets.length && c.sets.every(x => s.assignments.some(a=>a.permissionSetId===x.id)) && s.licenses.length === 1 && s.licenses[0].permissionSetLicenseId === psl;
+export function isExpiredRevisionPilotResidue(state, config, original, now = Date.now()) {
+  return revisionOnly(config) && now >= Date.parse(config.expiresAt) && state.active === true
+    && enrolled(original, config) && original.sessions.length === 0 && state.sessions.length === 0
+    && original.assignments.every(row => row.expiresAt === config.expiresAt)
+    && equal(state.licenses, original.licenses)
+    && (state.assignments.length === 0 || equal(state.assignments, original.assignments));
+}
+
+export async function revokeExpiredRevisionPilotAccess({ native, config, original, expected, now = Date.now }) {
+  validate(config);
+  const before = await readRollbackPilotAccess(native, config, now());
+  check(equal(before, expected) && isExpiredRevisionPilotResidue(before, config, original, now()), 'ROLLBACK_ACCESS_EXPIRED_PREIMAGE_MISMATCH');
+  // Salesforce may have already deleted the expired assignment. The Apex
+  // transaction verifies the remaining license and active user atomically.
+  await native.executeApex(sourceFor('revoke', config, before));
+  const after = await readRollbackPilotAccess(native, config, now());
+  check(baseline(after), 'ROLLBACK_ACCESS_POSTIMAGE_MISMATCH');
+  return after;
+}
 function sourceFor(phase, c, state) {
   const active = phase === 'enroll';
   const names = permissionNames(c);
