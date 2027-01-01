@@ -181,6 +181,36 @@ test('an unavailable capture stops before the access journal or Salesforce grant
   assert.deepEqual(await input.journal.read(), []);
 });
 
+test('a local Apex staging failure cannot create an enrollment intent or a grant', async () => {
+  const { f, input, rehearsals } = pilotWindow();
+  const diagnostics = [];
+  input.diagnose = record => diagnostics.push(record);
+  input.native.prepareApex = async () => {
+    assert.deepEqual(await input.journal.read(), []);
+    throw Object.assign(Error('disk full'), { code: 'ENOSPC' });
+  };
+  await assert.rejects(withNomBDeveePilotAccess(input), { code: 'ENOSPC' });
+  assert.equal(rehearsals(), 0);
+  assert.equal(f.writes, 0);
+  assert.deepEqual(await input.journal.read(), []);
+  assert.deepEqual(diagnostics.at(-1),
+    { phase: 'access-enroll-prepare', status: 'refused', outcome: 'local_storage_exhausted' });
+});
+
+test('a confirmed enrollment rollback closes the intent and cannot replay access or filing', async () => {
+  const { f, input, rehearsals } = pilotWindow();
+  f.behavior = 'rolled-back';
+  const outcome = await withNomBDeveePilotAccess(input);
+  assert.equal(outcome.state, 'devee_enrollment_not_applied');
+  assert.equal(outcome.enrollment.outcome, 'not_applied');
+  assert.equal(rehearsals(), 0);
+  assert.equal(f.writes, 1);
+  assert.deepEqual(f.state, empty());
+  assert.deepEqual(pendingOperations(await input.journal.read()), []);
+  assert.deepEqual(await withNomBDeveePilotAccess(input), outcome);
+  assert.equal(f.writes, 1);
+});
+
 test('resuming a granted window closes the original hosted work before revoking access', async () => {
   const { f, input, rehearsals } = pilotWindow();
   input.owner.verifyPilotWindowClosed = async () => false;

@@ -136,6 +136,10 @@ export async function produceNomBDeveeHostedQualification({
     recover: state => advance(state, true),
   });
   check(!pendingOperations(await journal.read()).length, unfinished);
+  if (accessResult.state === 'devee_enrollment_not_applied') {
+    return { state: accessResult.state, operationId: accessResult.enrollment.operationId,
+      pilotPreimageDigest: accessResult.enrollment.stateDigest, outcome: 'not_applied', signedFilingAccepted: false };
+  }
   if (!accessResult.result) return { state: 'devee_access_restored_without_rehearsal_acceptance', restoration: accessResult.restoration };
   check(accessResult.result.state === 'nom_b_devee_hosted_rehearsal_verified', unfinished);
   return { ...accessResult.result, accessRestoration: accessResult.restoration };

@@ -1,5 +1,5 @@
 import { digest, isDigest, requireCondition as check } from './contract.mjs';
-import { readRollbackPilotAccess, runRollbackPilotAccess } from './outlook-devee-rollback-native-access.mjs';
+import { prepareRollbackPilotAccess, readRollbackPilotAccess, runRollbackPilotAccess } from './outlook-devee-rollback-native-access.mjs';
 
 const refused = 'NOM_B_DEVEE_PILOT_WINDOW_UNRESOLVED';
 const event = 'outlook_nom_b_devee_pilot_access';
@@ -38,24 +38,46 @@ export async function withNomBDeveePilotAccess({ owner, journal, native, config,
     let chain = await journal.read();
     const rows = phaseRows(chain, phase);
     if (rows.length === 2) return rows[1].payload.data;
+    let nativeOutcome;
     if (rows.length === 0) {
-      check(expected && digest(await current()) === expected, refused);
+      const preimage = await current();
+      check(expected && digest(preimage) === expected, refused);
       if (phase === 'enroll') check(now() < expiresAt && expiresAt - now() <= 600_000, refused);
-      await owns(phase + '-submit', operationId);
-      await journal.append(event + '.intent', { ...binding, phase, operationId, stateDigest: expected },
-        { expectedPreviousHash: chain.at(-1)?.payload.recordHash ?? null });
-      await owns(phase + '-submit', operationId);
-      const before = await current();
-      check(digest(before) === expected, refused);
-      try { await runRollbackPilotAccess({ phase, native, config, expected: before, now, diagnose }); }
-      catch { /* Only the original exact native transition is eligible for readback. */ }
+      diagnose({ phase: 'access-' + phase + '-prepare', status: 'started' });
+      let prepared;
+      try {
+        prepared = await prepareRollbackPilotAccess({ phase, native, config, expected: preimage });
+      } catch (error) {
+        diagnose({ phase: 'access-' + phase + '-prepare', status: 'refused',
+          outcome: error.code === 'ENOSPC' ? 'local_storage_exhausted' : 'preflight_refused' });
+        throw error;
+      }
+      try {
+        await owns(phase + '-submit', operationId);
+        if (phase === 'enroll') check(now() < expiresAt, refused);
+        await journal.append(event + '.intent', { ...binding, phase, operationId, stateDigest: expected },
+          { expectedPreviousHash: chain.at(-1)?.payload.recordHash ?? null });
+        await owns(phase + '-submit', operationId);
+        const before = await current();
+        check(digest(before) === expected, refused);
+        try { nativeOutcome = await runRollbackPilotAccess({ phase, native, config, expected: before, now, diagnose, prepared }); }
+        catch { /* Only the original exact native transition is eligible for readback. */ }
+      } finally {
+        try { await prepared?.dispose(); }
+        catch { diagnose({ phase: 'access-' + phase + '-dispose', status: 'unverified' }); }
+      }
     } else if (expected) check(rows[0].payload.data.stateDigest === expected, refused);
 
     await owns(phase + '-readback', operationId);
     const observed = await current();
-    diagnose({ phase: 'access-' + phase + '-protected-readback', status: accepts(observed) ? 'matched' : 'unresolved' });
-    check(accepts(observed), refused);
-    const result = { ...binding, phase, operationId, stateDigest: digest(observed) };
+    const matched = accepts(observed);
+    const unchanged = phase === 'enroll' && nativeOutcome?.outcome === 'rolled-back'
+      && closed(observed) && digest(observed) === expected;
+    diagnose({ phase: 'access-' + phase + '-protected-readback',
+      status: matched ? 'matched' : unchanged ? 'confirmed_unchanged' : 'unresolved' });
+    check(matched || unchanged, refused);
+    const result = { ...binding, phase, operationId, stateDigest: digest(observed),
+      ...(unchanged ? { outcome: 'not_applied', reason: 'native_enrollment_rolled_back' } : {}) };
     chain = await journal.read();
     const checked = phaseRows(chain, phase);
     check(checked.length >= 1, refused);
@@ -87,6 +109,12 @@ export async function withNomBDeveePilotAccess({ owner, journal, native, config,
     preimage = digest(before);
   }
   const enrollment = await transition('enroll', preimage, open);
+  if (enrollment.outcome === 'not_applied') {
+    const after = await current();
+    check(enrollment.reason === 'native_enrollment_rolled_back' && closed(after)
+      && digest(after) === enrollment.stateDigest && await owner.verifyPilotWindowClosed(binding) === true, refused);
+    return { state: 'devee_enrollment_not_applied', enrollment };
+  }
 
   let result;
   let failure;

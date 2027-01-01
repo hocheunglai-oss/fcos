@@ -375,7 +375,8 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, co
     };
     const readTerminal = async () => {
       const chain = await journal.read();
-      const terminal = chain.filter(({ payload }) => payload.event === 'release.complete');
+      const terminal = chain.filter(({ payload }) => payload.event === 'release.complete'
+        || payload.event === 'release.terminated' && payload.data.state === 'devee_enrollment_not_applied');
       check(terminal.length <= 1 && (!terminal.length || terminal[0] === chain.at(-1)
         && pendingOperations(chain).length === 0), refused);
       return { chain, terminal: terminal[0] };
@@ -542,6 +543,10 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, co
     check(!final.terminal && pendingOperations(final.chain).length === 0, refused);
     if (result.state === 'nom_b_devee_hosted_rehearsal_verified') {
       await journal.append('release.complete', result, {
+        expectedPreviousHash: final.chain.at(-1)?.payload.recordHash ?? null,
+      });
+    } else if (result.state === 'devee_enrollment_not_applied') {
+      await journal.append('release.terminated', result, {
         expectedPreviousHash: final.chain.at(-1)?.payload.recordHash ?? null,
       });
     }

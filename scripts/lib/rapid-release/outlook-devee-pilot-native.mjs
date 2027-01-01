@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, requireCondition as check } from './contract.mjs';
@@ -160,16 +160,28 @@ export function createOutlookPilotNative({ root, cwd, commandEnvironment, comman
     };
   }
 
-  return {
-    verifyIdentity, readInventory, query, enrollmentProvider,
-    runPilotAccessApex(target, source) {
-      requireEnvironment(target);
+  function preparePilotAccessApex(target, source) {
+    requireEnvironment(target);
+    check(typeof source === 'string' && source.length > 0 && source.length < 16000, 'OUTLOOK_PILOT_ACCESS_SOURCE_INVALID');
+    const directory = mkdtempSync(join(tmpdir(), 'fcos-outlook-devee-access-'));
+    const file = join(directory, 'access.apex');
+    const sourceDigest = digest(Buffer.from(source));
+    const dispose = () => rmSync(directory, { recursive: true, force: true });
+    try {
+      writeFileSync(file, source, { flag: 'wx', mode: 0o600, flush: true });
+    } catch (error) {
+      dispose();
+      throw error;
+    }
+    let submitted = false;
+    const submit = () => {
+      check(!submitted, 'OUTLOOK_PILOT_ACCESS_NATIVE_ALREADY_SUBMITTED');
       verifyIdentity(target);
-      check(typeof source === 'string' && source.length > 0 && source.length < 16000, 'OUTLOOK_PILOT_ACCESS_SOURCE_INVALID');
-      const directory = mkdtempSync(join(tmpdir(), 'fcos-outlook-devee-access-'));
+      const stat = lstatSync(file);
+      check(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 && (stat.mode & 0o077) === 0
+        && digest(readFileSync(file)) === sourceDigest, 'OUTLOOK_PILOT_ACCESS_PREPARED_BYTES_CHANGED');
+      submitted = true;
       try {
-        const file = join(directory, 'access.apex');
-        writeFileSync(file, source, { flag: 'wx', mode: 0o600 });
         const result = sf(['apex', 'run', '--file', file, '--api-version', '67.0']);
         check(result.compiled === true && result.success === true, 'OUTLOOK_PILOT_ACCESS_NATIVE_OUTCOME_UNKNOWN');
         return 'committed';
@@ -188,10 +200,19 @@ export function createOutlookPilotNative({ root, cwd, commandEnvironment, comman
             return {outcome:'rolled-back', diagnostic};
           }
         }
+        if (failure.code === 'ETIMEDOUT' || failure.code === 'ENOSPC') throw failure;
         check(false, 'OUTLOOK_PILOT_ACCESS_NATIVE_OUTCOME_UNKNOWN');
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
       }
+    };
+    return { sourceDigest, submit, dispose };
+  }
+
+  return {
+    verifyIdentity, readInventory, query, enrollmentProvider, preparePilotAccessApex,
+    runPilotAccessApex(target, source) {
+      const prepared = preparePilotAccessApex(target, source);
+      try { return prepared.submit(); }
+      finally { prepared.dispose(); }
     },
     activeJobs: () => query("SELECT Id FROM DeployRequest WHERE Status NOT IN ('Succeeded','Failed','Canceled','SucceededPartial') LIMIT 10", true),
     prepare(target, phase) {
