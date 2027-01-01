@@ -1,4 +1,5 @@
-import { nomBForwardLive, nomBForwardQualificationId } from './outlook-nom-b-forward-stage-pin.mjs';
+import { isNomBForwardControllerQualification, nomBForwardControllerQualificationId,
+  nomBForwardLive, nomBForwardQualificationId } from './outlook-nom-b-forward-stage-pin.mjs';
 import { DISPUTE_HANDOFF_CONTROLLER_QUALIFICATION_ID, DISPUTE_HANDOFF_ORIGINAL_QUALIFICATION_ID, DISPUTE_HANDOFF_RUNTIME_QUALIFICATION_ID, DISPUTE_HANDOFF_TERMS_QUALIFICATION_ID, isDisputeHandoffQualification, DISPUTE_HANDOFF_RELEASE, disputeHandoffMigrations } from './dispute-handoff-release-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -1172,6 +1173,7 @@ export const isCurrentPendingTraderBaselineQualification = releaseId => currentP
   || releaseId === NOM_B_ROLLBACK_PRODUCTION_RECOVERY_QUALIFICATION_ID
   || releaseId === NOM_B_REVISION_STAGE_QUALIFICATION_ID
   || releaseId === nomBForwardQualificationId
+  || isNomBForwardControllerQualification(releaseId)
   || releaseId === NOM_B_REVISION_DEVEE_URI_QUALIFICATION_ID
   || releaseId === HK_AGENT_CHARGES_QUALIFICATION_ID
   || releaseId === NOM_B_ROUTE_PAIR_ID
@@ -1830,7 +1832,7 @@ function exactStemFixedPaymentLayoutPlan(plan) {
     && Number.isSafeInteger(plan.stemFixedPaymentLayoutClosureId) && plan.stemFixedPaymentLayoutClosureId > 0;
 }
 
-export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, moduleInventory, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths }) {
+export function validateTradeFxRuntimeProfile(profile, { candidate, previous, selection, moduleInventory, prerequisites, reportingActorHash, reporterConfigDigest, reviewedRateCases, staffAccessDigest, releaseId, paths, controllerSha }) {
   enforce((profile === TRADE_FX_SIGNED_RUNTIME_PROFILE || profile === TRADE_FX_DEDICATED_REPORTER_PROFILE) ? /^[a-f0-9]{64}$/u.test(reportingActorHash) : reportingActorHash === undefined,
     'TRADE_FX_REPORTING_ACTOR_BINDING_INVALID');
   enforce(profile === TRADE_FX_SIGNED_RUNTIME_PROFILE ? /^[a-f0-9]{64}$/u.test(staffAccessDigest) : staffAccessDigest === undefined,
@@ -1841,7 +1843,12 @@ export function validateTradeFxRuntimeProfile(profile, { candidate, previous, se
     'TRADE_FX_REPORTER_CONFIG_BINDING_INVALID');
   // The independently protected handover qualifies an unchanged application.
   // Ordinary release admission still requires the live Trading FX binding.
-  const qualification = reporterHandoverAnchors.get(releaseId);
+  const scopedForwardQualification = isNomBForwardControllerQualification(releaseId);
+  if (scopedForwardQualification) {
+    enforce(releaseId === nomBForwardControllerQualificationId(controllerSha),
+      'NOM_B_FORWARD_QUALIFICATION_CONTROLLER_MISMATCH');
+  }
+  const qualification = reporterHandoverAnchors.get(scopedForwardQualification ? nomBForwardQualificationId : releaseId);
   if (qualification) {
     const [liveSource, liveDeployment, name] = qualification;
     if ([KEN_NOM_B_WEEKLY_QUALIFICATION_ID, PENDING_TRADER_QUALIFICATION_ID].includes(releaseId)
