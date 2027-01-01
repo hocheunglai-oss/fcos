@@ -97,6 +97,93 @@ test('an existing pair without a matching original intent is refused before any 
   assert.equal(f.submissions(), 0);
 });
 
+test('the extended DEVEE budget preserves the Production cap and refuses a late intent without writing', async () => {
+  const expiresAt = '2027-01-01T01:08:00.000Z';
+  assert.throws(() => planNomBRollbackEnrollment({ ...reviewed, expiresAt }), /PLAN_INVALID/u);
+  const plan = planNomBRollbackEnrollment({ ...reviewed, environment: 'devee', actor: '005HF000006agBlYAI', expiresAt });
+  const journal = new MemoryJournal();
+  const diagnostics = [];
+  await assert.rejects(enrollNomBRollbackFixtures({
+    plan, journal, now: () => Date.parse('2027-01-01T01:04:31.000Z'),
+    owner: { assertExclusive: async () => {} },
+    provider: { readOriginal() { assert.fail('insufficient time before fixture readback'); } },
+    diagnose: record => diagnostics.push(record),
+  }), /DEVEE_FIXTURE_TIME_BUDGET/u);
+  assert.deepEqual(await journal.read(), []);
+  assert.deepEqual(diagnostics, [{ phase: 'enrollment-entry', status: 'insufficient_time', remainingMs: 209_000 }]);
+});
+
+test('early DEVEE setup waits without an intent until the installed rollback wrapper can accept fixtures', async () => {
+  const plan = planNomBRollbackEnrollment({ ...reviewed, environment: 'devee', actor: '005HF000006agBlYAI',
+    expiresAt: '2027-01-01T01:08:00.000Z' });
+  const journal = new MemoryJournal();
+  const nativeStart = Date.parse('2027-01-01T01:03:00.000Z');
+  const diagnostics = [];
+  let clock = Date.parse(plan.issuedAt);
+  assert.ok(createNomBRollbackEnrollmentApex(plan).includes(`>= ${nativeStart}L`));
+  await assert.rejects(enrollNomBRollbackFixtures({
+    plan, journal, now: () => clock, owner: { assertExclusive: async () => {} },
+    async wait(ms) {
+      assert.deepEqual(await journal.read(), []);
+      assert.equal(ms, 180_000);
+      clock += ms;
+    },
+    provider: { async readOriginal(binding) {
+      assert.equal(clock, nativeStart);
+      return { ...binding, state: 'absent' };
+    }, submitOnce() { throw Error('synthetic uncertain acknowledgement'); } },
+    diagnose: record => diagnostics.push(record),
+  }), /ORIGINAL_REQUIRES_READBACK/u);
+  assert.deepEqual(diagnostics[0], { phase: 'enrollment-entry', status: 'waiting_for_native_window', waitMs: 180_000 });
+  assert.equal(pendingOperations(await journal.read()).length, 1);
+});
+
+test('a delayed DEVEE ownership check after the intent never calls Salesforce or retries the original', async () => {
+  const plan = planNomBRollbackEnrollment({ ...reviewed, environment: 'devee', actor: '005HF000006agBlYAI',
+    expiresAt: '2027-01-01T01:08:00.000Z' });
+  const journal = new MemoryJournal();
+  const diagnostics = [];
+  let clock = Date.parse('2027-01-01T01:04:03.000Z');
+  const input = {
+    plan, journal, now: () => clock,
+    owner: { async assertExclusive({ phase }) {
+      if (phase === 'fixture-enrollment-submit') clock = Date.parse('2027-01-01T01:05:31.000Z');
+    } },
+    provider: { async readOriginal(binding) { return { ...binding, state: 'absent' }; },
+      submitOnce() { assert.fail('expired submission budget must not reach Salesforce'); } },
+    diagnose: record => diagnostics.push(record),
+  };
+  await assert.rejects(enrollNomBRollbackFixtures(input), /DEVEE_FIXTURE_TIME_BUDGET/u);
+  assert.equal(pendingOperations(await journal.read()).length, 0);
+  assert.equal((await journal.read()).at(-1).payload.data.outcome, 'not_applied');
+  await assert.rejects(enrollNomBRollbackFixtures(input), /ORIGINAL_REQUIRES_READBACK/u);
+  assert.equal((await journal.read()).length, 2);
+  assert.deepEqual(diagnostics.at(-1), { phase: 'enrollment-preflight', status: 'insufficient_time', remainingMs: 149_000 });
+});
+
+test('the native DEVEE timeout records the phase without exposing subprocess output', async () => {
+  const plan = planNomBRollbackEnrollment({ ...reviewed, environment: 'devee', actor: '005HF000006agBlYAI',
+    expiresAt: '2027-01-01T01:08:00.000Z' });
+  const apex = createNomBRollbackEnrollmentApex(plan);
+  const claim = { operationId: plan.operation, planHash: digest(plan), apexDigest: digest(Buffer.from(apex)) };
+  const journal = new MemoryJournal();
+  await journal.append('outlook_nom_b_production_fixture.intent', claim);
+  const diagnostics = [];
+  const cli = createNomBRollbackEnrollmentCli({ plan, journal, command: 'sf', now: () => Date.parse(plan.issuedAt),
+    owner: { assertExclusive: async () => {} }, diagnose: record => diagnostics.push(record),
+    readPilotAccess() { assert.fail('identity has not passed'); },
+    run(_command, args) {
+      assert.deepEqual(args.slice(0, 2), ['org', 'display']);
+      throw Object.assign(Error('private-command-output'), { code: 'ETIMEDOUT' });
+    },
+  });
+  await assert.rejects(cli.submitOnce({ ...claim, apex, org: plan.org, actor: plan.actor, operator: plan.operator }),
+    /DEVEE_FIXTURE_CLI_TIMEOUT/u);
+  assert.deepEqual(diagnostics.at(-1), { phase: 'native-identity', status: 'stopped',
+    outcome: 'cli_timeout', remainingMs: 480_000 });
+  assert.doesNotMatch(JSON.stringify(diagnostics), /private-command-output/u);
+});
+
 function nativeEnrollment({ partial = false, absent = false, background = false, foreignStatus = false } = {}) {
   const plan = planNomBRollbackEnrollment(reviewed);
   const { ids } = enrollmentHarness();
