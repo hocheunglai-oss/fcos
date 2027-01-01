@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
-import { createNomBLiveFixtureCli } from '../scripts/lib/rapid-release/outlook-nom-b-live-fixture-cli.mjs';
+import { createNomBDeveeFixtureCli, createNomBLiveFixtureCli } from '../scripts/lib/rapid-release/outlook-nom-b-live-fixture-cli.mjs';
 import { digest, revisionFixtureHashes } from '../scripts/lib/rapid-release/outlook-devee-wire.mjs';
 import { createNativeNomBRollbackCaseGuard, readNomBLiveFixtureCleanup, readNomBLiveFixtureInventory } from '../scripts/lib/rapid-release/outlook-nom-b-live-fixture-native.mjs';
 import { createNomBRollbackCaseGuard, verifyNomBLiveFixture } from '../scripts/lib/rapid-release/outlook-nom-b-live-fixture-proof.mjs';
@@ -244,4 +244,34 @@ test('the pinned CLI preflight refuses a receipt field Salesforce does not expos
   await assert.rejects(cli.verifyFixtureReader({ reviewDigest: plan.reviewDigest }), /NATIVE_RECEIPT_FIELD_UNAVAILABLE/u);
   assert.deepEqual(calls, ['org display', 'data query', 'data query', 'sobject describe']);
   assert.deepEqual(ownerChecks, ['native-fixture-reader-preflight']);
+});
+
+test('the DEVEE fixture reader requires exact sandbox identity and the installed wrapper', async () => {
+  const target = fcosSalesforceEnvironment('devee');
+  const sandboxPlan = { ...plan, org: target.orgId, environment: 'devee', receiptEvidence: 'installed-wrapper' };
+  let counted = 0;
+  const input = {
+    command: 'sf', plan: sandboxPlan, ids: nativeFixture().ids, assertExclusive: async () => {},
+    run: (command, args) => {
+      counted++;
+      assert.equal(command, 'sf');
+      assert.deepEqual(args.slice(-3), ['--target-org', target.alias, '--json']);
+      const result = args[0] === 'org' ? { id: target.orgId, username: target.username, instanceUrl: target.instanceUrl }
+        : { done: true, totalSize: 1, records: [{ Id: target.orgId, IsSandbox: false }] };
+      return JSON.stringify({ status: 0, result });
+    },
+  };
+  assert.throws(() => createNomBLiveFixtureCli(input), /FIXTURE_CLI_READ_REFUSED/u);
+  assert.throws(() => createNomBDeveeFixtureCli({ ...input, plan }), /FIXTURE_CLI_READ_REFUSED/u);
+  assert.equal(counted, 0);
+  await assert.rejects(createNomBDeveeFixtureCli(input).verifyFixtureReader({ reviewDigest: plan.reviewDigest }),
+    /FIXTURE_CLI_READ_REFUSED/u);
+  assert.equal(counted, 3);
+
+  const inventory = fixture();
+  Object.assign(inventory, { org: target.orgId, isSandbox: true, filingReceipts: null });
+  for (const grant of inventory.grants) grant.org = target.orgId;
+  const proof = verifyNomBLiveFixture({ plan: sandboxPlan, inventory, now });
+  assert.deepEqual(proof.cases.map(item => item.pdfDigest), revisionFixtureHashes);
+  assert.throws(() => verifyNomBLiveFixture({ plan, inventory, now }), /FIXTURE_SCOPE_UNVERIFIED/u);
 });

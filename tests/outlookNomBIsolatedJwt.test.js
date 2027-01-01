@@ -207,8 +207,8 @@ test('identity-only expiry blocks new authentication and retains original receip
   assert.deepEqual(h.calls,['jwt','revoke']);
 });
 
-function closedRollback(pendingClaims) {
-  return { switchedOff: true, pendingClaims, deployment, reviewDigest: hash('7'), closedAt: new Date(now()).toISOString(),
+function closedRollback(pendingClaims, unclaimedSources = []) {
+  return { switchedOff: true, pendingClaims, unclaimedSources, deployment, reviewDigest: hash('7'), closedAt: new Date(now()).toISOString(),
     newRequestsRejected: true, lateEnrollmentDenied: pendingClaims === 0 };
 }
 
@@ -276,7 +276,7 @@ test('a lost switch-off response is reconciled without starting a new switch-off
   await client.runRollback(expected, requestFor('email_body'));
   await assert.rejects(client.switchOff(expected), /synthetic missing switch-off response/u);
   const original = await client.readSwitchOff(expected);
-  assert.deepEqual(original, closedRollback(0));
+  assert.deepEqual(original, closedRollback(0, ['pdf_attachment']));
   assert.deepEqual(await client.readSwitchOff(expected), original);
   assert.deepEqual(calls, ['email_body']);
   assert.equal(hostActions.filter(action => action === 'rollback-close').length, 1);
@@ -300,7 +300,7 @@ test('the signed rollback host accepts each reviewed source once, recovers store
   assert.deepEqual([...calls].sort(), ['email_body','pdf_attachment']);
 
   const unused = await rollbackHarness();
-  assert.deepEqual(await unused.client.switchOff(expected), closedRollback(0));
+  assert.deepEqual(await unused.client.switchOff(expected), closedRollback(0, ['email_body', 'pdf_attachment']));
   await assert.rejects(unused.client.runRollback(expected, unused.requestFor('email_body')), /OUTCOME_REQUIRES_READBACK/);
   assert.deepEqual(unused.calls, []);
 });
@@ -309,7 +309,7 @@ test('an uncertain rollback effect is kept pending after switch-off and neither 
   const { calls, client, requestFor } = await rollbackHarness({ loseReply: true });
   const body = requestFor('email_body');
   await assert.rejects(client.runRollback(expected, body), /OUTCOME_REQUIRES_READBACK/);
-  assert.deepEqual(await client.switchOff(expected), closedRollback(1));
+  assert.deepEqual(await client.switchOff(expected), closedRollback(1, ['pdf_attachment']));
   await assert.rejects(client.readRollback(expected, body), /OUTCOME_REQUIRES_READBACK/);
   await assert.rejects(client.runRollback(expected, body), /OUTCOME_REQUIRES_READBACK/);
   assert.deepEqual(calls, ['email_body']);
@@ -324,7 +324,7 @@ test('closing while a claimed request waits for the provider reports the unsettl
   } });
   const run = assert.rejects(client.runRollback(expected, requestFor('email_body')), /OUTCOME_REQUIRES_READBACK/);
   await entered.promise;
-  assert.deepEqual(await client.switchOff(expected), closedRollback(1));
+  assert.deepEqual(await client.switchOff(expected), closedRollback(1, ['pdf_attachment']));
   resume.resolve();
   await run;
   assert.deepEqual(calls, []);

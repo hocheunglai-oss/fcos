@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, isDigest, requireCondition as check, revisionFixtureHashes } from './outlook-devee-wire.mjs';
 
-const production = fcosSalesforceEnvironment('production');
 const nativeId = /^[a-zA-Z0-9]{18}$/u;
 const userId = /^005[a-zA-Z0-9]{15}$/u;
 const marker = 'FCOS NOM B ROLLBACK ';
@@ -25,10 +24,13 @@ export function emptyNomBSnapshotDigest(nomination, stem) {
 // inventory. These bindings mirror the installed rollback adapter.
 export function verifyNomBLiveFixture({ plan, inventory, now = Date.now() }) {
   const expiry = Date.parse(plan?.expiresAt);
-  check(plan?.org === production.orgId && userId.test(plan.actor ?? '') && userId.test(plan.operator ?? '')
+  const sandbox = plan?.environment === 'devee';
+  check(sandbox || plan?.environment === undefined || plan.environment === 'production', refused);
+  const target = fcosSalesforceEnvironment(sandbox ? 'devee' : 'production');
+  check(plan?.org === target.orgId && userId.test(plan.actor ?? '') && userId.test(plan.operator ?? '')
     && plan.actor !== plan.operator && /^[a-f0-9]{32}$/u.test(plan.nonce ?? '') && isDigest(plan.reviewDigest)
     && Number.isFinite(expiry) && expiry > now && expiry - now <= 300_000
-    && inventory?.complete === true && inventory.org === plan.org && inventory.isSandbox === false
+    && inventory?.complete === true && inventory.org === plan.org && inventory.isSandbox === sandbox
     && inventory.operator === plan.operator && inventory.derivedFiles === 0
     && (plan.receiptEvidence === 'installed-wrapper' ? inventory.filingReceipts === null
       : plan.receiptEvidence === undefined && inventory.filingReceipts === 0),

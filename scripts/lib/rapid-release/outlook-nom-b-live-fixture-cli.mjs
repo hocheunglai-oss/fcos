@@ -5,14 +5,25 @@ import { createNativeNomBRollbackCaseGuard, readNomBLiveFixtureCleanup, readNomB
 import { readNomBWrapperReceiptProof } from './outlook-nom-b-wrapper-receipt-proof.mjs';
 import { assertInstalledNomBRollbackEndpoints, verifyNomBRollbackInstallationReceipt } from './outlook-nom-b-rollback-actor-native.mjs';
 
-const target = fcosSalesforceEnvironment('production');
 const refused = 'NOM_B_LIVE_FIXTURE_CLI_READ_REFUSED';
 const userId = /^005[A-Za-z0-9]{15}$/u;
 
 // No Salesforce write or generic query entry point is exposed to callers.
 // Readback uses the already verified operator in the protected runner.
-export function createNomBLiveFixtureCli({ command, env, cwd, plan, ids, assertExclusive, github,
-  run = execFileSync, now = Date.now }) {
+export function createNomBLiveFixtureCli(input) {
+  return createFixtureCli(input, 'production');
+}
+
+export function createNomBDeveeFixtureCli(input) {
+  return createFixtureCli(input, 'devee');
+}
+
+function createFixtureCli({ command, env, cwd, plan, ids, assertExclusive, github,
+  run = execFileSync, now = Date.now }, environment) {
+  const sandbox = environment === 'devee';
+  const target = fcosSalesforceEnvironment(environment);
+  check(sandbox ? plan?.environment === 'devee' && plan.receiptEvidence === 'installed-wrapper'
+    : plan?.environment === undefined || plan.environment === 'production', refused);
   check(typeof command === 'string' && command.length > 0 && plan?.org === target.orgId
     && userId.test(plan.operator ?? '') && typeof assertExclusive === 'function', refused);
   const frozenPlan = structuredClone(plan);
@@ -38,11 +49,11 @@ export function createNomBLiveFixtureCli({ command, env, cwd, plan, ids, assertE
       const org = query('SELECT Id, IsSandbox FROM Organization LIMIT 2');
       const user = query("SELECT Id, Username, IsActive FROM User WHERE Id='" + frozenPlan.operator + "' LIMIT 2");
       check(org.done === true && org.totalSize === 1 && org.records?.length === 1
-        && org.records[0].Id === target.orgId && org.records[0].IsSandbox === false
+        && org.records[0].Id === target.orgId && org.records[0].IsSandbox === sandbox
         && user.done === true && user.totalSize === 1 && user.records?.length === 1
         && user.records[0].Id === frozenPlan.operator && user.records[0].Username === displayed.username
         && user.records[0].IsActive === true, refused);
-      return { org: displayed.id, isSandbox: false, userId: user.records[0].Id, username: displayed.username };
+      return { org: displayed.id, isSandbox: sandbox, userId: user.records[0].Id, username: displayed.username };
     },
     query,
   };

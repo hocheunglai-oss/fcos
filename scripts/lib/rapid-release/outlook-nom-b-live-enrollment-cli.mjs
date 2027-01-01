@@ -7,6 +7,7 @@ import { digest, requireCondition as check } from './contract.mjs';
 import { createNomBRollbackEnrollmentApex, readOriginalNomBRollbackEnrollment } from './outlook-nom-b-live-fixture-enrollment.mjs';
 import { buildNomBRollbackRemoval, submitNomBRollbackRemovalOnce } from './outlook-nom-b-live-fixture-removal.mjs';
 import { readNomBRollbackTeardown } from './outlook-nom-b-live-fixture-teardown.mjs';
+import { readNomBDeveeActorPreimage } from './outlook-nom-b-devee-actor-preimage.mjs';
 import { nomBPilotFixtureFiles } from '../salesforce-nom-b-fixture-scope.mjs';
 
 const refused = 'NOM_B_ROLLBACK_ENROLLMENT_CLI_REFUSED';
@@ -80,6 +81,15 @@ export function createNomBRollbackEnrollmentCli({ plan, owner, journal, command,
   }
 
   return {
+    async verifyClosedDeveeActor(request) {
+      validateRequest(request);
+      check(pinnedPlan.environment === 'devee', refused);
+      await owns('native-closed-pilot-preflight');
+      const closed = await readNomBDeveeActorPreimage({ native });
+      check(closed.operator === pinnedPlan.operator && closed.actor === pinnedPlan.actor, refused);
+      await owns('native-closed-pilot-preflight');
+      return closed;
+    },
     async readOriginal(request) {
       validateRequest(request);
       return readOriginalNomBRollbackEnrollment({ plan: pinnedPlan, native,

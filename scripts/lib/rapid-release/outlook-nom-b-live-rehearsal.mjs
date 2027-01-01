@@ -4,6 +4,10 @@ import { pendingOperations } from './journal.mjs';
 import { readNomBRevisionCaseProof } from './outlook-nom-b-revision-case-proof.mjs';
 import { assertNomBPilotRuntime } from './outlook-nom-b-production-window.mjs';
 import { assertNomBRollbackActorRestoration, withNomBRollbackActorAccess } from './outlook-nom-b-rollback-actor-access.mjs';
+import { nomBForwardCandidateSha, nomBForwardLive } from './outlook-nom-b-forward-stage-pin.mjs';
+import { nomBForwardStaging } from './outlook-nom-b-forward-staging-proof.mjs';
+import { withNomBDeveePilotAccess } from './outlook-nom-b-devee-pilot-window.mjs';
+import { deveeRollbackPrincipal } from './outlook-nom-b-pilot-jwt-transport.mjs';
 import { createNomBRollbackActorNative } from './outlook-nom-b-rollback-actor-native.mjs';
 
 const mailbox = 'fcos-outlook-pilot@cosulich.com.hk';
@@ -28,8 +32,37 @@ export function assertNomBLiveRollbackAdapter({ capability, runtime, request, ev
     && isDigest(capability.nativeProofDigest), unavailable);
 }
 
-function validateRehearsalScope({ evidence, runtime, request, cases }) {
-  assertNomBPilotRuntime({ evidence, runtime });
+function assertDeveeRehearsalRuntime({ evidence, runtime, request }) {
+  const stage = evidence.forwardStage;
+  const devee = fcosSalesforceEnvironment('devee');
+  check(request.actor === deveeRollbackPrincipal.actor && runtime.org === devee.orgId && runtime.salesforceEnvironment === 'devee'
+    && runtime.application === nomBForwardCandidateSha && runtime.liveDeployment === nomBForwardLive.deploymentId
+    && runtime.productionAlias === false && runtime.protectionVerified === true && runtime.zeroGrantsProven === true
+    && runtime.rollbackCompatible === true && isDigest(runtime.environmentDigest) && isDigest(runtime.workerArtifactDigest)
+    && /^dpl_[A-Za-z0-9]+$/u.test(runtime.deployment ?? '') && ![nomBForwardStaging.deploymentId, runtime.liveDeployment].includes(runtime.deployment)
+    && stage?.state === 'verified_stage_only' && stage.runId === nomBForwardStaging.runId
+    && stage.candidate === runtime.application && isDigest(stage.buildId)
+    && stage.buildId === runtime.buildId && stage.deploymentId === nomBForwardStaging.deploymentId
+    && stage.originalStageReceipt === nomBForwardStaging.stageReceipt && stage.originalSmokeReceipt === nomBForwardStaging.smokeReceipt
+    && stage.manifestHash === nomBForwardStaging.manifestHash && stage.moduleCount === 18 && stage.businessWrites === 0
+    && stage.applicationPromotionAuthorized === false && stage.productionFilingOff === true && stage.previewsProtected === 2
+    && Number.isSafeInteger(evidence.controllerReceipt) && evidence.controllerReceipt > 0
+    && runtime.smokeReceipt === nomBForwardStaging.smokeReceipt, windowInvalid);
+}
+
+function assertDeveeRollbackAdapter({ capability, runtime, request, evidence }) {
+  check(capability?.org === runtime.org && capability.salesforceEnvironment === 'devee'
+    && capability.resource === rollbackResource && capability.rollbackOnly === true && capability.serverSavepointVerified === true
+    && capability.directBridgePostDenied === true && capability.actorHasAccountAccess === false
+    && capability.actor === request.actor && capability.deployment === runtime.deployment
+    && capability.environmentDigest === runtime.environmentDigest && capability.workerArtifactDigest === runtime.workerArtifactDigest
+    && capability.controllerReceipt === evidence.controllerReceipt && capability.reviewDigest === request.reviewDigest
+    && capability.nativeProofDigest === request.rollbackAdapterDigest, unavailable);
+}
+
+function validateRehearsalScope({ evidence, runtime, request, cases }, devee = false) {
+  if (devee) assertDeveeRehearsalRuntime({ evidence, runtime, request });
+  else assertNomBPilotRuntime({ evidence, runtime });
   check(request?.mailbox === mailbox && /^005[A-Za-z0-9]{15}$/u.test(request.actor ?? '')
     && Number.isSafeInteger(request.runId) && request.runId > 0 && isSha(request.controllerSha)
     && isDigest(request.reviewDigest) && isDigest(request.rollbackAdapterDigest)
@@ -55,8 +88,47 @@ async function readVerifiedCapture({ adapter, identity, request, cases, now }) {
   return expiresAt;
 }
 
-export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, runtime, request, cases, now = Date.now, accessDeadline }) {
-  validateRehearsalScope({ evidence, runtime, request, cases });
+export function runNomBLiveRehearsal(input) {
+  return runRehearsal(input, false);
+}
+
+// A DEVEE-only run can prove the hosted transaction and switch-off. It
+// cannot emit the terminal state that the Production acceptance reader uses.
+export function runNomBDeveeHostedRehearsal(input) {
+  return runRehearsal(input, true);
+}
+
+// The sandbox owner has already matched this access plan to the exact native
+// preimage. Only the outer protected run may call this producer.
+export async function produceNomBDeveeHostedQualification(input) {
+  const { owner, adapter, journal, request, evidence, runtime, access, cases, now = Date.now } = input;
+  validateRehearsalScope(input, true);
+  check(access?.config?.mode === 'revision-rollback-only' && isDigest(request.deveeAccessPlanDigest)
+    && digest(access.config) === request.deveeAccessPlanDigest && typeof owner.assertDeveeRollbackAdmission === 'function',
+  unavailable);
+  await owner.assertDeveeRollbackAdmission({ request, runtime, stage: evidence.forwardStage, accessDeadline: access.config.expiresAt });
+  const scope = { runId: request.runId, reviewDigest: request.reviewDigest, controllerReceipt: evidence.controllerReceipt };
+  const identity = { deployment: runtime.deployment, reviewDigest: request.reviewDigest, controllerReceipt: evidence.controllerReceipt };
+  const accessResult = await withNomBDeveePilotAccess({ owner, journal, native: access.native, config: access.config, scope, now,
+    async beforeEnroll() {
+      const captureExpiresAt = await readVerifiedCapture({ adapter, identity, request, cases, now });
+      check(Date.parse(access.config.expiresAt) <= captureExpiresAt, windowInvalid);
+    },
+    rehearse: ({ accessDeadline }) => runNomBDeveeHostedRehearsal({ ...input, accessDeadline }),
+    recover: ({ accessDeadline }) => runNomBDeveeHostedRehearsal({ ...input, accessDeadline, recoveryOnly: true }),
+  });
+  check(!pendingOperations(await journal.read()).length, unfinished);
+  if (!accessResult.result) return { state: 'devee_access_restored_without_rehearsal_acceptance', restoration: accessResult.restoration };
+  check(accessResult.result.state === 'nom_b_devee_hosted_rehearsal_verified', unfinished);
+  return { ...accessResult.result, accessRestoration: accessResult.restoration };
+}
+
+async function runRehearsal({ owner, adapter, journal, evidence, runtime, request, cases, now = Date.now, accessDeadline, recoveryOnly = false }, devee) {
+  validateRehearsalScope({ evidence, runtime, request, cases }, devee);
+  if (devee) {
+    check(typeof owner.assertDeveeRollbackAdmission === 'function' && Number.isFinite(Date.parse(accessDeadline)), unavailable);
+    await owner.assertDeveeRollbackAdmission({ request, runtime, stage: evidence.forwardStage, accessDeadline });
+  }
   const identity = { deployment:runtime.deployment, reviewDigest:request.reviewDigest, controllerReceipt:evidence.controllerReceipt };
   const scope = phase => ({ ...identity, runId:request.runId, phase });
   const native = (operation, args = {}) => ({ ...identity, operationId:digest({ ...identity, operation }), ...args });
@@ -118,9 +190,12 @@ export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, 
   await owned('preflight');
   const leaseRows = await original(lease);
   let captureExpiresAt;
+  if (recoveryOnly && !leaseRows.length) return undefined;
   if (!leaseRows.length) {
     check(!(await original(closed)).length, windowInvalid);
-    assertNomBLiveRollbackAdapter({ capability:await adapter.readRollbackCapability(identity), runtime, request, evidence });
+    const capability = await adapter.readRollbackCapability(identity);
+    if (devee) assertDeveeRollbackAdapter({ capability, runtime, request, evidence });
+    else assertNomBLiveRollbackAdapter({ capability, runtime, request, evidence });
     await owner.verifyGuardrails(scope('preflight'));
     captureExpiresAt = await readVerifiedCapture({ adapter, identity, request, cases, now });
     await adapter.verifyClosedPreimage({ ...identity, fixtureDigest:request.fixtureDigest });
@@ -135,6 +210,7 @@ export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, 
       const operation = native(source, { entry, lease:opened });
       const rows = await original(operation);
       if (!rows.length) {
+        if (recoveryOnly) continue;
         check(!leaseRows.length && !(await original(closed)).length
           && now() >= Date.parse(opened.openedAt) && now() < Date.parse(opened.expiresAt)
           && Date.parse(opened.expiresAt) <= captureExpiresAt, windowInvalid);
@@ -172,14 +248,18 @@ export async function runNomBLiveRehearsal({ owner, adapter, journal, evidence, 
   const after = await effect(cleanup,'cleanup',adapter.cleanup,adapter.readCleanup,verifyCleanup);
   await owner.verifyGuardrails(scope('verified-closed'));
   if (failure) throw failure;
+  if (recoveryOnly && verified.length !== 2) return undefined;
   check(verified.length === 2 && Date.parse(resultsObservedAt) <= Date.parse(stop.closedAt)
     && Date.parse(after.observedAt) >= Date.parse(stop.closedAt)
     && Date.parse(stop.closedAt) <= Date.parse(opened.expiresAt), windowInvalid);
 
   return {
-    state:'nom_b_live_pilot_rehearsal_verified',runId:request.runId,controllerSha:request.controllerSha,
-    productionBridgeReceipt:8964015990,hostedJwtReceipt:evidence.hostedJwtReceipt,
-    originalStageReceipt:evidence.originalStageReceipt,controllerReceipt:evidence.controllerReceipt,
+    state:devee ? 'nom_b_devee_hosted_rehearsal_verified' : 'nom_b_live_pilot_rehearsal_verified',
+    runId:request.runId,controllerSha:request.controllerSha,
+    ...(devee ? { salesforceEnvironment: 'devee', workerArtifactDigest: runtime.workerArtifactDigest }
+      : { productionBridgeReceipt:8964015990, hostedJwtReceipt:evidence.hostedJwtReceipt }),
+    originalStageReceipt:devee ? evidence.forwardStage.originalStageReceipt : evidence.originalStageReceipt,
+    controllerReceipt:evidence.controllerReceipt,
     runtime:{
       application:runtime.application,buildId:runtime.buildId,deployment:runtime.deployment,liveDeployment:runtime.liveDeployment,
       protectionVerified:true,productionAlias:false,target:'production',zeroGrantsProven:true,rollbackCompatible:true,

@@ -5,6 +5,7 @@ import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { MemoryJournal, pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
 import { revisionFixtureHashes } from '../scripts/lib/rapid-release/outlook-devee-wire.mjs';
 import { createNomBRollbackEnrollmentCli } from '../scripts/lib/rapid-release/outlook-nom-b-live-enrollment-cli.mjs';
+import { readNomBDeveeActorPreimage } from '../scripts/lib/rapid-release/outlook-nom-b-devee-actor-preimage.mjs';
 import { buildNomBRollbackRemoval, submitNomBRollbackRemovalOnce } from '../scripts/lib/rapid-release/outlook-nom-b-live-fixture-removal.mjs';
 import { readNomBRollbackTeardown } from '../scripts/lib/rapid-release/outlook-nom-b-live-fixture-teardown.mjs';
 import { createNomBRollbackEnrollmentApex, enrollNomBRollbackFixtures, planNomBRollbackEnrollment, readOriginalNomBRollbackEnrollment }
@@ -249,4 +250,19 @@ test('an interrupted cleanup keeps the exact native submission checkpoint and ca
   await assert.rejects(() => submitNomBRollbackRemovalOnce(input), /ORIGINAL_READBACK/u);
   assert.equal(submissions, 1);
   assert.equal(rows.length, 4);
+});
+
+
+test('DEVEE pilot preimage never reads a Production org or a substituted sandbox administrator', async () => {
+  const devee = fcosSalesforceEnvironment('devee');
+  for (const observed of [
+    { org: fcosSalesforceEnvironment('production').orgId, username: devee.username, isSandbox: true },
+    { org: devee.orgId, username: 'someone@example.test', isSandbox: true },
+    { org: devee.orgId, username: devee.username, isSandbox: false },
+  ]) {
+    await assert.rejects(readNomBDeveeActorPreimage({ native: {
+      verifyIdentity: async () => ({ ...observed, userId: reviewed.operator }),
+      query: async () => assert.fail('unexpected pilot query on unverified native target'),
+    } }), /DEVEE_ACTOR_PREIMAGE_CHANGED/u);
+  }
 });

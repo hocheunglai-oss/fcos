@@ -1,3 +1,4 @@
+import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, isDigest, requireCondition as check } from './contract.mjs';
 
 const refused = 'NOM_B_PROTECTED_REHEARSAL_ADAPTER_SCOPE_CHANGED';
@@ -24,7 +25,8 @@ export function createNomBLiveRehearsalAdapter({ owner, lifecycle, fixtureCli, h
     check(input?.operationId === key(operation) && Object.entries(identity).every(([field, value]) => input[field] === value), refused);
     return input;
   };
-  const scope = { ...identity, fixtureDigest, installedReceipt: rollbackScope.installedReceipt };
+  const scope = { ...identity, fixtureDigest, installedReceipt: rollbackScope.installedReceipt,
+    ...(rollbackScope.org === fcosSalesforceEnvironment('devee').orgId ? { environment: 'devee' } : {}) };
   const owned = (phase, input) => owner.assertExclusive({ ...identity, phase, operationId: input.operationId });
   const original = ({ sourceKind, operationId }) => {
     check(sources.includes(sourceKind) && operationId === key(sourceKind), refused);

@@ -52,16 +52,25 @@ export async function readNomBWrapperReceiptProof({ github, scope, window, closu
   const owned = () => assertExclusive({ scope, action: 'verify-original-wrapper-receipts' });
   await owned();
   await verifyNomBRollbackInstallationReceipt(github);
+  const unclaimed = scope.environment === 'devee' ? closure.unclaimedSources : [];
+  check(Array.isArray(unclaimed) && unclaimed.every(source => sources.includes(source))
+    && new Set(unclaimed).size === unclaimed.length, refused);
   const verified = [];
   for (const entry of cases) {
     const sourceKind = entry.review.source;
     const operationId = digest({ deployment: scope.deployment, reviewDigest: scope.reviewDigest,
       controllerReceipt: scope.controllerReceipt, operation: sourceKind });
+    if (unclaimed.includes(sourceKind)) {
+      verified.push({ nominationId: entry.nominationId, outcome: 'no-effect', documentId: null, versionId: null,
+        proof: { source: sourceKind, operationId, disposition: 'sealed_without_claim' } });
+      continue;
+    }
     const row = await readOriginal({ deployment: scope.deployment, reviewDigest: scope.reviewDigest, sourceKind, operationId });
     verified.push(assertNomBWrapperReceiptCase({ row, entry, scope, operationId, opened, closed }));
   }
-  check(new Set(verified.map(row => row.documentId)).size === verified.length
-    && new Set(verified.map(row => row.versionId)).size === verified.length, refused);
+  const rolledBack = verified.filter(row => row.outcome === 'rolled-back');
+  check(new Set(rolledBack.map(row => row.documentId)).size === rolledBack.length
+    && new Set(rolledBack.map(row => row.versionId)).size === rolledBack.length, refused);
   await owned();
   const snapshotProofDigest = digest({ scope, closedAt: closure.closedAt, cases: verified.map(row => row.proof) });
   const witness = Object.freeze({ fixtureDigest: scope.fixtureDigest, installedReceipt: scope.installedReceipt, snapshotProofDigest,

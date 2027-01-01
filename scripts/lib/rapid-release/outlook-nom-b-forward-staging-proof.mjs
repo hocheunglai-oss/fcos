@@ -73,7 +73,12 @@ export async function readNomBForwardStagingJournal({ github }) {
   return validateNomBForwardStagingJournal(rows);
 }
 
-export async function readNomBForwardStagingProof({ github, vercel, verifyFilingOff }) {
+export async function readNomBForwardStagingProof(input) {
+  const { proof } = await readNomBForwardStagingNative(input);
+  return proof;
+}
+
+export async function readNomBForwardStagingNative({ github, vercel, verifyFilingOff }) {
   const pin = nomBForwardStaging;
   const [{ manifest, staged, smoke }] = await Promise.all([
     readNomBForwardStagingJournal({ github }),
@@ -86,10 +91,11 @@ export async function readNomBForwardStagingProof({ github, vercel, verifyFiling
     && deployment.target === 'production' && deployment.meta?.githubCommitSha === manifest.candidate.sha
     && deployment.meta.fcosRapidBuildId === staged.buildId && deployment.meta.fcosRapidManifestHash === pin.manifestHash
     && deployment.meta.fcosRapidArtifactDigest === staged.artifactDigest, refused);
-  return {
+  const proof = {
     state: 'verified_stage_only', runId: pin.runId, candidate: manifest.candidate.sha, buildId: staged.buildId,
     manifestHash: pin.manifestHash, deploymentId: pin.deploymentId, originalStageReceipt: pin.stageReceipt,
     originalSmokeReceipt: pin.smokeReceipt, moduleCount: smoke.modules.length, businessWrites: 0,
     applicationPromotionAuthorized: false, productionFilingOff: true, previewsProtected: 2,
   };
+  return { manifest, proof };
 }

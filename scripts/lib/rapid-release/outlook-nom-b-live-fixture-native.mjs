@@ -4,7 +4,6 @@ import { revisionFixtureHashes } from './outlook-devee-wire.mjs';
 import { createNomBRollbackCaseGuard, verifyNomBLiveFixture } from './outlook-nom-b-live-fixture-proof.mjs';
 import { assertNomBWrapperCleanupWitness } from './outlook-nom-b-wrapper-receipt-proof.mjs';
 
-const target = fcosSalesforceEnvironment('production');
 const refused = 'NOM_B_LIVE_FIXTURE_NATIVE_READ_REFUSED';
 const nativeId = /^[A-Za-z0-9]{18}$/u;
 const nativeUser = /^005[A-Za-z0-9]{15}$/u;
@@ -24,12 +23,15 @@ const nativeRow = row => ({ id: row.Id, createdBy: row.CreatedById, createdAt: r
 
 function createFixtureReader({ native, plan, ids, assertExclusive, phase }) {
   requirePinnedIds(ids);
+  const sandbox = plan?.environment === 'devee';
+  check(sandbox || plan?.environment === undefined || plan.environment === 'production', refused);
+  const target = fcosSalesforceEnvironment(sandbox ? 'devee' : 'production');
   check(plan?.org === target.orgId && nativeUser.test(plan?.operator ?? '') && nativeUser.test(plan?.actor ?? '')
     && plan.operator !== plan.actor && typeof assertExclusive === 'function', refused);
   const owned = () => assertExclusive({ plan, ids, phase });
   async function verifyIdentity() {
     const actor = await native.verifyIdentity();
-    check(actor?.org === target.orgId && actor.isSandbox === false && actor.userId === plan.operator
+    check(actor?.org === target.orgId && actor.isSandbox === sandbox && actor.userId === plan.operator
       && actor.username === target.username, refused);
   }
   async function query(sql) {
@@ -37,13 +39,13 @@ function createFixtureReader({ native, plan, ids, assertExclusive, phase }) {
     check(result?.done === true && Array.isArray(result.records) && result.totalSize === result.records.length, refused);
     return result.records;
   }
-  return { owned, verifyIdentity, query };
+  return { owned, verifyIdentity, query, target, sandbox };
 }
 
 // The caller supplies the native owner bound to the protected rehearsal. The
 // IDs come from its enrollment receipt. This adapter only reads those records.
 export async function readNomBLiveFixtureInventory({ native, plan, ids, assertExclusive, verifyWrapper, now = Date.now }) {
-  const { owned, verifyIdentity, query } = createFixtureReader({ native, plan, ids, assertExclusive, phase: 'native-fixture-readback' });
+  const { owned, verifyIdentity, query, target, sandbox } = createFixtureReader({ native, plan, ids, assertExclusive, phase: 'native-fixture-readback' });
   async function exact(fields, object, requested) {
     const records = await query(`SELECT ${fields} FROM ${object} WHERE Id IN ${exactList(requested)} LIMIT ${requested.length + 1}`);
     check(records.length === requested.length && requested.every(id => records.filter(row => row.Id === id).length === 1), refused);
@@ -70,7 +72,7 @@ export async function readNomBLiveFixtureInventory({ native, plan, ids, assertEx
     + ' AND Actor_Id__c=' + quoted(plan.actor) + ' LIMIT 3');
   check(scopes.length === ids.grants.length && ids.grants.every(id => scopes.filter(row => row.Id === id).length === 1), refused);
   const inventory = {
-    org: target.orgId, operator: plan.operator, isSandbox: false, complete: true,
+    org: target.orgId, operator: plan.operator, isSandbox: sandbox, complete: true,
     account: { ...nativeRow(account), name: account.Name },
     port: { ...nativeRow(port), area: port.Port_Area__c, country: port.Country__c },
     cases: nominations.map(nomination => {

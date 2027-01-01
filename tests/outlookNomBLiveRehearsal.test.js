@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { MemoryJournal, pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
-import { produceNomBLivePilotAcceptance, runNomBLiveRehearsal } from '../scripts/lib/rapid-release/outlook-nom-b-live-rehearsal.mjs';
+import { produceNomBLivePilotAcceptance, runNomBDeveeHostedRehearsal, runNomBLiveRehearsal } from '../scripts/lib/rapid-release/outlook-nom-b-live-rehearsal.mjs';
 import { createNomBLiveRehearsalAdapter } from '../scripts/lib/rapid-release/outlook-nom-b-live-rehearsal-adapter.mjs';
 import { assertNomBWrapperReceiptCase, readNomBWrapperReceiptProof } from '../scripts/lib/rapid-release/outlook-nom-b-wrapper-receipt-proof.mjs';
+import { nomBForwardCandidateSha, nomBForwardLive } from '../scripts/lib/rapid-release/outlook-nom-b-forward-stage-pin.mjs';
+import { nomBForwardStaging } from '../scripts/lib/rapid-release/outlook-nom-b-forward-staging-proof.mjs';
 import { describeNomBProductionWindow } from '../scripts/lib/rapid-release/outlook-nom-b-production-window.mjs';
 import { privateNomBSandbox as revision } from '../scripts/lib/rapid-release/private-nom-b-sandbox-plan.mjs';
 
@@ -402,4 +404,55 @@ test('unused fixture IDs alone cannot close the rehearsal without the signed rol
   const rows = await f.args.journal.read();
   assert.equal(pendingOperations(rows).length, 1);
   assert.ok(!rows.some(row => row.payload.event === 'release.complete'));
+});
+
+
+test('the hosted DEVEE rehearsal shares rollback and cleanup without producing Production acceptance', async () => {
+  const f = fixture();
+  const { args, calls } = connectHostedRehearsal(f);
+  const stage = nomBForwardStaging;
+  args.request.actor = '005HF000006agBlYAI';
+  const buildId = digest('exact forward application build');
+  Object.assign(args.runtime, {
+    application: nomBForwardCandidateSha, buildId, liveDeployment: nomBForwardLive.deploymentId, org: '00D1m0000008kioEAA',
+    salesforceEnvironment: 'devee', workerArtifactDigest: digest('approved DEVEE artifact'), smokeReceipt: stage.smokeReceipt,
+  });
+  args.evidence.forwardStage = { state: 'verified_stage_only', runId: stage.runId, candidate: nomBForwardCandidateSha,
+    buildId, deploymentId: stage.deploymentId, originalStageReceipt: stage.stageReceipt, originalSmokeReceipt: stage.smokeReceipt,
+    manifestHash: stage.manifestHash, moduleCount: 18, businessWrites: 0, applicationPromotionAuthorized: false,
+    productionFilingOff: true, previewsProtected: 2 };
+  args.accessDeadline = time(120_000);
+  const readCapability = args.adapter.readRollbackCapability;
+  args.adapter.readRollbackCapability = async input => ({
+    ...await readCapability(input), org: args.runtime.org, salesforceEnvironment: 'devee',
+    workerArtifactDigest: args.runtime.workerArtifactDigest,
+  });
+  await assert.rejects(runNomBDeveeHostedRehearsal(args), /ADAPTER_NOT_VERIFIED/u);
+  args.owner.assertDeveeRollbackAdmission = async ({ runtime, stage: verified, accessDeadline }) => {
+    assert.equal(runtime.salesforceEnvironment, 'devee');
+    assert.equal(verified.originalStageReceipt, stage.stageReceipt);
+    assert.equal(accessDeadline, args.accessDeadline);
+  };
+  const invalid = { ...args, runtime: { ...args.runtime, deployment: stage.deploymentId } };
+  await assert.rejects(runNomBDeveeHostedRehearsal(invalid), /WINDOW_CHANGED/u);
+  assert.deepEqual(calls, []);
+  const result = await runNomBDeveeHostedRehearsal(args);
+  assert.equal(result.state, 'nom_b_devee_hosted_rehearsal_verified');
+  assert.equal(result.productionBridgeReceipt, undefined);
+  assert.equal(result.acceptance.cases.length, 2);
+  assert.equal(result.acceptance.switchOff.activeSessions, 0);
+  assert.throws(() => describeNomBProductionWindow({ evidence: args.evidence, runtime: result.runtime, acceptance: result.acceptance }),
+    /RUNTIME_NOT_STAGED/u);
+  assert.deepEqual(calls, ['switch', 'receipt witness', 'teardown', 'receipt witness']);
+
+  const chain = await args.journal.read();
+  const firstCase = chain.findIndex(row => row.payload.data.proof?.case?.source === 'email_body');
+  assert.ok(firstCase >= 0);
+  chain.splice(firstCase + 1);
+  args.adapter.open = async () => assert.fail('recovery cannot open another window');
+  args.adapter.runRollback = async () => assert.fail('recovery cannot submit the missing PDF case');
+  args.adapter.readSignedCapture = async () => assert.fail('recovery cannot need a fresh mailbox capture');
+  const recovered = await runNomBDeveeHostedRehearsal({ ...args, recoveryOnly: true });
+  assert.equal(recovered, undefined);
+  assert.deepEqual(pendingOperations(chain), []);
 });

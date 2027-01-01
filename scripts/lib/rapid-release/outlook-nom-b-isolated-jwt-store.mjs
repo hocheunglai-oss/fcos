@@ -101,7 +101,8 @@ export function createNomBRollbackClaimStore({ get, put, storeId, oidcToken, dep
     check(rows.every(row => row.record.planHash === planHash
       && ['sealed', 'claimed', 'verified'].includes(row.record.state)), 'NOM_B_HOST_ROLLBACK_STORE_SCOPE_CHANGED');
     const pendingClaims = rows.filter(row => row.record.state === 'claimed').length;
-    return { switchedOff: true, pendingClaims, closedAt: marker.closedAt, deployment, reviewDigest: planHash,
+    const unclaimedSources = sources.filter((_source, index) => rows[index].record.state === 'sealed');
+    return { switchedOff: true, pendingClaims, unclaimedSources, closedAt: marker.closedAt, deployment, reviewDigest: planHash,
       newRequestsRejected: true, lateEnrollmentDenied: pendingClaims === 0 };
   }
   return {

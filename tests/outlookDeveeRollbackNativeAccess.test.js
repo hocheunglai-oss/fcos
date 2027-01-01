@@ -1,23 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { MemoryJournal, pendingOperations } from '../scripts/lib/rapid-release/journal.mjs';
+import { withNomBDeveePilotAccess } from '../scripts/lib/rapid-release/outlook-nom-b-devee-pilot-window.mjs';
 import { readRollbackPilotAccess, runRollbackPilotAccess, rollbackPilotAccessCompileProbe } from '../scripts/lib/rapid-release/outlook-devee-rollback-native-access.mjs';
 
 const actor='005HF000006agBlYAI', psl='0PL1m00000074cQGAQ';
 const config={username:'pilot@example.test',profileId:'00e000000000001AAA',sets:[{name:'FCOS_Nomination_Filing',id:'0PS000000000001AAA'},{name:'FCOS_Devee_NomB_Rollback',id:'0PS000000000002AAA'}]};
 const empty=()=>({active:false,assignments:[],licenses:[],sessions:[]});
-function fixture() {
+function fixture(configForAccess = config) {
+  const config = configForAccess;
   let state=empty(), writes=0, behavior='commit';
   const native={verifyIdentity:()=>{},query:sql=>{
     if(sql.includes('FROM User WHERE')) return [{Id:actor,Username:config.username,IsActive:state.active,ProfileId:config.profileId,Profile:{Name:'Minimum Access - API Only Integrations',PermissionsApiEnabled:true,PermissionsApiUserOnly:true,PermissionsViewAllData:false,PermissionsModifyAllData:false}}];
     if(sql.includes('FROM PermissionSet WHERE')) return config.sets.map(x=>({Id:x.id,Name:x.name,PermissionsViewAllData:false,PermissionsModifyAllData:false}));
-    if(sql.includes('FROM PermissionSetAssignment')) return state.assignments.map(x=>({Id:x.id,PermissionSetId:x.permissionSetId,PermissionSetGroupId:null,IsActive:true}));
+    if(sql.includes('FROM PermissionSetAssignment')) return state.assignments.map(x=>({Id:x.id,PermissionSetId:x.permissionSetId,PermissionSetGroupId:null,IsActive:true,ExpirationDate:x.expiresAt}));
     if(sql.includes('FROM PermissionSetLicenseAssign')) return state.licenses.map(x=>({Id:x.id,AssigneeId:actor,PermissionSetLicenseId:x.permissionSetLicenseId}));
     if(sql.includes('FROM AuthSession')) return state.sessions.map(x=>({Id:x.id,UsersId:actor}));
     throw Error('unexpected query');
   },executeApex:source=>{ writes++; assert.match(source,/IsSandbox/); assert.match(source,/SELECT count\(\) FROM AuthSession/);
     if(behavior==='no-effect') throw Error('unavailable');
     if(behavior==='rolled-back') return {outcome:'rolled-back',diagnostic:'runtime'};
-    if(source.includes('pilot.IsActive=true')) state={active:true,assignments:config.sets.map((s,i)=>({id:`0Pa00000000000${i+1}AAA`,permissionSetId:s.id})),licenses:[{id:'2LA000000000001AAA',permissionSetLicenseId:psl}],sessions:[]};
+    if(source.includes('pilot.IsActive=true')) state={active:true,assignments:config.sets.map((s,i)=>({id:`0Pa00000000000${i+1}AAA`,permissionSetId:s.id,...(config.expiresAt ? {expiresAt:config.expiresAt} : {})})),licenses:[{id:'2LA000000000001AAA',permissionSetLicenseId:psl}],sessions:[]};
     else state=empty();
     if(behavior==='unknown') throw Error('lost acknowledgement');
     return 'committed';
@@ -57,4 +60,106 @@ test('an explicitly rolled-back enrollment verifies the zero-access preimage wit
   assert.equal(outcome.outcome,'rolled-back');
   assert.deepEqual(outcome.after,empty());
   assert.equal(f.writes,1);
+});
+
+test('revision enrollment uses one expiring rollback-only grant and never grants the filing class', async () => {
+  const fixed = Date.parse('2027-01-01T02:55:00Z');
+  const revision = {
+    mode: 'revision-rollback-only', username: 'fcos-nom-b-filing@cosulich.com.hk.devee',
+    profileId: config.profileId, sets: [{ name: 'FCOS_NomB_Rollback_Only', id: config.sets[0].id }],
+    expiresAt: new Date(fixed + 300_000).toISOString(),
+  };
+  const probe = rollbackPilotAccessCompileProbe(revision, 'enroll');
+  assert.match(probe, /FCOS_NomB_Rollback_Only/u);
+  assert.match(probe, /ExpirationDate=Datetime.newInstance/u);
+  assert.doesNotMatch(probe, /FCOS_Nomination_Filing|FCOS_Devee_NomB_Rollback/u);
+  assert.throws(() => rollbackPilotAccessCompileProbe({ ...revision, sets: config.sets }, 'enroll'), /BAD_CONFIG/u);
+  await assert.rejects(runRollbackPilotAccess({
+    phase: 'enroll', config: revision, now: () => fixed + 300_000,
+    native: { verifyIdentity: () => assert.fail('expired scope reached provider') }, expected: empty(),
+  }), /BAD_WINDOW/u);
+});
+
+
+function pilotWindow() {
+  const fixed = Date.parse('2027-01-01T02:55:00Z');
+  const revision = {
+    mode: 'revision-rollback-only', username: 'fcos-nom-b-filing@cosulich.com.hk.devee',
+    profileId: config.profileId, sets: [{ name: 'FCOS_NomB_Rollback_Only', id: config.sets[0].id }],
+    expiresAt: new Date(fixed + 300_000).toISOString(),
+  };
+  const f = fixture(revision);
+  const journal = new MemoryJournal();
+  let rehearsals = 0;
+  const input = {
+    owner: { assertExclusive: async () => {}, verifyPilotWindowClosed: async () => true },
+    journal, native: f.native, config: revision,
+    scope: { runId: 12, reviewDigest: 'c'.repeat(64), controllerReceipt: 92 },
+    now: () => fixed,
+    beforeEnroll: async () => {},
+    recover: async () => {},
+    async rehearse({ accessDeadline }) {
+      rehearsals++;
+      assert.equal(accessDeadline, revision.expiresAt);
+      assert.equal(f.state.active, true);
+      assert.equal(f.state.assignments.length, 1);
+      return 'both cases';
+    },
+  };
+  return { f, input, rehearsals: () => rehearsals };
+}
+
+test('the protected DEVEE window restores the original closed pilot and cannot replay either access write', async () => {
+  const { f, input, rehearsals } = pilotWindow();
+  const result = await withNomBDeveePilotAccess(input);
+  assert.equal(result.result, 'both cases');
+  assert.equal(result.state, 'devee_pilot_access_restored');
+  assert.deepEqual(f.state, empty());
+  assert.deepEqual(pendingOperations(await input.journal.read()), []);
+  input.beforeEnroll = async () => assert.fail('recovery must not require a fresh capture');
+  const readback = await withNomBDeveePilotAccess(input);
+  assert.equal(readback.resumed, true);
+  assert.equal(rehearsals(), 1);
+  assert.equal(f.writes, 2);
+});
+
+test('an uncertain native response is read back, and a failed rehearsal still restores the pilot', async () => {
+  const { f, input } = pilotWindow();
+  f.behavior = 'unknown';
+  input.rehearse = async () => { throw Error('hosted case failed'); };
+  await assert.rejects(withNomBDeveePilotAccess(input), /hosted case failed/u);
+  assert.deepEqual(f.state, empty());
+  assert.equal(f.writes, 2);
+  assert.deepEqual(pendingOperations(await input.journal.read()), []);
+});
+
+test('an unavailable capture stops before the access journal or Salesforce grant', async () => {
+  const { f, input, rehearsals } = pilotWindow();
+  input.beforeEnroll = async () => { throw Error('signed capture expired'); };
+  await assert.rejects(withNomBDeveePilotAccess(input), /signed capture expired/u);
+  assert.equal(rehearsals(), 0);
+  assert.equal(f.writes, 0);
+  assert.deepEqual(f.state, empty());
+  assert.deepEqual(await input.journal.read(), []);
+});
+
+test('resuming a granted window closes the original hosted work before revoking access', async () => {
+  const { f, input, rehearsals } = pilotWindow();
+  input.owner.verifyPilotWindowClosed = async () => false;
+  await assert.rejects(withNomBDeveePilotAccess(input), /PILOT_WINDOW_UNRESOLVED/u);
+  assert.equal(f.writes, 1);
+  assert.equal(f.state.active, true);
+
+  let hostedClosed = false;
+  input.owner.verifyPilotWindowClosed = async () => hostedClosed;
+  input.recover = async () => {
+    assert.equal(f.state.active, true);
+    hostedClosed = true;
+  };
+  const resumed = await withNomBDeveePilotAccess(input);
+  assert.equal(resumed.resumed, true);
+  assert.equal(rehearsals(), 1);
+  assert.equal(f.writes, 2);
+  assert.deepEqual(f.state, empty());
+  assert.deepEqual(pendingOperations(await input.journal.read()), []);
 });

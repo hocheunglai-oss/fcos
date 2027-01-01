@@ -70,7 +70,11 @@ export function createIsolatedNomBJwtClient({ owner, hostname, deployment, quali
       check(result?.switchedOff === true && Number.isSafeInteger(result.pendingClaims) && result.pendingClaims >= 0
         && result.deployment === deployment && result.reviewDigest === rollbackReviewDigest
         && Number.isFinite(Date.parse(result.closedAt)) && Date.parse(result.closedAt) <= now()
-        && result.newRequestsRejected === true && result.lateEnrollmentDenied === (result.pendingClaims === 0),
+        && result.newRequestsRejected === true && result.lateEnrollmentDenied === (result.pendingClaims === 0)
+        && (!isDeveeRollback || (Array.isArray(result.unclaimedSources)
+          && result.unclaimedSources.every(source => ['email_body', 'pdf_attachment'].includes(source))
+          && new Set(result.unclaimedSources).size === result.unclaimedSources.length
+          && result.unclaimedSources.length + result.pendingClaims <= 2)),
       'NOM_B_HOST_CLIENT_ROLLBACK_CLOSE_UNVERIFIED');
       return result;
     };
