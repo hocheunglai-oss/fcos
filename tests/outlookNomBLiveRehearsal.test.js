@@ -407,9 +407,7 @@ test('unused fixture IDs alone cannot close the rehearsal without the signed rol
 });
 
 
-test('the hosted DEVEE rehearsal shares rollback and cleanup without producing Production acceptance', async () => {
-  const f = fixture();
-  const { args, calls } = connectHostedRehearsal(f);
+function configureDeveeRehearsal(args) {
   const stage = nomBForwardStaging;
   args.request.actor = '005HF000006agBlYAI';
   const buildId = digest('exact forward application build');
@@ -427,13 +425,22 @@ test('the hosted DEVEE rehearsal shares rollback and cleanup without producing P
     ...await readCapability(input), org: args.runtime.org, salesforceEnvironment: 'devee',
     workerArtifactDigest: args.runtime.workerArtifactDigest,
   });
-  await assert.rejects(runNomBDeveeHostedRehearsal(args), /ADAPTER_NOT_VERIFIED/u);
   args.owner.assertDeveeRollbackAdmission = async ({ runtime, stage: verified, accessDeadline }) => {
     assert.equal(runtime.salesforceEnvironment, 'devee');
     assert.equal(verified.originalStageReceipt, stage.stageReceipt);
     assert.equal(accessDeadline, args.accessDeadline);
   };
-  const invalid = { ...args, runtime: { ...args.runtime, deployment: stage.deploymentId } };
+  return args;
+}
+
+test('the hosted DEVEE rehearsal shares rollback and cleanup without producing Production acceptance', async () => {
+  const f = fixture();
+  const { args, calls } = connectHostedRehearsal(f);
+  configureDeveeRehearsal(args);
+  await assert.rejects(runNomBDeveeHostedRehearsal({ ...args,
+    owner: { ...args.owner, assertDeveeRollbackAdmission: undefined },
+  }), /ADAPTER_NOT_VERIFIED/u);
+  const invalid = { ...args, runtime: { ...args.runtime, deployment: nomBForwardStaging.deploymentId } };
   await assert.rejects(runNomBDeveeHostedRehearsal(invalid), /WINDOW_CHANGED/u);
   assert.deepEqual(calls, []);
   const result = await runNomBDeveeHostedRehearsal(args);
@@ -455,4 +462,17 @@ test('the hosted DEVEE rehearsal shares rollback and cleanup without producing P
   const recovered = await runNomBDeveeHostedRehearsal({ ...args, recoveryOnly: true });
   assert.equal(recovered, undefined);
   assert.deepEqual(pendingOperations(chain), []);
+});
+
+test('DEVEE enrollments still close and clean up when capture expires before either filing', async () => {
+  const f = fixture();
+  const args = configureDeveeRehearsal(f.args);
+  const readCapture = args.adapter.readSignedCapture;
+  args.adapter.readSignedCapture = async () => ({ ...await readCapture(), expiresAt: time(-1) });
+  args.adapter.runRollback = async () => assert.fail('expired capture cannot file');
+  await assert.rejects(runNomBDeveeHostedRehearsal(args), /WINDOW_CHANGED/u);
+  assert.deepEqual(f.trace, ['opened', 'switched off', 'cleaned']);
+  const history = await args.journal.read();
+  assert.deepEqual(pendingOperations(history), []);
+  assert.equal(history.some(row => row.payload.event === 'release.complete'), false);
 });

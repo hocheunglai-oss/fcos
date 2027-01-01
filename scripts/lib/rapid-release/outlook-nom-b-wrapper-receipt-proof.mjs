@@ -16,9 +16,10 @@ function assertClosedWindow({ closure, window, scope, now }) {
     && closure.mailboxRetryDenied === true && closure.deployment === scope.deployment
     && closure.reviewDigest === scope.reviewDigest && closure.fixtureDigest === scope.fixtureDigest
     && window?.deployment === scope.deployment && window.reviewDigest === scope.reviewDigest
-    && expires > opened && expires - opened <= 300_000 && opened <= closed && closed <= expires && closed <= now,
+    && expires > opened && expires - opened <= 300_000 && opened <= closed
+    && (scope.environment === 'devee' || closed <= expires) && closed <= now,
   refused);
-  return { opened, closed };
+  return { opened, closed: Math.min(closed, expires) };
 }
 
 export function assertNomBWrapperReceiptCase({ row, entry, scope, operationId, opened, closed }) {

@@ -229,10 +229,13 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, co
       username: deveeRollbackPrincipal.username };
     const { plan: suppliedPlan, command, env: cliEnv, idsReceipt, operator } = transport.fixture;
     const plan = planNomBRollbackEnrollment(suppliedPlan);
+    const pilotDeadline = Date.parse(transport.access.config.expiresAt);
+    const cleanupDeadline = Date.parse(operator?.expiresAt);
     check(plan.environment === 'devee' && plan.org === expected.org && plan.actor === expected.actor
       && plan.reviewDigest === request.reviewDigest && isAbsolute(idsReceipt) && operator?.id === plan.operator
-      && operator.expiresAt === transport.access.config.expiresAt
-      && Date.parse(plan.expiresAt) <= Date.parse(operator.expiresAt), refused);
+      && cleanupDeadline === pilotDeadline + 120_000
+      && cleanupDeadline - Date.parse(plan.issuedAt) <= 600_000
+      && Date.parse(plan.expiresAt) <= pilotDeadline, refused);
     const planHash = digest(plan);
     const enrollmentEvent = 'outlook_nom_b_production_fixture';
     const readEnrollmentChain = async () => (await journal.read())

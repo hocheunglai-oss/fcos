@@ -203,26 +203,27 @@ async function runRehearsal({ owner, adapter, journal, evidence, runtime, reques
       residualFiles:0, snapshotsRestored:true, snapshotProofDigest:value.snapshotProofDigest, observedAt:value.observedAt };
   };
 
-  // Capability and the complete closed preimage must pass before the first
-  // operation. On recovery the original journal permits closure/readback only.
   await owned('preflight');
   const leaseRows = await original(lease);
-  let captureExpiresAt;
-  if (recoveryOnly && !leaseRows.length) return undefined;
-  if (!leaseRows.length) {
-    check(!(await original(closed)).length, windowInvalid);
-    const capability = await adapter.readRollbackCapability(identity);
-    if (devee) assertDeveeRollbackAdapter({ capability, runtime, request, evidence });
-    else assertNomBLiveRollbackAdapter({ capability, runtime, request, evidence });
-    await owner.verifyGuardrails(scope('preflight'));
-    captureExpiresAt = await readVerifiedCapture({ adapter, identity, request, cases, now });
-    await adapter.verifyClosedPreimage({ ...identity, fixtureDigest:request.fixtureDigest });
-  }
-  let opened, resultsObservedAt;
+  let opened, resultsObservedAt, captureExpiresAt;
   const verified = [];
   let failure;
+  const open = () => effect(lease, 'open', adapter.open, adapter.readWindow, verifyLease);
   try {
-    opened = await effect(lease,'open',adapter.open,adapter.readWindow,verifyLease);
+    // DEVEE already has enrolled fixtures at this point. Record their local
+    // window before rechecking the capture so an expiry can still reach
+    // verified switch-off and teardown without any filing.
+    if (devee) opened = await open();
+    if (!leaseRows.length && !recoveryOnly) {
+      check(!(await original(closed)).length, windowInvalid);
+      const capability = await adapter.readRollbackCapability(identity);
+      if (devee) assertDeveeRollbackAdapter({ capability, runtime, request, evidence });
+      else assertNomBLiveRollbackAdapter({ capability, runtime, request, evidence });
+      await owner.verifyGuardrails(scope('preflight'));
+      captureExpiresAt = await readVerifiedCapture({ adapter, identity, request, cases, now });
+      await adapter.verifyClosedPreimage({ ...identity, fixtureDigest:request.fixtureDigest });
+    }
+    if (!devee) opened = await open();
     for (const entry of cases) {
       const source = entry.review.source;
       const operation = native(source, { entry, lease:opened });
@@ -266,7 +267,7 @@ async function runRehearsal({ owner, adapter, journal, evidence, runtime, reques
   const after = await effect(cleanup,'cleanup',adapter.cleanup,adapter.readCleanup,verifyCleanup);
   await owner.verifyGuardrails(scope('verified-closed'));
   if (failure) throw failure;
-  if (recoveryOnly && verified.length !== 2) return undefined;
+  if (recoveryOnly && (verified.length !== 2 || Date.parse(stop.closedAt) > Date.parse(opened.expiresAt))) return undefined;
   check(verified.length === 2 && Date.parse(resultsObservedAt) <= Date.parse(stop.closedAt)
     && Date.parse(after.observedAt) >= Date.parse(stop.closedAt)
     && Date.parse(stop.closedAt) <= Date.parse(opened.expiresAt), windowInvalid);
