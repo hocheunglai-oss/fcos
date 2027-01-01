@@ -69,13 +69,21 @@ async function main() {
   check(rehearsal?.request && rehearsal.runtime && rehearsal.fixture && rehearsal.captureLease && rehearsal.accessConfig, refused);
   const diagnostics = openSync(filename + '.diagnostics.jsonl',
     constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
-  const diagnose = record => {
+  const appendDiagnostic = record => {
     writeSync(diagnostics, JSON.stringify({ ...record, at: new Date().toISOString() }) + '\n');
     fsyncSync(diagnostics);
+  };
+  const diagnose = record => {
+    try { appendDiagnostic(record); }
+    catch {
+      try { process.stderr.write(JSON.stringify({ diagnosticStorage: 'unavailable', ...record }) + '\n'); }
+      catch { /* A diagnostic sink must not interrupt reconciliation. */ }
+    }
   };
   try {
     const stat = fstatSync(diagnostics);
     check(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 && (stat.mode & 0o077) === 0, refused);
+    appendDiagnostic({ phase: 'diagnostics', status: 'ready' });
     return await runProtectedNomBForwardDevee(owner, {
       ...transport, request: rehearsal.request, runtime: rehearsal.runtime,
       diagnose,

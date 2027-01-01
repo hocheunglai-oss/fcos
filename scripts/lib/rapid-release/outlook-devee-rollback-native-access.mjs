@@ -122,19 +122,26 @@ export function rollbackPilotAccessCompileProbe(config, phase) {
   const state = phase === 'enroll' ? {assignments:[],licenses:[]} : {assignments:config.sets.map((s,i)=>({id:`0Pa00000000000${i+1}AAA`,permissionSetId:s.id})),licenses:[{id:'2LA000000000001AAA',permissionSetLicenseId:psl}]};
   return `if (Test.isRunningTest()) {\n${sourceFor(phase,config,state)}\n}`;
 }
-export async function runRollbackPilotAccess({phase,native,config,expected,now=Date.now,diagnose=()=>{}}) {
+export function prepareRollbackPilotAccess({ phase, native, config, expected }) {
+  validate(config);
+  check(['enroll','revoke'].includes(phase), 'ROLLBACK_ACCESS_BAD_PHASE');
+  return native.prepareApex?.(sourceFor(phase, config, expected));
+}
+
+export async function runRollbackPilotAccess({phase,native,config,expected,now=Date.now,diagnose=()=>{},prepared}) {
   validate(config); check(['enroll','revoke'].includes(phase), 'ROLLBACK_ACCESS_BAD_PHASE');
   const remaining = Date.parse(config.expiresAt) - now();
   check(!revisionOnly(config) || phase === 'revoke' || (remaining > 0 && remaining <= 600_000), 'ROLLBACK_ACCESS_BAD_WINDOW');
   const before=await readRollbackPilotAccess(native,config,now());
   check(equal(before,expected) && before.sessions.length === 0 && (phase === 'enroll' ? baseline(before) : enrolled(before,config)), 'ROLLBACK_ACCESS_PREIMAGE_MISMATCH');
   const source=sourceFor(phase,config,before);
+  check(!prepared || prepared.sourceDigest === digest(Buffer.from(source)), 'ROLLBACK_ACCESS_PREPARED_SOURCE_CHANGED');
   let result, failure;
   const nativePhase = (step, status, outcome) => diagnose({ phase: 'access-' + phase + '-' + step, status,
     ...(outcome ? { outcome } : {}) });
   nativePhase('execute', 'started');
   try {
-    result=await native.executeApex(source, nativePhase);
+    result=await native.executeApex(source, nativePhase, prepared);
   } catch (error) {
     failure=true;
     const outcomes = { ENOSPC: 'local_storage_exhausted', ETIMEDOUT: 'cli_timeout' };
