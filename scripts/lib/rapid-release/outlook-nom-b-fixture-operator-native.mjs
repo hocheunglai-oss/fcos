@@ -7,9 +7,17 @@ const setId = /^0PS[A-Za-z0-9]{15}$/u;
 const assignmentId = /^0Pa[A-Za-z0-9]{15}$/u;
 const permissionName = 'FCOS_Outlook_Pilot_Fixture_Operator';
 
-export function createOutlookFixtureOperatorProvider({ command = 'sf', env, cwd, operator, assertOwner,
-  run = execFileSync }) {
-  const target = fcosSalesforceEnvironment('production');
+export function createOutlookFixtureOperatorProvider(input) {
+  return createFixtureOperatorProvider(input, 'production');
+}
+
+export function createDeveeOutlookFixtureOperatorProvider(input) {
+  return createFixtureOperatorProvider(input, 'devee');
+}
+
+function createFixtureOperatorProvider({ command = 'sf', env, cwd, operator, assertOwner, run = execFileSync }, environment) {
+  const target = fcosSalesforceEnvironment(environment);
+  const sandbox = environment === 'devee';
   check(operator?.username === target.username && userId.test(operator.id) && setId.test(operator.permissionSetId),
     'NOM_B_FIXTURE_NATIVE_OPERATOR_REQUIRED');
   const sf = args => {
@@ -37,7 +45,7 @@ export function createOutlookFixtureOperatorProvider({ command = 'sf', env, cwd,
     const orgs = query('SELECT Id, IsSandbox FROM Organization LIMIT 1');
     const users = query("SELECT Id, Username, IsActive FROM User WHERE Id='" + operator.id + "' LIMIT 2");
     const sets = query("SELECT Id FROM PermissionSet WHERE Name='" + permissionName + "' LIMIT 2");
-    check(orgs.length === 1 && orgs[0].Id === target.orgId && orgs[0].IsSandbox === false
+    check(orgs.length === 1 && orgs[0].Id === target.orgId && orgs[0].IsSandbox === sandbox
       && users.length === 1 && users[0].Id === operator.id && users[0].Username === operator.username && users[0].IsActive
       && sets.length === 1 && sets[0].Id === operator.permissionSetId, 'NOM_B_FIXTURE_NATIVE_OPERATOR_TARGET_CHANGED');
   }

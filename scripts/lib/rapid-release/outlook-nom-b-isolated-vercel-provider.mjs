@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { digest, requireCondition as check, targets } from './contract.mjs';
 import { outlookFixtureRelease } from './outlook-nom-b-fixture-qualification.mjs';
-import { isolatedNomBHostPlan } from './outlook-nom-b-isolated-host-provision.mjs';
+import { isolatedNomBHostPlan, rollbackHostKind } from './outlook-nom-b-isolated-host-provision.mjs';
 import { isolatedNomBDeploymentArgs } from './outlook-nom-b-isolated-vercel-command.mjs';
 import { originalNomBStore as originalStore } from './outlook-nom-b-oidc-recovery.mjs';
 import { verifyNomBProductionFilingOff } from './outlook-nom-b-production-pilot-proof.mjs';
@@ -9,6 +9,7 @@ import { vercelProvider } from './providers.mjs';
 
 const credentialKeys = ['USERNAME', 'USER_ID', 'CLIENT_ID', 'PRIVATE_KEY'].map(name => 'FCOS_NOM_B_SALESFORCE_' + name);
 const protection = 'all_except_custom_domains';
+const deveeSecretKeys = ['CLIENT_ID', 'PRIVATE_KEY'].map(name => 'FCOS_NOM_B_DEVEE_SALESFORCE_' + name);
 const isProductionOnly = row => row.target?.length === 1 && row.target[0] === 'production';
 const oidcNames = ['BLOB_STORE_ID', 'BLOB_WEBHOOK_PUBLIC_KEY'];
 const sameNames = (actual, expected) => Array.isArray(actual) && actual.length === expected.length
@@ -18,6 +19,8 @@ export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, 
   execute = execFileSync, fetchImpl = fetch, inspectFiling = verifyNomBProductionFilingOff }) {
   const pin = targets();
   const { planHash, storeName } = isolatedNomBHostPlan(plan);
+  const rollback = plan.kind === rollbackHostKind;
+  const liveApp = rollback ? plan.liveApp : outlookFixtureRelease.liveApp;
   const platform = vercelProvider({ env, execute });
   const run = args => {
     try {
@@ -37,7 +40,11 @@ export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, 
     check(Array.isArray(listing.envs) && listing.pagination?.next == null, 'NOM_B_HOST_VERCEL_ENV_LIST_INCOMPLETE');
     return listing.envs;
   };
-  const fence = () => owner.assertExclusive({ planHash, phase: 'isolated-host-provision' });
+  const fence = async () => {
+    await owner.assertExclusive({ planHash, phase: 'isolated-host-provision' });
+    if (rollback) await owner.assertReviewedRollbackHost({ planHash, reviewDigest: plan.rollbackReviewDigest,
+      installedReceipt: plan.rollbackInstalledReceipt, store: plan.claimStore });
+  };
   const operation = action => digest({ action, planHash });
   const readStoreConnection = async ({ operationId, name, id }) => {
     check(operationId === operation('claim-store') && name === storeName, 'NOM_B_HOST_VERCEL_STORE_SCOPE_CHANGED');
@@ -70,7 +77,7 @@ export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, 
   };
   const readClaimStore = async input => {
     const found = await readStoreConnection(input);
-    check(found === null || found.oidc && !found.staticToken, 'NOM_B_HOST_VERCEL_STORE_OIDC_BINDING_CHANGED');
+    check(found === null || found.oidc && !found.staticToken && (!rollback || found.id === plan.claimStore), 'NOM_B_HOST_VERCEL_STORE_OIDC_BINDING_CHANGED');
     return found;
   };
   const assertOriginalStoreScope = ({ operationId, planHash: expected, id, name }) => {
@@ -95,15 +102,16 @@ export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, 
     async readBaseline() {
       const project = await platform.project();
       const live = await platform.currentProduction();
-      await inspectFiling(outlookFixtureRelease.liveApp);
+      await inspectFiling(liveApp);
       check(project.ssoProtection?.deploymentType === protection && project.oidcTokenConfig?.enabled === true
-        && live.id === plan.liveDeployment && live.sha === outlookFixtureRelease.liveApp,
+        && live.id === plan.liveDeployment && live.sha === liveApp,
       'NOM_B_HOST_VERCEL_PROJECT_BASELINE_CHANGED');
       const env = listVars();
       const nativeSlots = env.filter(row => credentialKeys.includes(row.key));
-      return { project: project.id, team: project.accountId, liveDeployment: live.id, filingOff: true,
+      return { project: project.id, team: project.accountId, liveDeployment: live.id, liveApp: live.sha, filingOff: true,
         protection: project.ssoProtection.deploymentType, autoAssignCustomDomains: project.autoAssignCustomDomains,
-        originalPreviewsProtected: 2, previewCredentialCount: nativeSlots.filter(row => row.target?.includes('preview')).length,
+        originalPreviewsProtected: 2, deveeRuntimeSecretCount: env.filter(row => deveeSecretKeys.includes(row.key)).length,
+        previewCredentialCount: nativeSlots.filter(row => row.target?.includes('preview')).length,
         productionCredentialCount: credentialKeys.filter(key => {
           const rows = nativeSlots.filter(row => row.key === key);
           return rows.length === 1 && rows[0].type === 'sensitive' && isProductionOnly(rows[0]);
@@ -129,7 +137,7 @@ export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, 
       cli([...updateStoreArgs(), '--yes', '--json']);
     },
     async createClaimStore({ operationId, name, project, team, access, environment }) {
-      check(operationId === operation('claim-store') && project === pin.projectId && team === pin.teamId
+      check(!rollback && operationId === operation('claim-store') && project === pin.projectId && team === pin.teamId
         && access === 'private' && environment === 'production', 'NOM_B_HOST_VERCEL_STORE_SUBMIT_CHANGED');
       await fence();
       check(listVars().every(row => row.key !== 'BLOB_STORE_ID') && await readClaimStore({ operationId, name }) === null,
@@ -157,12 +165,16 @@ export function createIsolatedNomBVercelProvider({ plan, owner, env, directory, 
       const response = await fetchImpl('https://' + found.url + '/', {
         redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(12_000),
       });
+      const aliases = rollback && found.readyState === 'READY' ? get('/v2/deployments/' + id + '/aliases') : null;
+      check(!rollback || found.readyState !== 'READY' || (Array.isArray(aliases?.aliases) && aliases.pagination?.next == null),
+      'NOM_B_HOST_VERCEL_ALIASES_UNKNOWN');
       return { id, project: found.projectId, team: found.ownerId, state: found.readyState, target: found.target,
-        productionAlias: found.aliasAssigned, hostname: found.url, switchedOff: found.meta.fcosNomBProbeFiling === 'off',
+        productionAlias: found.aliasAssigned || Boolean(aliases?.aliases.length), hostname: found.url, switchedOff: found.meta.fcosNomBProbeFiling === 'off',
         protectionVerified: response.status === 302 && response.headers.get('location')?.startsWith('https://vercel.com/sso-api'),
         claimStore: found.meta.fcosNomBProbeStore, artifactDigest: found.meta.fcosNomBProbeArtifact,
         sourceDigest: found.meta.fcosNomBProbeSource, qualificationDigest: found.meta.fcosNomBProbeQualification,
-        signerDigest: found.meta.fcosNomBProbeSigner };
+        signerDigest: found.meta.fcosNomBProbeSigner, rollbackReviewDigest: found.meta.fcosNomBProbeRollbackReview,
+        rollbackEnvironment: found.meta.fcosNomBProbeRollbackEnvironment };
     },
     async createDeployment({ operationId, planHash: expected, store, plan: input }) {
       check(expected === planHash && digest(input) === planHash, 'NOM_B_HOST_VERCEL_DEPLOY_SUBMIT_CHANGED');

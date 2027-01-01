@@ -2,6 +2,7 @@ import { importSPKI, jwtVerify } from 'jose';
 import { digest, isDigest, requireCondition as check } from './outlook-devee-wire.mjs';
 import { isolatedNomBJwtScope } from './outlook-nom-b-isolated-jwt-scope.mjs';
 import { createOutlookPilotJwtReadback } from './outlook-nom-b-pilot-jwt-transport.mjs';
+import { createNomBHostedRollback, isRollbackAction } from './outlook-nom-b-hosted-rollback.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 
 export const nomBProbePath = '/api/outlook/nom-b-isolated-jwt';
@@ -17,7 +18,7 @@ const exact = (object, names) => object && typeof object === 'object' && !Array.
   && Object.keys(object).length === names.length && names.every(name => Object.hasOwn(object, name));
 const response = (status, body) => Response.json(body, { status, headers: { 'cache-control': 'private, no-store' } });
 
-async function limitedJson(request) {
+async function limitedJson(request, maximum) {
   const reader = request.body?.getReader();
   check(reader, 'NOM_B_HOST_BODY_REQUIRED');
   let length = 0;
@@ -27,7 +28,7 @@ async function limitedJson(request) {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > 2048) {
+      if (length > maximum) {
         await reader.cancel();
         check(false, 'NOM_B_HOST_BODY_TOO_LARGE');
       }
@@ -52,27 +53,35 @@ function parseScope(input, nominationPrefix) {
   return input;
 }
 
-export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = createOutlookPilotJwtReadback,
-  now = Date.now }) {
-  const org = fcosSalesforceEnvironment('production');
+export function createIsolatedNomBJwtHost({ env, claimStore, rollbackStore, rollbackArtifactEnvironment = null, createRollbackTransport,
+  createTransport = createOutlookPilotJwtReadback, now = Date.now }) {
+  const configuredRollback = env.FCOS_NOM_B_ROLLBACK_ENVIRONMENT;
+  const devee = rollbackArtifactEnvironment === 'devee';
+  const org = fcosSalesforceEnvironment(devee ? 'devee' : 'production');
   const host = env.VERCEL_URL;
   const deploymentId = env.VERCEL_DEPLOYMENT_ID;
   const qualificationDigest = env.FCOS_NOM_B_PROBE_QUALIFICATION_DIGEST;
   const publicKey = env.FCOS_NOM_B_PROBE_PUBLIC_KEY;
   const nominationPrefix = env.FCOS_NOM_B_PROBE_NOMINATION_PREFIX;
-  const actor = env.FCOS_NOM_B_SALESFORCE_USER_ID;
+  const actor = devee ? env.FCOS_NOM_B_DEVEE_SALESFORCE_USER_ID : env.FCOS_NOM_B_SALESFORCE_USER_ID;
+  const username = devee ? env.FCOS_NOM_B_DEVEE_SALESFORCE_USERNAME : env.FCOS_NOM_B_SALESFORCE_USERNAME;
   const identityOnly = env.FCOS_NOM_B_PROBE_IDENTITY_ONLY;
+  const rollbackMode = env.FCOS_NOM_B_ROLLBACK_REVIEW_DIGEST !== undefined;
+  const liveDeployment = env.FCOS_NOM_B_PROBE_LIVE_DEPLOYMENT;
   const identityExpiresAt = Date.parse(env.FCOS_NOM_B_PROBE_EXPIRES_AT ?? '');
   check(env.VERCEL === '1' && env.VERCEL_ENV === 'production'
     && env.FCOS_ENABLE_NOMINATION_FILING === 'false' && hostname.test(host) && deployment.test(deploymentId)
-    && env.FCOS_NOM_B_PROBE_LIVE_DEPLOYMENT === isolatedNomBJwtScope.liveDeployment
-    && deploymentId !== env.FCOS_NOM_B_PROBE_LIVE_DEPLOYMENT
+    && (rollbackMode ? (devee ? configuredRollback === 'devee'
+      : rollbackArtifactEnvironment === 'production' && configuredRollback === undefined)
+      && deployment.test(liveDeployment) && identityOnly === undefined
+      : rollbackArtifactEnvironment === null && configuredRollback === undefined
+      && liveDeployment === isolatedNomBJwtScope.liveDeployment)
+    && deploymentId !== liveDeployment
     && !['fcos-hgo4knxz9-hocheunglai-6535s-projects.vercel.app',
       'fcos-af0lyscxt-hocheunglai-6535s-projects.vercel.app'].includes(host)
     && qualificationDigest === isolatedNomBJwtScope.qualificationDigest && /^[A-Za-z0-9]{3}$/u.test(nominationPrefix)
     && typeof publicKey === 'string' && publicKey.length <= 1024 && publicKey.startsWith('-----BEGIN PUBLIC KEY-----')
-    && actorId.test(actor) && typeof env.FCOS_NOM_B_SALESFORCE_USERNAME === 'string'
-    && env.FCOS_NOM_B_SALESFORCE_USERNAME !== org.username
+    && actorId.test(actor) && typeof username === 'string' && username !== org.username
     && (identityOnly === undefined || (identityOnly === 'true' && Number.isFinite(identityExpiresAt)
       && identityExpiresAt - now() <= 900_000))
     && typeof claimStore?.claim === 'function' && typeof claimStore.complete === 'function'
@@ -80,10 +89,12 @@ export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = c
   const endpoint = 'https://' + host + nomBProbePath;
   let publicKeyPromise;
   const transport = () => createTransport({ env, expected: {
-    org: org.orgId, actor, username: env.FCOS_NOM_B_SALESFORCE_USERNAME, stagedHostname: host,
+    org: org.orgId, actor, username, stagedHostname: host,
   } });
   // Check the dedicated connection configuration without authenticating.
-  transport();
+  if (!rollbackMode) transport();
+  const runRollback = rollbackMode ? createNomBHostedRollback({ env, store: rollbackStore,
+    liveDeployment, now, createTransport: createRollbackTransport }) : null;
 
   async function authorize(request, scope) {
     const bearer = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/u.exec(request.headers.get('authorization') ?? '')?.[1];
@@ -108,7 +119,9 @@ export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = c
     try {
       check(request.url === endpoint && request.method === 'POST'
         && request.headers.get('content-type') === 'application/json', 'NOM_B_HOST_REQUEST_REFUSED');
-      scope = parseScope(await limitedJson(request), nominationPrefix);
+      const body = await limitedJson(request, rollbackMode ? 8192 : 2048);
+      check(rollbackMode === isRollbackAction(body?.action), 'NOM_B_HOST_REQUEST_REFUSED');
+      scope = rollbackMode ? body : parseScope(body, nominationPrefix);
       check(identityOnly !== 'true' || ['ready', 'ready-receipt'].includes(scope.action),
         'NOM_B_HOST_IDENTITY_ONLY');
       check(identityOnly !== 'true' || scope.action === 'ready-receipt' || now() < identityExpiresAt,
@@ -116,6 +129,14 @@ export function createIsolatedNomBJwtHost({ env, claimStore, createTransport = c
       await authorize(request, scope);
     } catch {
       return response(403, { code: 'NOM_B_HOST_REQUEST_REFUSED' });
+    }
+    if (runRollback) {
+      try {
+        const result = await runRollback(scope);
+        return result ? response(200, result) : response(404, { code: 'NOM_B_HOST_ROLLBACK_RECEIPT_ABSENT' });
+      } catch {
+        return response(409, { code: 'NOM_B_HOST_ROLLBACK_ORIGINAL_REQUIRES_READBACK' });
+      }
     }
     const binding = { deployment: deploymentId, manifestHash: scope.planHash, org: org.orgId, actor,
       releaseReceipt: isolatedNomBJwtScope.installedReceipt, qualificationDigest, filingOff: true, identityOnly:identityOnly === 'true',

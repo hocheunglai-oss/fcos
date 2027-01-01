@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { nomBProbePath } from './lib/rapid-release/outlook-nom-b-isolated-jwt-host.mjs';
 
-const [destination, ...extra] = process.argv.slice(2);
-assert(destination && isAbsolute(destination) && extra.length === 0, 'Provide one new absolute artifact directory');
+const [destination, mode, ...extra] = process.argv.slice(2);
+assert(destination && isAbsolute(destination) && [undefined, '--rollback', '--devee-rollback'].includes(mode) && extra.length === 0,
+  'Provide one new absolute artifact directory and an optional --rollback or --devee-rollback');
+const rollbackArtifactEnvironment = mode === '--devee-rollback' ? 'devee' : mode === '--rollback' ? 'production' : null;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const artifact = resolve(destination);
 assert(artifact !== root && !artifact.startsWith(root + sep) && !root.startsWith(artifact + sep),
@@ -30,7 +32,7 @@ const bundled = await build({
     import { get, put } from '@vercel/blob';
     import { Readable } from 'node:stream';
     import { createIsolatedNomBJwtHost } from ${JSON.stringify(host)};
-    import { createNomBProbeClaimStore } from ${JSON.stringify(store)};
+    import { createNomBProbeClaimStore, createNomBRollbackClaimStore } from ${JSON.stringify(store)};
     export default async function handler(req, res) {
       res.setHeader('cache-control', 'private, no-store');
       try {
@@ -38,9 +40,11 @@ const bundled = await build({
         const headers = new Headers(Object.entries(req.headers).filter(([,value]) => typeof value === 'string'));
         const deployment = env.VERCEL_DEPLOYMENT_ID;
         if (env.BLOB_STORE_ID !== env.FCOS_NOM_B_PROBE_PRIVATE_STORE_ID) throw Error('Private store binding mismatch');
-        const claimStore = createNomBProbeClaimStore({ get, put, deployment,
-          storeId: env.FCOS_NOM_B_PROBE_PRIVATE_STORE_ID, oidcToken: headers.get('x-vercel-oidc-token') });
-        const run = createIsolatedNomBJwtHost({ env, claimStore });
+        const config = { get, put, deployment, storeId: env.FCOS_NOM_B_PROBE_PRIVATE_STORE_ID,
+          oidcToken: headers.get('x-vercel-oidc-token') };
+        const claimStore = createNomBProbeClaimStore(config);
+        const rollbackStore = env.FCOS_NOM_B_ROLLBACK_REVIEW_DIGEST === undefined ? undefined : createNomBRollbackClaimStore(config);
+        const run = createIsolatedNomBJwtHost({ env, claimStore, rollbackStore, rollbackArtifactEnvironment: ${JSON.stringify(rollbackArtifactEnvironment)} });
         const url = new URL(req.url, 'https://' + env.VERCEL_URL);
         const init = { method: req.method, headers };
         if (req.method === 'POST') { init.body = Readable.toWeb(req); init.duplex = 'half'; }
@@ -81,7 +85,9 @@ for (const [name, content] of files) {
 }
 for (const [name, expected] of sources) assert.equal(hash(await readFile(join(root, name))), expected, 'Source changed while building');
 const artifactFiles = files.map(([name, bytes]) => [name, hash(bytes)]);
-const receipt = { purpose: 'isolated-nom-b-jwt-readback', path: nomBProbePath, productionAlias: false,
+const purpose = rollbackArtifactEnvironment === 'devee' ? 'isolated-nom-b-jwt-devee-rollback'
+  : rollbackArtifactEnvironment === 'production' ? 'isolated-nom-b-jwt-rollback' : 'isolated-nom-b-jwt-readback';
+const receipt = { purpose, path: nomBProbePath, productionAlias: false,
   sourceDigest: hash(json(sources)), artifactDigest: hash(json(artifactFiles)), artifactFiles };
 await writeFile(join(artifact, 'build-receipt.json'), json(receipt), { flag: 'wx', mode: 0o600 });
 console.log(JSON.stringify(receipt));

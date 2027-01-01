@@ -123,15 +123,34 @@ test('protected read-only intake binds acceptance to the completed native produc
   const decision = fixtureWorkflowDecision(requestHash,controllerSha);
   const {receipt,...proof} = acceptance;
   const runId = 789;
-  const body = {
-    schemaVersion:1,kind:'fcos_rapid_release_event',releaseId:'nom-b-protected-fixture-'+requestHash,
-    manifestHash:requestHash,event:'release.complete',sequence:0,previousHash:null,
-    data:{state:'nom_b_live_pilot_rehearsal_verified',controllerSha,productionBridgeReceipt:8964015990,
-      hostedJwtReceipt:evidence.hostedJwtReceipt,originalStageReceipt:evidence.originalStageReceipt,
-      controllerReceipt:evidence.controllerReceipt,runId,runtime,acceptance:proof},
+  const binding = { runId, reviewDigest: digest('the original protected decision'), accessPlanDigest: digest('exact access plan') };
+  const restoredStateDigest = digest('restored native access');
+  const records = [];
+  const row = (id, event, data) => {
+    const payload = { schemaVersion:1, kind:'fcos_rapid_release_event', releaseId:'nom-b-protected-fixture-'+requestHash,
+      manifestHash:requestHash, event, sequence:records.length, previousHash:records.at(-1)?.payload.recordHash ?? null, data };
+    const record = { id, creator:bot, sha:evidence.application, environment:'fcos-release-journal-v1',
+      payload:{ ...payload, recordHash:digest(payload) } };
+    records.push(record);
+    return record;
   };
-  const record = {id:receipt,creator:bot,sha:evidence.application,environment:'fcos-release-journal-v1',
-    payload:{...body,recordHash:digest(body)}};
+  for (const step of ['remove-committing', 'grant-rollback', 'revoke-rollback', 'restore-committing']) {
+    if (step === 'revoke-rollback') {
+      const operationId = digest('original cleanup');
+      row(800 + records.length, 'outlook_nom_b_live_rehearsal.intent', { operationId });
+      row(800 + records.length, 'outlook_nom_b_live_rehearsal.result', { operationId, proof:{ snapshotsRestored:true } });
+    }
+    const operationId = digest({ ...binding, step });
+    row(800 + records.length, 'outlook_nom_b_rollback_actor_access.intent', { ...binding, step, operationId, unused:false });
+    row(800 + records.length, 'outlook_nom_b_rollback_actor_access.result', { ...binding, step, operationId,
+      outcome:'changed', stateDigest: step === 'restore-committing' ? restoredStateDigest : digest(step) });
+  }
+  const record = row(receipt, 'release.complete', {
+    state:'nom_b_live_pilot_rehearsal_verified',controllerSha,productionBridgeReceipt:8964015990,
+    hostedJwtReceipt:evidence.hostedJwtReceipt,originalStageReceipt:evidence.originalStageReceipt,
+    controllerReceipt:evidence.controllerReceipt,runId,runtime,acceptance:proof,
+    accessRestoration:{ verified:true, installedReceipt:8975974812, accessPlanDigest:binding.accessPlanDigest, restoredStateDigest },
+  });
   const review = {controllerSha,rehearsalReceipt:record.id,rehearsalRecordHash:record.payload.recordHash};
   const completed = {
     id:runId,run_attempt:1,status:'completed',conclusion:'success',event:'workflow_dispatch',
@@ -151,9 +170,18 @@ test('protected read-only intake binds acceptance to the completed native produc
   const github = {
     candidateSha:evidence.application,
     read:async path=>structuredClone(paths[path.slice('/repos/hocheunglai-oss/fcos'.length)]),
-    pages:async ()=>[structuredClone(record)],
+    pages:async ()=>structuredClone(records),
   };
   assert.deepEqual(await readNomBPilotWorkflowAcceptance({github,review,evidence}),plan);
+  // A native success and verified signed cases cannot pass without restored access.
+  const restored = record.payload.data.accessRestoration;
+  delete record.payload.data.accessRestoration;
+  const { recordHash: oldHash, ...withoutRestore } = record.payload;
+  record.payload.recordHash=digest(withoutRestore);
+  await assert.rejects(readNomBPilotWorkflowAcceptance({github,review:{...review,rehearsalRecordHash:record.payload.recordHash},evidence}),
+    /ROLLBACK_ACCESS_RESTORATION_UNVERIFIED/u);
+  record.payload.data.accessRestoration=restored;
+  record.payload.recordHash=oldHash;
   await assert.rejects(readNomBPilotWorkflowAcceptance({github,review:{...review,rehearsalRecordHash:'0'.repeat(64)},evidence}),
     /NOM_B_PILOT_NATIVE_ACCEPTANCE_REQUIRED/u);
   completed.path = '.github/workflows/fcos-outlook-nom-b-revision-readiness.yml';

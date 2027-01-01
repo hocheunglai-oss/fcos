@@ -7,6 +7,11 @@ export const digest = value => createHash('sha256').update(Buffer.isBuffer(value
 export const isDigest = value => /^[a-f0-9]{64}$/u.test(value || '');
 export function requireCondition(value, code) { if (!value) throw Object.assign(new Error(code), { code }); }
 
+export const revisionFixtureHashes = Object.freeze([
+  '7063a685449a99e920f30994d8ced203b42a918d2808c6402bfc9e39559a5fca',
+  '93739d082cacc9e4e82354188ea4dc0f276555e5da9d364297a8825b46f3fc2f',
+]);
+
 const org = fcosSalesforceEnvironment('devee');
 export const deveeRollbackMetadata = Object.freeze({
   orgId: org.orgId,

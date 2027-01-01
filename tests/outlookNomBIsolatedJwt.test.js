@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { generateKeyPairSync } from 'node:crypto';
+import { fcosSalesforceEnvironment } from '../config/fcosConnections.js';
 import { generateKeyPair, exportSPKI, SignJWT } from 'jose';
 import { isolatedNomBJwtScope } from '../scripts/lib/rapid-release/outlook-nom-b-isolated-jwt-scope.mjs';
 import { digest } from '../scripts/lib/rapid-release/contract.mjs';
 import { createIsolatedNomBJwtHost, nomBProbeAudience, nomBProbeIssuer, nomBProbePath } from
   '../scripts/lib/rapid-release/outlook-nom-b-isolated-jwt-host.mjs';
-import { createNomBProbeClaimStore } from '../scripts/lib/rapid-release/outlook-nom-b-isolated-jwt-store.mjs';
+import { createNomBProbeClaimStore, createNomBRollbackClaimStore } from '../scripts/lib/rapid-release/outlook-nom-b-isolated-jwt-store.mjs';
 import { createIsolatedNomBJwtClient } from '../scripts/lib/rapid-release/outlook-nom-b-isolated-jwt-client.mjs';
 
 const now = () => Date.parse('2026-12-29T12:00:00.000Z');
@@ -14,7 +16,7 @@ const actor = '005000000000004AAA';
 const org = '00D2x000000Ei4oEAC';
 const deployment = 'dpl_IsolatedProbe';
 const hostname = 'synthetic-probe.vercel.app';
-const expected = { stagedDeployment: deployment, actor, org, manifestHash: hash('1') };
+const expected = { stagedDeployment: deployment, actor, org, manifestHash: hash('1'), controllerReceipt: 8995527819 };
 const { qualificationDigest } = isolatedNomBJwtScope;
 const pairDigest = hash('3');
 const releaseReceipt = 8929494744;
@@ -203,4 +205,176 @@ test('identity-only expiry blocks new authentication and retains original receip
   assert.equal((await h.request(ready)).status,403);
   assert.equal((await h.request({...ready,action:'ready-receipt'})).status,200);
   assert.deepEqual(h.calls,['jwt','revoke']);
+});
+
+function closedRollback(pendingClaims, unclaimedSources = []) {
+  return { switchedOff: true, pendingClaims, unclaimedSources, deployment, reviewDigest: hash('7'), closedAt: new Date(now()).toISOString(),
+    newRequestsRejected: true, lateEnrollmentDenied: pendingClaims === 0 };
+}
+
+async function rollbackHarness({ loseReply = false, loseCloseReply = false, beforeProvider } = {}) {
+  const prior = await harness();
+  const planHash = hash('7');
+  const env = { ...prior.env, FCOS_NOM_B_PROBE_LIVE_DEPLOYMENT: 'dpl_CurrentLive',
+    FCOS_NOM_B_ROLLBACK_REVIEW_DIGEST: planHash };
+  const rollbackStore = createNomBRollbackClaimStore({ ...privateStorage(), storeId: 'store_PrivateTest',
+    oidcToken: 'opaque.test.assertion', deployment, now });
+  const calls = [];
+  const hostActions = [];
+  assert.throws(() => createIsolatedNomBJwtHost({ env, claimStore: prior.claimStore, rollbackStore, now }),
+    /NOM_B_HOST_RUNTIME_SCOPE_REFUSED/);
+  assert.throws(() => createIsolatedNomBJwtHost({ env, claimStore: prior.claimStore, rollbackStore, rollbackArtifactEnvironment: 'devee', now }),
+    /NOM_B_HOST_RUNTIME_SCOPE_REFUSED/u);
+  assert.throws(() => createIsolatedNomBJwtHost({ env: { ...env, FCOS_NOM_B_ROLLBACK_ENVIRONMENT: 'devee' },
+    claimStore: prior.claimStore, rollbackStore, rollbackArtifactEnvironment: 'production', now }), /NOM_B_HOST_RUNTIME_SCOPE_REFUSED/u);
+  const host = createIsolatedNomBJwtHost({ env, claimStore: prior.claimStore, rollbackStore, rollbackArtifactEnvironment: 'production', now,
+    createRollbackTransport: ({ scope, assertExclusive }) => async operation => {
+      if (beforeProvider) await beforeProvider();
+      await assertExclusive();
+      calls.push(operation.source);
+      if (loseReply) throw Error('synthetic missing provider response');
+      return { rolledBack: true, noResidue: true, transition: { newVersion: 2 },
+        receipt: { receipt: { recordId: scope.cases.find(item => item.source === operation.source).nominationId,
+          sha256: digest(operation.bytes) } } };
+    },
+  });
+  const client = createIsolatedNomBJwtClient({ hostname, deployment, qualificationDigest,
+    signer: prior.privateKey, automationAccess: 'synthetic-automation-access', rollbackReviewDigest: planHash, now,
+    owner: {
+      readProtectedDeployment: async () => ({ id: deployment, hostname, qualificationDigest,
+        productionAlias: false, protectionVerified: true, originalPreviewsProtected: 2, filingOff: true }),
+      assertBoundFixtureTuple() {},
+      readHostedActorState() {},
+      async assertBoundRollbackCase({ sourceKind }) { assert.ok(['email_body', 'pdf_attachment'].includes(sourceKind)); },
+    },
+    fetchImpl: async (url, init) => {
+      const { action } = JSON.parse(init.body);
+      hostActions.push(action);
+      const response = await host(new Request(url, init));
+      if (loseCloseReply && action === 'rollback-close') throw Error('synthetic missing switch-off response');
+      return response;
+    },
+  });
+  const bytes = Buffer.from('synthetic PDF');
+  const requestFor = sourceKind => ({ sourceKind, operationId: digest(sourceKind), bytes,
+    scope: { org, deployment, installedReceipt: 8975974812, controllerReceipt: expected.controllerReceipt, cases: [
+      { source: 'email_body', nominationId: bodyRecord, pdfDigest: digest(bytes) },
+      { source: 'pdf_attachment', nominationId: pdfRecord, pdfDigest: digest(bytes) },
+    ] } });
+  return { calls, client, host, hostActions, requestFor };
+}
+
+test('a signed rollback command is refused by the readback-only artifact', async () => {
+  const h = await harness();
+  assert.equal((await h.request({ action: 'rollback-close', planHash: hash('7') })).status, 403);
+  assert.deepEqual(h.calls, []);
+});
+
+test('a lost switch-off response is reconciled without starting a new switch-off or sealing slots on read', async () => {
+  const { calls, client, hostActions, requestFor } = await rollbackHarness({ loseCloseReply: true });
+  await assert.rejects(client.readSwitchOff(expected), /OUTCOME_REQUIRES_READBACK/u);
+  await client.runRollback(expected, requestFor('email_body'));
+  await assert.rejects(client.switchOff(expected), /synthetic missing switch-off response/u);
+  const original = await client.readSwitchOff(expected);
+  assert.deepEqual(original, closedRollback(0, ['pdf_attachment']));
+  assert.deepEqual(await client.readSwitchOff(expected), original);
+  assert.deepEqual(calls, ['email_body']);
+  assert.equal(hostActions.filter(action => action === 'rollback-close').length, 1);
+});
+
+test('the signed rollback host accepts each reviewed source once, recovers stored receipts and seals unused slots', async () => {
+  const { calls, client, requestFor } = await rollbackHarness();
+  const body = requestFor('email_body');
+  const attachment = requestFor('pdf_attachment');
+  const both = await Promise.all([client.runRollback(expected, body), client.runRollback(expected, attachment)]);
+  assert.deepEqual(both.map(item => item.sourceKind), ['email_body', 'pdf_attachment']);
+  assert.deepEqual(await client.readRollback(expected, attachment), both[1]);
+  assert.equal(both[1].controllerReceipt, expected.controllerReceipt);
+  await assert.rejects(client.readRollback({ ...expected, controllerReceipt: expected.controllerReceipt + 1 }, attachment), /RECEIPT_CHANGED/u);
+  await assert.rejects(client.runRollback(expected, { ...attachment,
+    scope: { ...attachment.scope, controllerReceipt: expected.controllerReceipt + 1 } }), /PLAN_CHANGED/u);
+  await assert.rejects(client.runRollback(expected, { ...attachment, operationId: hash('8') }), /OUTCOME_REQUIRES_READBACK/);
+  assert.deepEqual(await client.switchOff(expected), closedRollback(0));
+  await assert.rejects(client.runRollback(expected, body), /OUTCOME_REQUIRES_READBACK/);
+  assert.deepEqual(await client.readRollback(expected, body), both[0]);
+  assert.deepEqual([...calls].sort(), ['email_body','pdf_attachment']);
+
+  const unused = await rollbackHarness();
+  assert.deepEqual(await unused.client.switchOff(expected), closedRollback(0, ['email_body', 'pdf_attachment']));
+  await assert.rejects(unused.client.runRollback(expected, unused.requestFor('email_body')), /OUTCOME_REQUIRES_READBACK/);
+  assert.deepEqual(unused.calls, []);
+});
+
+test('an uncertain rollback effect is kept pending after switch-off and neither submitted nor accepted again', async () => {
+  const { calls, client, requestFor } = await rollbackHarness({ loseReply: true });
+  const body = requestFor('email_body');
+  await assert.rejects(client.runRollback(expected, body), /OUTCOME_REQUIRES_READBACK/);
+  assert.deepEqual(await client.switchOff(expected), closedRollback(1, ['pdf_attachment']));
+  await assert.rejects(client.readRollback(expected, body), /OUTCOME_REQUIRES_READBACK/);
+  await assert.rejects(client.runRollback(expected, body), /OUTCOME_REQUIRES_READBACK/);
+  assert.deepEqual(calls, ['email_body']);
+});
+
+test('closing while a claimed request waits for the provider reports the unsettled slot and blocks entry', async () => {
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const { calls, client, requestFor } = await rollbackHarness({ async beforeProvider() {
+    entered.resolve();
+    await resume.promise;
+  } });
+  const run = assert.rejects(client.runRollback(expected, requestFor('email_body')), /OUTCOME_REQUIRES_READBACK/);
+  await entered.promise;
+  assert.deepEqual(await client.switchOff(expected), closedRollback(1, ['pdf_attachment']));
+  resume.resolve();
+  await run;
+  assert.deepEqual(calls, []);
+});
+
+
+test('the protected client signs only a bound DEVEE write and sends no assertion on receipt reads', async () => {
+  const { privateKey: ownerSigner } = await generateKeyPair('EdDSA');
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const target = fcosSalesforceEnvironment('devee');
+  const sandbox = { ...expected, org: target.orgId, actor: '005HF000006agBlYAI', username: 'fcos-nom-b-filing@cosulich.com.hk.devee' };
+  const calls = [];
+  let permitted = false;
+  let environment = 'devee';
+  const clientId = 'non-secret-synthetic-devee-client-id';
+  const client = createIsolatedNomBJwtClient({ hostname, deployment, qualificationDigest, signer: ownerSigner,
+    automationAccess: 'synthetic-access', rollbackReviewDigest: sandbox.manifestHash,
+    deveeSalesforceSigning: { clientId, privateKey: privateKey.export({ format: 'pem', type: 'pkcs8' }) },
+    owner: {
+      readProtectedDeployment: async () => ({ id: deployment, hostname, qualificationDigest, rollbackEnvironment: environment,
+        productionAlias: false, protectionVerified: true, originalPreviewsProtected: 2, filingOff: true }),
+      assertBoundFixtureTuple() {},
+      readHostedActorState() {},
+      async assertBoundRollbackCase() { assert.equal(permitted, true, 'outside reviewed nomination'); },
+    },
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.action === 'rollback') {
+        const [, payload] = body.delegated.assertion.split('.');
+        const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        assert.deepEqual([claims.aud, claims.sub, claims.iss], [target.instanceUrl, sandbox.username, clientId]);
+        assert.ok(claims.exp - Math.floor(Date.now() / 1000) <= 180);
+        assert.ok(!init.body.includes('PRIVATE KEY'));
+      } else assert.equal(body.delegated, undefined);
+      calls.push(body.action);
+      return Response.json({ operationId: body.operationId, sourceKind: body.sourceKind, sessionRevoked: true,
+        serverSavepointVerified: true, terminal: true, deployment, reviewDigest: sandbox.manifestHash,
+        controllerReceipt: sandbox.controllerReceipt, installedReceipt: 8975974812 });
+    },
+  });
+  const operation = { scope: { org: sandbox.org, actor: sandbox.actor, controllerReceipt: sandbox.controllerReceipt },
+    sourceKind: 'email_body', operationId: hash('b'), bytes: Buffer.from('approved synthetic input') };
+  await assert.rejects(client.runRollback(sandbox, operation), /outside reviewed nomination/u);
+  permitted = true;
+  await assert.rejects(client.runRollback(expected, operation), /DEVEE_ACTOR_CHANGED/u);
+  environment = undefined;
+  await assert.rejects(client.runRollback(sandbox, operation), /DEPLOYMENT_CHANGED/u);
+  assert.deepEqual(calls, []);
+  environment = 'devee';
+  await client.runRollback(sandbox, operation);
+  await client.readRollback(sandbox, operation);
+  assert.deepEqual(calls, ['rollback', 'rollback-receipt']);
 });

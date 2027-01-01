@@ -1,6 +1,7 @@
 import { digest, isDigest, requireCondition as check, targets } from './contract.mjs';
 import { DeploymentJournal, pendingOperations } from './journal.mjs';
 import { describeNomBProductionWindow } from './outlook-nom-b-production-window.mjs';
+import { assertNomBRollbackActorRestoration } from './outlook-nom-b-rollback-actor-access.mjs';
 import { fixtureWorkflowDecision, protectedFixtureWorkflow } from './outlook-nom-b-fixture-workflow-admission.mjs';
 import { assertFrozenWorkflow, nativeWorkflowPath } from './providers.mjs';
 
@@ -45,6 +46,7 @@ export async function readNomBPilotWorkflowAcceptance({ github, review, evidence
     && rows.at(-1)?.id === rehearsalReceipt && rows.at(-1).payload.recordHash === recordHash
     && rows.filter(row => row.payload.event === 'release.complete').length === 1 && pendingOperations(rows).length === 0, refused);
 
+  assertNomBRollbackActorRestoration(rows, data);
   await assertFrozenWorkflow({ github, controllerSha, dispatcherSha:run.head_sha, path:protectedFixtureWorkflow });
   return describeNomBProductionWindow({
     evidence, runtime:data.runtime, acceptance:{ ...data.acceptance, receipt:rehearsalReceipt },

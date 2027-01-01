@@ -1,14 +1,13 @@
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { canonical, digest, requireCondition as check } from './contract.mjs';
+import { revisionFixtureHashes } from './outlook-devee-wire.mjs';
+
+export { revisionFixtureHashes } from './outlook-devee-wire.mjs';
 
 const org = fcosSalesforceEnvironment('devee');
 const actor = '005HF000006agBlYAI';
 const originalHashes = ['09699b78814238ed457859edd937e000ae4e5aa1d945466cfab612bb9bb74adf', '93739d082cacc9e4e82354188ea4dc0f276555e5da9d364297a8825b46f3fc2f'];
 const revisionApplicationSha = 'bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f';
-export const revisionFixtureHashes = Object.freeze([
-  '7063a685449a99e920f30994d8ced203b42a918d2808c6402bfc9e39559a5fca',
-  originalHashes[1],
-]);
 const id = x => typeof x === 'string' && /^[A-Za-z0-9]{18}$/.test(x);
 const keys = ['account', 'port', 'stemBody', 'stemPdf', 'stemOther', 'nomBody', 'nomPdf', 'nomOther', 'grantBody', 'grantPdf'];
 
