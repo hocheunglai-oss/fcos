@@ -11,6 +11,7 @@ function Review() {
   const [previewIdentity,setPreviewIdentity]=useState(false);
   const [destinations,setDestinations]=useState([]);
   const [selected,setSelected]=useState('');
+  const [destinationLink,setDestinationLink]=useState('');
   const [proposal,setProposal]=useState(null);
   const [receipt,setReceipt]=useState(null);
   const [status,setStatus]=useState('');
@@ -102,6 +103,21 @@ function Review() {
     });
   }
 
+  function selectFromLink(value) {
+    setDestinationLink(value);
+    setProposal(null);
+    try {
+      const url = new URL(value.trim());
+      const match = url.pathname.match(/^\/lightning\/r\/Nomination__c\/([A-Za-z0-9]{18})\/view\/?$/u);
+      if (url.protocol !== 'https:' || !/(?:^|\.)(?:salesforce|force)\.com$/iu.test(url.hostname) || !match) {
+        setSelected('');
+        return;
+      }
+      // Only the server-returned authorized destination is used. The pasted URL is never opened.
+      setSelected(destinations.find(record=>record.recordId===match[1])?.key || '');
+    } catch { setSelected(''); }
+  }
+
   function fileReviewed() {
     void execute(async()=>{
       setLocked(true);
@@ -111,9 +127,25 @@ function Review() {
         if (!verified.operationId || !verified.token || verified.proposalHash!==result.proposalHash) throw new Error();
         operation.current={destination,operationId:verified.operationId,token:verified.token};
         const saved=await request('upload',{...operation.current,file:{...filingIdentity(file),base64:file.base64}});
+        if (saved?.existingVersion && saved.recordId===destination.recordId && saved.slot==='NOM B'
+          && saved.existingVersion.sha256===file.sha256 && saved.existingVersion.size===file.size
+          && /^068[a-zA-Z0-9]{15}$/.test(saved.existingVersion.contentVersionId || '')
+          && /^069[a-zA-Z0-9]{15}$/.test(saved.existingVersion.contentDocumentId || '')
+          && Number.isSafeInteger(saved.existingVersion.versionNumber) && saved.existingVersion.versionNumber>0) {
+          operation.current=null;
+          setProposal(null);
+          setStatus('This PDF is already filed as NOM B version ' + saved.existingVersion.versionNumber + '.');
+          return;
+        }
         if (!isVerifiedReceipt(saved,file,destination)) throw new Error();
         setReceipt(saved);
       } catch(error) {
+        if (error.uploadClosedWithoutWrite) {
+          operation.current=null;
+          setProposal(null);
+          setLocked(false);
+          throw error;
+        }
         if (error.code==='PROPOSAL_CHANGED' && !operation.current) {
           setProposal(null);
           setLocked(false);
@@ -155,8 +187,11 @@ function Review() {
         <a href="/login" target="_blank" rel="noopener noreferrer">Sign in to FCOS</a>
         <button type="button" disabled={busy} onClick={load}>Load my NOM B destinations</button>
         {!!destinations.length && <>
+          <label>Paste a Salesforce Buyer Nomination link
+            <input type="url" disabled={busy} value={destinationLink} onChange={event=>selectFromLink(event.target.value)} />
+          </label>
           <label>Salesforce nomination
-            <select disabled={busy} value={selected} onChange={event=>{setSelected(event.target.value);setProposal(null);}}>
+            <select disabled={busy} value={selected} onChange={event=>{setDestinationLink('');setSelected(event.target.value);setProposal(null);}}>
               <option value="">Choose a nomination</option>
               {destinations.map(record=><option key={record.key} value={record.key}>{record.stemName} · {record.name} · {record.environment}</option>)}
             </select>
@@ -167,8 +202,9 @@ function Review() {
     {proposal && <section aria-label="File and destination">
       <h2>{selectedRecord?.stemName} · {selectedRecord?.name}</h2>
       <p>NOM B · {proposal.destination.environment} · {proposal.destination.recordId}</p>
+      {proposal.result.snapshot?.versionNumber>0 && <p>Current Salesforce version {proposal.result.snapshot.versionNumber}</p>}
       <p>{proposal.result.files[0].action==='already-filed'?'Verify the previously filed copy.':'Create NOM B version ' + proposal.result.files[0].projectedVersion + '.'}</p>
-      <p>{proposal.result.workflow==='set-received-green'?'The nomination will be marked received.':'The received status stays as it is.'}</p>
+      <p>{proposal.result.snapshot?.versionNumber>0?'The nomination stays received.':proposal.result.workflow==='set-received-green'?'The nomination will be marked received.':'The received status stays as it is.'}</p>
       {!locked && <button type="button" disabled={busy} onClick={fileReviewed}>File reviewed PDF</button>}
     </section>}
     {locked && operation.current && !receipt && <button type="button" disabled={busy} onClick={reconcile}>Check original filing</button>}
