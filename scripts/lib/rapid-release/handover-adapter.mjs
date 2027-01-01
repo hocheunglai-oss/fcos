@@ -1,5 +1,4 @@
-import { isNomBForwardDeveeClosureQualification, isOriginalNomBForwardDeveePendingChain,
-  nomBForwardDeveeClosureQualificationId, originalNomBForwardDeveeClosure } from './outlook-nom-b-forward-devee-closure-scope.mjs';
+import { nomBDeveeClosureQualificationScope } from './outlook-nom-b-forward-devee-closure-scope.mjs';
 import { nomBForwardLive } from './outlook-nom-b-forward-stage-pin.mjs';
 import { isOriginalBuyerReceivableMirrorIntent } from './buyer-receivable-mirror-recovery-pin.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -62,11 +61,11 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
     requireCondition(p?.kind === 'fcos_rapid_release_event' && actorIds.includes(record.creator?.id), 'HANDOVER_RAPID_JOURNAL_ACTOR_OR_RECORD_INVALID');
     const group = groups.get(p.releaseId) || []; group.push(record); groups.set(p.releaseId, group);
   }
-  const closureQualification = isNomBForwardDeveeClosureQualification(ignoredQualification.releaseId);
+  const closureQualification = nomBDeveeClosureQualificationScope(ignoredQualification.releaseId);
   if (closureQualification) {
-    requireCondition(groups.has(originalNomBForwardDeveeClosure.releaseId)
+    requireCondition(groups.has(closureQualification.releaseId)
       && (!manifest || manifest.candidate?.sha === nomBForwardLive.sha
-        && manifest.releaseId === nomBForwardDeveeClosureQualificationId(manifest.controllerSha)),
+        && manifest.releaseId === closureQualification.qualificationId(manifest.controllerSha)),
     'NOM_B_DEVEE_CLOSURE_QUALIFICATION_MISMATCH');
   }
   let unresolvedProduction = 0;
@@ -99,9 +98,9 @@ export async function collectRapidJournalState({ pages, manifest, actorIds, qual
       && isOriginalNomBIdentityPendingChain(chain);
     const recoveringReceivableMirror = ignoredQualification.releaseId === BUYER_RECEIVABLE_MIRROR_RECOVERY_QUALIFICATION_ID
       && isOriginalBuyerReceivableMirrorIntent(chain);
-    const recoveringForwardDevee = closureQualification && id === originalNomBForwardDeveeClosure.releaseId;
+    const recoveringForwardDevee = closureQualification && id === closureQualification.releaseId;
     if (recoveringForwardDevee) {
-      requireCondition(group.length === chain.length && isOriginalNomBForwardDeveePendingChain(chain),
+      requireCondition(group.length === chain.length && closureQualification.matches(chain),
         'NOM_B_DEVEE_CLOSURE_ORIGINAL_CHANGED');
     }
     if (!recoveringForwardDevee && !recoveringReceivableMirror && !recoveringIdentity && !recoveringNomBStore && !recoveringDeveeInstall && !recoveringDeveeFixture && !closingDeveeQuickRemoval && !recoveringInvoiceTrigger && !recoveringNomBBridge) {

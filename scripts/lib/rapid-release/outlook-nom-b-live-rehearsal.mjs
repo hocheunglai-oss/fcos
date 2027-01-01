@@ -105,7 +105,7 @@ export function runNomBDeveeHostedRehearsal(input) {
 // The sandbox owner has already matched this access plan to the exact native
 // preimage. Only the outer protected run may call this producer.
 export async function produceNomBDeveeHostedQualification({
-  owner, journal, request, evidence, runtime, access, reviews, readCapture, bindFixtures, now = Date.now,
+  owner, journal, request, evidence, runtime, access, reviews, readCapture, bindFixtures, now = Date.now, diagnose,
 }) {
   assertDeveeRehearsalRuntime({ evidence, runtime, request });
   check(Array.isArray(reviews) && reviews.length === sourceKinds.length
@@ -126,7 +126,7 @@ export async function produceNomBDeveeHostedQualification({
     return runNomBDeveeHostedRehearsal({ owner, journal, evidence, runtime, now, accessDeadline, recoveryOnly,
       request: { ...request, fixtureDigest }, cases: settled.cases, adapter: settled.adapter });
   }
-  const accessResult = await withNomBDeveePilotAccess({ owner, journal, native: access.native, config: access.config, scope, now,
+  const accessResult = await withNomBDeveePilotAccess({ owner, journal, native: access.native, config: access.config, scope, now, diagnose,
     async beforeEnroll() {
       const capture = await readCapture(identity);
       const captureExpiresAt = assertVerifiedCapture({ capture, identity, request, reviews, now });

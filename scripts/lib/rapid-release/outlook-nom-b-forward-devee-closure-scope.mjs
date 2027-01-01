@@ -1,4 +1,4 @@
-import { digest } from './contract.mjs';
+import { digest, requireCondition as check } from './contract.mjs';
 
 const receipts = [
   [8999620630, 'bf0de9df57a87cd1273ed545d5e1115ec74b6fcf2b3ba48826b1f55c4fde2e66'],
@@ -52,4 +52,88 @@ export function nomBForwardDeveeClosureQualificationId(controllerSha) {
 export function isNomBForwardDeveeClosureQualification(releaseId) {
   return typeof releaseId === 'string' && releaseId.startsWith(qualificationPrefix)
     && successorSha(releaseId.slice(qualificationPrefix.length));
+}
+
+export const originalNomBDeveeEnrollment = Object.freeze({
+  releaseId: 'nom-b-forward-devee-576f6237a232c1205f10ef72',
+  manifestHash: 'ee73b0fc13855a2e621276e0ecbdc5b6803c3ca759d1e09fc2825768193c584e',
+  candidateSha: 'f254afc46ba25cbaef0b10749c1532dd7f62ee9e',
+  controllerSha: '8fddff223ee0bd861d8f189ace1b07f43fbf57a9',
+  runId: 53111205002,
+  ownerReceipt: 9001918083,
+  intentId: 9002095396,
+  intentHash: '3801650cab833c0738baeeb72aed1b988c5018fb885f576491d5d75950e93728',
+  expiresAt: '2027-01-01T08:42:29.000Z',
+  handoverId: 'nom-b-forward-devee-enrollment-close-9002095396',
+});
+
+export function isOriginalNomBDeveeEnrollmentChain(chain) {
+  if (!Array.isArray(chain) || chain.length !== 1) return false;
+  const [row] = chain;
+  const { recordHash, ...content } = row?.payload ?? {};
+  const pin = originalNomBDeveeEnrollment;
+  return row?.id === pin.intentId && row.sha === pin.candidateSha && row.creator?.id === originalNomBForwardDeveeClosure.actorId
+    && row.environment === 'fcos-release-journal-v1' && content.event === 'outlook_nom_b_devee_pilot_access.intent'
+    && content.releaseId === pin.releaseId && content.manifestHash === pin.manifestHash
+    && content.sequence === 0 && content.previousHash === null && recordHash === pin.intentHash
+    && digest(content) === recordHash;
+}
+
+const enrollmentPrefix = 'rapid-ac2093a7335d-nom-b-devee-enrollment-closure-';
+const enrollmentSuccessor = sha => successorSha(sha) && sha !== originalNomBDeveeEnrollment.controllerSha;
+
+export function nomBDeveeEnrollmentQualificationId(sha) {
+  if (!enrollmentSuccessor(sha)) throw new Error('NOM_B_DEVEE_ENROLLMENT_CLOSURE_CONTROLLER_INVALID');
+  return enrollmentPrefix + sha;
+}
+
+export function nomBDeveeClosureQualificationScope(releaseId) {
+  if (isNomBForwardDeveeClosureQualification(releaseId)) return {
+    releaseId: originalNomBForwardDeveeClosure.releaseId, qualificationId: nomBForwardDeveeClosureQualificationId,
+    matches: isOriginalNomBForwardDeveePendingChain,
+  };
+  if (typeof releaseId === 'string' && releaseId.startsWith(enrollmentPrefix)
+    && enrollmentSuccessor(releaseId.slice(enrollmentPrefix.length))) return {
+    releaseId: originalNomBDeveeEnrollment.releaseId, qualificationId: nomBDeveeEnrollmentQualificationId,
+    matches: isOriginalNomBDeveeEnrollmentChain,
+  };
+  return null;
+}
+
+export async function closeExactExpiredDeveeEnrollment({ journal, assertCurrent, readClosedPreimage, now = Date.now }) {
+  const pin = originalNomBDeveeEnrollment;
+  const refused = 'NOM_B_DEVEE_ENROLLMENT_CLOSURE_REFUSED';
+  check(now() >= Date.parse(pin.expiresAt), refused);
+  await assertCurrent();
+  const chain = await journal.read();
+  check(chain.length <= 3 && isOriginalNomBDeveeEnrollmentChain(chain.slice(0, 1)), refused);
+  const intent = chain[0].payload;
+  const result = { ...intent.data, originalIntent: pin.intentId, outcome: 'not_applied',
+    reason: 'expired_devee_enrollment_closed_preimage' };
+  const terminal = { originalIntent: pin.intentId, operationId: intent.data.operationId, outcome: 'not_applied',
+    pilotPreimageDigest: intent.data.stateDigest, signedFilingAccepted: false, salesforceWrites: 0 };
+  const matches = (entry, event, data) => entry?.payload.event === event && digest(entry.payload.data) === digest(data);
+  const resultEvent = 'outlook_nom_b_devee_pilot_access.result';
+  check((!chain[1] || matches(chain[1], resultEvent, result))
+    && (!chain[2] || matches(chain[2], 'release.terminated', terminal)), refused);
+  for (let observation = 0; observation < 2; observation += 1) {
+    await assertCurrent();
+    const before = await readClosedPreimage(intent.data);
+    check(before === intent.data.stateDigest, refused);
+  }
+  if (!chain[1]) {
+    await assertCurrent();
+    await journal.append(resultEvent, result, { expectedPreviousHash: pin.intentHash, idempotent: true });
+  }
+  if (!chain[2]) {
+    const after = await journal.read();
+    check(after.length === 2 && isOriginalNomBDeveeEnrollmentChain(after.slice(0, 1))
+      && matches(after[1], resultEvent, result), refused);
+    await assertCurrent();
+    await journal.append('release.terminated', terminal, { expectedPreviousHash: after[1].payload.recordHash, idempotent: true });
+  }
+  const settled = await journal.read();
+  check(settled.length === 3 && isOriginalNomBDeveeEnrollmentChain(settled.slice(0, 1))
+    && matches(settled[1], resultEvent, result) && matches(settled[2], 'release.terminated', terminal), refused);
+  return { ...terminal, state: 'devee_enrollment_intent_closed', resultReceipt: settled[1].id, terminalReceipt: settled[2].id };
 }

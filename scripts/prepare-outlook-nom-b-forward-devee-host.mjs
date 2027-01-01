@@ -8,7 +8,8 @@ import { digest, requireCondition as check, targets } from './lib/rapid-release/
 import { githubRequestDiagnostic } from './lib/rapid-release/github-request-diagnostic.mjs';
 import { readHandoverArtifactArchive } from './lib/rapid-release/handover-adapter.mjs';
 import { readDeveeRollbackJwt } from './lib/rapid-release/outlook-devee-rollback-inputs.mjs';
-import { closeNomBForwardDeveeAbsentFixture, prepareNomBForwardDeveeHost, runProtectedNomBForwardDevee } from './lib/rapid-release/outlook-nom-b-forward-devee-owner.mjs';
+import { closeNomBForwardDeveeAbsentEnrollment, closeNomBForwardDeveeAbsentFixture,
+  prepareNomBForwardDeveeHost, runProtectedNomBForwardDevee } from './lib/rapid-release/outlook-nom-b-forward-devee-owner.mjs';
 import { readNomBForwardStagingJournal } from './lib/rapid-release/outlook-nom-b-forward-staging-proof.mjs';
 import { verifyNomBProductionFilingOff } from './lib/rapid-release/outlook-nom-b-production-pilot-proof.mjs';
 import { githubClient, vercelProvider } from './lib/rapid-release/providers.mjs';
@@ -27,7 +28,7 @@ function readPrivateFile(filename) {
 
 async function main() {
   const [mode, filename] = process.argv.slice(2);
-  check(process.argv.length === 4 && ['preflight', 'provision', 'rehearse', 'cleanup-original'].includes(mode)
+  check(process.argv.length === 4 && ['preflight', 'provision', 'rehearse', 'cleanup-original', 'close-enrollment'].includes(mode)
     && process.env.GITHUB_ACTIONS !== 'true', refused);
   const { handoverId, hostPlan, directory, signerPublicKey, qualification, coordinatorCaPath, rehearsal, cleanup } =
     JSON.parse(readPrivateFile(filename));
@@ -53,10 +54,11 @@ async function main() {
   const executeVercel = (_command, args, options) => execFileSync(vercelRuntime.command, args, options);
   const vercel = vercelProvider({ manifest, github, env: vercelRuntime.env, execute: executeVercel });
   const owner = { github, vercel, verifyFilingOff: verifyNomBProductionFilingOff, controllerSha, handoverId, env };
-  if (mode === 'cleanup-original') {
+  if (mode === 'cleanup-original' || mode === 'close-enrollment') {
     check(cleanup && !rehearsal, refused);
     const sf = providerRuntime('salesforce');
-    return closeNomBForwardDeveeAbsentFixture(owner, { ...cleanup, command: sf.command,
+    const close = mode === 'close-enrollment' ? closeNomBForwardDeveeAbsentEnrollment : closeNomBForwardDeveeAbsentFixture;
+    return close(owner, { ...cleanup, command: sf.command,
       cliEnv: { ...sf.env, SF_DISABLE_LOG_FILE: 'true' } });
   }
   const transport = { hostPlan, directory, signerPublicKey, vercelEnv: vercelRuntime.env, executeVercel };
