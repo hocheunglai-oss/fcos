@@ -18,7 +18,7 @@ import { createIsolatedNomBVercelProvider } from './outlook-nom-b-isolated-verce
 import { bindNomBForwardHostedCases } from './outlook-nom-b-forward-hosted-client.mjs';
 import { createNomBForwardCaptureReader } from './outlook-nom-b-forward-capture.mjs';
 import { createNomBRollbackEnrollmentCli } from './outlook-nom-b-live-enrollment-cli.mjs';
-import { enrollNomBRollbackFixtures, planNomBRollbackEnrollment } from './outlook-nom-b-live-fixture-enrollment.mjs';
+import { createNomBRollbackEnrollmentApex, enrollNomBRollbackFixtures, planNomBRollbackEnrollment } from './outlook-nom-b-live-fixture-enrollment.mjs';
 import { createNomBDeveeFixtureCli } from './outlook-nom-b-live-fixture-cli.mjs';
 import { createNomBLiveRehearsalAdapter } from './outlook-nom-b-live-rehearsal-adapter.mjs';
 import { produceNomBDeveeHostedQualification } from './outlook-nom-b-live-rehearsal.mjs';
@@ -26,6 +26,8 @@ import { nomBForwardStaging, readNomBForwardStagingNative } from './outlook-nom-
 import { verifyNomBRevisionHandoverExecution } from './outlook-nom-b-revision-devee-owner.mjs';
 import { verifyNomBRevisionStageEvidence } from './outlook-nom-b-revision-stage-evidence.mjs';
 import { assertPermanentHandover } from './providers.mjs';
+import { isExpiredRevisionPilotResidue, readRollbackPilotAccess, revokeExpiredRevisionPilotAccess } from './outlook-devee-rollback-native-access.mjs';
+import { isOriginalNomBForwardDeveePendingChain, originalNomBForwardDeveeClosure } from './outlook-nom-b-forward-devee-closure-scope.mjs';
 
 const repo = '/repos/' + targets().repository;
 const accountId = 265701760;
@@ -84,6 +86,113 @@ export function nomBForwardDeveeHandoverId(hostPlan) {
   const reviewedScope = { hostPlanHash: isolatedNomBHostPlan(hostPlan).planHash, actor: deveeRollbackPrincipal.actor,
     stageReceipt: nomBForwardStaging.stageReceipt, pdfHashes: revisionFixtureHashes };
   return 'nom-b-forward-devee-' + digest(reviewedScope).slice(0, 24);
+}
+
+export const nomBForwardDeveeCleanupHandoverId = 'nom-b-forward-devee-close-8999643053';
+
+// Close only the original, expired DEVEE fixture with an absent native
+// postimage. The exact enrollment journal remains the authority for revoke.
+export async function closeNomBForwardDeveeAbsentFixture(input, { plan: suppliedPlan, config, request, runtime, command, cliEnv }) {
+  const { github, controllerSha } = input;
+  const pin = originalNomBForwardDeveeClosure;
+  const refusal = 'NOM_B_FORWARD_DEVEE_NO_EFFECT_CLOSURE_REFUSED';
+  check(git(checkout, ['rev-parse', 'HEAD']) === controllerSha
+    && !git(checkout, ['status', '--porcelain', '--untracked-files=no']), refusal);
+  const plan = planNomBRollbackEnrollment(suppliedPlan);
+  const { runId, ...reviewedRequest } = request;
+  check(plan.environment === 'devee' && plan.actor === deveeRollbackPrincipal.actor
+    && plan.operation === pin.fixtureOperationId && digest(plan) === pin.fixturePlanHash
+    && plan.reviewDigest === request.reviewDigest && config.mode === 'revision-rollback-only'
+    && digest(config) === request.deveeAccessPlanDigest && runId === pin.runId
+    && digest({ request: reviewedRequest, runtime }) === pin.manifestHash
+    && Date.now() >= Math.max(Date.parse(plan.expiresAt), Date.parse(config.expiresAt)), refusal);
+
+  return withNomBForwardDeveeAdmission(input, async ({ handover, assertCurrent }) => {
+    check(handover.handoverId === nomBForwardDeveeCleanupHandoverId, refusal);
+    const prior = await github.read(repo + '/deployments/' + pin.ownerReceipt);
+    const original = assertPermanentHandover(prior, { controllerSha: pin.controllerSha }, accountId);
+    check(original.nativeReview.runId === pin.runId && original.handoverId === pin.releaseId, refusal);
+    await verifyNomBRevisionHandoverExecution({ github, handover: original });
+    const journal = new DeploymentJournal({ github: { ...github, candidateSha: pin.candidateSha },
+      releaseId: pin.releaseId, manifestHash: pin.manifestHash, actorIds: [accountId], otherReleaseActorIds: [accountId, 41898282] });
+    await journal.assertNoUnresolvedOtherRelease();
+    const scope = { runId, reviewDigest: request.reviewDigest, controllerReceipt: pin.ownerReceipt };
+    const revokeBinding = { ...scope, configDigest: digest(config), phase: 'revoke' };
+    const revokeId = digest(revokeBinding);
+    const native = createDeveeRollbackNative({ command, env: cliEnv, cwd: checkout, planHash: digest(plan) });
+    const readPilot = () => readRollbackPilotAccess(native, config);
+    const enrollment = createNomBRollbackEnrollmentCli({ plan, owner: { assertExclusive: assertCurrent },
+      journal, command, env: cliEnv, cwd: checkout, readPilotAccess: readPilot });
+    const fixtureBinding = { operationId: plan.operation, planHash: digest(plan), org: plan.org, actor: plan.actor,
+      operator: plan.operator, apexDigest: digest(Buffer.from(createNomBRollbackEnrollmentApex(plan))) };
+    const readAbsence = async () => {
+      const observed = await enrollment.readOriginal(fixtureBinding);
+      check(observed.state === 'absent' && observed.operationId === plan.operation && observed.planHash === digest(plan)
+        && observed.actor === plan.actor && observed.operator === plan.operator && observed.org === plan.org, refusal);
+      return digest(observed);
+    };
+    const chain = await journal.read();
+    check(isOriginalNomBForwardDeveePendingChain(chain.slice(0, 7)), refusal);
+    const evidence = { operationId: plan.operation, planHash: digest(plan), apexDigest: fixtureBinding.apexDigest,
+      originalIntent: pin.fixtureIntent, outcome: 'not_applied', reason: 'expired_devee_fixture_absent',
+      absenceDigest: await readAbsence() };
+    const originalIntent = chain.find(row => row.id === pin.fixtureIntent);
+    check(originalIntent?.payload.data.apexDigest === fixtureBinding.apexDigest, refusal);
+    const suffix = chain.slice(7);
+    const allowed = ['outlook_nom_b_production_fixture.result', 'outlook_nom_b_devee_pilot_access.intent',
+      'outlook_nom_b_devee_pilot_access.result', 'release.terminated'];
+    check(suffix.length <= allowed.length && suffix.every(({ payload }, index) => payload.event === allowed[index]
+      && (index === 0 ? digest(payload.data) === digest(evidence)
+        : index === 3 ? payload.data.operationId === plan.operation && payload.data.outcome === 'not_applied'
+          : payload.data.operationId === revokeId && payload.data.phase === 'revoke')), refusal);
+    if (!suffix.length) {
+      const state = await readPilot();
+      check(isExpiredRevisionPilotResidue(state, config), refusal);
+      check(await readAbsence() === evidence.absenceDigest, refusal);
+      await assertCurrent();
+      await journal.append(allowed[0], evidence, { expectedPreviousHash: pin.tailHash });
+    }
+    if (suffix.length < 3) {
+      const isClosed = state => !state.active && !state.assignments.length && !state.licenses.length && !state.sessions.length;
+      let state = await readPilot();
+      if (!suffix[1]) {
+        check(isExpiredRevisionPilotResidue(state, config) && await readAbsence() === evidence.absenceDigest, refusal);
+        const beforeRevoke = await journal.read();
+        check(!pendingOperations(beforeRevoke).length, refusal);
+        await assertCurrent();
+        await journal.append(allowed[1], { ...revokeBinding, operationId: revokeId, stateDigest: digest(state) },
+          { expectedPreviousHash: beforeRevoke.at(-1).payload.recordHash });
+      }
+      if (!isClosed(state)) {
+        const originalRevoke = (await journal.read()).at(-1)?.payload;
+        check(originalRevoke?.event === allowed[1] && originalRevoke.data.operationId === revokeId
+          && originalRevoke.data.stateDigest === digest(state) && isExpiredRevisionPilotResidue(state, config)
+          && await readAbsence() === evidence.absenceDigest, refusal);
+        await assertCurrent();
+        try { await revokeExpiredRevisionPilotAccess({ native, config, expected: state }); }
+        catch { /* An uncertain acknowledgement is resolved by the original read below. */ }
+        state = await readPilot();
+      }
+      check(isClosed(state), refusal);
+      const afterRevoke = await journal.read();
+      check(pendingOperations(afterRevoke).length === 1 && pendingOperations(afterRevoke)[0].data.operationId === revokeId, refusal);
+      await assertCurrent();
+      await journal.append(allowed[2], { ...revokeBinding, operationId: revokeId, stateDigest: digest(state) },
+        { expectedPreviousHash: afterRevoke.at(-1).payload.recordHash });
+    }
+    const restored = await enrollment.verifyClosedDeveeActor();
+    check(restored.actorInactive && restored.scopeClosed && restored.sessionsClosed && restored.noPriorOperatorGrant, refusal);
+    const final = await journal.read();
+    check(pendingOperations(final).length === 0 && await readAbsence() === evidence.absenceDigest, refusal);
+    const result = { state: 'devee_fixture_absence_closed_and_pilot_restored', operationId: plan.operation,
+      originalIntent: pin.fixtureIntent, outcome: 'not_applied', pilotPreimageDigest: restored.stateDigest,
+      signedFilingAccepted: false, filingOff: true, previewsProtected: 2 };
+    await assertCurrent();
+    await input.verifyFilingOff(nomBForwardLive.sha);
+    if (final.at(-1)?.payload.event === 'release.terminated') check(digest(final.at(-1).payload.data) === digest(result), refusal);
+    else await journal.append('release.terminated', result, { expectedPreviousHash: final.at(-1).payload.recordHash });
+    return result;
+  });
 }
 
 function deveeHostInput({ controllerSha, hostPlan, directory, signerPublicKey }) {
