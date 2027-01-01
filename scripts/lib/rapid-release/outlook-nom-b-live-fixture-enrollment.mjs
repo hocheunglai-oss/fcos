@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, isDigest, requireCondition as check } from './contract.mjs';
 import { revisionFixtureHashes } from './outlook-devee-wire.mjs';
@@ -10,6 +11,7 @@ const enrollEvent = 'outlook_nom_b_production_fixture';
 const unresolved = 'NOM_B_ROLLBACK_ENROLLMENT_ORIGINAL_REQUIRES_READBACK';
 const nativeId = /^[A-Za-z0-9]{18}$/u;
 export const forwardDeveeFixtureWindowMs = 480_000;
+export const forwardDeveeFixtureNativeWindowMs = 300_000;
 export const forwardDeveeFixtureIntentReserveMs = 210_000;
 export const forwardDeveeFixtureSubmitReserveMs = 150_000;
 
@@ -34,6 +36,8 @@ export function planNomBRollbackEnrollment({ environment, actor, operator, revie
 export function createNomBRollbackEnrollmentApex(plan) {
   check(digest(plan) === digest(planNomBRollbackEnrollment(plan)), invalid);
   const sandbox = plan.environment === 'devee';
+  const expires = Date.parse(plan.expiresAt);
+  const earliest = Math.max(Date.parse(plan.issuedAt), expires - forwardDeveeFixtureNativeWindowMs);
   const org = fcosSalesforceEnvironment(plan.environment);
   const accountName = 'FCOS NOM B ROLLBACK ' + plan.nonce + ' account';
   const scopePair = ['pair.bodyNominationId', 'pair.pdfNominationId'].map((id, index) =>
@@ -44,8 +48,8 @@ System.assertEquals(Id.valueOf('${plan.operator}'), UserInfo.getUserId());
 System.assertEquals('${org.username}', UserInfo.getUserName());
 System.assertEquals(${sandbox}, [SELECT IsSandbox FROM Organization LIMIT 1].IsSandbox);
 System.assert(FeatureManagement.checkPermission('FCOS_Outlook_Pilot_Fixture_Operator'));
-System.assert(Datetime.now().getTime() >= ${Date.parse(plan.issuedAt)}L
-    && Datetime.now().getTime() < ${Date.parse(plan.expiresAt)}L);
+System.assert(Datetime.now().getTime() >= ${earliest}L
+    && Datetime.now().getTime() < ${expires}L);
 Id pilot = Id.valueOf('${plan.actor}');
 Datetime expiry = Datetime.newInstance(${Date.parse(plan.expiresAt)}L);
 System.assertEquals(1, [SELECT COUNT() FROM User WHERE Id=:pilot AND IsActive=true WITH USER_MODE]);
@@ -132,7 +136,8 @@ function assertEnrolledPair(observed, binding) {
 
 // Intent must be durable before the native transaction. An uncertain response
 // leaves the original operation eligible for readback only, even after expiry.
-export async function enrollNomBRollbackFixtures({ owner, journal, plan, provider, now = Date.now, diagnose = () => {} }) {
+export async function enrollNomBRollbackFixtures({ owner, journal, plan, provider, now = Date.now, diagnose = () => {},
+  wait = delay }) {
   const apex = createNomBRollbackEnrollmentApex(plan);
   const { org, actor, operator, operation: operationId } = plan;
   const binding = { org, actor, operator, operationId, planHash: digest(plan), apexDigest: digest(Buffer.from(apex)) };
@@ -157,6 +162,15 @@ export async function enrollNomBRollbackFixtures({ owner, journal, plan, provide
       check(remainingMs >= minimum, 'NOM_B_DEVEE_FIXTURE_TIME_BUDGET');
     };
     check(Date.parse(plan.issuedAt) <= now() && now() < Date.parse(plan.expiresAt), invalid);
+    if (deveeBudget) {
+      const earlyByMs = Date.parse(plan.expiresAt) - forwardDeveeFixtureNativeWindowMs - now();
+      if (earlyByMs > 0) {
+        diagnose({ phase: 'enrollment-entry', status: 'waiting_for_native_window', waitMs: earlyByMs });
+        await wait(earlyByMs);
+        await owned('fixture-enrollment-readback');
+        check(Date.parse(plan.expiresAt) - now() <= forwardDeveeFixtureNativeWindowMs, invalid);
+      }
+    }
     requireDevTime('enrollment-entry', forwardDeveeFixtureIntentReserveMs);
     const before = await provider.readOriginal(binding);
     check(before?.state === 'absent' && before.operationId === operationId && before.planHash === binding.planHash

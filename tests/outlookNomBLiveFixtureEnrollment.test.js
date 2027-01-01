@@ -113,6 +113,31 @@ test('the extended DEVEE budget preserves the Production cap and refuses a late 
   assert.deepEqual(diagnostics, [{ phase: 'enrollment-entry', status: 'insufficient_time', remainingMs: 209_000 }]);
 });
 
+test('early DEVEE setup waits without an intent until the installed rollback wrapper can accept fixtures', async () => {
+  const plan = planNomBRollbackEnrollment({ ...reviewed, environment: 'devee', actor: '005HF000006agBlYAI',
+    expiresAt: '2027-01-01T01:08:00.000Z' });
+  const journal = new MemoryJournal();
+  const nativeStart = Date.parse('2027-01-01T01:03:00.000Z');
+  const diagnostics = [];
+  let clock = Date.parse(plan.issuedAt);
+  assert.ok(createNomBRollbackEnrollmentApex(plan).includes(`>= ${nativeStart}L`));
+  await assert.rejects(enrollNomBRollbackFixtures({
+    plan, journal, now: () => clock, owner: { assertExclusive: async () => {} },
+    async wait(ms) {
+      assert.deepEqual(await journal.read(), []);
+      assert.equal(ms, 180_000);
+      clock += ms;
+    },
+    provider: { async readOriginal(binding) {
+      assert.equal(clock, nativeStart);
+      return { ...binding, state: 'absent' };
+    }, submitOnce() { throw Error('synthetic uncertain acknowledgement'); } },
+    diagnose: record => diagnostics.push(record),
+  }), /ORIGINAL_REQUIRES_READBACK/u);
+  assert.deepEqual(diagnostics[0], { phase: 'enrollment-entry', status: 'waiting_for_native_window', waitMs: 180_000 });
+  assert.equal(pendingOperations(await journal.read()).length, 1);
+});
+
 test('a delayed DEVEE ownership check after the intent never calls Salesforce or retries the original', async () => {
   const plan = planNomBRollbackEnrollment({ ...reviewed, environment: 'devee', actor: '005HF000006agBlYAI',
     expiresAt: '2027-01-01T01:08:00.000Z' });

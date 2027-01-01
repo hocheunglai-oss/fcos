@@ -6,8 +6,8 @@ import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { readRollbackPilotAccess } from './outlook-devee-rollback-native-access.mjs';
 import { assertInstalledNomBRollbackEndpoints } from './outlook-nom-b-rollback-actor-native.mjs';
 import { digest, requireCondition as check } from './contract.mjs';
-import { createNomBRollbackEnrollmentApex, forwardDeveeFixtureSubmitReserveMs, forwardDeveeFixtureWindowMs,
-  readOriginalNomBRollbackEnrollment } from './outlook-nom-b-live-fixture-enrollment.mjs';
+import { createNomBRollbackEnrollmentApex, forwardDeveeFixtureNativeWindowMs, forwardDeveeFixtureSubmitReserveMs,
+  forwardDeveeFixtureWindowMs, readOriginalNomBRollbackEnrollment } from './outlook-nom-b-live-fixture-enrollment.mjs';
 import { buildNomBRollbackRemoval, submitNomBRollbackRemovalOnce } from './outlook-nom-b-live-fixture-removal.mjs';
 import { readNomBRollbackTeardown } from './outlook-nom-b-live-fixture-teardown.mjs';
 import { readNomBDeveeActorPreimage } from './outlook-nom-b-devee-actor-preimage.mjs';
@@ -176,7 +176,8 @@ export function createNomBRollbackEnrollmentCli({ plan, owner, journal, command,
         await verifyIntent();
         if (pinnedPlan.environment === 'devee'
           && Date.parse(pinnedPlan.expiresAt) - Date.parse(pinnedPlan.issuedAt) === forwardDeveeFixtureWindowMs) {
-          check(Date.parse(pinnedPlan.expiresAt) - now() >= forwardDeveeFixtureSubmitReserveMs,
+          const remaining = Date.parse(pinnedPlan.expiresAt) - now();
+          check(remaining >= forwardDeveeFixtureSubmitReserveMs && remaining <= forwardDeveeFixtureNativeWindowMs,
             'NOM_B_DEVEE_FIXTURE_TIME_BUDGET');
         }
         check(now() < Date.parse(pinnedPlan.expiresAt) && !submitted, uncertain);
