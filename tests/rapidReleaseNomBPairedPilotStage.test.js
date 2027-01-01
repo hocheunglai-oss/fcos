@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createManifest, targets, validateManifest } from '../scripts/lib/rapid-release/contract.mjs';
 import { DEFAULT_MODULE_INVENTORY } from '../scripts/lib/rapid-release/modules.mjs';
+import { nomBForwardLive } from '../scripts/lib/rapid-release/outlook-nom-b-forward-stage-pin.mjs';
 import { verifyAlignedNomBPilotDeveeEvidence, verifyOrdinaryReporterSource } from '../scripts/lib/rapid-release/ordinary-reporter-source.mjs';
 import {
-  alignedNomBPilotStages, nomBRevisionStage, gmDirectCharges, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
+  alignedNomBPilotStages, nomBForwardStage, nomBRevisionStage, gmDirectCharges, nomBDisabledAfterReview, nomBPairedPilotStage, reviewedRoutineReporterBlobs, routineReporterReleaseId,
 } from '../scripts/lib/rapid-release/routine-reporter-scope.mjs';
 import {
   ALIGNED_NOM_B_PILOT_LIVE, NOM_B_REVISION_STAGE_LIVE, NOM_B_REVISION_STAGE_QUALIFICATION_ID, NOM_B_PRIVATE_OWNED_MIRROR_QUALIFICATION_ID, NOM_B_PRIVATE_PRODUCTION_QUALIFICATION_ID, NOM_B_PRODUCTION_READINESS_QUALIFICATION_ID, ALIGNED_NOM_B_PILOT_QUALIFICATION_ID, NOM_B_PILOT_CSP_QUALIFICATION_ID,
@@ -23,13 +24,15 @@ const paths = reviewed.map(([path]) => path);
 const moduleInventory = [...DEFAULT_MODULE_INVENTORY.filter(({ id }) => id !== 'xero_portal'),
   { id: 'terms_management', path: '/terms-management' }];
 
-for (const aligned of alignedNomBPilotStages) test(`${aligned.scope} binds live GM and is eligible only for disabled staging`, async () => {
+for (const aligned of alignedNomBPilotStages) test(`${aligned.candidate.sha.slice(0, 8)} binds its live baseline and allows only disabled staging`, async () => {
   const { reportingActorHash, reporterConfigDigest } = STAFF_PAYMENT_REPORTER_PREDECESSOR;
+  const live = aligned === nomBForwardStage ? nomBForwardLive
+    : aligned === nomBRevisionStage ? NOM_B_REVISION_STAGE_LIVE : ALIGNED_NOM_B_PILOT_LIVE;
   const manifestInput = {
     controllerSha: 'a'.repeat(40),
     releaseId: routineReporterReleaseId(aligned.candidate.sha),
     candidate: aligned.candidate,
-    previous: aligned === nomBRevisionStage ? NOM_B_REVISION_STAGE_LIVE : ALIGNED_NOM_B_PILOT_LIVE,
+    previous: live,
     paths: reviewedRoutineReporterBlobs[aligned.scope].map(([path]) => path),
     moduleInventory,
     publicEnvironment: { VITE_SUPABASE_URL: 'https://' + targets().supabaseProject + '.supabase.co',
@@ -46,7 +49,7 @@ for (const aligned of alignedNomBPilotStages) test(`${aligned.scope} binds live 
   assert.ok(usesContractRegister(manifest));
   await assert.rejects(requireTradeFxRuntimeAdmission({ manifest, phase: 'promote' }), /NOM_B_FILING_CLIENT_STAGE_ONLY/u);
   assert.throws(() => createManifest({ ...manifestInput, previous: EXCEPTION_REVIEW_LIVE }), /NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID/u);
-  const otherConfig = aligned === nomBRevisionStage ? ALIGNED_NOM_B_PILOT_LIVE : NOM_B_REVISION_STAGE_LIVE;
+  const otherConfig = live === NOM_B_REVISION_STAGE_LIVE ? ALIGNED_NOM_B_PILOT_LIVE : NOM_B_REVISION_STAGE_LIVE;
   assert.throws(() => createManifest({ ...manifestInput, previous: otherConfig }), /NOM_B_ALIGNED_PILOT_STAGE_SCOPE_INVALID/u);
 });
 
