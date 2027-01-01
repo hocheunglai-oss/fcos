@@ -1,3 +1,4 @@
+import { nomBForwardCandidateSha, nomBForwardLive, nomBForwardReleaseId } from './outlook-nom-b-forward-stage-pin.mjs';
 import { nomBRevisionRetry } from './outlook-nom-b-revision-retry.mjs';
 import { fcosSalesforceEnvironment } from '../../../config/fcosConnections.js';
 import { digest, isDigest, requireCondition as check, targets } from './contract.mjs';
@@ -45,7 +46,7 @@ function assertMetadataResult(chain, phase, expectedJob, ownerReceiptId) {
   return { validationId: intent.validationId, jobId: result.jobId, sequence: events[2].payload.sequence };
 }
 
-export async function verifyNomBRevisionStageEvidence({ github, controllerSha, execution }) {
+export async function verifyNomBRevisionStageEvidence({ github, controllerSha, execution, forwardManifest }) {
   const journal = new DeploymentJournal({
     github: {...github,candidateSha: scope.applicationSha}, releaseId: nomBRevisionDeveeReleaseId,
     manifestHash: planHash, actorIds:[265701760,41898282],
@@ -115,7 +116,12 @@ export async function verifyNomBRevisionStageEvidence({ github, controllerSha, e
       const current = execution.handover;
       check(execution.phase === 'stage' && current?.controllerSha === controllerSha
         && Number.isSafeInteger(execution.handoverDeploymentId), fail);
-      if (adopting) {
+      if (adopting && forwardManifest) {
+        check(forwardManifest.candidate?.sha === nomBForwardCandidateSha && forwardManifest.releaseId === nomBForwardReleaseId
+          && Object.entries(nomBForwardLive).every(([key, value]) => forwardManifest.previous?.[key] === value)
+          && current.plan.candidateSha === nomBForwardLive.sha && current.plan.previousProductionId === nomBForwardLive.deploymentId
+          && execution.handoverDeploymentId > receipt.id, fail);
+      } else if (adopting) {
         const link = current.plan.supersedes;
         check(execution.handoverDeploymentId > receipt.id
           && link?.deploymentId === receipt.id && link?.controllerSha === handover.controllerSha

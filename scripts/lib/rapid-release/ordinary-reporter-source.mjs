@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   reviewedRoutineReporterBlobs, routineReporterScope, matchesRoutineRelease, workNotificationActionPaths,
   outlookStartupRelease, outlookStartupScope, nomBDisabledFilingHongKong, nomBDisabledFilingAfterPortClearance, nomBDisabledAfterReview,
-  alignedNomBPilotStages, nomBRevisionStage, nomBPairedPilotStage, routineReporterReleaseId,
+  findAlignedNomBPilotStage, nomBForwardStage, nomBRevisionStage, nomBPairedPilotStage, routineReporterReleaseId,
 } from './routine-reporter-scope.mjs';
 import { digest, isSha, requireCondition as check, targets } from './contract.mjs';
 import { ordinaryAppReporterPaths } from './trade-fx-runtime-profile.mjs';
@@ -48,8 +48,7 @@ export async function verifyOrdinaryReporterSource({ github, manifest, execution
   const scope = v1 ? routineReporterScope(manifest?.paths) : null;
   check(!v1 || scope !== null, fail);
   const outlookStartup = scope === outlookStartupScope;
-  const aligned = alignedNomBPilotStages.find(release => scope === release.scope
-    || candidate === release.candidate.sha || manifest?.releaseId === routineReporterReleaseId(release.candidate.sha));
+  const aligned = findAlignedNomBPilotStage(scope, candidate, manifest?.releaseId);
   const alignedPilot = Boolean(aligned);
   if (alignedPilot) {
     check(scope === aligned.scope && previous === aligned.previousSha
@@ -122,22 +121,32 @@ export async function verifyOrdinaryReporterSource({ github, manifest, execution
     github.read(`${route}/git/commits/${previous}`),
     github.read(`${route}/compare/${previous}...${candidate}`),
   ]);
-  check(commit?.sha === candidate && Array.isArray(commit.parents) && commit.parents.length === 1
-    && isSha(commit.tree?.sha) && baseCommit?.sha === previous && isSha(baseCommit.tree?.sha), fail);
+  const forward = aligned === nomBForwardStage;
   const history = compare?.commits;
-  check(compare?.base_commit?.sha === previous && compare?.merge_base_commit?.sha === previous
+  check(commit?.sha === candidate && Array.isArray(commit.parents)
+    && isSha(commit.tree?.sha) && baseCommit?.sha === previous && isSha(baseCommit.tree?.sha)
+    && compare?.base_commit?.sha === previous && compare?.merge_base_commit?.sha === previous
     && compare.status === 'ahead' && compare.behind_by === 0 && Array.isArray(history)
-    && history.length > 0 && history.length <= 8
-    && compare.ahead_by === history.length && compare.total_commits === history.length
-    && new Set(history.map(row => row.sha)).size === history.length
-    && history.every((row, i) => isSha(row.sha) && Array.isArray(row.parents) && row.parents.length === 1
-      && row.parents[0]?.sha === (i === 0 ? previous : history[i - 1].sha))
-    && history.at(-1).sha === candidate && commit.parents[0].sha === history.at(-1).parents[0].sha
-    && Array.isArray(compare.files), fail);
-  if (alignedPilot) {
-    const predecessors = aligned.lineage ?? (aligned.parent ? [aligned.parent] : []);
-    check(history.length === predecessors.length + 1
-      && predecessors.every((sha, index) => history[index].sha === sha), fail);
+    && history.length > 0 && history.length <= 8 && compare.ahead_by === history.length
+    && compare.total_commits === history.length && new Set(history.map(row => row.sha)).size === history.length
+    && history.at(-1).sha === candidate && Array.isArray(compare.files), fail);
+  const parentIds = row => Array.isArray(row?.parents) ? row.parents.map(parent => parent.sha) : [];
+  if (forward) {
+    const reviewed = [...nomBRevisionStage.lineage, nomBRevisionStage.candidate.sha];
+    check(history.length === reviewed.length + 1 && reviewed.every((sha, index) =>
+      history[index].sha === sha && digest(parentIds(history[index])) === digest([
+        index === 0 ? nomBRevisionStage.previousSha : reviewed[index - 1],
+      ])) && digest(parentIds(commit)) === digest([previous, aligned.reviewedParent])
+      && digest(parentIds(history.at(-1))) === digest(parentIds(commit)), fail);
+  } else {
+    check(commit.parents.length === 1 && history.every((row, index) => isSha(row.sha)
+      && digest(parentIds(row)) === digest([index === 0 ? previous : history[index - 1].sha]))
+      && digest(parentIds(commit)) === digest(parentIds(history.at(-1))), fail);
+    if (alignedPilot) {
+      const predecessors = aligned.lineage ?? (aligned.parent ? [aligned.parent] : []);
+      check(history.length === predecessors.length + 1
+        && predecessors.every((sha, index) => history[index].sha === sha), fail);
+    }
   }
   if (pairedPilot) check(history.length === pilot.commits.length
     && history.every((row, index) => row.sha === pilot.commits[index]), fail);
@@ -225,9 +234,9 @@ export async function verifyOrdinaryReporterSource({ github, manifest, execution
   if (alignedPilot) {
     const ref = await github.read(`${route}/git/ref/heads/${aligned.headRef}`);
     check(ref?.ref === `refs/heads/${aligned.headRef}` && ref.object?.type === 'commit' && ref.object.sha === candidate, fail);
-    if (aligned === nomBRevisionStage) {
+    if (aligned === nomBRevisionStage || forward) {
       const { verifyNomBRevisionStageEvidence } = await import('./outlook-nom-b-revision-stage-evidence.mjs');
-      await verifyNomBRevisionStageEvidence({ github, controllerSha: manifest.controllerSha, execution });
+      await verifyNomBRevisionStageEvidence({ github, controllerSha: manifest.controllerSha, execution, ...(forward && { forwardManifest: manifest }) });
     } else {
       await verifyAlignedNomBPilotDeveeEvidence({ github, route });
     }

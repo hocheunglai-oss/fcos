@@ -1,3 +1,4 @@
+import { nomBForwardCandidateSha, nomBForwardReleaseId, touchesNomBForwardStage } from './outlook-nom-b-forward-stage-pin.mjs';
 import { digest, requireCondition } from './contract.mjs';
 import { DISPUTE_ROUTING_RELEASE_ID } from './dispute-handoff-release-scope.mjs';
 
@@ -23,15 +24,23 @@ export function parseBoundDisputeRecipients(raw, expectedDigest) {
   return configuration;
 }
 
+function usesDisputeRecipientBinding(manifest) {
+  if (touchesNomBForwardStage(manifest)) {
+    requireCondition(manifest.releaseId === nomBForwardReleaseId && manifest.candidate?.sha === nomBForwardCandidateSha, errorCode);
+    return true;
+  }
+  return manifest?.releaseId === DISPUTE_ROUTING_RELEASE_ID;
+}
+
 export function disputeRecipientDeploymentArgs(manifest, env) {
-  if (manifest?.releaseId !== DISPUTE_ROUTING_RELEASE_ID) return [];
+  if (!usesDisputeRecipientBinding(manifest)) return [];
   const settings = parseBoundDisputeRecipients(env.FCOS_RAPID_DISPUTE_RECIPIENTS_JSON, recipientDigest);
   return ['--env', financeKey + '=' + settings[financeKey], '--env', tradingKey + '=' + settings[tradingKey],
     '--meta', proofKey + '=' + recipientDigest];
 }
 
 export function assertDisputeRecipientDeployment(manifest, deployment) {
-  if (manifest?.releaseId !== DISPUTE_ROUTING_RELEASE_ID || deployment.meta?.githubCommitSha !== manifest.candidate.sha
+  if (!usesDisputeRecipientBinding(manifest) || deployment.meta?.githubCommitSha !== manifest.candidate.sha
     || deployment.readyState !== 'READY') return;
   requireCondition(deployment.meta[proofKey] === recipientDigest && Array.isArray(deployment.env)
     && [financeKey, tradingKey].every(key => deployment.env.includes(key)), 'DISPUTE_RECIPIENT_DEPLOYMENT_MISMATCH');

@@ -217,7 +217,7 @@ jobs:
           FCOS_RAPID_RELEASE_ENABLED: ${{ vars.FCOS_RAPID_RELEASE_ENABLED }}
           FCOS_RAPID_RELEASE_HANDOVER_ID: ${{ steps.admit-controller.outputs.handover_id }}
           VERCEL_TOKEN: ${{ secrets.FCOS_RAPID_VERCEL_STAGE_TOKEN || secrets.FCOS_HOSTED_VERCEL_TOKEN }}
-          FCOS_RAPID_DISPUTE_RECIPIENTS_JSON: ${{ fromJSON(inputs.manifest_json).releaseId == 'rapid-sc-legacy-dispute-hosted-acl-v2' && secrets.FCOS_RAPID_DISPUTE_RECIPIENTS_JSON || '' }}
+          FCOS_RAPID_DISPUTE_RECIPIENTS_JSON: ${{ (fromJSON(inputs.manifest_json).releaseId == 'rapid-sc-legacy-dispute-hosted-acl-v2' || (fromJSON(inputs.manifest_json).releaseId == 'rapid-f254afc46ba2-routine-app-v1' && inputs.candidate_sha == 'f254afc46ba25cbaef0b10749c1532dd7f62ee9e')) && secrets.FCOS_RAPID_DISPUTE_RECIPIENTS_JSON || '' }}
           FCOS_RAPID_SALESFORCE_CANDIDATE: ${{ github.workspace }}/salesforce-candidate
           FCOS_RAPID_SALESFORCE_CORRECTION_CANDIDATE: ${{ github.workspace }}/salesforce-correction
           FCOS_TRADE_FX_REPORTING_ACTOR_ID: ${{ fromJSON(inputs.manifest_json).runtimeProfile == 'eur-hkd-signed-runtime-v1' && vars.FCOS_TRADE_FX_REPORTING_ACTOR_ID || '' }}
@@ -240,7 +240,7 @@ jobs:
   go-live:
     name: go-live
     needs: stage-and-smoke
-    if: inputs.mode != 'qualify' && inputs.candidate_sha != 'bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f' && vars.FCOS_RAPID_RELEASE_ENABLED == 'true' && (fromJSON(inputs.manifest_json).prerequisites.plan.staffPaymentOption1 == null || fromJSON(inputs.manifest_json).prerequisites.plan.staffPaymentOption1.activation != null)
+    if: inputs.mode != 'qualify' && inputs.candidate_sha != 'bf1fe71e8fcecc0bb2f1df92500e31a39f9ac67f' && inputs.candidate_sha != 'f254afc46ba25cbaef0b10749c1532dd7f62ee9e' && vars.FCOS_RAPID_RELEASE_ENABLED == 'true' && (fromJSON(inputs.manifest_json).prerequisites.plan.staffPaymentOption1 == null || fromJSON(inputs.manifest_json).prerequisites.plan.staffPaymentOption1.activation != null)
     runs-on: ubuntu-24.04
     # Salesforce promotion serializes three validations and the live observation.
     timeout-minutes: ${{ fromJSON(inputs.manifest_json).selection.salesforce == true && 45 || 20 }}

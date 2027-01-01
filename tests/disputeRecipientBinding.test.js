@@ -1,3 +1,4 @@
+import { nomBForwardCandidateSha, nomBForwardReleaseId } from '../scripts/lib/rapid-release/outlook-nom-b-forward-stage-pin.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -43,6 +44,18 @@ test('workflow exposes the private recipient slot only to this protected stage j
   const yaml = readFileSync(new URL('../.github/workflows/fcos-rapid-release.yml', import.meta.url), 'utf8');
   const stage = yaml.split('\n  stage-and-smoke:\n')[1].split('\n  go-live:\n')[0];
   assert.ok(stage.includes('environment: fcos-hosted-preview'));
-  assert.match(stage, new RegExp("releaseId == '" + DISPUTE_ROUTING_RELEASE_ID + "' && secrets\\.FCOS_RAPID_DISPUTE_RECIPIENTS_JSON"));
+  assert.ok(stage.includes("releaseId == '" + DISPUTE_ROUTING_RELEASE_ID + "'"));
+  assert.ok(stage.includes("releaseId == '" + nomBForwardReleaseId + "' && inputs.candidate_sha == '" + nomBForwardCandidateSha + "'"));
+  const goLive = yaml.split('\n  go-live:\n')[1];
+  assert.ok(goLive.includes("inputs.candidate_sha != '" + nomBForwardCandidateSha + "'"));
   assert.equal(yaml.match(/secrets\.FCOS_RAPID_DISPUTE_RECIPIENTS_JSON/g)?.length, 1);
+});
+
+test('the forward stage requires the same dispute envelope and fails on an altered scope', () => {
+  const forward = { releaseId: nomBForwardReleaseId, candidate: { sha: nomBForwardCandidateSha } };
+  const deployed = { ...ready, meta: { ...ready.meta, githubCommitSha: nomBForwardCandidateSha } };
+  assert.doesNotThrow(() => assertDisputeRecipientDeployment(forward, deployed));
+  assert.throws(() => assertDisputeRecipientDeployment(forward, { ...deployed, env: [] }), /DEPLOYMENT_MISMATCH/);
+  assert.throws(() => disputeRecipientDeploymentArgs(forward, {}), /CONFIGURATION_UNVERIFIED/);
+  assert.throws(() => disputeRecipientDeploymentArgs({ ...forward, releaseId: 'changed' }, {}), /CONFIGURATION_UNVERIFIED/);
 });

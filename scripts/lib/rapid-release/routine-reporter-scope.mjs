@@ -1,3 +1,4 @@
+import { nomBForwardCandidateSha, nomBForwardLive } from './outlook-nom-b-forward-stage-pin.mjs';
 export const dashboardExpectedProfitPaths = Object.freeze([
   'api/_decisionDashboard.js',
   'api/functions/[name].js',
@@ -482,7 +483,26 @@ export const nomBRevisionStage = Object.freeze({
     sourceDigest: 'a211de9a2655842de32948599cf4e2bbbb6f4adfa96154d37ab545833f9cfa16',
   }),
 });
-export const alignedNomBPilotStages = Object.freeze([alignedNomBPilotStage, nomBPilotCspStage, nomBRevisionStage]);
+export const nomBForwardStage = Object.freeze({
+  ...nomBRevisionStage,
+  prNumber: 633,
+  previousSha: nomBForwardLive.sha,
+  previousDeploymentId: nomBForwardLive.deploymentId,
+  previousRef: 'codex/sc-legacy-hosted-acl',
+  headRef: 'codex/nom-b-revision-on-ac2093a7',
+  reviewBase: undefined,
+  reviewedParent: nomBRevisionStage.candidate.sha,
+  candidate: Object.freeze({
+    sha: nomBForwardCandidateSha,
+    sourceDigest: 'cc3c631f69a6e5d78b1a14d9256a6ce13823ef38ced1cf84cb94514bdf4dcdaf',
+    lockDigest: nomBRevisionStage.candidate.lockDigest,
+  }),
+});
+export const alignedNomBPilotStages = Object.freeze([alignedNomBPilotStage, nomBPilotCspStage, nomBRevisionStage, nomBForwardStage]);
+export function findAlignedNomBPilotStage(scope, sha, releaseId) {
+  return alignedNomBPilotStages.find(release => sha === release.candidate.sha || releaseId === routineReporterReleaseId(release.candidate.sha))
+    ?? alignedNomBPilotStages.find(release => scope === release.scope);
+}
 // The original Dashboard staging journal contains only its preflight failure.
 export const dashboardSelectedYearCandidate = '8ea9afa2c2f7303931a18af2e8a27cdf643dccc9';
 export const dashboardSelectedYearLineageRecoveryId = routineReporterReleaseId(dashboardSelectedYearCandidate) + '-pending-trader-lineage';
