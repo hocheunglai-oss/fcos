@@ -1,5 +1,4 @@
-import { isNomBForwardDeveeClosureQualification, isOriginalNomBForwardDeveePendingChain,
-  nomBForwardDeveeClosureQualificationId, originalNomBForwardDeveeClosure } from './outlook-nom-b-forward-devee-closure-scope.mjs';
+import { nomBDeveeClosureQualificationScope } from './outlook-nom-b-forward-devee-closure-scope.mjs';
 import { nomBForwardLive } from './outlook-nom-b-forward-stage-pin.mjs';
 import { isOriginalBuyerReceivableMirrorIntent } from './buyer-receivable-mirror-recovery-pin.mjs';
 import { canonical, digest, isSha, requireCondition, targets } from './contract.mjs';
@@ -246,16 +245,16 @@ export class DeploymentJournal {
       requireCondition(this.otherReleaseActorIds.includes(record.creator?.id), 'JOURNAL_ACTOR_MISMATCH');
       const group = releases.get(p.releaseId) || []; group.push(record); releases.set(p.releaseId, group);
     }
-    const closureQualification = this.handoverQualification && isNomBForwardDeveeClosureQualification(this.releaseId);
+    const closureQualification = this.handoverQualification && nomBDeveeClosureQualificationScope(this.releaseId);
     if (closureQualification) {
-      requireCondition(this.releaseId === nomBForwardDeveeClosureQualificationId(this.handoverControllerSha)
-        && this.github.candidateSha === nomBForwardLive.sha && releases.has(originalNomBForwardDeveeClosure.releaseId),
+      requireCondition(this.releaseId === closureQualification.qualificationId(this.handoverControllerSha)
+        && this.github.candidateSha === nomBForwardLive.sha && releases.has(closureQualification.releaseId),
       'NOM_B_DEVEE_CLOSURE_QUALIFICATION_MISMATCH');
     }
     for (const [id, group] of releases) {
       const chain = validateChain(group, group[0].payload.manifestHash, id);
-      if (closureQualification && id === originalNomBForwardDeveeClosure.releaseId) {
-        requireCondition(group.length === chain.length && isOriginalNomBForwardDeveePendingChain(chain),
+      if (closureQualification && id === closureQualification.releaseId) {
+        requireCondition(group.length === chain.length && closureQualification.matches(chain),
           'NOM_B_DEVEE_CLOSURE_ORIGINAL_CHANGED');
         continue;
       }

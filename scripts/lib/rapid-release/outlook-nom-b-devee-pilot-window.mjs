@@ -6,7 +6,8 @@ const event = 'outlook_nom_b_devee_pilot_access';
 const closed = state => !state.active && state.assignments.length === 0
   && state.licenses.length === 0 && state.sessions.length === 0;
 
-export async function withNomBDeveePilotAccess({ owner, journal, native, config, scope, beforeEnroll, rehearse, recover, now = Date.now }) {
+export async function withNomBDeveePilotAccess({ owner, journal, native, config, scope, beforeEnroll, rehearse, recover,
+  now = Date.now, diagnose = () => {} }) {
   const { runId, reviewDigest, controllerReceipt } = scope;
   check(config.mode === 'revision-rollback-only' && typeof owner?.verifyPilotWindowClosed === 'function'
     && typeof owner.assertExclusive === 'function' && typeof beforeEnroll === 'function' && typeof recover === 'function' && Number.isSafeInteger(runId) && runId > 0
@@ -46,12 +47,13 @@ export async function withNomBDeveePilotAccess({ owner, journal, native, config,
       await owns(phase + '-submit', operationId);
       const before = await current();
       check(digest(before) === expected, refused);
-      try { await runRollbackPilotAccess({ phase, native, config, expected: before, now }); }
+      try { await runRollbackPilotAccess({ phase, native, config, expected: before, now, diagnose }); }
       catch { /* Only the original exact native transition is eligible for readback. */ }
     } else if (expected) check(rows[0].payload.data.stateDigest === expected, refused);
 
     await owns(phase + '-readback', operationId);
     const observed = await current();
+    diagnose({ phase: 'access-' + phase + '-protected-readback', status: accepts(observed) ? 'matched' : 'unresolved' });
     check(accepts(observed), refused);
     const result = { ...binding, phase, operationId, stateDigest: digest(observed) };
     chain = await journal.read();

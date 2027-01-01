@@ -61,10 +61,18 @@ test('Apex preconditions bind scope and exact retained IDs',()=>{
 test('an explicitly rolled-back enrollment verifies the zero-access preimage without replay', async () => {
   const f = fixture();
   f.behavior = 'rolled-back';
-  const outcome = await runRollbackPilotAccess({phase:'enroll', native:f.native, config, expected:empty()});
+  const diagnostics = [];
+  const outcome = await runRollbackPilotAccess({phase:'enroll', native:f.native, config, expected:empty(),
+    diagnose: entry => diagnostics.push(entry)});
   assert.equal(outcome.outcome,'rolled-back');
   assert.deepEqual(outcome.after,empty());
   assert.equal(f.writes,1);
+  assert.deepEqual(diagnostics, [
+    { phase: 'access-enroll-execute', status: 'started' },
+    { phase: 'access-enroll-execute', status: 'rolled_back', outcome: 'runtime' },
+    { phase: 'access-enroll-postimage', status: 'started' },
+    { phase: 'access-enroll-postimage', status: 'unchanged' },
+  ]);
 });
 
 test('revision enrollment uses one expiring rollback-only grant and never grants the filing class', async () => {

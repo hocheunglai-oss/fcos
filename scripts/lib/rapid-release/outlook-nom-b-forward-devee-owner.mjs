@@ -28,7 +28,8 @@ import { verifyNomBRevisionHandoverExecution } from './outlook-nom-b-revision-de
 import { verifyNomBRevisionStageEvidence } from './outlook-nom-b-revision-stage-evidence.mjs';
 import { assertPermanentHandover } from './providers.mjs';
 import { isExpiredRevisionPilotResidue, readRollbackPilotAccess, revokeExpiredRevisionPilotAccess } from './outlook-devee-rollback-native-access.mjs';
-import { isOriginalNomBForwardDeveePendingChain, originalNomBForwardDeveeClosure } from './outlook-nom-b-forward-devee-closure-scope.mjs';
+import { closeExactExpiredDeveeEnrollment, isOriginalNomBForwardDeveePendingChain, originalNomBDeveeEnrollment,
+  originalNomBForwardDeveeClosure } from './outlook-nom-b-forward-devee-closure-scope.mjs';
 
 const repo = '/repos/' + targets().repository;
 const accountId = 265701760;
@@ -90,6 +91,53 @@ export function nomBForwardDeveeHandoverId(hostPlan) {
 }
 
 export const nomBForwardDeveeCleanupHandoverId = 'nom-b-forward-devee-close-8999643053';
+
+export async function closeNomBForwardDeveeAbsentEnrollment(input, { plan: suppliedPlan, config, request, runtime, command, cliEnv }) {
+  const { github, controllerSha } = input;
+  const pin = originalNomBDeveeEnrollment;
+  const refused = 'NOM_B_FORWARD_DEVEE_ENROLLMENT_CLOSURE_REFUSED';
+  check(git(checkout, ['rev-parse', 'HEAD']) === controllerSha
+    && !git(checkout, ['status', '--porcelain', '--untracked-files=no']), refused);
+  const plan = planNomBRollbackEnrollment(suppliedPlan);
+  const { runId, ...reviewedRequest } = request;
+  check(plan.environment === 'devee' && plan.actor === deveeRollbackPrincipal.actor
+    && plan.reviewDigest === request.reviewDigest && plan.expiresAt === pin.expiresAt
+    && config.mode === 'revision-rollback-only' && config.expiresAt === pin.expiresAt
+    && digest(config) === request.deveeAccessPlanDigest && runId === pin.runId
+    && digest({ request: reviewedRequest, runtime }) === pin.manifestHash
+    && Date.now() >= Date.parse(pin.expiresAt), refused);
+
+  return withNomBForwardDeveeAdmission(input, async ({ handover, assertCurrent }) => {
+    check(handover.handoverId === pin.handoverId, refused);
+    const prior = await github.read(repo + '/deployments/' + pin.ownerReceipt);
+    const original = assertPermanentHandover(prior, { controllerSha: pin.controllerSha }, accountId);
+    check(original.nativeReview.runId === pin.runId && original.handoverId === pin.releaseId, refused);
+    await verifyNomBRevisionHandoverExecution({ github, handover: original });
+    const journal = new DeploymentJournal({ github: { ...github, candidateSha: pin.candidateSha },
+      releaseId: pin.releaseId, manifestHash: pin.manifestHash, actorIds: [accountId], otherReleaseActorIds: [accountId, 41898282] });
+    await journal.assertNoUnresolvedOtherRelease();
+    const native = createDeveeRollbackNative({ command, env: cliEnv, cwd: checkout, planHash: digest(plan) });
+    const enrollment = createNomBRollbackEnrollmentCli({ plan, owner: { assertExclusive: assertCurrent },
+      journal, command, env: cliEnv, cwd: checkout, readPilotAccess: () => readRollbackPilotAccess(native, config) });
+    const fixtureBinding = { operationId: plan.operation, planHash: digest(plan), org: plan.org, actor: plan.actor,
+      operator: plan.operator, apexDigest: digest(Buffer.from(createNomBRollbackEnrollmentApex(plan))) };
+    const result = await closeExactExpiredDeveeEnrollment({ journal, assertCurrent, async readClosedPreimage(intent) {
+      check(intent.configDigest === digest(config) && intent.reviewDigest === request.reviewDigest
+        && intent.controllerReceipt === pin.ownerReceipt && digest({
+          runId, reviewDigest: request.reviewDigest, controllerReceipt: pin.ownerReceipt, configDigest: digest(config), phase: 'enroll',
+        }) === intent.operationId, refused);
+      const state = await readRollbackPilotAccess(native, config);
+      check(!state.active && !state.assignments.length && !state.licenses.length && !state.sessions.length, refused);
+      const identity = await enrollment.verifyClosedDeveeActor();
+      check(identity.actorInactive && identity.scopeClosed && identity.sessionsClosed && identity.noPriorOperatorGrant, refused);
+      const fixture = await enrollment.readOriginal(fixtureBinding);
+      check(fixture.state === 'absent' && fixture.operationId === plan.operation, refused);
+      return digest(state);
+    } });
+    await input.verifyFilingOff(nomBForwardLive.sha);
+    return { ...result, filingOff: true, previewsProtected: 2 };
+  });
+}
 
 // Close only the original, expired DEVEE fixture with an absent native
 // postimage. The exact enrollment journal remains the authority for revoke.
@@ -478,7 +526,7 @@ export async function runProtectedNomBForwardDevee(input, { request, runtime, co
             event === 'outlook_nom_b_devee_pilot_access.intent' && data.operationId === revoke);
       },
     };
-    const result = await produceNomBDeveeHostedQualification({ owner, journal, access,
+    const result = await produceNomBDeveeHostedQualification({ owner, journal, access, diagnose,
       evidence: { controllerReceipt: handoverId, forwardStage: evidence.stage,
         reviewedPairDigest: digest(revisionFixtureHashes) }, runtime, request, reviews,
       async readCapture(scope) {

@@ -122,7 +122,7 @@ export function rollbackPilotAccessCompileProbe(config, phase) {
   const state = phase === 'enroll' ? {assignments:[],licenses:[]} : {assignments:config.sets.map((s,i)=>({id:`0Pa00000000000${i+1}AAA`,permissionSetId:s.id})),licenses:[{id:'2LA000000000001AAA',permissionSetLicenseId:psl}]};
   return `if (Test.isRunningTest()) {\n${sourceFor(phase,config,state)}\n}`;
 }
-export async function runRollbackPilotAccess({phase,native,config,expected,now=Date.now}) {
+export async function runRollbackPilotAccess({phase,native,config,expected,now=Date.now,diagnose=()=>{}}) {
   validate(config); check(['enroll','revoke'].includes(phase), 'ROLLBACK_ACCESS_BAD_PHASE');
   const remaining = Date.parse(config.expiresAt) - now();
   check(!revisionOnly(config) || phase === 'revoke' || (remaining > 0 && remaining <= 600_000), 'ROLLBACK_ACCESS_BAD_WINDOW');
@@ -130,9 +130,25 @@ export async function runRollbackPilotAccess({phase,native,config,expected,now=D
   check(equal(before,expected) && before.sessions.length === 0 && (phase === 'enroll' ? baseline(before) : enrolled(before,config)), 'ROLLBACK_ACCESS_PREIMAGE_MISMATCH');
   const source=sourceFor(phase,config,before);
   let result, failure;
-  try { result=await native.executeApex(source); } catch { failure=true; }
+  const nativePhase = (step, status, outcome) => diagnose({ phase: 'access-' + phase + '-' + step, status,
+    ...(outcome ? { outcome } : {}) });
+  nativePhase('execute', 'started');
+  try {
+    result=await native.executeApex(source, nativePhase);
+  } catch (error) {
+    failure=true;
+    const outcomes = { ENOSPC: 'local_storage_exhausted', ETIMEDOUT: 'cli_timeout' };
+    nativePhase('execute', 'unverified', outcomes[error.code] ?? 'acknowledgement_unverified');
+  }
+  if (result?.outcome === 'rolled-back') {
+    const category = ['compile', 'mixed-dml', 'missing-license', 'assertion', 'runtime'].includes(result.diagnostic)
+      ? result.diagnostic : 'unknown';
+    nativePhase('execute', 'rolled_back', category);
+  } else if (result === 'committed') nativePhase('execute', 'acknowledged');
+  nativePhase('postimage', 'started');
   const after=await readRollbackPilotAccess(native,config,now());
   const matches=phase === 'enroll' ? enrolled(after,config) && after.sessions.length === 0 : baseline(after);
+  nativePhase('postimage', matches ? 'matched' : equal(before, after) ? 'unchanged' : 'unexpected');
   if (result?.outcome === 'rolled-back' && equal(before, after)) {
     return { before, after, sourceDigest: digest(source), outcome: 'rolled-back' };
   }
